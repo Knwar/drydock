@@ -17,6 +17,8 @@ export const WorkspaceFile = z.object({
         commit: z.string().optional(),
         /** sha-256 of package.yaml at install */
         manifestHash: z.string().optional(),
+        /** the capabilities the user approved when enabling it; an upgrade that asks for more needs approval again */
+        approved: z.unknown().optional(),
       }),
     )
     .default({}),

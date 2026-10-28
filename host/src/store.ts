@@ -49,20 +49,21 @@ export class Store {
     return this.index.schemaOf(name);
   }
 
-  /** Read every collections/<name>/schema.json into the index. */
+  /** Read every collections/<name>/schema.json into the index, and the archived ones under collections/_archived/<package>/<name>/. */
   loadSchemas(): void {
     if (!existsSync(this.ws.collections)) return;
-    const seen = new Set<string>();
-    for (const name of readdirSync(this.ws.collections)) {
-      if (name.startsWith('_') || name.startsWith('.') || !statSync(join(this.ws.collections, name)).isDirectory()) continue;
-      seen.add(name);
-      this.index.setCollection(name, this.readSchema(name));
-    }
-    for (const c of this.index.collections()) if (!seen.has(c.name) && !c.archived) this.index.removeCollection(c.name);
+    const dirs = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((n) => !n.startsWith('_') && !n.startsWith('.') && statSync(join(dir, n)).isDirectory()) : []);
+    const live = new Set(dirs(this.ws.collections));
+    const archived = new Map<string, string>();
+    const archive = join(this.ws.collections, '_archived');
+    for (const pkg of dirs(archive)) for (const name of dirs(join(archive, pkg))) if (!live.has(name)) archived.set(name, join(archive, pkg, name));
+    for (const name of live) this.index.setCollection(name, this.readSchema(join(this.ws.collections, name), name));
+    for (const [name, dir] of archived) this.index.setCollection(name, this.readSchema(dir, name), true);
+    for (const c of this.index.collections()) if (!live.has(c.name) && !archived.has(c.name)) this.index.removeCollection(c.name);
   }
 
-  private readSchema(name: string): CollectionSchema | null {
-    const file = join(this.ws.collections, name, 'schema.json');
+  private readSchema(dir: string, name: string): CollectionSchema | null {
+    const file = join(dir, 'schema.json');
     if (!existsSync(file)) return null;
     try {
       return CollectionSchema.parse({ ...JSON.parse(readFileSync(file, 'utf8')), name });

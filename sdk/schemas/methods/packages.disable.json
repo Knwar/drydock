@@ -1,0 +1,68 @@
+{
+  "access": "owner",
+  "description": "Disable a package. Its data stays live.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "description": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "active": {
+        "type": "boolean"
+      },
+      "capabilities": {},
+      "needsApproval": {
+        "type": "boolean"
+      },
+      "source": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "name",
+      "version",
+      "description",
+      "enabled",
+      "active",
+      "capabilities",
+      "needsApproval",
+      "source",
+      "error"
+    ],
+    "additionalProperties": false
+  }
+}

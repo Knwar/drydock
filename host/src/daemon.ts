@@ -9,6 +9,7 @@ import { Dispatcher } from './dispatcher.js';
 import { ExtensionHost } from './ext-host.js';
 import { HookBus } from './hook-bus.js';
 import { Index } from './index-db.js';
+import { PackageManager } from './package-manager.js';
 import { Packages } from './packages.js';
 import { ApiServer } from './server.js';
 import { Store } from './store.js';
@@ -67,7 +68,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       dispatcher.runOnce().catch((e) => log('dispatcher failed', { error: String(e) }));
     });
   };
-  const services: Services = { store, bus, dispatcher, packages, ext, startedAt: Date.now(), kick };
+  const manager = new PackageManager(ws, store, packages, bus, ext, kick);
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();

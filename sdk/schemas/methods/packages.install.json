@@ -1,0 +1,69 @@
+{
+  "access": "owner",
+  "description": "Install a package from a folder path or a git URL. It starts disabled.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "source": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "source"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "description": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "active": {
+        "type": "boolean"
+      },
+      "capabilities": {},
+      "needsApproval": {
+        "type": "boolean"
+      },
+      "source": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "name",
+      "version",
+      "description",
+      "enabled",
+      "active",
+      "capabilities",
+      "needsApproval",
+      "source",
+      "error"
+    ],
+    "additionalProperties": false
+  }
+}

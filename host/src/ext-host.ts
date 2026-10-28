@@ -134,7 +134,7 @@ export class ExtensionHost implements Invoker {
     const token = this.auth.mint({ kind: 'package', id: pkg, grant: grantOf(loaded.manifest) });
     this.tokens.set(pkg, token);
     try {
-      const got = await this.request<{ hooks: string[] }>('activate', { package: pkg, dir: loaded.dir, main: loaded.manifest.main, token, daemonUrl: this.daemonUrl() }, ACTIVATE_TIMEOUT_MS);
+      const got = await this.request<{ hooks: string[] }>('activate', { package: pkg, dir: loaded.dir, main: loaded.manifest.main, token, daemonUrl: this.daemonUrl(), rev: loaded.manifestHash ?? 'x' }, ACTIVATE_TIMEOUT_MS);
       const missing = loaded.manifest.hooks.map((h) => h.point).filter((p) => !got.hooks.includes(p));
       if (missing.length) this.log('package declares hooks its code does not handle', { package: pkg, missing });
     } catch (e) {
@@ -165,6 +165,16 @@ export class ExtensionHost implements Invoker {
   async stream(pkg: string, point: HookPoint, payload: unknown): Promise<void> {
     await this.ready(pkg);
     await this.request('stream', { package: pkg, point, payload });
+  }
+
+  /** What a migration file declares ({ collection, version }). */
+  migrationInfo(dir: string, file: string): Promise<unknown> {
+    return this.request('migrationInfo', { dir, file });
+  }
+
+  /** Run a migration's up() over plain records, in the extension host. */
+  migrate(dir: string, file: string, records: unknown[]): Promise<unknown> {
+    return this.request('migrate', { dir, file, records }, 120_000);
   }
 
   stop(): void {

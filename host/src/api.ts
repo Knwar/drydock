@@ -8,6 +8,7 @@ import type { Dispatcher } from './dispatcher.js';
 import type { ExtensionHost } from './ext-host.js';
 import { newId, noteIdFromTitle } from './files.js';
 import type { HookBus } from './hook-bus.js';
+import type { PackageManager } from './package-manager.js';
 import type { Packages } from './packages.js';
 import { SchemaError, type Store } from './store.js';
 
@@ -17,6 +18,7 @@ export interface Services {
   dispatcher: Dispatcher;
   packages: Packages;
   ext: ExtensionHost;
+  manager: PackageManager;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -124,7 +126,12 @@ const HANDLERS: Handlers = {
     return { ok };
   },
 
-  'packages.list': (_params, _p, s) => s.packages.list().map((x) => ({ name: x.name, version: x.manifest?.version ?? '?', enabled: x.enabled, active: s.ext.isActive(x.name), error: x.error })),
+  'packages.list': (_params, _p, s) => s.manager.list(),
+  'packages.install': ({ source }, _p, s) => s.manager.install(source),
+  'packages.enable': ({ name }, _p, s) => s.manager.enable(name),
+  'packages.disable': ({ name }, _p, s) => s.manager.disable(name),
+  'packages.upgrade': ({ name, source }, _p, s) => s.manager.upgrade(name, source),
+  'packages.uninstall': ({ name }, _p, s) => s.manager.uninstall(name),
 
   subscribe: () => {
     throw new Fault(ErrorCode.InvalidRequest, 'subscribe works over the WebSocket only');

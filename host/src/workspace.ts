@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { HOST_API_VERSION, WorkspaceFile } from '@drydock/sdk';
+import { commitAll, git, hasGit, isRepo } from './git.js';
 import { parse, stringify } from 'yaml';
 
 export interface HomeConfig {
@@ -122,6 +123,10 @@ export function setupWorkspace(folder: string, env: NodeJS.ProcessEnv = process.
   if (!existsSync(ws.file)) writeWorkspaceFile(ws, { id: randomUUID(), name: basename(root), hostApi: HOST_API_VERSION, packages: {}, schemaVersions: {} });
   const gitignore = join(root, '.gitignore');
   if (!existsSync(gitignore)) writeFileSync(gitignore, '# derived data and logs; rebuilt from the files\n.drydock/\n');
+  if (!isRepo(root) && hasGit()) {
+    git(root, ['init', '-q', '-b', 'main']);
+    commitAll(root, 'New Drydock workspace');
+  }
 
   writeConfig({ workspace: root }, env);
   return ws;

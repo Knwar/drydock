@@ -44,6 +44,21 @@ const Ref = z.object({ collection: CollectionName, id: EntityId });
 
 export const HookInfo = z.object({ point: z.string(), kind: HookKind, since: z.string(), description: z.string(), payload: z.unknown() });
 
+export const PackageInfo = z.object({
+  name: z.string(),
+  version: z.string(),
+  description: z.string().nullable(),
+  enabled: z.boolean(),
+  active: z.boolean(),
+  /** the capabilities it asks for */
+  capabilities: z.unknown(),
+  /** it asks for more than the user approved: enabling it again approves the new set */
+  needsApproval: z.boolean(),
+  source: z.string().nullable(),
+  error: z.string().nullable(),
+});
+export type PackageInfo = z.infer<typeof PackageInfo>;
+
 export const METHODS = {
   'daemon.status': m('granted', 'The daemon’s version, workspace and uptime.', z.object({}).default({}), z.object({ version: z.string(), hostApi: z.string(), workspace: z.string(), pid: z.number(), uptimeMs: z.number() })),
 
@@ -68,7 +83,12 @@ export const METHODS = {
   'events.deadLetters': m('owner', 'Events parked after their last failed delivery.', z.object({}).default({}), z.array(z.object({ id: z.number(), event: z.number(), point: z.string(), package: z.string(), attempts: z.number(), lastError: z.string().nullable() }))),
   'events.retry': m('owner', 'Put a dead-lettered delivery back in the queue.', z.object({ id: z.number().int() }), z.object({ ok: z.boolean() })),
 
-  'packages.list': m('granted', 'Installed packages and whether each is enabled and active.', z.object({}).default({}), z.array(z.object({ name: z.string(), version: z.string(), enabled: z.boolean(), active: z.boolean(), error: z.string().nullable() }))),
+  'packages.list': m('granted', 'Installed packages and whether each is enabled and active.', z.object({}).default({}), z.array(PackageInfo)),
+  'packages.install': m('owner', 'Install a package from a folder path or a git URL. It starts disabled.', z.object({ source: z.string().min(1) }), PackageInfo),
+  'packages.enable': m('owner', 'Enable a package, approving the capabilities it asks for.', z.object({ name: z.string() }), PackageInfo),
+  'packages.disable': m('owner', 'Disable a package. Its data stays live.', z.object({ name: z.string() }), PackageInfo),
+  'packages.upgrade': m('owner', 'Upgrade a package from its source (or a new one), running its migrations.', z.object({ name: z.string(), source: z.string().optional() }), PackageInfo),
+  'packages.uninstall': m('owner', 'Remove a package. Its collections are archived, never deleted.', z.object({ name: z.string() }), z.object({ archived: z.array(z.string()) })),
 
   'subscribe': m('granted', 'WebSocket only: receive entity.changed notifications for collections the caller may read.', z.object({ collections: z.array(CollectionName).optional() }).default({}), z.object({ ok: z.literal(true) })),
 } satisfies Record<string, MethodSpec>;

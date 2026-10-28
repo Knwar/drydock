@@ -144,6 +144,15 @@ export class Index {
     this.db.prepare('DELETE FROM fts WHERE key = ?').run(key);
   }
 
+  /** Drop a collection's entities from the index, quietly (its files moved to the archive; nothing was deleted). */
+  forgetCollection(collection: string): void {
+    this.tx(() => {
+      this.db.prepare("DELETE FROM links WHERE src LIKE ? ESCAPE '\\'").run(`${collection.replace(/[\\%_]/g, (c) => `\\${c}`)}/%`);
+      this.db.prepare("DELETE FROM fts WHERE key LIKE ? ESCAPE '\\'").run(`${collection.replace(/[\\%_]/g, (c) => `\\${c}`)}/%`);
+      this.db.prepare('DELETE FROM entities WHERE collection = ?').run(collection);
+    });
+  }
+
   get(collection: string, id: string): Entity | null {
     const r = this.db.prepare('SELECT * FROM entities WHERE collection = ? AND id = ?').get(collection, id) as Row | undefined;
     return r ? this.entity(r) : null;

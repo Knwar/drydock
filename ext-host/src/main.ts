@@ -47,8 +47,9 @@ function need(pkg: string): Loaded {
 }
 
 const handlers: Record<string, (p: any) => Promise<unknown>> = {
-  async activate(p: { package: string; dir: string; main: string; token: string; daemonUrl: string }) {
-    const mod = await import(pathToFileURL(join(p.dir, p.main)).href);
+  async activate(p: { package: string; dir: string; main: string; token: string; daemonUrl: string; rev: string }) {
+    // `rev` changes with every upgrade, so the new code is loaded, not the cached old module
+    const mod = await import(`${pathToFileURL(join(p.dir, p.main)).href}?rev=${p.rev}`);
     const def: PackageDefinition = mod.default ?? {};
     loaded.set(p.package, { def, ...apis(createClient(p.daemonUrl, p.token)) });
     return { hooks: Object.keys(def.hooks ?? {}), tools: Object.keys(def.tools ?? {}) };
@@ -75,6 +76,20 @@ const handlers: Record<string, (p: any) => Promise<unknown>> = {
     if (!fn) throw new Error(`${p.package} has no handler for ${p.point}`);
     await fn(p.payload, ctx(p.package, l.read));
     return null;
+  },
+
+  async migrationInfo(p: { dir: string; file: string }) {
+    const m = (await import(pathToFileURL(join(p.dir, p.file)).href)).default ?? {};
+    return { collection: m.collection, version: m.version };
+  },
+
+  /** Run one migration over records. Pure: it gets plain objects and returns them; it has no host. */
+  async migrate(p: { dir: string; file: string; records: unknown[] }) {
+    const m = (await import(pathToFileURL(join(p.dir, p.file)).href)).default ?? {};
+    if (typeof m.up !== 'function') throw new Error(`${p.file} has no up(record)`);
+    const out: unknown[] = [];
+    for (const r of p.records) out.push(await m.up(structuredClone(r)));
+    return out;
   },
 
   async deactivate(p: { package: string }) {

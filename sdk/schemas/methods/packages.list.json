@@ -19,11 +19,27 @@
         "version": {
           "type": "string"
         },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "enabled": {
           "type": "boolean"
         },
         "active": {
           "type": "boolean"
+        },
+        "capabilities": {},
+        "needsApproval": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "error": {
           "type": [
@@ -35,8 +51,12 @@
       "required": [
         "name",
         "version",
+        "description",
         "enabled",
         "active",
+        "capabilities",
+        "needsApproval",
+        "source",
         "error"
       ],
       "additionalProperties": false
