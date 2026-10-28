@@ -70,6 +70,7 @@ export const METHODS = {
     z.object({ collection: CollectionName, where: z.record(z.string(), z.unknown()).default({}), limit: z.number().int().positive().max(1000).default(100) }),
     z.array(Entity),
   ),
+  'entities.backlinks': m('granted', 'Entities that link to this one (wiki-links and relations), among those the caller may read.', Ref, z.array(z.object({ collection: z.string(), id: z.string(), kind: z.enum(['wiki', 'relation']), field: z.string().nullable() }))),
   'entities.save': m('granted', 'Create or change an entity. Runs entity.save.before filters.', EntityInput, Entity),
   'entities.delete': m('granted', 'Delete an entity. Runs entity.delete.before filters.', Ref, z.object({ deleted: z.boolean() })),
 
@@ -80,6 +81,7 @@ export const METHODS = {
 
   'hooks.list': m('granted', 'The hook catalog: every point, its kind, since version and payload schema.', z.object({}).default({}), z.array(HookInfo)),
   'hooks.registered': m('owner', 'Every registered handler with its call stats.', z.object({}).default({}), z.array(z.object({ point: z.string(), package: z.string(), priority: z.number(), calls: z.number(), timeouts: z.number(), vetoes: z.number(), errors: z.number(), p50Ms: z.number().nullable(), p95Ms: z.number().nullable() }))),
+  'quarantine.list': m('owner', 'Files edited outside Drydock that were set aside, with why.', z.object({}).default({}), z.array(z.object({ path: z.string(), moved: z.string(), error: z.string(), at: z.number() }))),
   'events.deadLetters': m('owner', 'Events parked after their last failed delivery.', z.object({}).default({}), z.array(z.object({ id: z.number(), event: z.number(), point: z.string(), package: z.string(), attempts: z.number(), lastError: z.string().nullable() }))),
   'events.retry': m('owner', 'Put a dead-lettered delivery back in the queue.', z.object({ id: z.number().int() }), z.object({ ok: z.boolean() })),
 

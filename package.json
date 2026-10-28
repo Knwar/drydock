@@ -12,12 +12,14 @@
   "workspaces": [
     "sdk",
     "host",
-    "ext-host"
+    "ext-host",
+    "shell"
   ],
   "scripts": {
-    "test": "node --import tsx --test \"sdk/src/**/*.test.ts\" \"host/src/**/*.test.ts\" \"ext-host/src/**/*.test.ts\" \"test/**/*.test.ts\"",
-    "typecheck": "tsc --noEmit",
-    "schemas": "tsx sdk/scripts/export-schemas.ts"
+    "test": "node --import tsx --test \"sdk/src/**/*.test.ts\" \"host/src/**/*.test.ts\" \"ext-host/src/**/*.test.ts\" \"shell/src/**/*.test.ts\" \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p shell",
+    "schemas": "tsx sdk/scripts/export-schemas.ts",
+    "build": "vite build --config shell/vite.config.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

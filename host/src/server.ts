@@ -3,10 +3,10 @@
 // notifications. Every request passes the request gate, then the caller is
 // resolved from its token or session cookie, then the method's access level
 // and the caller's grant decide. Every call is written to the audit log.
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { extname, join, normalize, sep } from 'node:path';
 import { ErrorCode, RpcRequest, type EntityChanged } from '@drydock/sdk';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { dispatch, Fault, type Services } from './api.js';
@@ -14,6 +14,14 @@ import { canRead, type Auth, type Principal } from './auth.js';
 import { checkRequest, gatePolicy, type GatePolicy } from './request-gate.js';
 
 const MAX_BODY = 10 * 1024 * 1024;
+
+/** The built web shell (npm run build). */
+export const SHELL_DIR = join(import.meta.dirname, '..', '..', 'shell', 'dist');
+
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.json': 'application/json', '.map': 'application/json' };
+
+/** Pages may load and talk to this origin only. */
+const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 const who = (p: Principal) => (p.kind === 'package' || p.kind === 'agent' ? `${p.kind}:${p.id}` : p.kind);
 
@@ -45,6 +53,9 @@ export class ApiServer {
       this.wss.handleUpgrade(req, socket, head, (ws) => this.socket(ws, p));
     });
     services.store.onChange((c) => this.notify(c));
+    services.store.onCollections(() => {
+      for (const ws of this.subs.keys()) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'collections.changed', params: {} }));
+    });
   }
 
   listen(port: number): Promise<number> {
@@ -66,7 +77,7 @@ export class ApiServer {
   private gate(req: IncomingMessage, upgrade = false): string | null {
     const h = req.headers;
     return checkRequest(
-      { method: req.method ?? 'GET', host: h.host, origin: h.origin, secFetchSite: h['sec-fetch-site'] as string | undefined, contentType: h['content-type'], hasBody: Number(h['content-length'] ?? 0) > 0 || Boolean(h['transfer-encoding']), upgrade },
+      { method: req.method ?? 'GET', host: h.host, origin: h.origin, secFetchSite: h['sec-fetch-site'] as string | undefined, secFetchMode: h['sec-fetch-mode'] as string | undefined, contentType: h['content-type'], hasBody: Number(h['content-length'] ?? 0) > 0 || Boolean(h['transfer-encoding']), upgrade },
       this.policy,
     );
   }
@@ -114,6 +125,12 @@ export class ApiServer {
       return send(200, { ok: true }, { 'set-cookie': this.auth.sessionCookie() });
     }
 
+    if (req.method === 'GET' && (path === '/' || path === '/app')) {
+      res.writeHead(302, { location: '/app/' }).end();
+      return;
+    }
+    if (req.method === 'GET' && path.startsWith('/app/')) return this.shell(path.slice('/app/'.length), res);
+
     if (path !== '/rpc') return send(404, { error: 'not found' });
     if (req.method !== 'POST') return send(405, { error: 'POST only' });
     const chunks: Buffer[] = [];
@@ -136,6 +153,20 @@ export class ApiServer {
       return;
     }
     send(200, out);
+  }
+
+  /** A file of the built shell; any path that is not a file is the app itself (client-side routes). */
+  private shell(rel: string, res: ServerResponse): void {
+    const file = normalize(join(SHELL_DIR, decodeURIComponent(rel)));
+    const inside = file.startsWith(SHELL_DIR + sep);
+    const target = inside && existsSync(file) && statSync(file).isFile() ? file : join(SHELL_DIR, 'index.html');
+    if (!existsSync(target)) {
+      res.writeHead(503, { 'content-type': 'text/plain' }).end('The web shell is not built yet: run `npm run build`.');
+      return;
+    }
+    const immutable = target.includes(`${sep}assets${sep}`);
+    res.writeHead(200, { 'content-type': TYPES[extname(target)] ?? 'application/octet-stream', 'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache', 'content-security-policy': CSP, 'x-content-type-options': 'nosniff' });
+    res.end(readFileSync(target));
   }
 
   private socket(ws: WebSocket, p: Principal): void {

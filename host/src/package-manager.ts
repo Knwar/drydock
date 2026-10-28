@@ -131,6 +131,7 @@ export class PackageManager {
       this.store.index.appendEvent('package.install.after', { package: manifest.name, version: manifest.version, source });
       this.kick();
       commitAll(this.ws.root, `Install ${manifest.name} ${manifest.version}`);
+      this.store.collectionsChanged();
       return this.info(manifest.name);
     } finally {
       got.cleanup();
@@ -145,6 +146,7 @@ export class PackageManager {
     file.packages[name] = { ...file.packages[name], enabled: true, approved: caps(p.manifest) };
     writeWorkspaceFile(this.ws, file);
     this.packages.load();
+    this.store.collectionsChanged();
     return this.info(name);
   }
 
@@ -155,6 +157,7 @@ export class PackageManager {
     writeWorkspaceFile(this.ws, file);
     await this.ext.deactivate(name);
     this.packages.load();
+    this.store.collectionsChanged();
     return this.info(name);
   }
 

@@ -25,6 +25,7 @@ export class SchemaError extends Error {
 
 export class Store {
   private listeners = new Set<(c: EntityChanged) => void>();
+  private collectionListeners = new Set<() => void>();
 
   constructor(
     readonly ws: WorkspacePaths,
@@ -37,6 +38,16 @@ export class Store {
   onChange(fn: (c: EntityChanged) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+
+  /** Live notice that the set of collections or their schemas may have changed (packages, schema files). */
+  onCollections(fn: () => void): () => void {
+    this.collectionListeners.add(fn);
+    return () => this.collectionListeners.delete(fn);
+  }
+
+  collectionsChanged(): void {
+    for (const fn of this.collectionListeners) fn();
   }
 
   private announce(c: EntityChanged): void {
@@ -60,6 +71,7 @@ export class Store {
     for (const name of live) this.index.setCollection(name, this.readSchema(join(this.ws.collections, name), name));
     for (const [name, dir] of archived) this.index.setCollection(name, this.readSchema(dir, name), true);
     for (const c of this.index.collections()) if (!live.has(c.name) && !archived.has(c.name)) this.index.removeCollection(c.name);
+    this.collectionsChanged();
   }
 
   private readSchema(dir: string, name: string): CollectionSchema | null {
@@ -77,6 +89,7 @@ export class Store {
     const s = CollectionSchema.parse(schema);
     writeAtomic(join(this.ws.collections, s.name, 'schema.json'), JSON.stringify(s, null, 2) + '\n');
     this.index.setCollection(s.name, s);
+    this.collectionsChanged();
     return s;
   }
 

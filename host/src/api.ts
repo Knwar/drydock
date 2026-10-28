@@ -76,6 +76,14 @@ const HANDLERS: Handlers = {
     return s.store.index.query(collection, where, limit);
   },
 
+  'entities.backlinks': ({ collection, id }, p, s) => {
+    readable(p, collection);
+    return s.store.index
+      .backlinks(collection, id)
+      .map((b) => ({ collection: b.src.slice(0, b.src.indexOf('/')), id: b.src.slice(b.src.indexOf('/') + 1), kind: b.kind, field: b.field }))
+      .filter((b) => canRead(p, b.collection));
+  },
+
   'entities.save': async (input, p, s) => {
     writable(p, input.collection);
     const id: string = input.id ?? freshId(s, input.collection, input.props);
@@ -117,6 +125,8 @@ const HANDLERS: Handlers = {
   'hooks.list': () => hookCatalog(),
 
   'hooks.registered': (_params, _p, s) => s.bus.registered(),
+
+  'quarantine.list': (_params, _p, s) => s.store.index.quarantined(),
 
   'events.deadLetters': (_params, _p, s) => s.dispatcher.deadLetters(),
 

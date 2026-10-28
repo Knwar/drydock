@@ -10,7 +10,7 @@
 
 | Question | Choice | Why |
 | --- | --- | --- |
-| Editor: Tiptap or BlockNote | decided by a Markdown round-trip test (P1-T5) | the plan's own criterion |
+| Editor: Tiptap or BlockNote | **Tiptap** | Markdown round trip: Tiptap 10/13 exact, BlockNote 7/13 (and BlockNote changed a blockquote's text); with our wiki-link and image setup Tiptap is 13/13 (`shell/src/editor/roundtrip.test.ts`) |
 | Idea board shape | a wall of cards in columns, stored as one JSON per board | simplest thing that is a board; kanban proper is a Phase 3 package |
 | Shell stack | React + Vite, served by the daemon at `/app/` | the old shell's stack; one origin for the gate and cookies |
 | Desktop wrapper | Electron, attaching to a running daemon or starting one | headless first: the daemon never depends on Electron |
@@ -27,23 +27,23 @@
 - [x] Migrations: ordered scripts in the package, run on upgrade; a failure rolls back the files and the index
 
 ## P1-T3. Shell chrome
-- [ ] Served by the daemon at `/app/`; session handshake; WebSocket live updates
-- [ ] Sidebar (notes, boards, collections), view area, command palette (⌘K)
+- [x] Served by the daemon at `/app/`; session handshake; WebSocket live updates
+- [x] Sidebar (notes, boards, collections), view area, command palette (⌘K)
 - [ ] Theme tokens as CSS variables; light and dark; theme packages (`theme/` folder)
 
 ## P1-T4. Generic collection views
-- [ ] Table and form generated from `schema.json` (every field type, relations as links)
+- [x] Table and form generated from `schema.json` (every field type, relations as links)
 
 ## P1-T5. Notes
-- [ ] Round-trip test of Tiptap vs BlockNote on a Markdown corpus; pick the more faithful one
-- [ ] Note editor, wiki-links, backlinks
+- [x] Round-trip test of Tiptap vs BlockNote on a Markdown corpus; pick the more faithful one
+- [x] Note editor, wiki-links, backlinks
 
 ## P1-T6. Idea board
-- [ ] Columns of cards; add, edit, move; saved as `boards/<id>.json`
+- [x] Columns of cards; add, edit, move; saved as `boards/<id>.json`
 
 ## P1-T7. Package manager and hook inspector views
-- [ ] Install from path or git URL, review capabilities, enable, disable, upgrade, uninstall
-- [ ] Inspector: registered hooks with calls, p50/p95, timeouts, vetoes, errors; dead letters with retry
+- [x] Install from path or git URL, review capabilities, enable, disable, upgrade, uninstall
+- [x] Inspector: registered hooks with calls, p50/p95, timeouts, vetoes, errors; dead letters with retry
 
 ## P1-T8. Electron app
 - [ ] Attaches to a running daemon or starts one; loads the shell from the daemon's loopback origin

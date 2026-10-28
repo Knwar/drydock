@@ -6,7 +6,8 @@
 // - A browser request (it carries Origin, or Sec-Fetch-Site) must come from
 //   Drydock's own app: the daemon's port or the dev UI's. A page on any other
 //   site, or an app an agent built (served on <slug>.localhost or another port),
-//   is refused. Cross-site fetch metadata is refused outright.
+//   is refused. Cross-site fetch metadata is refused, except a top-level
+//   GET navigation (a link to the app from another page), which changes nothing.
 // - A browser request with a body must send JSON, so a page can't slip in a
 //   no-preflight text/plain "simple request".
 // Local processes (the CLI, agents, the extension host) send no Origin and
@@ -17,6 +18,8 @@ export interface GateRequest {
   host: string | undefined;
   origin: string | undefined;
   secFetchSite: string | undefined;
+  /** Sec-Fetch-Mode: "navigate" for a top-level page load */
+  secFetchMode?: string;
   contentType: string | undefined;
   /** content-length > 0, or a chunked body */
   hasBody: boolean;
@@ -53,6 +56,8 @@ export function checkRequest(r: GateRequest, policy: GatePolicy): string | null 
   if (!r.host || !policy.hosts.has(hostName(r.host))) return 'unknown host';
   const browser = Boolean(r.origin) || Boolean(r.secFetchSite);
   if (!browser) return null;
+  // opening the app from a link elsewhere is a plain page load: it changes nothing and reads nothing back to the other site
+  if (r.secFetchSite === 'cross-site' && r.method === 'GET' && r.secFetchMode === 'navigate' && !r.upgrade) return null;
   if (r.secFetchSite === 'cross-site') return 'cross-site request';
   if (r.origin !== undefined && !policy.origins.has(r.origin.toLowerCase())) return 'request from another site';
   // same-origin page loads and navigations carry no Origin; anything that changes state needs one

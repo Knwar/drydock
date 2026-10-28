@@ -1,0 +1,80 @@
+// ⌘K: jump to anything, run a command, or search every entity's text.
+import { useEffect, useMemo, useState } from 'react';
+import { api } from '../lib/api';
+import { newBoard, newNote } from '../lib/create';
+import { go } from '../lib/router';
+
+interface Item {
+  key: string;
+  kind: string;
+  label: string;
+  snippet?: string;
+  run: () => void;
+}
+
+const open = (collection: string, id: string) => (collection === 'notes' ? go('notes', id) : collection === 'boards' ? go('boards', id) : go('c', collection, id));
+
+export function CommandPalette({ close, toggleTheme }: { close: () => void; toggleTheme: () => void }) {
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState<Item[]>([]);
+  const [sel, setSel] = useState(0);
+
+  const commands = useMemo<Item[]>(
+    () => [
+      { key: 'new-note', kind: 'Command', label: 'New note', run: () => newNote(q.trim() || 'Untitled') },
+      { key: 'new-board', kind: 'Command', label: 'New board', run: () => newBoard(q.trim() || 'Ideas') },
+      { key: 'packages', kind: 'Go to', label: 'Packages', run: () => go('packages') },
+      { key: 'inspector', kind: 'Go to', label: 'Hook inspector', run: () => go('inspector') },
+      { key: 'theme', kind: 'Command', label: 'Switch light and dark', run: toggleTheme },
+    ],
+    [q, toggleTheme],
+  );
+
+  useEffect(() => {
+    if (!q.trim()) return setHits([]);
+    const t = setTimeout(async () => {
+      const found = await api.call('search', { q, limit: 12 }).catch(() => []);
+      setHits(found.map((h) => ({ key: `${h.collection}/${h.id}`, kind: h.collection, label: h.id, snippet: h.snippet, run: () => open(h.collection, h.id) })));
+    }, 120);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const items = [...commands.filter((c) => !words.length || words.every((w) => c.label.toLowerCase().includes(w)) || c.key.startsWith('new')), ...hits];
+  const run = (i: Item | undefined) => {
+    if (!i) return;
+    close();
+    i.run();
+  };
+
+  return (
+    <div className="veil" onMouseDown={close}>
+      <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
+        <input
+          autoFocus
+          placeholder="Search notes, boards and records, or run a command…"
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setSel(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') close();
+            if (e.key === 'ArrowDown') setSel((s) => Math.min(s + 1, items.length - 1));
+            if (e.key === 'ArrowUp') setSel((s) => Math.max(s - 1, 0));
+            if (e.key === 'Enter') run(items[sel]);
+          }}
+        />
+        <ul>
+          {items.map((i, n) => (
+            <li key={i.key} className={n === sel ? 'on' : undefined} onMouseEnter={() => setSel(n)} onClick={() => run(i)}>
+              <span className="kind">{i.kind}</span>
+              <span>{i.label === 'New note' && q.trim() ? `New note “${q.trim()}”` : i.label}</span>
+              {i.snippet && <span className="snip">{i.snippet}</span>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}

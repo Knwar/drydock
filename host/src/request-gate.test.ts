@@ -14,6 +14,7 @@ describe('request gate', () => {
     ok({ method: 'POST', origin: 'http://127.0.0.1:7900', host: '127.0.0.1:7900' });
     ok({ method: 'GET', secFetchSite: 'same-origin' });
     ok({ method: 'GET', secFetchSite: 'none' }); // typed in the address bar
+    ok({ method: 'GET', secFetchSite: 'cross-site', secFetchMode: 'navigate' }); // a link to the app from another page
     ok({ upgrade: true, origin: 'http://localhost:5190', host: 'localhost:5190' });
   });
 
@@ -27,6 +28,8 @@ describe('request gate', () => {
     refused({ method: 'POST', origin: 'https://evil.example', secFetchSite: 'cross-site', contentType: 'text/plain;charset=UTF-8', hasBody: true }, /cross-site|another site/);
     refused({ method: 'POST', origin: 'https://evil.example', contentType: 'application/json', hasBody: true }, /another site/);
     refused({ method: 'GET', secFetchSite: 'cross-site' }, /cross-site/); // <img src=…> from another site
+    refused({ method: 'GET', secFetchSite: 'cross-site', secFetchMode: 'cors', origin: 'https://evil.example' }, /cross-site/); // fetch() from another site
+    refused({ method: 'POST', secFetchSite: 'cross-site', secFetchMode: 'navigate', origin: 'https://evil.example', contentType: 'application/x-www-form-urlencoded', hasBody: true }, /cross-site/); // a form post
     refused({ upgrade: true, origin: 'https://evil.example' }, /another site/); // reading the socket from a page
     refused({ method: 'POST', origin: 'null', hasBody: true }, /another site/); // sandboxed iframes, file:// pages
   });

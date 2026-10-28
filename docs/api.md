@@ -80,3 +80,5 @@ A package is a folder in `packages/` with a `package.yaml` (schema: `sdk/schemas
 - **streams** (`*.stream`): `(item, ctx)`. A handler that falls 100 items behind is dropped.
 
 `ctx.host` calls this API with the package's own token, so its capabilities apply. See `test-packages/guard` for a complete example.
+
+A second notification, `collections.changed` (no params), says the set of collections or their schemas may have changed (a package was installed, enabled, disabled, upgraded or removed, or a schema file was edited). Reload what you show.
