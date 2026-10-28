@@ -26,7 +26,7 @@
 - [x] Quarantine for invalid files edited from outside
 
 ## T4. SQLite index
-- [x] Entities, links, FTS5, outbox, deliveries/dead-letter, audit log
+- [x] Entities, links, FTS5, outbox, deliveries/dead-letter (the audit log is JSONL in `.drydock/log/`, so deleting the index never loses it)
 - [x] Full rebuild from disk; incremental update by content hash
 - [x] Verify: delete, rebuild, identical index
 
