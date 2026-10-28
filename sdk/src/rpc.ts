@@ -1,0 +1,82 @@
+// The JSON-RPC 2.0 API. Every method declares its access level and the
+// schemas of its params and result; the daemon validates both ways.
+import { z } from 'zod';
+import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from './entities.js';
+import { HookKind } from './hooks.js';
+
+export const RpcRequest = z.object({
+  jsonrpc: z.literal('2.0'),
+  id: z.union([z.string(), z.number(), z.null()]).optional(),
+  method: z.string(),
+  params: z.unknown().optional(),
+});
+export type RpcRequest = z.infer<typeof RpcRequest>;
+
+export const RpcError = z.object({ code: z.number().int(), message: z.string(), data: z.unknown().optional() });
+export type RpcError = z.infer<typeof RpcError>;
+
+export const ErrorCode = {
+  ParseError: -32700,
+  InvalidRequest: -32600,
+  MethodNotFound: -32601,
+  InvalidParams: -32602,
+  Internal: -32603,
+  Unauthorized: -32001,
+  Forbidden: -32002,
+  NotFound: -32003,
+  Vetoed: -32004,
+  SchemaViolation: -32005,
+  Conflict: -32006,
+} as const;
+
+export type Access = 'public' | 'granted' | 'owner';
+
+interface MethodSpec {
+  access: Access;
+  description: string;
+  params: z.ZodType;
+  result: z.ZodType;
+}
+
+const m = (access: Access, description: string, params: z.ZodType, result: z.ZodType): MethodSpec => ({ access, description, params, result });
+
+const Ref = z.object({ collection: CollectionName, id: EntityId });
+
+export const HookInfo = z.object({ point: z.string(), kind: HookKind, since: z.string(), description: z.string(), payload: z.unknown() });
+
+export const METHODS = {
+  'daemon.status': m('granted', 'The daemon’s version, workspace and uptime.', z.object({}).default({}), z.object({ version: z.string(), hostApi: z.string(), workspace: z.string(), pid: z.number(), uptimeMs: z.number() })),
+
+  'entities.get': m('granted', 'One entity, or null.', Ref, Entity.nullable()),
+  'entities.list': m('granted', 'Entities of a collection, newest first.', z.object({ collection: CollectionName, limit: z.number().int().positive().max(1000).default(100), offset: z.number().int().nonnegative().default(0) }), z.array(Entity)),
+  'entities.query': m(
+    'granted',
+    'Entities of a collection whose props equal every given value.',
+    z.object({ collection: CollectionName, where: z.record(z.string(), z.unknown()).default({}), limit: z.number().int().positive().max(1000).default(100) }),
+    z.array(Entity),
+  ),
+  'entities.save': m('granted', 'Create or change an entity. Runs entity.save.before filters.', EntityInput, Entity),
+  'entities.delete': m('granted', 'Delete an entity. Runs entity.delete.before filters.', Ref, z.object({ deleted: z.boolean() })),
+
+  'collections.list': m('granted', 'Collections the caller may read, with their schemas.', z.object({}).default({}), z.array(z.object({ name: CollectionName, schema: CollectionSchema.nullable(), archived: z.boolean() }))),
+  'collections.define': m('owner', 'Create or replace a collection’s schema.', CollectionSchema, CollectionSchema),
+
+  search: m('granted', 'Full-text search across entities the caller may read.', z.object({ q: z.string().min(1), limit: z.number().int().positive().max(200).default(20) }), z.array(z.object({ collection: z.string(), id: z.string(), snippet: z.string() }))),
+
+  'hooks.list': m('granted', 'The hook catalog: every point, its kind, since version and payload schema.', z.object({}).default({}), z.array(HookInfo)),
+  'hooks.registered': m('owner', 'Every registered handler with its call stats.', z.object({}).default({}), z.array(z.object({ point: z.string(), package: z.string(), priority: z.number(), calls: z.number(), timeouts: z.number(), vetoes: z.number(), errors: z.number(), p50Ms: z.number().nullable(), p95Ms: z.number().nullable() }))),
+  'events.deadLetters': m('owner', 'Events parked after their last failed delivery.', z.object({}).default({}), z.array(z.object({ id: z.number(), event: z.number(), point: z.string(), package: z.string(), attempts: z.number(), lastError: z.string().nullable() }))),
+  'events.retry': m('owner', 'Put a dead-lettered delivery back in the queue.', z.object({ id: z.number().int() }), z.object({ ok: z.boolean() })),
+
+  'packages.list': m('granted', 'Installed packages and whether each is enabled and active.', z.object({}).default({}), z.array(z.object({ name: z.string(), version: z.string(), enabled: z.boolean(), active: z.boolean(), error: z.string().nullable() }))),
+
+  'subscribe': m('granted', 'WebSocket only: receive entity.changed notifications for collections the caller may read.', z.object({ collections: z.array(CollectionName).optional() }).default({}), z.object({ ok: z.literal(true) })),
+} satisfies Record<string, MethodSpec>;
+
+export type Method = keyof typeof METHODS;
+export type Params<M extends Method> = z.input<(typeof METHODS)[M]['params']>;
+export type Result<M extends Method> = z.infer<(typeof METHODS)[M]['result']>;
+
+/** Notification the daemon pushes to WebSocket subscribers when an entity changes. */
+export const EntityChanged = z.object({ op: z.enum(['save', 'delete']), collection: z.string(), id: z.string(), hash: z.string().nullable() });
+export type EntityChanged = z.infer<typeof EntityChanged>;

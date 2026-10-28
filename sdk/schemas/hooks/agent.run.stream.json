@@ -1,0 +1,28 @@
+{
+  "kind": "stream",
+  "since": "0.1.0",
+  "description": "Live progress of an agent run: text, tool calls, status.",
+  "payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "text",
+          "tool_call",
+          "status"
+        ]
+      },
+      "data": {}
+    },
+    "required": [
+      "session",
+      "kind",
+      "data"
+    ]
+  }
+}

@@ -20,13 +20,9 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Access, Grant } from '@drydock/sdk';
 
-/** What a package or an agent may touch. '*' in a list means all. */
-export interface Grant {
-  collections: { read: string[]; write: string[] };
-  tools: string[];
-  spawnAgents: boolean;
-}
+export type { Access, Grant };
 
 export type Principal =
   | { kind: 'user' }
@@ -36,8 +32,6 @@ export type Principal =
   | { kind: 'none' };
 
 export type Scoped = Extract<Principal, { kind: 'package' | 'agent' }>;
-
-export type Access = 'public' | 'granted' | 'owner';
 
 export const SESSION_COOKIE = 'drydock_session';
 

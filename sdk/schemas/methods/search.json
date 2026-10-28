@@ -1,0 +1,47 @@
+{
+  "access": "granted",
+  "description": "Full-text search across entities the caller may read.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "q": {
+        "type": "string",
+        "minLength": 1
+      },
+      "limit": {
+        "default": 20,
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 200
+      }
+    },
+    "required": [
+      "q"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "collection": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "snippet": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "collection",
+        "id",
+        "snippet"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "kind": "filter",
+  "since": "0.1.0",
+  "description": "Before a package upgrades. Veto to stop it.",
+  "payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "package": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "package",
+      "from",
+      "to"
+    ]
+  }
+}

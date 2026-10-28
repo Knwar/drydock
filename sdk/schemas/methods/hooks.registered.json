@@ -1,0 +1,64 @@
+{
+  "access": "owner",
+  "description": "Every registered handler with its call stats.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "point": {
+          "type": "string"
+        },
+        "package": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "number"
+        },
+        "calls": {
+          "type": "number"
+        },
+        "timeouts": {
+          "type": "number"
+        },
+        "vetoes": {
+          "type": "number"
+        },
+        "errors": {
+          "type": "number"
+        },
+        "p50Ms": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "p95Ms": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "point",
+        "package",
+        "priority",
+        "calls",
+        "timeouts",
+        "vetoes",
+        "errors",
+        "p50Ms",
+        "p95Ms"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

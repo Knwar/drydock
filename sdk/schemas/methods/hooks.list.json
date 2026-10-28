@@ -1,0 +1,45 @@
+{
+  "access": "granted",
+  "description": "The hook catalog: every point, its kind, since version and payload schema.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "point": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "filter",
+            "stream",
+            "event"
+          ]
+        },
+        "since": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "payload": {}
+      },
+      "required": [
+        "point",
+        "kind",
+        "since",
+        "description",
+        "payload"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

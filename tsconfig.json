@@ -7,5 +7,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["sdk/src", "host/src", "ext-host/src"]
+  "include": ["sdk/src", "sdk/scripts", "host/src", "ext-host/src"]
 }

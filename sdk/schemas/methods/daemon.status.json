@@ -1,0 +1,39 @@
+{
+  "access": "granted",
+  "description": "The daemon’s version, workspace and uptime.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "version": {
+        "type": "string"
+      },
+      "hostApi": {
+        "type": "string"
+      },
+      "workspace": {
+        "type": "string"
+      },
+      "pid": {
+        "type": "number"
+      },
+      "uptimeMs": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "version",
+      "hostApi",
+      "workspace",
+      "pid",
+      "uptimeMs"
+    ],
+    "additionalProperties": false
+  }
+}

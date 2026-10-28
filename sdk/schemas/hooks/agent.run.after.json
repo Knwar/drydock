@@ -1,0 +1,40 @@
+{
+  "kind": "event",
+  "since": "0.1.0",
+  "description": "An agent run ended.",
+  "payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "string"
+      },
+      "agent": {
+        "type": "string"
+      },
+      "ok": {
+        "type": "boolean"
+      },
+      "usage": {
+        "type": "object",
+        "properties": {
+          "inputTokens": {
+            "type": "number"
+          },
+          "outputTokens": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "inputTokens",
+          "outputTokens"
+        ]
+      }
+    },
+    "required": [
+      "session",
+      "agent",
+      "ok"
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "kind": "event",
+  "since": "0.1.0",
+  "description": "A package was installed.",
+  "payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "package": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "source": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "package",
+      "version",
+      "source"
+    ]
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "access": "owner",
+  "description": "Events parked after their last failed delivery.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "number"
+        },
+        "event": {
+          "type": "number"
+        },
+        "point": {
+          "type": "string"
+        },
+        "package": {
+          "type": "string"
+        },
+        "attempts": {
+          "type": "number"
+        },
+        "lastError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "event",
+        "point",
+        "package",
+        "attempts",
+        "lastError"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

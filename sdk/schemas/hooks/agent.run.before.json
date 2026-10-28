@@ -1,0 +1,52 @@
+{
+  "kind": "filter",
+  "since": "0.1.0",
+  "description": "Before an agent run starts. Add context (labeled with its source) or veto.",
+  "payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent"
+        ]
+      },
+      "prompt": {
+        "type": "string"
+      },
+      "context": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "text"
+          ]
+        }
+      }
+    },
+    "required": [
+      "session",
+      "prompt",
+      "context"
+    ]
+  }
+}

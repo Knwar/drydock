@@ -5,5 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@drydock/sdk": "*",
+    "yaml": "^2.8.1"
   }
 }

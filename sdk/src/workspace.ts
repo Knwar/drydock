@@ -1,0 +1,26 @@
+// workspace.yaml, at the workspace root.
+import { z } from 'zod';
+
+export const WorkspaceFile = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** the host API version that last opened it */
+  hostApi: z.string(),
+  packages: z
+    .record(
+      z.string(),
+      z.object({
+        enabled: z.boolean().default(true),
+        /** where it was installed from: a path or a git URL */
+        source: z.string().optional(),
+        /** git commit it was installed at */
+        commit: z.string().optional(),
+        /** sha-256 of package.yaml at install */
+        manifestHash: z.string().optional(),
+      }),
+    )
+    .default({}),
+  /** schema version per collection, after migrations */
+  schemaVersions: z.record(z.string(), z.number().int()).default({}),
+});
+export type WorkspaceFile = z.infer<typeof WorkspaceFile>;
