@@ -1,12 +1,14 @@
 # Drydock
 
-Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifact/5BFa2S3SNe5KpsTRPq67P8). Current phase and tasks: `docs/phase-0.md`. Nothing from a later phase starts before the current phase's gate passes.
+Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifact/5BFa2S3SNe5KpsTRPq67P8). Phase task lists: `docs/phase-0.md` (done), `docs/phase-1.md` (current). Nothing from a later phase starts before the current phase's gate passes.
 
 ## Layout
 
 - `sdk/`: the protocol. zod definitions for the API, entities, manifests and hook payloads, exported as JSON Schema. This is the product; the daemon is one implementation of it.
 - `host/`: the daemon. Workspace store, SQLite index, hook bus, outbox, package registry, JSON-RPC server.
 - `ext-host/`: the extension host, a child process of the daemon that runs package code.
+- `shell/`: the web shell (React + Vite, Tiptap editor), served by the daemon at `/app/`. Holds no state; calls the API only.
+- `desktop/`: the Electron app, a window onto the shell. Attaches to the daemon or starts it; never runs logic.
 - `test-packages/`: Drydock packages used by tests.
 
 ## Rules
@@ -21,3 +23,4 @@ Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifac
 
 - `npm test`: all tests (`node:test` + tsx)
 - `npm run typecheck`
+- `npm run build`: build the shell; `npm run desktop`: build and open the desktop app

@@ -1,5 +1,7 @@
 # Phase 1: Shell
 
+**Status:** everything except packaged, signed builds is done and tested (`test/gate-1.test.ts`, plus the flow by hand in Chrome and the Electron app). Run it today with `npm run desktop`, or `drydock start` and a browser.
+
 **Gate:** a fresh user installs a signed build, creates notes and a board, installs a schema-only package from a git URL, and sees its collection rendered with no package code.
 
 **Not in Phase 1:** MCP, ACP, agents, connectors, secrets, catalog views (Phase 3 needs them first), mobile.
@@ -29,7 +31,7 @@
 ## P1-T3. Shell chrome
 - [x] Served by the daemon at `/app/`; session handshake; WebSocket live updates
 - [x] Sidebar (notes, boards, collections), view area, command palette (⌘K)
-- [ ] Theme tokens as CSS variables; light and dark; theme packages (`theme/` folder)
+- [x] Theme tokens as CSS variables; light and dark; theme packages (`theme/` folder)
 
 ## P1-T4. Generic collection views
 - [x] Table and form generated from `schema.json` (every field type, relations as links)
@@ -46,13 +48,13 @@
 - [x] Inspector: registered hooks with calls, p50/p95, timeouts, vetoes, errors; dead letters with retry
 
 ## P1-T8. Electron app
-- [ ] Attaches to a running daemon or starts one; loads the shell from the daemon's loopback origin
-- [ ] `contextIsolation` and sandbox on; no Electron APIs exposed to pages
-- [ ] Builds for macOS and Windows (unsigned until certificates exist); signing and notarization configured
+- [x] Attaches to a running daemon or starts one; loads the shell from the daemon's loopback origin
+- [x] `contextIsolation` and sandbox on; no Electron APIs exposed to pages
+- [ ] Packaged builds for macOS and Windows, signed and notarized. **Not done.** Needs: a Node runtime bundled beside the app (the daemon must not run inside Electron's runtime, whose native-module ABI differs from better-sqlite3's), better-sqlite3 built per platform, electron-builder, then certificates (blocked on you)
 
 ## P1-T9. Background service
-- [ ] `drydock service install | uninstall` (launchd on macOS, systemd user unit on Linux)
+- [x] `drydock service install | uninstall` (launchd on macOS, systemd user unit on Linux)
 
 ## P1-T10. Gate test
-- [ ] Over the wire: create notes and a board, install a schema-only package from a git URL, get its collection's generated view
-- [ ] Browser smoke test of the same flow
+- [x] Over the wire: create notes and a board, install a schema-only package from a git URL, get its collection's generated view
+- [x] Browser smoke test of the same flow

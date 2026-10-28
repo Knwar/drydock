@@ -4,7 +4,7 @@ Local workspace software with no central hub. It starts as an empty workspace (n
 
 A headless daemon holds all the logic; the desktop app, the browser and other clients talk to it over a JSON-RPC API.
 
-**Status:** Phase 0 (foundation) done. See `docs/phase-0.md`; the API is described in `docs/api.md`.
+**Status:** Phase 0 done; Phase 1 (shell) done except packaged, signed builds. See `docs/phase-1.md`; the API is described in `docs/api.md`.
 
 ## Run it
 
@@ -13,6 +13,9 @@ npm install
 node bin/drydock.js init ~/Documents/Drydock
 node bin/drydock.js start
 node bin/drydock.js status
+npm run build                 # the web shell, then open http://127.0.0.1:7800/app/
+npm run desktop               # or the desktop app
+node bin/drydock.js service install   # optional: start with your computer
 ```
 
 `npm link` puts `drydock` on your PATH.

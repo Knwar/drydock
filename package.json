@@ -13,13 +13,15 @@
     "sdk",
     "host",
     "ext-host",
-    "shell"
+    "shell",
+    "desktop"
   ],
   "scripts": {
     "test": "node --import tsx --test \"sdk/src/**/*.test.ts\" \"host/src/**/*.test.ts\" \"ext-host/src/**/*.test.ts\" \"shell/src/**/*.test.ts\" \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit && tsc --noEmit -p shell",
     "schemas": "tsx sdk/scripts/export-schemas.ts",
-    "build": "vite build --config shell/vite.config.ts"
+    "build": "vite build --config shell/vite.config.ts",
+    "desktop": "npm run build && npm start -w desktop"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
