@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS deliveries (  -- one per (event x subscribed package)
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
   outbox_id       INTEGER NOT NULL,
   package         TEXT NOT NULL,
-  status          TEXT NOT NULL DEFAULT 'pending',  -- pending | delivered | dead
+  status          TEXT NOT NULL DEFAULT 'pending',  -- pending | failed (retry due later) | delivered | dead
   attempts        INTEGER NOT NULL DEFAULT 0,
   last_error      TEXT,
   next_attempt_at INTEGER,
