@@ -4,7 +4,8 @@
 //   drydock status                   is it running, and where
 //   drydock stop | restart           stop or restart it
 //   drydock logs                     follow its log
-//   drydock daemon [--port N]        run it in the foreground (services, debugging)
+//   drydock daemon [--port N]        run it in the foreground (debugging)
+//   drydock service install|uninstall  start it with the computer and keep it running
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -12,6 +13,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createClient } from '@drydock/sdk';
 import { DEFAULT_PORT, runFile } from './daemon.js';
+import { installService, serviceInstalled, uninstallService } from './service.js';
 import { drydockHome, readConfig, setupWorkspace, writeConfig } from './workspace.js';
 
 const MAIN = join(import.meta.dirname, 'main.ts');
@@ -174,6 +176,17 @@ async function main(): Promise<void> {
     spawnSync('tail', ['-n', '40', '-f', LOG_FILE], { stdio: 'inherit' });
     return;
   }
+  if (cmd === 'service') {
+    if (args[0] === 'install') {
+      if (!readConfig().workspace) fail('No workspace yet. Make one first: drydock init ~/Documents/Drydock');
+      await stop(); // the service takes over from a daemon started by hand
+      const file = installService({ node: process.execPath, tsx: TSX, main: MAIN, port: port(args.slice(1)), home: HOME, log: LOG_FILE });
+      console.log(`\n  ${green('●')} Drydock now starts with your computer and restarts if it stops.\n  ${dim('Service file')} ${short(file)}\n  ${dim('Undo with')} drydock service uninstall\n`);
+      return;
+    }
+    if (args[0] === 'uninstall') return console.log(uninstallService() ? 'The Drydock service is removed. Drydock is stopped.' : 'No Drydock service was installed.');
+    return console.log(serviceInstalled() ? 'The Drydock service is installed.' : 'No Drydock service is installed. Install it with: drydock service install');
+  }
   if (cmd === 'daemon') {
     const p = args.includes('--port') ? port(args) : undefined;
     const r = spawnSync(process.execPath, ['--import', TSX, MAIN, ...(p ? ['--port', String(p)] : [])], { stdio: 'inherit' });
@@ -186,6 +199,8 @@ async function main(): Promise<void> {
   ${bold('drydock')} stop | restart         stop or restart it
   ${bold('drydock')} logs                   follow its log (Ctrl+C to leave)
   ${bold('drydock')} daemon [--port N]      run it in the foreground
+  ${bold('drydock')} service install        start it with your computer, keep it running
+  ${bold('drydock')} service uninstall      stop doing that
 `);
   if (cmd !== 'help' && cmd !== '--help' && cmd !== '-h') process.exit(1);
 }
