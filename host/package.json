@@ -8,6 +8,10 @@
   },
   "dependencies": {
     "@drydock/sdk": "*",
+    "better-sqlite3": "^13.0.3",
     "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0"
   }
 }

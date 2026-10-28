@@ -1,0 +1,243 @@
+// The SQLite index: a disposable copy of what the workspace files say, for
+// fast reads, relations and full-text search. Delete it and the daemon
+// rebuilds it from the files. The outbox (queued hook events) lives here too,
+// so an event is committed in the same transaction as the change that caused
+// it; those tables survive a rebuild.
+import Database from 'better-sqlite3';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import type { CollectionSchema, Entity, Link } from '@drydock/sdk';
+
+export type DB = Database.Database;
+
+/** Bump when the derived tables change shape: they are dropped and rebuilt from the files. */
+const INDEX_VERSION = 1;
+
+const DERIVED = `
+CREATE TABLE entities (
+  collection TEXT NOT NULL,
+  id         TEXT NOT NULL,
+  type       TEXT NOT NULL,
+  path       TEXT NOT NULL UNIQUE,
+  props      TEXT NOT NULL,            -- JSON
+  body       TEXT,
+  links      TEXT NOT NULL,            -- JSON array of Link (unresolved)
+  updated_at INTEGER NOT NULL,
+  hash       TEXT NOT NULL,
+  PRIMARY KEY (collection, id)
+);
+CREATE INDEX entities_updated ON entities (collection, updated_at DESC);
+CREATE TABLE links (                   -- for backlinks and resolution
+  src     TEXT NOT NULL,               -- "<collection>/<id>"
+  kind    TEXT NOT NULL,
+  field   TEXT,
+  target  TEXT NOT NULL                -- "<collection>/<id>"
+);
+CREATE INDEX links_src ON links (src);
+CREATE INDEX links_target ON links (target);
+CREATE VIRTUAL TABLE fts USING fts5 (key UNINDEXED, text, tokenize = 'unicode61');
+CREATE TABLE collections (
+  name     TEXT PRIMARY KEY,
+  schema   TEXT,                       -- JSON CollectionSchema, null when the collection has none
+  archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE quarantine (              -- files edited outside Drydock that failed to parse or validate
+  path  TEXT PRIMARY KEY,              -- where it was found
+  moved TEXT NOT NULL,                 -- where it is now, relative to the workspace
+  error TEXT NOT NULL,
+  at    INTEGER NOT NULL
+);
+`;
+
+const DURABLE = `
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS outbox (    -- every hook event, appended in the transaction of its change
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  point      TEXT NOT NULL,
+  payload    TEXT NOT NULL,            -- JSON
+  created_at INTEGER NOT NULL,
+  status     TEXT NOT NULL DEFAULT 'pending'  -- pending (not yet fanned out) -> processed
+);
+CREATE TABLE IF NOT EXISTS deliveries (  -- one per (event x subscribed package)
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  outbox_id       INTEGER NOT NULL,
+  package         TEXT NOT NULL,
+  status          TEXT NOT NULL DEFAULT 'pending',  -- pending | delivered | dead
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  last_error      TEXT,
+  next_attempt_at INTEGER,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL,
+  UNIQUE (outbox_id, package)          -- fan-out is idempotent
+);
+CREATE INDEX IF NOT EXISTS deliveries_due ON deliveries (status, next_attempt_at);
+`;
+
+interface Row {
+  collection: string;
+  id: string;
+  type: string;
+  path: string;
+  props: string;
+  body: string | null;
+  links: string;
+  updated_at: number;
+  hash: string;
+}
+
+/** An FTS5 query that matches every word as a prefix, with no operators a user could trip over. */
+export function ftsQuery(q: string): string | null {
+  const words = q.match(/[\p{L}\p{N}_]+/gu);
+  return words ? words.map((w) => `"${w}"*`).join(' ') : null;
+}
+
+const textOf = (e: Entity) => [e.id, ...Object.values(e.props).flatMap((v) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [])), e.body ?? ''].join('\n');
+
+export class Index {
+  readonly db: DB;
+
+  constructor(path: string) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    this.db = new Database(path);
+    this.db.pragma('journal_mode = WAL');
+    this.db.pragma('synchronous = NORMAL');
+    this.db.exec(DURABLE);
+    const v = this.db.prepare("SELECT value FROM meta WHERE key = 'index_version'").get() as { value: string } | undefined;
+    if (v?.value !== String(INDEX_VERSION)) this.resetDerived();
+  }
+
+  /** Drop and recreate the derived tables (the outbox stays). The caller then re-reads the files. */
+  resetDerived(): void {
+    this.db.transaction(() => {
+      for (const t of ['entities', 'links', 'fts', 'collections', 'quarantine']) this.db.exec(`DROP TABLE IF EXISTS ${t}`);
+      this.db.exec(DERIVED);
+      this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('index_version', ?)").run(String(INDEX_VERSION));
+    })();
+  }
+
+  tx<T>(fn: () => T): T {
+    return this.db.transaction(fn)();
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  // ── entities ─────────────────────────────────────────────────────
+
+  upsert(e: Entity): void {
+    const key = `${e.collection}/${e.id}`;
+    this.db
+      .prepare('INSERT OR REPLACE INTO entities (collection, id, type, path, props, body, links, updated_at, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(e.collection, e.id, e.type, e.path, JSON.stringify(e.props), e.body, JSON.stringify(e.links), e.updatedAt, e.hash);
+    this.db.prepare('DELETE FROM links WHERE src = ?').run(key);
+    const link = this.db.prepare('INSERT INTO links (src, kind, field, target) VALUES (?, ?, ?, ?)');
+    for (const l of e.links) link.run(key, l.kind, l.field ?? null, l.target);
+    this.db.prepare('DELETE FROM fts WHERE key = ?').run(key);
+    this.db.prepare('INSERT INTO fts (key, text) VALUES (?, ?)').run(key, textOf(e));
+  }
+
+  remove(collection: string, id: string): void {
+    const key = `${collection}/${id}`;
+    this.db.prepare('DELETE FROM entities WHERE collection = ? AND id = ?').run(collection, id);
+    this.db.prepare('DELETE FROM links WHERE src = ?').run(key);
+    this.db.prepare('DELETE FROM fts WHERE key = ?').run(key);
+  }
+
+  get(collection: string, id: string): Entity | null {
+    const r = this.db.prepare('SELECT * FROM entities WHERE collection = ? AND id = ?').get(collection, id) as Row | undefined;
+    return r ? this.entity(r) : null;
+  }
+
+  /** Every indexed path with its hash, for diffing against the disk. */
+  paths(): Map<string, { collection: string; id: string; hash: string }> {
+    const rows = this.db.prepare('SELECT path, collection, id, hash FROM entities').all() as { path: string; collection: string; id: string; hash: string }[];
+    return new Map(rows.map((r) => [r.path, r]));
+  }
+
+  list(collection: string, limit = 100, offset = 0): Entity[] {
+    return (this.db.prepare('SELECT * FROM entities WHERE collection = ? ORDER BY updated_at DESC, id LIMIT ? OFFSET ?').all(collection, limit, offset) as Row[]).map((r) => this.entity(r));
+  }
+
+  /** Entities whose props equal every value in `where` (JSON equality), newest first. */
+  query(collection: string, where: Record<string, unknown>, limit = 100): Entity[] {
+    const want = Object.entries(where).map(([k, v]) => [k, JSON.stringify(v)] as const);
+    const out: Entity[] = [];
+    for (const r of this.db.prepare('SELECT * FROM entities WHERE collection = ? ORDER BY updated_at DESC, id').iterate(collection) as Iterable<Row>) {
+      const props = JSON.parse(r.props) as Record<string, unknown>;
+      if (want.every(([k, v]) => JSON.stringify(props[k]) === v)) out.push(this.entity(r));
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  search(q: string, readable: (collection: string) => boolean, limit = 20): { collection: string; id: string; snippet: string }[] {
+    const fq = ftsQuery(q);
+    if (!fq) return [];
+    const out: { collection: string; id: string; snippet: string }[] = [];
+    const rows = this.db.prepare("SELECT key, snippet(fts, 1, '', '', '…', 16) AS snippet FROM fts WHERE fts MATCH ? ORDER BY rank").iterate(fq) as Iterable<{ key: string; snippet: string }>;
+    for (const r of rows) {
+      const slash = r.key.indexOf('/');
+      const collection = r.key.slice(0, slash);
+      if (!readable(collection)) continue;
+      out.push({ collection, id: r.key.slice(slash + 1), snippet: r.snippet.replace(/\s+/g, ' ').trim() });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  backlinks(collection: string, id: string): { src: string; kind: string; field: string | null }[] {
+    return this.db.prepare('SELECT src, kind, field FROM links WHERE target = ? ORDER BY src').all(`${collection}/${id}`) as { src: string; kind: string; field: string | null }[];
+  }
+
+  private exists(key: string): boolean {
+    const slash = key.indexOf('/');
+    return Boolean(this.db.prepare('SELECT 1 FROM entities WHERE collection = ? AND id = ?').get(key.slice(0, slash), key.slice(slash + 1)));
+  }
+
+  private entity(r: Row): Entity {
+    const links = (JSON.parse(r.links) as Link[]).map((l) => ({ ...l, resolved: this.exists(l.target) }));
+    return { id: r.id, collection: r.collection, type: r.type as Entity['type'], path: r.path, props: JSON.parse(r.props), body: r.body, links, updatedAt: r.updated_at, hash: r.hash };
+  }
+
+  // ── collections ──────────────────────────────────────────────────
+
+  setCollection(name: string, schema: CollectionSchema | null, archived = false): void {
+    this.db.prepare('INSERT OR REPLACE INTO collections (name, schema, archived) VALUES (?, ?, ?)').run(name, schema ? JSON.stringify(schema) : null, archived ? 1 : 0);
+  }
+
+  /** Register a collection that has no schema yet (its first record was just written). */
+  ensureCollection(name: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO collections (name, schema, archived) VALUES (?, NULL, 0)').run(name);
+  }
+
+  removeCollection(name: string): void {
+    this.db.prepare('DELETE FROM collections WHERE name = ?').run(name);
+  }
+
+  schemaOf(name: string): CollectionSchema | null {
+    const r = this.db.prepare('SELECT schema FROM collections WHERE name = ?').get(name) as { schema: string | null } | undefined;
+    return r?.schema ? JSON.parse(r.schema) : null;
+  }
+
+  collections(): { name: string; schema: CollectionSchema | null; archived: boolean }[] {
+    return (this.db.prepare('SELECT * FROM collections ORDER BY name').all() as { name: string; schema: string | null; archived: number }[]).map((r) => ({ name: r.name, schema: r.schema ? JSON.parse(r.schema) : null, archived: Boolean(r.archived) }));
+  }
+
+  // ── quarantine ───────────────────────────────────────────────────
+
+  quarantine(path: string, moved: string, error: string, at = Date.now()): void {
+    this.db.prepare('INSERT OR REPLACE INTO quarantine (path, moved, error, at) VALUES (?, ?, ?, ?)').run(path, moved, error, at);
+  }
+
+  quarantined(): { path: string; moved: string; error: string; at: number }[] {
+    return this.db.prepare('SELECT * FROM quarantine ORDER BY at DESC').all() as { path: string; moved: string; error: string; at: number }[];
+  }
+
+  // ── outbox ───────────────────────────────────────────────────────
+
+  /** Queue an event; call inside the transaction of the change that caused it. */
+  appendEvent(point: string, payload: unknown, now = Date.now()): number {
+    return Number(this.db.prepare('INSERT INTO outbox (point, payload, created_at) VALUES (?, ?, ?)').run(point, JSON.stringify(payload), now).lastInsertRowid);
+  }
+}
