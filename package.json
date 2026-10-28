@@ -1,0 +1,26 @@
+{
+  "name": "drydock",
+  "version": "0.0.0",
+  "description": "Drydock: local workspace software that grows by installing packages or letting coding agents build them.",
+  "license": "Apache-2.0",
+  "author": "Kanwar Singh <hello@knwar.com> (https://knwar.com)",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "sdk",
+    "host",
+    "ext-host"
+  ],
+  "scripts": {
+    "test": "node --import tsx --test \"sdk/src/**/*.test.ts\" \"host/src/**/*.test.ts\" \"ext-host/src/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}
