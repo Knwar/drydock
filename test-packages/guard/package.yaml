@@ -1,0 +1,14 @@
+# A test package with no UI: it guards the tasks collection and keeps a
+# receipt of every task save it hears about.
+name: guard
+version: 0.1.0
+description: Vetoes tasks without an estimate; writes a receipt per saved task.
+hostApi: ">=0.1 <1"
+collections:
+  - schema/tasks.json
+hooks:
+  - point: entity.save.before
+    priority: 10
+  - point: entity.save.after
+capabilities:
+  collections: { read: [tasks, switches], write: [receipts] }

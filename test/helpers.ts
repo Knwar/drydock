@@ -1,0 +1,85 @@
+// Integration-test helpers: run the daemon as its own process and talk to it
+// only over its socket, exactly as any other client would.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createClient, type Client } from '@drydock/sdk';
+import { parse, stringify } from 'yaml';
+
+const ROOT = join(import.meta.dirname, '..');
+const TSX = createRequire(import.meta.url).resolve('tsx');
+export const TOKEN = 'test-token-'.padEnd(40, 'x');
+
+export interface Proc {
+  url: string;
+  client: Client;
+  child: ChildProcess;
+  logs: string[];
+  /** SIGTERM and wait for exit */
+  stop(): Promise<void>;
+  /** SIGKILL: no clean shutdown */
+  kill(): Promise<void>;
+}
+
+export class Sandbox {
+  readonly dir = realpathSync(mkdtempSync(join(tmpdir(), 'drydock-it-')));
+  readonly home = join(this.dir, 'home');
+  readonly workspace = join(this.dir, 'ws');
+  readonly env = { ...process.env, DRYDOCK_HOME: this.home, DRYDOCK_TOKEN: TOKEN };
+
+  /** Copy a package from test-packages/ into the workspace and enable it. */
+  install(name: string): void {
+    cpSync(join(ROOT, 'test-packages', name), join(this.workspace, 'packages', name), { recursive: true });
+    const file = join(this.workspace, 'workspace.yaml');
+    const ws = parse(readFileSync(file, 'utf8'));
+    ws.packages = { ...ws.packages, [name]: { enabled: true, source: `test-packages/${name}` } };
+    writeFileSync(file, stringify(ws));
+  }
+
+  async start(): Promise<Proc> {
+    const runFile = join(this.home, 'daemon.json');
+    rmSync(runFile, { force: true });
+    const child = spawn(process.execPath, ['--import', TSX, join(ROOT, 'host', 'src', 'main.ts'), '--workspace', this.workspace, '--port', '0'], { env: this.env, stdio: ['ignore', 'ignore', 'pipe'] });
+    const logs: string[] = [];
+    child.stderr!.on('data', (d) => logs.push(...d.toString().trim().split('\n')));
+    const exited = new Promise<void>((r) => child.once('exit', () => r()));
+    const end = Date.now() + 15_000;
+    while (!existsSync(runFile)) {
+      if (child.exitCode !== null) throw new Error(`daemon exited: ${logs.join('\n')}`);
+      if (Date.now() > end) throw new Error(`daemon did not start: ${logs.join('\n')}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const { url } = JSON.parse(readFileSync(runFile, 'utf8'));
+    return {
+      url,
+      client: createClient(url, TOKEN),
+      child,
+      logs,
+      stop: async () => {
+        child.kill('SIGTERM');
+        await exited;
+      },
+      kill: async () => {
+        child.kill('SIGKILL');
+        await exited;
+      },
+    };
+  }
+
+  cleanup(): void {
+    rmSync(this.dir, { recursive: true, force: true });
+  }
+}
+
+/** Poll `fn` until it returns something truthy, or fail after `ms`. */
+export async function until<T>(fn: () => Promise<T> | T, ms = 10_000, what = 'condition'): Promise<NonNullable<T>> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v as NonNullable<T>;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}

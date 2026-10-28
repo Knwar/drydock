@@ -1,0 +1,108 @@
+// The daemon: one process that owns the workspace. It opens the index, catches
+// up with whatever changed on disk while it was down, loads packages, watches
+// the folder, serves the API on loopback and delivers queued events.
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Services } from './api.js';
+import { Auth } from './auth.js';
+import { Dispatcher } from './dispatcher.js';
+import { ExtensionHost } from './ext-host.js';
+import { HookBus } from './hook-bus.js';
+import { Index } from './index-db.js';
+import { Packages } from './packages.js';
+import { ApiServer } from './server.js';
+import { Store } from './store.js';
+import { Watcher } from './watcher.js';
+import { currentWorkspace, drydockHome, readConfig, setupWorkspace } from './workspace.js';
+
+export const DEFAULT_PORT = 7800;
+const TICK_MS = 250;
+
+export interface DaemonOptions {
+  /** a workspace folder to use (created if needed); else the configured one */
+  workspace?: string;
+  /** 0 picks a free port */
+  port?: number;
+  /** the dev UI's port, whose origin the gate also lets in */
+  webPort?: number;
+  env?: NodeJS.ProcessEnv;
+  log?: (msg: string, data?: object) => void;
+}
+
+export interface RunningDaemon {
+  url: string;
+  port: number;
+  workspace: string;
+  auth: Auth;
+  ext: ExtensionHost;
+  dispatcher: Dispatcher;
+  stop(): Promise<void>;
+}
+
+/** The record `drydock status` reads: where the running daemon is. */
+export const runFile = (env: NodeJS.ProcessEnv = process.env) => join(drydockHome(env), 'daemon.json');
+
+export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaemon> {
+  const env = opts.env ?? process.env;
+  const log = opts.log ?? ((msg, data) => process.stderr.write(JSON.stringify({ at: new Date().toISOString(), msg, ...data }) + '\n'));
+  const ws = opts.workspace ? setupWorkspace(opts.workspace, env) : currentWorkspace(env);
+  if (!ws) throw new Error('no workspace yet: run `drydock init <folder>` first');
+
+  const auth = new Auth(drydockHome(env), env);
+  const index = new Index(ws.index);
+  const store = new Store(ws, index);
+  let url = '';
+  let packages: Packages;
+  const ext = new ExtensionHost((p) => packages.active(p), auth, () => url, log);
+  const bus = new HookBus(ext, log);
+  packages = new Packages(ws, bus, store, log);
+  const dispatcher = new Dispatcher(index.db, bus, ext, log);
+
+  let kicked = false;
+  const kick = () => {
+    if (kicked) return;
+    kicked = true;
+    setImmediate(() => {
+      kicked = false;
+      dispatcher.runOnce().catch((e) => log('dispatcher failed', { error: String(e) }));
+    });
+  };
+  const services: Services = { store, bus, dispatcher, packages, ext, startedAt: Date.now(), kick };
+
+  packages.load();
+  const caughtUp = store.reconcileAll();
+  store.onChange(kick);
+  const watcher = new Watcher(store, 75, (e) => log('watcher error', { error: String(e) }));
+  watcher.start();
+
+  const server = new ApiServer(auth, services, join(ws.data, 'log'), log, opts.webPort);
+  const port = await server.listen(opts.port ?? readConfig(env).port ?? DEFAULT_PORT);
+  url = `http://127.0.0.1:${port}`;
+  writeFileSync(runFile(env), JSON.stringify({ pid: process.pid, port, url, workspace: ws.root, startedAt: new Date().toISOString() }, null, 2) + '\n');
+
+  const tick = setInterval(() => dispatcher.runOnce().catch((e) => log('dispatcher failed', { error: String(e) })), TICK_MS);
+  kick();
+  log('daemon started', { url, workspace: ws.root, caughtUp, packages: packages.list().length });
+
+  let stopping: Promise<void> | null = null;
+  return {
+    url,
+    port,
+    workspace: ws.root,
+    auth,
+    ext,
+    dispatcher,
+    stop() {
+      stopping ??= (async () => {
+        clearInterval(tick);
+        watcher.stop();
+        ext.stop();
+        await server.close();
+        index.close();
+        rmSync(runFile(env), { force: true });
+        log('daemon stopped');
+      })();
+      return stopping;
+    },
+  };
+}

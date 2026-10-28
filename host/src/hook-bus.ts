@@ -20,6 +20,8 @@ export interface Registration {
 
 /** How the bus reaches package code: the extension host, or a fake in tests. */
 export interface Invoker {
+  /** Load a package's code if it is not loaded yet. Filters await it before their timeout starts. */
+  ready?(pkg: string): Promise<void>;
   /** Run a filter handler. Resolve with its result; reject if it throws. The bus enforces the timeout. */
   filter(pkg: string, point: HookPoint, payload: unknown): Promise<FilterResult>;
   /** Deliver an event. Reject (or throw) to have it retried. */
@@ -122,6 +124,13 @@ export class HookBus {
     const schema = HOOK_POINTS[point].payload;
     let value = payload;
     for (const r of this.handlers(point)) {
+      try {
+        await this.invoker.ready?.(r.package);
+      } catch (e) {
+        this.record(point, r.package, 0, 'error');
+        this.log('filter package failed to activate, skipped', { point, package: r.package, error: String(e) });
+        continue;
+      }
       const started = performance.now();
       let result: FilterResult;
       try {

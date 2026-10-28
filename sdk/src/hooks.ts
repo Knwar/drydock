@@ -37,7 +37,7 @@ interface PointSpec {
   payload: z.ZodType;
 }
 
-const point = (kind: HookKind, description: string, payload: z.ZodType): PointSpec => ({ kind, since: '0.1.0', description, payload });
+const point = <P extends z.ZodType>(kind: HookKind, description: string, payload: P) => ({ kind, since: '0.1.0', description, payload });
 
 export const HOOK_POINTS = {
   'entity.save.before': point('filter', 'Before an entity is written. Return a changed input or veto the save.', z.object({ input: SaveInput, previous: Entity.nullable(), caller: Caller })),

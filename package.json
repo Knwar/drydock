@@ -15,7 +15,7 @@
     "ext-host"
   ],
   "scripts": {
-    "test": "node --import tsx --test \"sdk/src/**/*.test.ts\" \"host/src/**/*.test.ts\" \"ext-host/src/**/*.test.ts\"",
+    "test": "node --import tsx --test \"sdk/src/**/*.test.ts\" \"host/src/**/*.test.ts\" \"ext-host/src/**/*.test.ts\" \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "schemas": "tsx sdk/scripts/export-schemas.ts"
   },

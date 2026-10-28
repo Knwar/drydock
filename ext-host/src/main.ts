@@ -1,0 +1,98 @@
+// The extension host: a child process of the daemon that runs package code.
+// The daemon sends JSON-RPC requests over the IPC channel (activate a
+// package, run a filter, deliver an event, push a stream item). Package code
+// reaches the daemon only through its public API, with the token the daemon
+// minted for that package: there is no other way in.
+//
+// One process for all local-tier packages in v0. If package code crashes it,
+// the daemon restarts it; nothing a package does here can take the daemon down.
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createClient, type Client, type Context, type HostApi, type PackageDefinition, type ReadApi } from '@drydock/sdk';
+
+interface Loaded {
+  def: PackageDefinition;
+  read: ReadApi;
+  full: HostApi;
+}
+
+const loaded = new Map<string, Loaded>();
+
+function apis(client: Client): { read: ReadApi; full: HostApi } {
+  const read: ReadApi = {
+    get: (collection, id) => client.call('entities.get', { collection, id }),
+    list: (collection, opts = {}) => client.call('entities.list', { collection, ...opts }),
+    query: (collection, where, opts = {}) => client.call('entities.query', { collection, where, ...opts }),
+    search: (q, opts = {}) => client.call('search', { q, ...opts }),
+  };
+  // a separate object, not a spread of `read`: a filter's host has no write methods at all
+  const full: HostApi = {
+    ...read,
+    save: (input) => client.call('entities.save', input),
+    delete: async (collection, id) => (await client.call('entities.delete', { collection, id })).deleted,
+  };
+  return { read: Object.freeze(read), full: Object.freeze(full) };
+}
+
+const ctx = <A extends ReadApi>(pkg: string, host: A): Context<A> => ({
+  host,
+  package: pkg,
+  log: (message, data) => process.send?.({ log: { package: pkg, message, data } }),
+});
+
+function need(pkg: string): Loaded {
+  const l = loaded.get(pkg);
+  if (!l) throw new Error(`${pkg} is not active`);
+  return l;
+}
+
+const handlers: Record<string, (p: any) => Promise<unknown>> = {
+  async activate(p: { package: string; dir: string; main: string; token: string; daemonUrl: string }) {
+    const mod = await import(pathToFileURL(join(p.dir, p.main)).href);
+    const def: PackageDefinition = mod.default ?? {};
+    loaded.set(p.package, { def, ...apis(createClient(p.daemonUrl, p.token)) });
+    return { hooks: Object.keys(def.hooks ?? {}), tools: Object.keys(def.tools ?? {}) };
+  },
+
+  async filter(p: { package: string; point: string; payload: unknown }) {
+    const l = need(p.package);
+    const fn = (l.def.hooks as Record<string, Function> | undefined)?.[p.point];
+    if (!fn) throw new Error(`${p.package} has no handler for ${p.point}`);
+    return (await fn(p.payload, ctx(p.package, l.read))) ?? null;
+  },
+
+  async event(p: { package: string; event: { point: string } }) {
+    const l = need(p.package);
+    const fn = (l.def.hooks as Record<string, Function> | undefined)?.[p.event.point];
+    if (!fn) throw new Error(`${p.package} has no handler for ${p.event.point}`);
+    await fn(p.event, ctx(p.package, l.full));
+    return null;
+  },
+
+  async stream(p: { package: string; point: string; payload: unknown }) {
+    const l = need(p.package);
+    const fn = (l.def.hooks as Record<string, Function> | undefined)?.[p.point];
+    if (!fn) throw new Error(`${p.package} has no handler for ${p.point}`);
+    await fn(p.payload, ctx(p.package, l.read));
+    return null;
+  },
+
+  async deactivate(p: { package: string }) {
+    loaded.delete(p.package);
+    return null;
+  },
+};
+
+process.on('message', async (msg: { id: number; method: string; params: unknown }) => {
+  const fn = handlers[msg.method];
+  try {
+    if (!fn) throw new Error(`unknown method ${msg.method}`);
+    process.send?.({ id: msg.id, result: await fn(msg.params) });
+  } catch (e) {
+    process.send?.({ id: msg.id, error: { message: e instanceof Error ? e.message : String(e) } });
+  }
+});
+
+// the daemon going away means we go too
+process.on('disconnect', () => process.exit(0));
+process.send?.({ ready: true });

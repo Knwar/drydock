@@ -38,7 +38,7 @@ interface MethodSpec {
   result: z.ZodType;
 }
 
-const m = (access: Access, description: string, params: z.ZodType, result: z.ZodType): MethodSpec => ({ access, description, params, result });
+const m = <P extends z.ZodType, R extends z.ZodType>(access: Access, description: string, params: P, result: R) => ({ access, description, params, result });
 
 const Ref = z.object({ collection: CollectionName, id: EntityId });
 

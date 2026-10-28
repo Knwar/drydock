@@ -1,0 +1,7 @@
+{
+  "name": "tasks",
+  "fields": {
+    "title": { "type": "text", "required": true },
+    "estimate": { "type": "number" }
+  }
+}

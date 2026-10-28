@@ -1,0 +1,46 @@
+// What a package's code sees. A package's main module default-exports a
+// definition made with definePackage: its hook handlers and tools, keyed by
+// the names its package.yaml declares.
+import type { Entity, EntityInput } from './entities.js';
+import type { FilterResult, HookEvent, HookPayload, HookPoint } from './hooks.js';
+import type { Params, Result } from './rpc.js';
+
+/** Reads only. What a filter gets: filters must not write, and this has no way to. */
+export interface ReadApi {
+  get(collection: string, id: string): Promise<Entity | null>;
+  list(collection: string, opts?: { limit?: number; offset?: number }): Promise<Entity[]>;
+  query(collection: string, where: Record<string, unknown>, opts?: { limit?: number }): Promise<Entity[]>;
+  search(q: string, opts?: { limit?: number }): Promise<Result<'search'>>;
+}
+
+/** Reads and writes, checked against the package's capabilities. What event handlers and tools get. */
+export interface HostApi extends ReadApi {
+  save(input: Params<'entities.save'> & EntityInput): Promise<Entity>;
+  delete(collection: string, id: string): Promise<boolean>;
+}
+
+export interface Context<A extends ReadApi = ReadApi> {
+  host: A;
+  /** this package's name */
+  package: string;
+  log(message: string, data?: object): void;
+}
+
+type FilterPoint = { [P in HookPoint]: P extends `${string}.before` | 'agent.select' ? P : never }[HookPoint];
+type EventPoint = { [P in HookPoint]: P extends `${string}.after` ? P : never }[HookPoint];
+type StreamPoint = { [P in HookPoint]: P extends `${string}.stream` ? P : never }[HookPoint];
+
+export type Hooks = {
+  [P in FilterPoint]?: (payload: HookPayload<P>, ctx: Context<ReadApi>) => FilterResult<HookPayload<P>> | Promise<FilterResult<HookPayload<P>>>;
+} & {
+  [P in EventPoint]?: (event: HookEvent<P>, ctx: Context<HostApi>) => void | Promise<void>;
+} & {
+  [P in StreamPoint]?: (item: HookPayload<P>, ctx: Context<ReadApi>) => void | Promise<void>;
+};
+
+export interface PackageDefinition {
+  hooks?: Hooks;
+  tools?: Record<string, (args: unknown, ctx: Context<HostApi>) => unknown | Promise<unknown>>;
+}
+
+export const definePackage = (d: PackageDefinition): PackageDefinition => d;
