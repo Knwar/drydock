@@ -37,6 +37,13 @@
         }
       }
     },
+    "theme": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "schemaVersions": {
       "default": {},
       "type": "object",

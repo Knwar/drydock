@@ -5,6 +5,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { Sidebar } from './components/Sidebar';
 import { useRoute } from './lib/router';
 import { useTheme } from './lib/theme';
+import { useThemeTokens } from './lib/theme-tokens';
 import { BoardView } from './views/BoardView';
 import { CollectionView } from './views/CollectionView';
 import { Home } from './views/Home';
@@ -16,6 +17,7 @@ import { RecordView } from './views/RecordView';
 export function App() {
   const route = useRoute();
   const [theme, toggleTheme] = useTheme();
+  useThemeTokens();
   const [palette, setPalette] = useState(false);
 
   useEffect(() => {

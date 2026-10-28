@@ -120,7 +120,7 @@ export function setupWorkspace(folder: string, env: NodeJS.ProcessEnv = process.
   for (const dir of LAYOUT) mkdirSync(join(root, dir), { recursive: true });
   const ws = workspacePaths(root);
 
-  if (!existsSync(ws.file)) writeWorkspaceFile(ws, { id: randomUUID(), name: basename(root), hostApi: HOST_API_VERSION, packages: {}, schemaVersions: {} });
+  if (!existsSync(ws.file)) writeWorkspaceFile(ws, { id: randomUUID(), name: basename(root), hostApi: HOST_API_VERSION, packages: {}, theme: null, schemaVersions: {} });
   const gitignore = join(root, '.gitignore');
   if (!existsSync(gitignore)) writeFileSync(gitignore, '# derived data and logs; rebuilt from the files\n.drydock/\n');
   if (!isRepo(root) && hasGit()) {

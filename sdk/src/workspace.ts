@@ -22,6 +22,8 @@ export const WorkspaceFile = z.object({
       }),
     )
     .default({}),
+  /** the theme package in use, if any */
+  theme: z.string().nullable().default(null),
   /** schema version per collection, after migrations */
   schemaVersions: z.record(z.string(), z.number().int()).default({}),
 });

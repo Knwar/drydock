@@ -44,6 +44,11 @@ const Ref = z.object({ collection: CollectionName, id: EntityId });
 
 export const HookInfo = z.object({ point: z.string(), kind: HookKind, since: z.string(), description: z.string(), payload: z.unknown() });
 
+/** A theme's design tokens: CSS custom property names (without the leading --) to values, for both schemes or per scheme. */
+const TokenMap = z.record(z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), z.string().max(200).regex(/^[^;{}<>\\]*$/, 'no ; { } < > or backslashes'));
+export const ThemeTokens = z.object({ all: TokenMap.default({}), light: TokenMap.default({}), dark: TokenMap.default({}) });
+export type ThemeTokens = z.infer<typeof ThemeTokens>;
+
 export const PackageInfo = z.object({
   name: z.string(),
   version: z.string(),
@@ -91,6 +96,9 @@ export const METHODS = {
   'packages.disable': m('owner', 'Disable a package. Its data stays live.', z.object({ name: z.string() }), PackageInfo),
   'packages.upgrade': m('owner', 'Upgrade a package from its source (or a new one), running its migrations.', z.object({ name: z.string(), source: z.string().optional() }), PackageInfo),
   'packages.uninstall': m('owner', 'Remove a package. Its collections are archived, never deleted.', z.object({ name: z.string() }), z.object({ archived: z.array(z.string()) })),
+
+  'themes.list': m('granted', 'Enabled packages that carry a theme, and which one is in use.', z.object({}).default({}), z.object({ active: z.string().nullable(), themes: z.array(z.object({ package: z.string(), tokens: ThemeTokens.nullable(), error: z.string().nullable() })) })),
+  'themes.use': m('owner', 'Use a theme package (null for the built-in look).', z.object({ package: z.string().nullable() }), z.object({ active: z.string().nullable() })),
 
   'subscribe': m('granted', 'WebSocket only: receive entity.changed notifications for collections the caller may read.', z.object({ collections: z.array(CollectionName).optional() }).default({}), z.object({ ok: z.literal(true) })),
 } satisfies Record<string, MethodSpec>;

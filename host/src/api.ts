@@ -2,7 +2,9 @@
 // result schemas); this is the daemon's implementation. dispatch() checks the
 // caller's access, validates the params, runs the method and validates the
 // result, so nothing the schemas do not allow leaves the daemon.
-import { ErrorCode, hookCatalog, HOST_API_VERSION, METHODS, type Caller, type Entity, type Method, type RpcRequest } from '@drydock/sdk';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ErrorCode, hookCatalog, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest } from '@drydock/sdk';
 import { allowed, canRead, canWrite, type Principal } from './auth.js';
 import type { Dispatcher } from './dispatcher.js';
 import type { ExtensionHost } from './ext-host.js';
@@ -11,6 +13,7 @@ import type { HookBus } from './hook-bus.js';
 import type { PackageManager } from './package-manager.js';
 import type { Packages } from './packages.js';
 import { SchemaError, type Store } from './store.js';
+import { readWorkspaceFile, writeWorkspaceFile } from './workspace.js';
 
 export interface Services {
   store: Store;
@@ -142,6 +145,30 @@ const HANDLERS: Handlers = {
   'packages.disable': ({ name }, _p, s) => s.manager.disable(name),
   'packages.upgrade': ({ name, source }, _p, s) => s.manager.upgrade(name, source),
   'packages.uninstall': ({ name }, _p, s) => s.manager.uninstall(name),
+
+  'themes.list': (_params, _p, s) => {
+    const themes = s.packages
+      .list()
+      .filter((x) => x.enabled && !x.error && existsSync(join(x.dir, 'theme', 'tokens.json')))
+      .map((x) => {
+        try {
+          const parsed = ThemeTokens.safeParse(JSON.parse(readFileSync(join(x.dir, 'theme', 'tokens.json'), 'utf8')));
+          return parsed.success ? { package: x.name, tokens: parsed.data, error: null } : { package: x.name, tokens: null, error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') };
+        } catch (e) {
+          return { package: x.name, tokens: null, error: (e as Error).message };
+        }
+      });
+    const active = readWorkspaceFile(s.store.ws).theme;
+    return { active: themes.some((t) => t.package === active && t.tokens) ? active : null, themes };
+  },
+
+  'themes.use': ({ package: pkg }, _p, s) => {
+    const file = readWorkspaceFile(s.store.ws);
+    if (pkg !== null && !s.packages.active(pkg)) throw new Fault(ErrorCode.NotFound, `no enabled package ${pkg}`);
+    writeWorkspaceFile(s.store.ws, { ...file, theme: pkg });
+    s.store.collectionsChanged(); // tells clients to reload what they show
+    return { active: pkg };
+  },
 
   subscribe: () => {
     throw new Fault(ErrorCode.InvalidRequest, 'subscribe works over the WebSocket only');

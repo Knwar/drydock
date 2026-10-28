@@ -1,0 +1,107 @@
+{
+  "access": "granted",
+  "description": "Enabled packages that carry a theme, and which one is in use.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "active": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "themes": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "package": {
+              "type": "string"
+            },
+            "tokens": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "all": {
+                      "default": {},
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "pattern": "^[^;{}<>\\\\]*$"
+                      }
+                    },
+                    "light": {
+                      "default": {},
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "pattern": "^[^;{}<>\\\\]*$"
+                      }
+                    },
+                    "dark": {
+                      "default": {},
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "pattern": "^[^;{}<>\\\\]*$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "all",
+                    "light",
+                    "dark"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "package",
+            "tokens",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "active",
+      "themes"
+    ],
+    "additionalProperties": false
+  }
+}

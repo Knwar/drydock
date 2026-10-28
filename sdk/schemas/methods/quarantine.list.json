@@ -1,0 +1,38 @@
+{
+  "access": "owner",
+  "description": "Files edited outside Drydock that were set aside, with why.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "moved": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "at": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "path",
+        "moved",
+        "error",
+        "at"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

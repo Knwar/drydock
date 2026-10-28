@@ -58,6 +58,20 @@ function PackageCard({ p, reload }: { p: PackageInfo; reload: () => void }) {
   );
 }
 
+function ThemePicker() {
+  const themes = useQuery(() => api.call('themes.list'), []);
+  if (!themes.data?.themes.length) return null;
+  return (
+    <div className="row" style={{ margin: '4px 0 18px' }}>
+      <label htmlFor="theme">Theme</label>
+      <select id="theme" className="input" value={themes.data.active ?? ''} onChange={(e) => api.call('themes.use', { package: e.target.value || null }).then(themes.reload)}>
+        <option value="">Built-in</option>
+        {themes.data.themes.map((t) => <option key={t.package} value={t.package} disabled={!t.tokens}>{t.package}{t.error ? ' (broken)' : ''}</option>)}
+      </select>
+    </div>
+  );
+}
+
 export function PackagesView() {
   const list = useQuery(() => api.call('packages.list'), []);
   const [source, setSource] = useState('');
@@ -87,6 +101,7 @@ export function PackagesView() {
         <button className="btn primary" disabled={busy || !source.trim()} onClick={install}>{busy ? 'Installing…' : 'Install'}</button>
       </div>
       {error && <div className="error">{error}</div>}
+      <ThemePicker />
       <div className="stack" style={{ marginTop: 16 }}>
         {list.data?.length === 0 && <p className="muted">No packages installed.</p>}
         {list.data?.map((p) => <PackageCard key={p.name} p={p} reload={list.reload} />)}

@@ -1,0 +1,5 @@
+# A theme package: only a theme/ folder, no code.
+name: sepia
+version: 0.1.0
+description: Warm paper colours.
+hostApi: ">=0.1 <1"
