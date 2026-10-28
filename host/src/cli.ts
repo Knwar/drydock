@@ -1,0 +1,193 @@
+// drydock: set up, start, stop and find the daemon on this computer.
+//   drydock init <folder>            make (or adopt) a workspace folder
+//   drydock start [--port N]         start the daemon in the background
+//   drydock status                   is it running, and where
+//   drydock stop | restart           stop or restart it
+//   drydock logs                     follow its log
+//   drydock daemon [--port N]        run it in the foreground (services, debugging)
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createClient } from '@drydock/sdk';
+import { DEFAULT_PORT, runFile } from './daemon.js';
+import { drydockHome, readConfig, setupWorkspace, writeConfig } from './workspace.js';
+
+const MAIN = join(import.meta.dirname, 'main.ts');
+const TSX = createRequire(import.meta.url).resolve('tsx');
+const HOME = drydockHome();
+const LOG_FILE = join(HOME, 'daemon.log');
+
+const tty = process.stdout.isTTY;
+const c = (code: string) => (s: string) => (tty ? `\x1b[${code}m${s}\x1b[0m` : s);
+const bold = c('1');
+const dim = c('2');
+const green = c('32');
+const red = c('31');
+const yellow = c('33');
+const short = (p: string) => (p.startsWith(homedir()) ? '~' + p.slice(homedir().length) : p);
+
+function fail(msg: string): never {
+  console.error(red(msg));
+  process.exit(1);
+}
+
+/** The port: --port (remembered from then on), else the remembered one, else the default. */
+function port(args: string[] = []): number {
+  const i = args.indexOf('--port');
+  if (i >= 0) {
+    const p = Number(args[i + 1]);
+    if (!Number.isInteger(p) || p < 1024 || p > 65535) fail('--port needs a number from 1024 to 65535');
+    writeConfig({ port: p });
+    return p;
+  }
+  return readConfig().port ?? DEFAULT_PORT;
+}
+
+interface Run {
+  pid: number;
+  port: number;
+  url: string;
+  workspace: string;
+}
+
+const running = (): Run | null => {
+  try {
+    const r = JSON.parse(readFileSync(runFile(), 'utf8')) as Run;
+    process.kill(r.pid, 0); // throws when the process is gone
+    return r;
+  } catch {
+    return null;
+  }
+};
+
+const token = () => {
+  try {
+    return readFileSync(join(HOME, 'token'), 'utf8').trim();
+  } catch {
+    return '';
+  }
+};
+
+/** Who holds a port, when it is not Drydock. */
+function holder(p: number): string | null {
+  try {
+    const pid = execFileSync('lsof', ['-ti', `tcp:${p}`, '-sTCP:LISTEN']).toString().trim().split('\n')[0];
+    if (!pid) return null;
+    const name = execFileSync('ps', ['-o', 'comm=', '-p', pid]).toString().trim();
+    return `${name.split('/').pop()} (pid ${pid})`;
+  } catch {
+    return null;
+  }
+}
+
+function tail(n: number): string {
+  try {
+    return readFileSync(LOG_FILE, 'utf8').trim().split('\n').slice(-n).join('\n');
+  } catch {
+    return '(no log yet)';
+  }
+}
+
+async function banner(r: Run): Promise<void> {
+  let health = dim('checking…');
+  try {
+    const s = await createClient(r.url, token()).call('daemon.status');
+    health = green(`up ${Math.round(s.uptimeMs / 1000)} s, host API ${s.hostApi}`);
+  } catch (e) {
+    health = red(`not answering: ${(e as Error).message}`);
+  }
+  console.log(`
+  ${green('●')} ${bold('Drydock is running')}
+
+  ${dim('API')}         ${bold(r.url)}
+  ${dim('Health')}      ${health}
+  ${dim('Workspace')}   ${short(r.workspace)}
+  ${dim('Log')}         ${short(LOG_FILE)}
+
+  ${dim('Stop it with')} drydock stop
+`);
+}
+
+async function start(args: string[]): Promise<void> {
+  const already = running();
+  if (already) return banner(already);
+  if (!readConfig().workspace) fail('No workspace yet. Make one first: drydock init ~/Documents/Drydock');
+  const p = port(args);
+  const other = holder(p);
+  if (other) fail(`Port ${p} is used by another program: ${other}.\nStart Drydock on a different port (it is remembered): drydock start --port ${p + 50}`);
+  mkdirSync(HOME, { recursive: true });
+  const log = openSync(LOG_FILE, 'a');
+  const child = spawn(process.execPath, ['--import', TSX, MAIN, '--port', String(p)], { detached: true, stdio: ['ignore', log, log] });
+  child.unref();
+  const end = Date.now() + 20_000;
+  let r: Run | null = null;
+  while (!(r = running())) {
+    if (child.exitCode !== null || Date.now() > end) fail(`Drydock did not start. The last lines of its log:\n\n${tail(20)}\n\nFull log: ${LOG_FILE}`);
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  await banner(r);
+}
+
+async function stop(): Promise<boolean> {
+  const r = running();
+  if (!r) return false;
+  process.kill(r.pid, 'SIGTERM');
+  const end = Date.now() + 10_000;
+  while (running()) {
+    if (Date.now() > end) {
+      process.kill(r.pid, 'SIGKILL');
+      break;
+    }
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  return true;
+}
+
+async function main(): Promise<void> {
+  const [cmd = 'help', ...args] = process.argv.slice(2);
+  if (cmd === 'init') {
+    if (!args[0]) fail('Which folder? drydock init ~/Documents/Drydock');
+    const ws = setupWorkspace(resolve(args[0].replace(/^~(?=$|\/)/, homedir())));
+    console.log(`\n  ${green('●')} Workspace ready: ${bold(short(ws.root))}\n\n  Start Drydock with: ${bold('drydock start')}\n`);
+    return;
+  }
+  if (cmd === 'start') return start(args);
+  if (cmd === 'status') {
+    const r = running();
+    if (r) return banner(r);
+    const p = port();
+    const other = holder(p);
+    console.log(`\n  ${red('●')} ${bold('Drydock is not running')} ${dim(`(it uses port ${p})`)}`);
+    if (other) console.log(`  ${yellow('!')} Port ${p} is held by another program: ${other}`);
+    console.log(`\n  Start it with: ${bold('drydock start')}\n`);
+    return;
+  }
+  if (cmd === 'stop') return console.log((await stop()) ? 'Drydock stopped.' : 'Drydock was not running.');
+  if (cmd === 'restart') {
+    await stop();
+    return start(args);
+  }
+  if (cmd === 'logs') {
+    if (!existsSync(LOG_FILE)) fail('No log yet: Drydock has not been started in the background.');
+    spawnSync('tail', ['-n', '40', '-f', LOG_FILE], { stdio: 'inherit' });
+    return;
+  }
+  if (cmd === 'daemon') {
+    const p = args.includes('--port') ? port(args) : undefined;
+    const r = spawnSync(process.execPath, ['--import', TSX, MAIN, ...(p ? ['--port', String(p)] : [])], { stdio: 'inherit' });
+    process.exit(r.status ?? 1);
+  }
+  console.log(`
+  ${bold('drydock')} init <folder>          make (or adopt) a workspace folder
+  ${bold('drydock')} start [--port N]       start Drydock in the background
+  ${bold('drydock')} status                 is it running, and where
+  ${bold('drydock')} stop | restart         stop or restart it
+  ${bold('drydock')} logs                   follow its log (Ctrl+C to leave)
+  ${bold('drydock')} daemon [--port N]      run it in the foreground
+`);
+  if (cmd !== 'help' && cmd !== '--help' && cmd !== '-h') process.exit(1);
+}
+
+await main();

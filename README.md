@@ -4,7 +4,18 @@ Local workspace software with no central hub. It starts as an empty workspace (n
 
 A headless daemon holds all the logic; the desktop app, the browser and other clients talk to it over a JSON-RPC API.
 
-**Status:** Phase 0 (foundation), in progress. See `docs/phase-0.md`.
+**Status:** Phase 0 (foundation) done. See `docs/phase-0.md`; the API is described in `docs/api.md`.
+
+## Run it
+
+```bash
+npm install
+node bin/drydock.js init ~/Documents/Drydock
+node bin/drydock.js start
+node bin/drydock.js status
+```
+
+`npm link` puts `drydock` on your PATH.
 
 ## Develop
 
