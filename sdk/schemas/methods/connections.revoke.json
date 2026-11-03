@@ -1,0 +1,29 @@
+{
+  "access": "owner",
+  "description": "Disconnect an outside agent: its token stops working at once.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "revoked": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "revoked"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,6 +1,6 @@
 # Drydock
 
-Local workspace software with no central hub. It starts as a notes vault (Markdown files, folders, links, tags, a graph, like Obsidian) and grows by packages: every module, Projects and Board included, is a package you can turn on or off, and packages extend each other through hooks and UI slots. Coding agents connect next (Phase 2).
+Local workspace software with no central hub. It starts as a notes vault (Markdown files, folders, links, tags, a graph, like Obsidian) and grows by packages: every module, Projects and Board included, is a package you can turn on or off, and packages extend each other through hooks and UI slots. Coding agents connect over MCP: `drydock mcp add claude-code` (Phase 2, in progress).
 
 A headless daemon holds all the logic; the desktop app, the browser and other clients talk to it over a JSON-RPC API.
 
@@ -16,6 +16,7 @@ node bin/drydock.js status
 npm run build                 # the web shell, then open http://127.0.0.1:7800/app/
 npm run desktop               # or the desktop app
 node bin/drydock.js service install   # optional: start with your computer
+node bin/drydock.js mcp add claude-code   # connect an agent; it prints the line to add Drydock to it
 ```
 
 `npm link` puts `drydock` on your PATH.

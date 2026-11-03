@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@drydock/sdk": "*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "ajv": "^8.20.0",
     "better-sqlite3": "^13.0.3",
     "semver": "^7.8.5",

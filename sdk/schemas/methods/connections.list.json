@@ -1,0 +1,81 @@
+{
+  "access": "owner",
+  "description": "Outside agents connected over MCP, with what each may do.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "grant": {
+          "type": "object",
+          "properties": {
+            "collections": {
+              "default": {
+                "read": [],
+                "write": []
+              },
+              "type": "object",
+              "properties": {
+                "read": {
+                  "default": [],
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "write": {
+                  "default": [],
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "read",
+                "write"
+              ],
+              "additionalProperties": false
+            },
+            "tools": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "spawnAgents": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "collections",
+            "tools",
+            "spawnAgents"
+          ],
+          "additionalProperties": false
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "grant",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

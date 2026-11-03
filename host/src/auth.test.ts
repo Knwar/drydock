@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -38,6 +38,28 @@ describe('callers and tokens', () => {
     assert.equal(a.resolve({ authorization: `Bearer ${s}` }, 999).kind, 'agent');
     assert.equal(a.resolve({ authorization: `Bearer ${s}` }, 1000).kind, 'none', 'expired');
     assert.equal(a.resolve({ authorization: `Bearer ${s}` }, 0).kind, 'none', 'and forgotten once seen expired');
+  });
+});
+
+describe('MCP connections', () => {
+  it('get a lasting token, kept only as a hash, that speaks as that agent until removed', () => {
+    const home = mkdtempSync(join(tmpdir(), 'drydock-con-'));
+    try {
+      const a = new Auth(home, { DRYDOCK_TOKEN: 'x'.repeat(32) });
+      const ro = grant({ collections: { read: ['*'], write: [] }, tools: [] });
+      const t = a.addConnection('claude-code', ro);
+      assert.match(t, /^con_/);
+      assert.doesNotMatch(readFileSync(join(home, 'connections.json'), 'utf8'), new RegExp(t), 'the token itself is never stored');
+      assert.equal(statSync(join(home, 'connections.json')).mode & 0o777, 0o600);
+      const again = new Auth(home, { DRYDOCK_TOKEN: 'x'.repeat(32) });
+      assert.deepEqual(again.resolve({ authorization: `Bearer ${t}` }), { kind: 'agent', id: 'mcp:claude-code', grant: ro }, 'survives a restart');
+      assert.deepEqual(again.listConnections().map((c) => c.name), ['claude-code']);
+      assert.ok(again.removeConnection('claude-code'));
+      assert.equal(again.resolve({ authorization: `Bearer ${t}` }).kind, 'none');
+      assert.throws(() => a.addConnection('Bad Name', ro), /lowercase/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

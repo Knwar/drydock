@@ -10,14 +10,17 @@
 // - package: one installed package's code in the extension host, by a token
 //            minted when the package activates;
 // - agent:   one agent session, by a token minted for that session and given
-//            only to its processes.
+//            only to its processes; or one MCP connection (Claude Code, Codex,
+//            …), by a token made when the user adds it. Connection tokens
+//            survive restarts: only their SHA-256 is kept, in
+//            <home>/connections.json.
 // - none:    everything else.
 //
 // user and local are the owner: they may do anything. A package or an agent
 // may do only what its grant names, and its token dies with its time-to-live.
 // Each API method declares an access level: public (the handshake), granted
 // (any caller with a token; the method then checks the grant), owner.
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Access, Grant } from '@drydock/sdk';
@@ -49,16 +52,63 @@ function secretFile(path: string): string {
 }
 
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+
+/** A lasting connection for an outside agent (an MCP client). */
+export interface Connection {
+  name: string;
+  grant: Grant;
+  createdAt: string;
+  /** sha-256 of its token; the token itself is never stored */
+  hash: string;
+}
+
+export const CONNECTION_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 export class Auth {
   readonly localToken: string;
   readonly sessionKey: string;
   private scoped = new Map<string, { who: Scoped; expiresAt: number | null }>();
+  private connectionsFile: string;
+  private connections: Connection[];
 
   /** `home` is the daemon's home (~/.drydock). DRYDOCK_TOKEN overrides the local token (tests). */
   constructor(home: string, env: NodeJS.ProcessEnv = process.env) {
     this.localToken = env.DRYDOCK_TOKEN || secretFile(join(home, 'token'));
     this.sessionKey = env.DRYDOCK_TOKEN ? `${env.DRYDOCK_TOKEN}-session` : secretFile(join(home, 'session.key'));
+    this.connectionsFile = join(home, 'connections.json');
+    try {
+      this.connections = JSON.parse(readFileSync(this.connectionsFile, 'utf8'));
+    } catch {
+      this.connections = [];
+    }
+  }
+
+  private saveConnections(): void {
+    mkdirSync(join(this.connectionsFile, '..'), { recursive: true });
+    writeFileSync(this.connectionsFile, JSON.stringify(this.connections, null, 2) + '\n', { mode: 0o600 });
+    chmodSync(this.connectionsFile, 0o600);
+  }
+
+  listConnections(): Omit<Connection, 'hash'>[] {
+    return this.connections.map(({ hash: _, ...c }) => c);
+  }
+
+  /** Add (or replace) a connection; returns its token, which is shown once and never stored. */
+  addConnection(name: string, grant: Grant, now = new Date()): string {
+    if (!CONNECTION_NAME.test(name)) throw new Error('a connection name is lowercase letters, digits and -');
+    const token = `con_${randomBytes(24).toString('base64url')}`;
+    this.connections = [...this.connections.filter((c) => c.name !== name), { name, grant, createdAt: now.toISOString(), hash: sha(token) }];
+    this.saveConnections();
+    return token;
+  }
+
+  removeConnection(name: string): boolean {
+    const before = this.connections.length;
+    this.connections = this.connections.filter((c) => c.name !== name);
+    if (this.connections.length === before) return false;
+    this.saveConnections();
+    return true;
   }
 
   /** A token for one package or agent session; it lapses after `ttlMs` (never, when absent) or on revoke. */
@@ -85,6 +135,11 @@ export class Auth {
         return s.who;
       }
       if (same(bearer, this.localToken)) return { kind: 'local' };
+      if (bearer.startsWith('con_')) {
+        const h = sha(bearer);
+        const c = this.connections.find((x) => same(x.hash, h));
+        if (c) return { kind: 'agent', id: `mcp:${c.name}`, grant: c.grant };
+      }
       return { kind: 'none' };
     }
     const cookie = cookieValue(headers.cookie, SESSION_COOKIE);

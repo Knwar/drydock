@@ -1,0 +1,88 @@
+{
+  "access": "owner",
+  "description": "Connect an outside agent (an MCP client). Returns its token, once; replaces an existing connection of that name.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "readOnly": {
+        "default": false,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "name"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "token": {
+        "type": "string"
+      },
+      "grant": {
+        "type": "object",
+        "properties": {
+          "collections": {
+            "default": {
+              "read": [],
+              "write": []
+            },
+            "type": "object",
+            "properties": {
+              "read": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "write": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "read",
+              "write"
+            ],
+            "additionalProperties": false
+          },
+          "tools": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "spawnAgents": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "collections",
+          "tools",
+          "spawnAgents"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "name",
+      "token",
+      "grant"
+    ],
+    "additionalProperties": false
+  }
+}

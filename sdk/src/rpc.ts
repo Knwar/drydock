@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from './entities.js';
 import { HookKind } from './hooks.js';
+import { Grant } from './grants.js';
 import { Contribution } from './manifest.js';
 
 export const RpcRequest = z.object({
@@ -117,6 +118,7 @@ export const METHODS = {
   'hooks.emit': m('granted', 'Queue an event on a point your package provides.', z.object({ point: z.string(), payload: z.unknown() }), z.object({ id: z.number() })),
   'hooks.stream': m('granted', 'Push one item to the subscribers of a stream point your package provides.', z.object({ point: z.string(), payload: z.unknown() }), z.object({ ok: z.literal(true) })),
 
+  'tools.list': m('granted', 'Tools of started packages that the caller may call, with their input schemas.', z.object({}).default({}), z.array(z.object({ name: z.string(), package: z.string(), description: z.string().nullable(), inputSchema: z.record(z.string(), z.unknown()) }))),
   'tools.call': m('granted', 'Call a package tool. Runs tool.call.before filters.', z.object({ tool: z.string(), args: z.unknown().default({}) }), z.object({ result: z.unknown() })),
 
   'ui.contributions': m(
@@ -129,6 +131,15 @@ export const METHODS = {
     }),
   ),
   'ui.catalog': m('granted', 'The JSON of a started package’s catalog view.', z.object({ package: z.string(), source: z.string() }), z.unknown()),
+
+  'connections.list': m('owner', 'Outside agents connected over MCP, with what each may do.', z.object({}).default({}), z.array(z.object({ name: z.string(), grant: Grant, createdAt: z.string() }))),
+  'connections.create': m(
+    'owner',
+    'Connect an outside agent (an MCP client). Returns its token, once; replaces an existing connection of that name.',
+    z.object({ name: z.string(), readOnly: z.boolean().default(false) }),
+    z.object({ name: z.string(), token: z.string(), grant: Grant }),
+  ),
+  'connections.revoke': m('owner', 'Disconnect an outside agent: its token stops working at once.', z.object({ name: z.string() }), z.object({ revoked: z.boolean() })),
 
   'themes.list': m('granted', 'Enabled packages that carry a theme, and which one is in use.', z.object({}).default({}), z.object({ active: z.string().nullable(), themes: z.array(z.object({ package: z.string(), tokens: ThemeTokens.nullable(), error: z.string().nullable() })) })),
   'themes.use': m('owner', 'Use a theme package (null for the built-in look).', z.object({ package: z.string().nullable() }), z.object({ active: z.string().nullable() })),

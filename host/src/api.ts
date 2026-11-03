@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest } from '@drydock/sdk';
-import { allowed, canCallTool, canRead, canWrite, type Principal } from './auth.js';
+import { allowed, canCallTool, canRead, canWrite, type Auth, type Principal } from './auth.js';
 import type { Dispatcher } from './dispatcher.js';
 import type { ExtensionHost } from './ext-host.js';
 import { newId, noteIdFromTitle } from './files.js';
@@ -22,6 +22,7 @@ export interface Services {
   packages: Packages;
   ext: ExtensionHost;
   manager: PackageManager;
+  auth: Auth;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -211,6 +212,20 @@ const HANDLERS: Handlers = {
     return { ok: true as const };
   },
 
+  'tools.list': (_params, p, s) =>
+    s.packages.list().flatMap((x) => {
+      const pkg = s.packages.active(x.name);
+      if (!pkg) return [];
+      return pkg.manifest.tools
+        .filter((t) => canCallTool(p, t.name))
+        .map((t) => ({
+          name: t.name,
+          package: x.name,
+          description: t.description ?? null,
+          inputSchema: t.schema ? JSON.parse(readFileSync(join(pkg.dir, t.schema), 'utf8')) : { type: 'object', additionalProperties: true },
+        }));
+    }),
+
   'tools.call': async ({ tool, args }, p, s) => {
     const owner = s.packages.list().find((x) => s.packages.active(x.name)?.manifest.tools.some((t) => t.name === tool));
     if (!owner) throw new Fault(ErrorCode.NotFound, `no started package has a tool ${tool}`);
@@ -259,6 +274,20 @@ const HANDLERS: Handlers = {
   'packages.disable': ({ name, cascade }, _p, s) => s.manager.disable(name, cascade),
   'packages.upgrade': ({ name, source }, _p, s) => s.manager.upgrade(name, source),
   'packages.uninstall': ({ name }, _p, s) => s.manager.uninstall(name),
+
+  'connections.list': (_params, _p, s) => s.auth.listConnections(),
+
+  'connections.create': ({ name, readOnly }, _p, s) => {
+    // an outside agent may read and write the workspace and call package tools, never manage packages or connections
+    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false };
+    try {
+      return { name, token: s.auth.addConnection(name, grant), grant };
+    } catch (e) {
+      throw new Fault(ErrorCode.InvalidParams, (e as Error).message);
+    }
+  },
+
+  'connections.revoke': ({ name }, _p, s) => ({ revoked: s.auth.removeConnection(name) }),
 
   'themes.list': (_params, _p, s) => {
     const themes = s.packages

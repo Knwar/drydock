@@ -6,8 +6,10 @@
 //   drydock logs                     follow its log
 //   drydock daemon [--port N]        run it in the foreground (debugging)
 //   drydock service install|uninstall  start it with the computer and keep it running
+//   drydock mcp add <name> [--read-only] | list | remove <name>   connect outside agents
+//   drydock mcp [--connection <name>]  the MCP server an agent runs (stdio)
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -15,6 +17,7 @@ import { createClient } from '@drydock/sdk';
 import { installBundled } from './bundled.js';
 import { DEFAULT_PORT, runFile } from './daemon.js';
 import { installService, serviceInstalled, uninstallService } from './service.js';
+import { runMcp } from './mcp.js';
 import { drydockHome, readConfig, setupWorkspace, writeConfig } from './workspace.js';
 
 const MAIN = join(import.meta.dirname, 'main.ts');
@@ -148,6 +151,77 @@ async function stop(): Promise<boolean> {
   return true;
 }
 
+const MCP_DIR = join(HOME, 'mcp');
+const tokenFile = (name: string) => join(MCP_DIR, `${name}.token`);
+
+/** The address of the running daemon (or where it would run). */
+const daemonUrl = () => running()?.url ?? `http://127.0.0.1:${readConfig().port ?? DEFAULT_PORT}`;
+
+async function mcp(args: string[]): Promise<void> {
+  const [sub, name] = args;
+  // the server an agent launches: nothing but MCP may go to stdout
+  if (sub === undefined || sub.startsWith('--')) {
+    const i = args.indexOf('--connection');
+    let token = process.env.DRYDOCK_MCP_TOKEN ?? '';
+    if (!token) {
+      const names = existsSync(MCP_DIR) ? readdirSync(MCP_DIR).filter((f) => f.endsWith('.token')).map((f) => f.slice(0, -6)) : [];
+      const pick = i >= 0 ? args[i + 1] : names.length === 1 ? names[0] : null;
+      if (!pick) fail(names.length ? `Several connections exist (${names.join(', ')}): pass --connection <name>.` : 'No connection yet. Make one: drydock mcp add <name>');
+      try {
+        token = readFileSync(tokenFile(pick!), 'utf8').trim();
+      } catch {
+        fail(`No connection named ${pick}. Make it: drydock mcp add ${pick}`);
+      }
+    }
+    return runMcp({ url: daemonUrl(), token });
+  }
+  const api = createClient(daemonUrl(), token());
+  const reach = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof TypeError) fail('Drydock is not running. Start it first: drydock start');
+      throw e;
+    }
+  };
+  if (sub === 'add') {
+    if (!name) fail('Which agent? e.g. drydock mcp add claude-code');
+    const c = await reach(() => api.call('connections.create', { name, readOnly: args.includes('--read-only') }));
+    mkdirSync(MCP_DIR, { recursive: true, mode: 0o700 });
+    writeFileSync(tokenFile(name), c.token + '\n', { mode: 0o600 });
+    const run = [process.execPath, join(import.meta.dirname, '..', '..', 'bin', 'drydock.js'), 'mcp', '--connection', name];
+    const q = (a: string) => (/[\s"]/.test(a) ? JSON.stringify(a) : a);
+    // a home other than ~/.drydock must reach the agent's process too, or it cannot find the daemon
+    const env = process.env.DRYDOCK_HOME ? `DRYDOCK_HOME=${HOME}` : '';
+    console.log(`
+  ${green('●')} Connection ${bold(name)} made${args.includes('--read-only') ? ` ${dim('(read-only)')}` : ''}. Its token is in ${short(tokenFile(name))} (only you can read it).
+
+  Add Drydock to your agent:
+
+  ${bold('Claude Code')}   claude mcp add --scope user drydock${env ? ` -e ${q(env)}` : ''} -- ${run.map(q).join(' ')}
+  ${bold('Other agents')}  (Codex, Gemini CLI, Cursor…) add a stdio MCP server named drydock in their MCP settings:
+                command  ${q(run[0])}
+                args     ${JSON.stringify(run.slice(1))}${env ? `\n                env      ${env}` : ''}
+
+  ${dim('Remove it with')} drydock mcp remove ${name}
+`);
+    return;
+  }
+  if (sub === 'list') {
+    const list = await reach(() => api.call('connections.list'));
+    if (!list.length) return console.log('No agents connected. Add one: drydock mcp add <name>');
+    for (const c of list) console.log(`  ${bold(c.name)}  ${c.grant.collections.write.length ? 'read and write' : 'read-only'}  ${dim(`since ${c.createdAt.slice(0, 10)}`)}`);
+    return;
+  }
+  if (sub === 'remove') {
+    if (!name) fail('Which connection? drydock mcp list');
+    const { revoked } = await reach(() => api.call('connections.revoke', { name }));
+    rmSync(tokenFile(name), { force: true });
+    return console.log(revoked ? `${name} is disconnected; its token no longer works.` : `There was no connection named ${name}.`);
+  }
+  fail('drydock mcp add <name> [--read-only] | list | remove <name>');
+}
+
 async function main(): Promise<void> {
   const [cmd = 'help', ...args] = process.argv.slice(2);
   if (cmd === 'init') {
@@ -178,6 +252,7 @@ async function main(): Promise<void> {
     spawnSync('tail', ['-n', '40', '-f', LOG_FILE], { stdio: 'inherit' });
     return;
   }
+  if (cmd === 'mcp') return mcp(args);
   if (cmd === 'service') {
     if (args[0] === 'install') {
       if (!readConfig().workspace) fail('No workspace yet. Make one first: drydock init ~/Documents/Drydock');
@@ -203,6 +278,8 @@ async function main(): Promise<void> {
   ${bold('drydock')} daemon [--port N]      run it in the foreground
   ${bold('drydock')} service install        start it with your computer, keep it running
   ${bold('drydock')} service uninstall      stop doing that
+  ${bold('drydock')} mcp add <name>         connect an outside agent (Claude Code, Codex, …)
+  ${bold('drydock')} mcp list | remove <n>  see or disconnect them
 `);
   if (cmd !== 'help' && cmd !== '--help' && cmd !== '-h') process.exit(1);
 }

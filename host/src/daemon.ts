@@ -69,7 +69,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     });
   };
   const manager = new PackageManager(ws, store, packages, bus, ext, kick);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();

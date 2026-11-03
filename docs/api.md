@@ -24,7 +24,7 @@ Every request passes the request gate first: the `Host` header must name this ma
 | user | session cookie (web app) | everything |
 | local | `Authorization: Bearer <~/.drydock/token>` (CLI, your scripts) | everything |
 | package | a token minted when the package activates | what its `capabilities` grant |
-| agent | a token minted per session (Phase 2) | what its grant names, until it expires |
+| agent | a token minted per session (Phase 2), or an MCP connection's lasting token (`drydock mcp add`) | what its grant names: read and write the workspace and call package tools (read-only connections: read) |
 | a package's view | the user's session plus `x-drydock-package: <name>` (the shell sends it for catalog and iframe views) | that package's grant: it only ever lowers what the call may do |
 
 Each method's access level is `public`, `granted` (any caller with a token; the method checks the grant) or `owner` (user or local only). Every call is appended to `<workspace>/.drydock/log/audit-YYYY-MM-DD.jsonl` with the caller, method, target and outcome.
@@ -67,6 +67,7 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | --- | --- | --- |
 | `hooks.list` | granted | every hook point (the core's and those enabled packages provide), with payload JSON Schemas |
 | `hooks.filter` / `hooks.emit` / `hooks.stream` | granted | fire a point your package provides: run its filters, queue an event, push a stream item. Only the provider may |
+| `tools.list` | granted | the package tools the caller may call, with input schemas |
 | `tools.call` | granted | call a package tool; runs `tool.call.before`, emits `tool.call.after` |
 | `hooks.registered` | owner | registered handlers with call counts, timeouts, vetoes, errors, p50/p95 |
 | `events.deadLetters` / `events.retry` | owner | events whose delivery failed 5 times; put one back in the queue |
@@ -85,6 +86,7 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `ui.contributions` | granted | every UI slot and what started packages placed in it |
 | `ui.catalog` | granted | a package's catalog view (validated JSON) |
 | `themes.list` / `themes.use` | granted / owner | theme packages, and which one is in use |
+| `connections.list` / `.create` / `.revoke` | owner | outside agents connected over MCP; create returns the token once |
 | `subscribe` | granted | WebSocket only: live notifications (below) |
 
 ## Notifications (WebSocket)
