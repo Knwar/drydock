@@ -128,15 +128,11 @@ table.grid tr.click:hover td { background: var(--hover); }
 span.wiki { text-decoration: none; border-bottom: 1px dashed var(--muted); cursor: pointer; }
 .backlinks { margin-top: 40px; border-top: 1px solid var(--border); padding-top: 12px; }
 
-/* ── board ──────────────────────────────────────────────── */
-.board { display: flex; gap: 14px; align-items: flex-start; overflow-x: auto; padding-bottom: 12px; }
-.col { flex: 0 0 272px; background: var(--side); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-.col.drop { outline: 2px dashed var(--ring); }
-.col-title { font-weight: 600; border: 0; background: none; padding: 2px 4px; width: 100%; }
-.bcard { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; box-shadow: var(--shadow); cursor: grab; }
-.bcard textarea { width: 100%; border: 0; background: none; resize: none; padding: 0; }
-.bcard textarea:focus { outline: none; }
-.bcard .x { float: right; border: 0; background: none; color: var(--muted); cursor: pointer; }
+/* ── tabs (settings, package views) ───────────────────── */
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin: 8px 0 18px; }
+.tabs > * { border: 0; background: none; padding: 8px 12px; color: var(--muted); cursor: pointer; text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs > *:hover { color: var(--text); }
+.tabs > .on { color: var(--text); border-bottom-color: var(--accent); font-weight: 500; }
 
 /* ── command palette ────────────────────────────────────── */
 .veil { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; z-index: 10; }

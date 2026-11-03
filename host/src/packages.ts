@@ -4,13 +4,17 @@
 // time one of its triggers fires (a hook it declared, a tool, a view, a
 // command).
 //
-// v0 loads packages that are already in the workspace's packages/ folder and
-// enabled in workspace.yaml. Installing from a path or git URL, upgrades and
-// migrations are the package manager's job (Phase 1).
+// A package is on when it is enabled and every package it requires is on, at
+// a version its range accepts. Packages load in dependency order, so a
+// package's hook points and slots exist before anything that uses them.
+// Hooks and UI contributions may only target the core's points and slots, the
+// package's own, or those of packages it requires.
+//
+// Installing, upgrades and migrations are the package manager's job.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CollectionSchema, HOST_API_VERSION, isHookPoint, Manifest, type Grant } from '@drydock/sdk';
+import { CollectionSchema, HOST_API_VERSION, Manifest, type Contribution, type Grant } from '@drydock/sdk';
 import semver from 'semver';
 import { parse } from 'yaml';
 import type { HookBus } from './hook-bus.js';
@@ -40,9 +44,22 @@ export function readManifest(dir: string): { manifest: Manifest; hash: string } 
   if (!semver.validRange(m.hostApi)) throw new PackageError(`hostApi "${m.hostApi}" is not a version range`);
   if (!semver.satisfies(HOST_API_VERSION, m.hostApi, { includePrerelease: true })) throw new PackageError(`needs host API ${m.hostApi}; this host is ${HOST_API_VERSION}`);
   if (m.trust === 'registry') throw new PackageError('registry-tier packages need the isolated runtime, which this host does not have yet');
-  for (const h of m.hooks) if (!isHookPoint(h.point)) throw new PackageError(`"${h.point}" is not a hook point`);
   for (const t of m.tools) if (!t.name.startsWith(`${m.name}.`)) throw new PackageError(`tool ${t.name} must be named ${m.name}.<tool>`);
-  for (const rel of [m.main, ...m.collections]) if (!isInside(dir, join(dir, rel))) throw new PackageError(`${rel} points outside the package`);
+  if (m.name in m.requires) throw new PackageError('a package cannot require itself');
+  for (const [dep, range] of Object.entries(m.requires)) if (!semver.validRange(range)) throw new PackageError(`requires ${dep} "${range}", which is not a version range`);
+  for (const h of m.provides.hooks) if (!h.point.startsWith(`${m.name}.`)) throw new PackageError(`provided hook ${h.point} must be named ${m.name}.<name>`);
+  for (const sl of m.provides.slots) if (!sl.id.startsWith(`${m.name}.`)) throw new PackageError(`provided slot ${sl.id} must be named ${m.name}.<name>`);
+  const ids = new Set<string>();
+  for (const c of m.ui) {
+    if (ids.has(c.id)) throw new PackageError(`two ui entries are named "${c.id}"`);
+    ids.add(c.id);
+    if (c.view && c.view.kind !== 'collection') {
+      if (!c.view.source.startsWith('ui/')) throw new PackageError(`ui ${c.id}: a view's source must be in the package's ui/ folder`);
+      if (!existsSync(join(dir, c.view.source))) throw new PackageError(`ui ${c.id}: ${c.view.source} does not exist`);
+    }
+  }
+  const files = [m.main, ...m.collections, ...m.provides.hooks.flatMap((h) => (h.payload ? [h.payload] : [])), ...m.ui.flatMap((c) => (c.view && c.view.kind !== 'collection' ? [c.view.source] : []))];
+  for (const rel of files) if (!isInside(dir, join(dir, rel))) throw new PackageError(`${rel} points outside the package`);
   return { manifest: m, hash: createHash('sha256').update(text).digest('hex') };
 }
 
@@ -55,8 +72,29 @@ export function grantOf(m: Manifest): Grant {
   };
 }
 
+/** The core's slots. Packages add their own with provides.slots. */
+export const CORE_SLOTS: Slot[] = [
+  { id: 'shell.sidebar', accepts: 'link', description: 'An entry in the sidebar', provider: null },
+  { id: 'shell.pages', accepts: 'view', description: 'A page of its own, at #/p/<package>/<id>', provider: null },
+  { id: 'shell.commands', accepts: 'command', description: 'An entry in the command palette (⌘K)', provider: null },
+  { id: 'shell.settings', accepts: 'view', description: 'A section on the Settings page', provider: null },
+];
+
+export interface Slot {
+  id: string;
+  accepts: 'link' | 'view' | 'command';
+  description: string;
+  /** the package that provides it; null for the core's */
+  provider: string | null;
+}
+
+export type PlacedContribution = Contribution & { package: string };
+
+type Active = LoadedPackage & { manifest: Manifest };
+
 export class Packages {
   private loaded = new Map<string, LoadedPackage>();
+  private slots = new Map<string, Slot>();
 
   constructor(
     private ws: WorkspacePaths,
@@ -65,10 +103,14 @@ export class Packages {
     private log: (msg: string, data?: object) => void = () => {},
   ) {}
 
-  /** (Re)load every package workspace.yaml lists, registering the hooks of the enabled ones. */
+  /** (Re)load every package workspace.yaml lists, and switch on the enabled ones whose requirements are met. */
   load(): void {
-    for (const name of this.loaded.keys()) this.bus.unregister(name);
+    for (const name of this.loaded.keys()) {
+      this.bus.unregister(name);
+      this.bus.undefinePoints(name);
+    }
     this.loaded.clear();
+    this.slots = new Map(CORE_SLOTS.map((sl) => [sl.id, sl]));
     const listed = readWorkspaceFile(this.ws).packages;
     for (const [name, entry] of Object.entries(listed)) {
       const dir = join(this.ws.packages, name);
@@ -80,13 +122,102 @@ export class Packages {
         if (entry.manifestHash && entry.manifestHash !== hash) this.log('package.yaml changed since install', { package: name });
         pkg.manifest = manifest;
         pkg.manifestHash = hash;
-        if (!entry.enabled) continue;
-        this.ensureCollections(pkg);
-        this.bus.register(name, manifest.hooks);
       } catch (e) {
         pkg.error = e instanceof Error ? e.message : String(e);
         this.log('package not loaded', { package: name, error: pkg.error });
       }
+    }
+    for (const name of this.dependencyOrder()) this.switchOn(this.loaded.get(name)! as Active);
+  }
+
+  /** Enabled packages whose requirements are met, each after the packages it requires. Records why the others are off. */
+  private dependencyOrder(): string[] {
+    const order: string[] = [];
+    const state = new Map<string, 'visiting' | 'on' | 'off'>();
+    const visit = (name: string): boolean => {
+      const s = state.get(name);
+      if (s === 'on') return true;
+      if (s === 'off') return false;
+      const pkg = this.loaded.get(name);
+      if (!pkg || !pkg.enabled || !pkg.manifest || pkg.error) {
+        state.set(name, 'off');
+        return false;
+      }
+      if (s === 'visiting') {
+        pkg.error = 'its requirements form a cycle';
+        return false;
+      }
+      state.set(name, 'visiting');
+      for (const [dep, range] of Object.entries(pkg.manifest.requires)) {
+        const d = this.loaded.get(dep);
+        const why = !d
+          ? `needs ${dep}, which is not installed`
+          : !d.manifest
+            ? `needs ${dep}, which is broken`
+            : !semver.satisfies(d.manifest.version, range, { includePrerelease: true })
+              ? `needs ${dep} ${range}; ${d.manifest.version} is installed`
+              : !d.enabled
+                ? `needs ${dep}, which is turned off`
+                : !visit(dep)
+                  ? `needs ${dep}, which could not start`
+                  : null;
+        if (why) {
+          pkg.error ??= why;
+          state.set(name, 'off');
+          return false;
+        }
+      }
+      if (pkg.error) {
+        state.set(name, 'off');
+        return false;
+      }
+      state.set(name, 'on');
+      order.push(name);
+      return true;
+    };
+    for (const name of this.loaded.keys()) visit(name);
+    return order;
+  }
+
+  /** What a package may hook or fill: the core's, its own, and those of packages it requires (directly). */
+  private reachable(m: Manifest, provider: string | null): boolean {
+    return provider === null || provider === m.name || provider in m.requires;
+  }
+
+  private switchOn(pkg: Active): void {
+    const m = pkg.manifest;
+    try {
+      for (const dep of Object.keys(m.requires)) if (!this.active(dep)) throw new PackageError(`needs ${dep}, which could not start`);
+      this.bus.definePoints(
+        m.name,
+        m.provides.hooks.map((h) => ({ point: h.point, kind: h.kind, description: h.description, schema: h.payload ? JSON.parse(readFileSync(join(pkg.dir, h.payload), 'utf8')) : undefined })),
+        m.version,
+      );
+      for (const h of m.hooks) {
+        const info = this.bus.point(h.point);
+        if (!info) throw new PackageError(`hooks "${h.point}", which no enabled package provides`);
+        if (!this.reachable(m, info.provider)) throw new PackageError(`hooks "${h.point}" of ${info.provider}, which it does not require`);
+      }
+      const mine: Slot[] = m.provides.slots.map((sl) => ({ id: sl.id, accepts: sl.accepts, description: sl.description, provider: m.name }));
+      for (const sl of mine) this.slots.set(sl.id, sl);
+      for (const c of m.ui) {
+        const slot = this.slots.get(c.slot);
+        if (!slot) throw new PackageError(`ui ${c.id} goes into "${c.slot}", which no enabled package provides`);
+        if (!this.reachable(m, slot.provider)) throw new PackageError(`ui ${c.id} goes into ${c.slot} of ${slot.provider}, which it does not require`);
+        const missing = slot.accepts === 'link' ? (!c.label ? 'label' : !c.page ? 'page' : null) : slot.accepts === 'view' ? (!c.view ? 'view' : null) : !c.label ? 'label' : !c.action ? 'action' : null;
+        if (missing) throw new PackageError(`ui ${c.id}: ${c.slot} takes a ${slot.accepts}, which needs a ${missing}`);
+        const v = c.view;
+        if (v?.kind === 'collection' && !grantOf(m).collections.read.concat(grantOf(m).collections.write).some((x) => x === '*' || x === v.collection))
+          throw new PackageError(`ui ${c.id} shows ${v.collection}, which its capabilities do not let it read`);
+      }
+      this.ensureCollections(pkg);
+      this.bus.register(m.name, m.hooks);
+    } catch (e) {
+      pkg.error = e instanceof Error ? e.message : String(e);
+      this.bus.unregister(m.name);
+      this.bus.undefinePoints(m.name);
+      for (const sl of m.provides.slots) if (this.slots.get(sl.id)?.provider === m.name) this.slots.delete(sl.id);
+      this.log('package not started', { package: m.name, error: pkg.error });
     }
   }
 
@@ -102,13 +233,34 @@ export class Packages {
     return this.loaded.get(name);
   }
 
-  /** Enabled packages that loaded cleanly. */
-  active(name: string): (LoadedPackage & { manifest: Manifest }) | null {
+  /** Enabled packages that started cleanly. */
+  active(name: string): Active | null {
     const p = this.loaded.get(name);
-    return p && p.enabled && p.manifest && !p.error ? (p as LoadedPackage & { manifest: Manifest }) : null;
+    return p && p.enabled && p.manifest && !p.error ? (p as Active) : null;
   }
 
   list(): LoadedPackage[] {
     return [...this.loaded.values()];
+  }
+
+  /** Installed packages that require `name`, directly or through others (each listed once). */
+  dependents(name: string): string[] {
+    const out: string[] = [];
+    const walk = (n: string) => {
+      for (const p of this.loaded.values()) if (p.manifest && n in p.manifest.requires && !out.includes(p.name)) {
+        out.push(p.name);
+        walk(p.name);
+      }
+    };
+    walk(name);
+    return out;
+  }
+
+  /** Every slot that exists now, and what the started packages placed in them, in order. */
+  ui(): { slots: Slot[]; items: PlacedContribution[] } {
+    const items: PlacedContribution[] = [];
+    for (const p of this.loaded.values()) if (this.active(p.name)) for (const c of p.manifest!.ui) items.push({ ...c, package: p.name });
+    items.sort((a, b) => a.order - b.order || a.package.localeCompare(b.package) || a.id.localeCompare(b.id));
+    return { slots: [...this.slots.values()], items };
   }
 }

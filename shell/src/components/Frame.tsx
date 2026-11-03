@@ -1,0 +1,74 @@
+// A package's own HTML, in a sandboxed iframe with an opaque origin: it can
+// reach neither the API nor the shell directly. It talks through this bridge,
+// which makes each call with the package's own grant. Protocol (docs/packages.md):
+//
+//   shell → frame  { drydock: 'init', params, context, scheme, theme }
+//                  { drydock: 'changed', change }      something changed; reload what you show
+//                  { drydock: 'result', id, result } | { drydock: 'error', id, error }
+//   frame → shell  { drydock: 'call', id, method, params }
+//                  { drydock: 'navigate', page, params }
+//                  { drydock: 'height', px }           fit the frame to the content
+import { useEffect, useRef, useState } from 'react';
+import { onChange } from '../lib/api';
+import { go } from '../lib/router';
+import { clientFor, findPage, pageRoute, useUi } from '../lib/ui';
+
+/** The design tokens a frame gets, so it can look like the shell. */
+const TOKENS = ['bg', 'side', 'surface', 'border', 'border2', 'text', 'text2', 'muted', 'accent', 'accent-ink', 'hover', 'ring', 'link', 'shadow', 'g-fg', 'g-bg', 'a-fg', 'a-bg', 'r-fg', 'r-bg', 'font', 'mono', 'radius'];
+
+function theme(): Record<string, string> {
+  const style = getComputedStyle(document.documentElement);
+  return Object.fromEntries(TOKENS.map((t) => [t, style.getPropertyValue(`--${t}`).trim()]));
+}
+
+export function Frame({ pkg, source, params, context }: { pkg: string; source: string; params: string[]; context: Record<string, unknown> }) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const ui = useUi();
+  const uiRef = useRef(ui.data);
+  uiRef.current = ui.data;
+  const [height, setHeight] = useState(480);
+  const init = useRef({ params, context });
+  init.current = { params, context };
+
+  useEffect(() => {
+    const frame = ref.current!;
+    const post = (msg: object) => frame.contentWindow?.postMessage({ drydock: true, ...msg }, '*');
+    const onMessage = async (e: MessageEvent) => {
+      if (e.source !== frame.contentWindow) return; // only this frame's messages
+      const m = e.data;
+      if (!m || typeof m !== 'object' || typeof m.drydock !== 'string') return;
+      if (m.drydock === 'call' && typeof m.method === 'string') {
+        try {
+          const result = await clientFor(pkg).call(m.method, m.params ?? {});
+          post({ drydock: 'result', id: m.id, result });
+        } catch (err: any) {
+          post({ drydock: 'error', id: m.id, error: { code: err?.code ?? -32603, message: String(err?.message ?? err), data: err?.data } });
+        }
+      } else if (m.drydock === 'navigate' && typeof m.page === 'string') {
+        const page = findPage(uiRef.current, m.page, pkg);
+        if (page) go(...pageRoute(page.package, page.id, Array.isArray(m.params) ? m.params.map(String) : []));
+      } else if (m.drydock === 'height' && typeof m.px === 'number') {
+        setHeight(Math.max(200, Math.min(m.px, 4000)));
+      }
+    };
+    const onLoad = () => post({ drydock: 'init', ...init.current, scheme: document.documentElement.dataset.theme ?? 'dark', theme: theme() });
+    window.addEventListener('message', onMessage);
+    frame.addEventListener('load', onLoad);
+    const off = onChange((change) => post({ drydock: 'changed', change }));
+    return () => {
+      window.removeEventListener('message', onMessage);
+      frame.removeEventListener('load', onLoad);
+      off();
+    };
+  }, [pkg, source]);
+
+  return (
+    <iframe
+      ref={ref}
+      title={`${pkg} view`}
+      src={`/pkg/${encodeURIComponent(pkg)}/${source.split('/').map(encodeURIComponent).join('/')}`}
+      sandbox="allow-scripts allow-forms"
+      style={{ width: '100%', height, border: 0, display: 'block', background: 'transparent' }}
+    />
+  );
+}

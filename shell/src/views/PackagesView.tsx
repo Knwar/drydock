@@ -19,10 +19,41 @@ function Capabilities({ caps }: { caps: any }) {
   );
 }
 
+/** A question the card asks before going on: turn on what it needs, or turn off what needs it. */
+interface Ask {
+  text: string;
+  yes: string;
+  run: () => Promise<unknown>;
+}
+
 function PackageCard({ p, reload }: { p: PackageInfo; reload: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [ask, setAsk] = useState<Ask | null>(null);
+
+  const enable = async () => {
+    try {
+      await api.call('packages.enable', { name: p.name });
+    } catch (e) {
+      const needs: string[] | undefined = (e as any)?.data?.needs;
+      const missing: string[] = (e as any)?.data?.missing ?? [];
+      if (!needs?.length || missing.length) throw e;
+      setAsk({ text: `${p.name} needs ${needs.join(', ')}.`, yes: `Turn on ${[...needs, p.name].join(' and ')}`, run: async () => {
+        for (const n of needs) await api.call('packages.enable', { name: n });
+        await api.call('packages.enable', { name: p.name });
+      } });
+    }
+  };
+  const disable = async () => {
+    try {
+      await api.call('packages.disable', { name: p.name });
+    } catch (e) {
+      const dependents: string[] | undefined = (e as any)?.data?.dependents;
+      if (!dependents?.length) throw e;
+      setAsk({ text: `${dependents.join(', ')} ${dependents.length > 1 ? 'need' : 'needs'} ${p.name}.`, yes: `Turn off ${[...dependents, p.name].join(' and ')}`, run: () => api.call('packages.disable', { name: p.name, cascade: true }) });
+    }
+  };
   const act = (fn: () => Promise<unknown>) => async () => {
     setBusy(true);
     setError(null);
@@ -40,16 +71,26 @@ function PackageCard({ p, reload }: { p: PackageInfo; reload: () => void }) {
       <div className="row">
         <b>{p.name}</b>
         <span className="muted">{p.version}</span>
-        {p.error ? <span className="pill r">broken</span> : p.enabled ? <span className="pill g">enabled</span> : <span className="pill">disabled</span>}
+        {p.enabled && p.error ? <span className="pill r">not running</span> : p.enabled ? <span className="pill g">on</span> : <span className="pill">off</span>}
         {p.active && <span className="pill">running</span>}
         <span className="spacer" />
-        {!p.enabled && !p.error && <button className="btn primary" disabled={busy} onClick={act(() => api.call('packages.enable', { name: p.name }))}>{p.needsApproval ? 'Approve and enable' : 'Enable'}</button>}
-        {p.enabled && <button className="btn" disabled={busy} onClick={act(() => api.call('packages.disable', { name: p.name }))}>Disable</button>}
+        {!p.enabled && <button className="btn primary" disabled={busy} onClick={act(enable)}>{p.needsApproval ? 'Approve and turn on' : 'Turn on'}</button>}
+        {p.enabled && <button className="btn" disabled={busy} onClick={act(disable)}>Turn off</button>}
         {p.source && <button className="btn" disabled={busy} onClick={act(() => api.call('packages.upgrade', { name: p.name }))}>Upgrade</button>}
         {!confirm ? <button className="btn danger" disabled={busy} onClick={() => setConfirm(true)}>Remove</button> : <><button className="btn danger" disabled={busy} onClick={act(() => api.call('packages.uninstall', { name: p.name }))}>Remove; keep its data</button><button className="btn" onClick={() => setConfirm(false)}>Cancel</button></>}
       </div>
       {p.description && <p style={{ margin: '6px 0' }}>{p.description}</p>}
-      {p.error && <div className="error">{p.error}</div>}
+      {p.error && p.enabled && <div className="error">{p.error}</div>}
+      {Object.keys(p.requires).length > 0 && <div className="muted">Needs {Object.entries(p.requires).map(([n, r]) => `${n} ${r}`).join(', ')}</div>}
+      {p.dependents.length > 0 && <div className="muted">Needed by {p.dependents.join(', ')}</div>}
+      {ask && (
+        <div className="warn row">
+          <span>{ask.text}</span>
+          <span className="spacer" />
+          <button className="btn primary" disabled={busy} onClick={act(async () => { await ask.run(); setAsk(null); })}>{ask.yes}</button>
+          <button className="btn" onClick={() => setAsk(null)}>Cancel</button>
+        </div>
+      )}
       {error && <div className="error">{error}</div>}
       {!p.enabled && p.needsApproval && <div className="warn">Before enabling, check what it asks for:<Capabilities caps={p.capabilities} /></div>}
       {p.enabled && <details><summary className="muted">What it may do</summary><Capabilities caps={p.capabilities} /></details>}
@@ -95,9 +136,9 @@ export function PackagesView() {
   return (
     <div className="page">
       <h1>Packages</h1>
-      <p className="sub">Everything beyond notes and boards comes from a package. A new one starts disabled until you approve what it asks for.</p>
+      <p className="sub">Everything beyond notes comes from a package: turn any of them on or off at any time. A new one starts off until you approve what it asks for. Its data is never deleted when you turn it off or remove it.</p>
       <div className="row" style={{ marginBottom: 8 }}>
-        <input className="input" style={{ flex: 1 }} placeholder="A git URL or a folder path, e.g. https://github.com/you/reading-list.git" value={source} onChange={(e) => setSource(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && source.trim() && install()} aria-label="Package source" />
+        <input className="input" style={{ flex: 1 }} placeholder="A package folder, e.g. /Users/you/packages/reading-list (or a git URL)" value={source} onChange={(e) => setSource(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && source.trim() && install()} aria-label="Package source" />
         <button className="btn primary" disabled={busy || !source.trim()} onClick={install}>{busy ? 'Installing…' : 'Install'}</button>
       </div>
       {error && <div className="error">{error}</div>}

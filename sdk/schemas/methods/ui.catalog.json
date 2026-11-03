@@ -1,0 +1,23 @@
+{
+  "access": "granted",
+  "description": "The JSON of a started package’s catalog view.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "package": {
+        "type": "string"
+      },
+      "source": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "package",
+      "source"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "projects",
+  "title": "Projects",
+  "fields": {
+    "name": { "type": "text", "required": true, "description": "Name" },
+    "description": { "type": "text", "description": "What it is for" },
+    "status": { "type": "select", "options": ["active", "paused", "archived"], "required": true, "description": "Status" },
+    "started": { "type": "date", "description": "Started" }
+  }
+}

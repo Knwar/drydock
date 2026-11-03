@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Board</title>
+<style>
+  :root { color-scheme: dark light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: transparent; color: var(--text); font: 14px/1.45 var(--font, system-ui, sans-serif); }
+  button, input, textarea { font: inherit; color: inherit; }
+  .bar { display: flex; gap: 8px; margin-bottom: 12px; }
+  .bar input { flex: 1; }
+  .input { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 6px 9px; }
+  .btn { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .btn.danger { color: var(--r-fg); }
+  .lanes { display: grid; grid-template-columns: repeat(5, minmax(180px, 1fr)); gap: 10px; align-items: start; overflow-x: auto; }
+  .lane { background: var(--side); border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 8px; min-height: 120px; display: flex; flex-direction: column; gap: 6px; }
+  .lane.drop { outline: 2px dashed var(--ring); }
+  .lane h3 { margin: 2px 4px 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); display: flex; justify-content: space-between; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; cursor: grab; }
+  .card:hover { border-color: var(--border2); }
+  .card .t { cursor: pointer; }
+  .card .blocked { color: var(--a-fg); font-size: 12px; }
+  .card .moves { display: flex; justify-content: flex-end; gap: 2px; margin-top: 4px; }
+  .card .moves button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; border-radius: 4px; }
+  .card .moves button:hover { background: var(--hover); color: var(--text); }
+  .edit { display: flex; flex-direction: column; gap: 6px; }
+  .edit textarea { min-height: 80px; resize: vertical; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .toast { position: fixed; bottom: 8px; left: 8px; right: 8px; background: var(--r-bg); color: var(--r-fg); border-radius: 6px; padding: 8px 12px; }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="bar">
+  <input id="new" class="input" placeholder="Add a card to the backlog…" aria-label="New card title" />
+  <button id="add" class="btn primary">Add</button>
+</div>
+<div id="lanes" class="lanes" aria-live="polite"></div>
+<div id="toast" class="toast" hidden></div>
+<script>
+// ── the bridge to Drydock (all calls run with this package's own grant) ──
+const pending = new Map();
+let next = 1;
+let project = null;
+function call(method, params) {
+  const id = next++;
+  parent.postMessage({ drydock: 'call', id, method, params }, '*');
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const m = e.data;
+  if (!m || typeof m.drydock !== 'string') return;
+  if (m.drydock === 'init') {
+    for (const [k, v] of Object.entries(m.theme || {})) if (v) document.documentElement.style.setProperty(`--${k}`, v);
+    project = m.context && m.context.project;
+    load();
+  } else if (m.drydock === 'result' || m.drydock === 'error') {
+    const p = pending.get(m.id);
+    if (!p) return;
+    pending.delete(m.id);
+    m.drydock === 'result' ? p.resolve(m.result) : p.reject(new Error(m.error.message));
+  } else if (m.drydock === 'changed') {
+    const c = m.change || {};
+    if (c.collection === 'cards' || c.collection === '*') load();
+  }
+});
+const fit = () => parent.postMessage({ drydock: 'height', px: document.documentElement.scrollHeight + 8 }, '*');
+new ResizeObserver(fit).observe(document.body);
+
+// ── the board ──
+const LANES = [['backlog', 'Backlog'], ['queued', 'Queued'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['done', 'Done']];
+let cards = [];
+let editing = null;
+let drag = null;
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), 4000);
+}
+
+async function load() {
+  if (!project) return;
+  try {
+    cards = await call('entities.query', { collection: 'cards', where: { project }, limit: 1000 });
+    render();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function move(id, to) {
+  try {
+    await call('tools.call', { tool: 'board.move', args: { id, to } });
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function save(card, props) {
+  try {
+    await call('entities.save', { collection: 'cards', id: card.id, props: { ...card.props, ...props }, ifHash: card.hash });
+    editing = null;
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== false) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined) n.append(k);
+  return n;
+}
+
+function cardView(card, laneIndex) {
+  if (editing === card.id) {
+    const title = el('input', { class: 'input', value: card.props.title, 'aria-label': 'Card title' });
+    const req = el('textarea', { class: 'input', placeholder: 'Requirements…', 'aria-label': 'Requirements' });
+    req.value = card.props.requirements || '';
+    return el('div', { class: 'card edit' }, title, req,
+      el('label', {}, Object.assign(el('input', { type: 'checkbox', id: `b-${card.id}` }), { checked: !!card.props.blocked }), ' Blocked'),
+      el('div', { class: 'row' },
+        el('button', { class: 'btn primary', onclick: () => save(card, { title: title.value.trim() || card.props.title, requirements: req.value, blocked: document.getElementById(`b-${card.id}`).checked }) }, 'Save'),
+        el('button', { class: 'btn', onclick: () => { editing = null; render(); } }, 'Cancel'),
+        el('button', { class: 'btn danger', onclick: async () => { try { await call('entities.delete', { collection: 'cards', id: card.id }); } catch (e) { toast(e.message); } } }, 'Delete')));
+  }
+  return el('div', { class: 'card', draggable: 'true', ondragstart: () => (drag = card.id) },
+    el('div', { class: 't', role: 'button', tabindex: '0', title: 'Edit', onclick: () => { editing = card.id; render(); }, onkeydown: (e) => e.key === 'Enter' && (editing = card.id, render()) }, card.props.title),
+    card.props.blocked ? el('div', { class: 'blocked' }, 'Blocked') : null,
+    el('div', { class: 'moves' },
+      laneIndex > 0 ? el('button', { title: `Move to ${LANES[laneIndex - 1][1]}`, 'aria-label': `Move to ${LANES[laneIndex - 1][1]}`, onclick: () => move(card.id, LANES[laneIndex - 1][0]) }, '←') : null,
+      laneIndex < LANES.length - 1 ? el('button', { title: `Move to ${LANES[laneIndex + 1][1]}`, 'aria-label': `Move to ${LANES[laneIndex + 1][1]}`, onclick: () => move(card.id, LANES[laneIndex + 1][0]) }, '→') : null));
+}
+
+function render() {
+  const root = document.getElementById('lanes');
+  root.replaceChildren(...LANES.map(([lane, label], i) => {
+    const mine = cards.filter((c) => c.props.lane === lane).sort((a, b) => (a.props.order ?? 0) - (b.props.order ?? 0));
+    return el('section', {
+      class: 'lane', 'aria-label': label,
+      ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('drop'); },
+      ondragleave: (e) => e.currentTarget.classList.remove('drop'),
+      ondrop: (e) => { e.currentTarget.classList.remove('drop'); if (drag) move(drag, lane); drag = null; },
+    }, el('h3', {}, label, el('span', {}, String(mine.length))), ...mine.map((c) => cardView(c, i)), mine.length ? null : el('div', { class: 'muted' }, ' '));
+  }));
+}
+
+async function add() {
+  const input = document.getElementById('new');
+  const title = input.value.trim();
+  if (!title || !project) return;
+  try {
+    await call('entities.save', { collection: 'cards', props: { title, project, lane: 'backlog', order: Date.now() } });
+    input.value = '';
+  } catch (e) {
+    toast(e.message);
+  }
+}
+document.getElementById('add').addEventListener('click', add);
+document.getElementById('new').addEventListener('keydown', (e) => e.key === 'Enter' && add());
+</script>
+</body>
+</html>

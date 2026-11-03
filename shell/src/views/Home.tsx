@@ -1,5 +1,5 @@
 import { api, useQuery } from '../lib/api';
-import { newBoard, newNote, titleOf } from '../lib/create';
+import { newNote, titleOf } from '../lib/create';
 import { href } from '../lib/router';
 
 export function Home() {
@@ -11,8 +11,7 @@ export function Home() {
       <p className="sub mono">{status.data?.workspace}</p>
       <div className="row" style={{ marginBottom: 28 }}>
         <button className="btn primary" onClick={() => newNote()}>New note</button>
-        <button className="btn" onClick={() => newBoard()}>New board</button>
-        <a className="btn" href={href('packages')} style={{ textDecoration: 'none' }}>Add a package</a>
+        <a className="btn" href={href('settings', 'packages')} style={{ textDecoration: 'none' }}>Add a package</a>
       </div>
       <h3>Recent notes</h3>
       {recent.data?.length === 0 && <p className="muted">Nothing yet. Notes are Markdown files in the workspace’s notes folder; edit them here or in any editor.</p>}

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import type { Auth } from './auth.js';
 import type { Invoker } from './hook-bus.js';
 import { grantOf, type LoadedPackage } from './packages.js';
-import type { FilterResult, HookEvent, HookPoint, Manifest } from '@drydock/sdk';
+import type { FilterResult, HookEvent, Manifest } from '@drydock/sdk';
 
 const MAIN = join(import.meta.dirname, '..', '..', 'ext-host', 'src', 'main.ts');
 const TSX = createRequire(import.meta.url).resolve('tsx');
@@ -152,7 +152,7 @@ export class ExtensionHost implements Invoker {
     if (this.active.delete(pkg) && this.child) await this.request('deactivate', { package: pkg }).catch(() => {});
   }
 
-  async filter(pkg: string, point: HookPoint, payload: unknown): Promise<FilterResult> {
+  async filter(pkg: string, point: string, payload: unknown): Promise<FilterResult> {
     const r = await this.request<FilterResult | null>('filter', { package: pkg, point, payload });
     return r ?? undefined;
   }
@@ -162,9 +162,15 @@ export class ExtensionHost implements Invoker {
     await this.request('event', { package: pkg, event });
   }
 
-  async stream(pkg: string, point: HookPoint, payload: unknown): Promise<void> {
+  async stream(pkg: string, point: string, payload: unknown): Promise<void> {
     await this.ready(pkg);
     await this.request('stream', { package: pkg, point, payload });
+  }
+
+  /** Run one of a package's tools. */
+  async tool(pkg: string, tool: string, args: unknown): Promise<unknown> {
+    await this.ready(pkg);
+    return this.request('tool', { package: pkg, tool, args });
   }
 
   /** What a migration file declares ({ collection, version }). */

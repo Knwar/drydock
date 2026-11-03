@@ -9,10 +9,49 @@
 // caused them, and the dispatcher delivers them (dispatcher.ts).
 //
 // Streams are live and lossy: a subscriber whose queue fills is dropped.
-import { FILTER_TIMEOUT_MAX_MS, FILTER_TIMEOUT_MS, HOOK_POINTS, isHookPoint, type FilterResult, type HookEvent, type HookKind, type HookPoint, type Veto } from '@drydock/sdk';
+//
+// The points are the core's catalog plus the ones enabled packages provide
+// (<package>.<name>); a package's points come and go with the package.
+import { FILTER_TIMEOUT_MAX_MS, FILTER_TIMEOUT_MS, HOOK_POINTS, type FilterResult, type HookEvent, type HookKind, type Veto } from '@drydock/sdk';
+import { Ajv } from 'ajv';
+import { z } from 'zod';
+
+const ajv = new Ajv({ allErrors: true, strict: false });
+
+export interface PointInfo {
+  point: string;
+  kind: HookKind;
+  since: string;
+  description: string;
+  /** the package that provides and fires it; null for the core's */
+  provider: string | null;
+  /** its payload as JSON Schema */
+  payload: unknown;
+  /** why a payload does not fit, or null when it does */
+  check: (payload: unknown) => string | null;
+}
+
+const corePoints = (): Map<string, PointInfo> =>
+  new Map(
+    Object.entries(HOOK_POINTS).map(([point, spec]) => [
+      point,
+      {
+        point,
+        kind: spec.kind,
+        since: spec.since,
+        description: spec.description,
+        provider: null,
+        payload: z.toJSONSchema(spec.payload, { io: 'input', unrepresentable: 'any' }),
+        check: (v: unknown) => {
+          const r = spec.payload.safeParse(v);
+          return r.success ? null : r.error.issues.map((i) => `${i.path.join('.') || 'payload'}: ${i.message}`).join('; ');
+        },
+      },
+    ]),
+  );
 
 export interface Registration {
-  point: HookPoint;
+  point: string;
   package: string;
   priority: number;
   timeoutMs: number;
@@ -23,11 +62,11 @@ export interface Invoker {
   /** Load a package's code if it is not loaded yet. Filters await it before their timeout starts. */
   ready?(pkg: string): Promise<void>;
   /** Run a filter handler. Resolve with its result; reject if it throws. The bus enforces the timeout. */
-  filter(pkg: string, point: HookPoint, payload: unknown): Promise<FilterResult>;
+  filter(pkg: string, point: string, payload: unknown): Promise<FilterResult>;
   /** Deliver an event. Reject (or throw) to have it retried. */
   event(pkg: string, event: HookEvent): Promise<void>;
   /** Push one stream item; resolve once the handler accepted it. */
-  stream(pkg: string, point: HookPoint, payload: unknown): Promise<void>;
+  stream(pkg: string, point: string, payload: unknown): Promise<void>;
 }
 
 export interface Stats {
@@ -56,6 +95,7 @@ const percentile = (xs: number[], p: number) => {
 };
 
 export class HookBus {
+  private points = corePoints();
   private regs: Registration[] = [];
   private stats = new Map<string, Stats>();
   private streams = new Map<string, { queued: number }>();
@@ -65,11 +105,45 @@ export class HookBus {
     private log: (msg: string, data?: object) => void = () => {},
   ) {}
 
+  /** Add the points a package provides. Each must be named <package>.<name>; `schema` is its payload's JSON Schema. */
+  definePoints(pkg: string, defs: { point: string; kind: HookKind; description: string; schema?: object }[], since = '0.0.0'): void {
+    for (const d of defs) {
+      if (!d.point.startsWith(`${pkg}.`)) throw new Error(`${pkg} may only provide points named ${pkg}.<name>, not "${d.point}"`);
+      const existing = this.points.get(d.point);
+      if (existing && existing.provider !== pkg) throw new Error(`"${d.point}" is already provided`);
+      const validate = d.schema ? ajv.compile(d.schema) : null;
+      this.points.set(d.point, {
+        point: d.point,
+        kind: d.kind,
+        since,
+        description: d.description,
+        provider: pkg,
+        payload: d.schema ?? {},
+        check: (v) => (!validate || validate(v) ? null : ajv.errorsText(validate.errors, { dataVar: 'payload' })),
+      });
+    }
+  }
+
+  /** Forget a package's points, and every handler on them. */
+  undefinePoints(pkg: string): void {
+    for (const [name, info] of this.points) if (info.provider === pkg) this.points.delete(name);
+    this.regs = this.regs.filter((r) => this.points.has(r.point));
+  }
+
+  point(name: string): PointInfo | undefined {
+    return this.points.get(name);
+  }
+
+  /** Every point that can be hooked now: the core's and those of enabled packages. */
+  catalog(): PointInfo[] {
+    return [...this.points.values()];
+  }
+
   /** Replace one package's registrations (on enable, upgrade, or reload). */
   register(pkg: string, decls: { point: string; priority?: number; timeout_ms?: number }[]): void {
     this.unregister(pkg);
     for (const d of decls) {
-      if (!isHookPoint(d.point)) throw new Error(`${pkg}: "${d.point}" is not a hook point`);
+      if (!this.points.has(d.point)) throw new Error(`${pkg}: "${d.point}" is not a hook point`);
       this.regs.push({ point: d.point, package: pkg, priority: d.priority ?? 100, timeoutMs: Math.min(d.timeout_ms ?? FILTER_TIMEOUT_MS, FILTER_TIMEOUT_MAX_MS) });
     }
     this.regs.sort((a, b) => a.priority - b.priority || a.package.localeCompare(b.package));
@@ -80,17 +154,19 @@ export class HookBus {
     for (const key of this.streams.keys()) if (key.startsWith(`${pkg} `)) this.streams.delete(key);
   }
 
-  handlers(point: HookPoint): Registration[] {
+  handlers(point: string): Registration[] {
     return this.regs.filter((r) => r.point === point);
   }
 
   /** Packages that receive a point's events. */
   subscribers(point: string): string[] {
-    return isHookPoint(point) ? this.handlers(point).map((r) => r.package) : [];
+    return this.handlers(point).map((r) => r.package);
   }
 
-  kind(point: HookPoint): HookKind {
-    return HOOK_POINTS[point].kind;
+  kind(point: string): HookKind {
+    const p = this.points.get(point);
+    if (!p) throw new Error(`"${point}" is not a hook point`);
+    return p.kind;
   }
 
   private stat(point: string, pkg: string): Stats {
@@ -119,9 +195,9 @@ export class HookBus {
   }
 
   /** Run a filter point's pipeline over `payload`. */
-  async filter<T>(point: HookPoint, payload: T): Promise<{ value: T } | { veto: Veto & { package: string } }> {
+  async filter<T>(point: string, payload: T): Promise<{ value: T } | { veto: Veto & { package: string } }> {
     if (this.kind(point) !== 'filter') throw new Error(`${point} is not a filter`);
-    const schema = HOOK_POINTS[point].payload;
+    const check = this.points.get(point)!.check;
     let value = payload;
     for (const r of this.handlers(point)) {
       try {
@@ -147,10 +223,10 @@ export class HookBus {
         return { veto: { ...result.veto, package: r.package } };
       }
       if (result && 'value' in result) {
-        const parsed = schema.safeParse(result.value);
-        if (!parsed.success) {
+        const problem = check(result.value);
+        if (problem) {
           this.record(point, r.package, ms, 'error');
-          this.log('filter returned an invalid value, skipped', { point, package: r.package, error: parsed.error.message });
+          this.log('filter returned an invalid value, skipped', { point, package: r.package, error: problem });
           continue;
         }
         value = result.value as T;
@@ -161,7 +237,7 @@ export class HookBus {
   }
 
   /** Push a stream item to every subscriber; one whose queue is full is dropped. */
-  publish(point: HookPoint, payload: unknown): void {
+  publish(point: string, payload: unknown): void {
     if (this.kind(point) !== 'stream') throw new Error(`${point} is not a stream`);
     for (const r of this.handlers(point)) {
       const key = `${r.package} ${point}`;

@@ -1,0 +1,31 @@
+{
+  "access": "granted",
+  "description": "Queue an event on a point your package provides.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "point": {
+        "type": "string"
+      },
+      "payload": {}
+    },
+    "required": [
+      "point",
+      "payload"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  }
+}

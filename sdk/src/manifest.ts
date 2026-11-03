@@ -14,6 +14,47 @@ export const HookDecl = z.object({
   timeout_ms: z.number().int().positive().max(2000).optional(),
 });
 
+/** A hook point or UI slot a package offers: <package>.<name>, lowercase words joined by dots, - or _. */
+export const PackagePoint = z.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9_-]*)+$/);
+
+/** How a package draws something. No package code runs in the browser for catalog and collection views. */
+export const ViewSpec = z.discriminatedUnion('kind', [
+  /** a JSON tree of the shell's components (catalog.ts), from a file in the package */
+  z.object({ kind: z.literal('catalog'), source: z.string() }),
+  /** the package's own HTML, sandboxed, behind the message bridge */
+  z.object({ kind: z.literal('iframe'), source: z.string() }),
+  /** the generic table and form of a collection */
+  z.object({ kind: z.literal('collection'), collection: CollectionName }),
+]);
+export type ViewSpec = z.infer<typeof ViewSpec>;
+
+/** What a button, command or form does. */
+export const Action = z.discriminatedUnion('type', [
+  /** open a page: "<id>" of this package, or "<package>/<id>" */
+  z.object({ type: z.literal('navigate'), page: z.string(), params: z.array(z.string()).default([]) }),
+  /** call a tool of this package (or of one it requires) */
+  z.object({ type: z.literal('tool'), tool: z.string(), args: z.record(z.string(), z.unknown()).default({}) }),
+]);
+export type Action = z.infer<typeof Action>;
+
+/** One thing a package places into a slot. Which fields a slot needs depends on what it accepts. */
+export const Contribution = z.object({
+  slot: z.string(),
+  /** unique within the package */
+  id: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  label: z.string().optional(),
+  icon: z.string().optional(),
+  /** lower comes first */
+  order: z.number().default(100),
+  /** a link's target page: "<id>" of this package, or "<package>/<id>" */
+  page: z.string().optional(),
+  view: ViewSpec.optional(),
+  action: Action.optional(),
+});
+export type Contribution = z.infer<typeof Contribution>;
+
+export const SlotAccepts = z.enum(['link', 'view', 'command']);
+
 export const Activation = z.union([
   z.object({ onHook: z.string() }),
   z.object({ onView: z.string() }),
@@ -32,8 +73,19 @@ export const Manifest = z.object({
   main: z.string().default('src/index.ts'),
   /** schema files of the collections it owns */
   collections: z.array(z.string()).default([]),
-  views: z.array(z.object({ id: z.string(), kind: z.enum(['catalog', 'iframe']), source: z.string(), slot: z.enum(['main', 'sidebar', 'entity', 'overlay']).default('main') })).default([]),
+  /** packages it needs enabled, with version ranges */
+  requires: z.record(PackageId, z.string()).default({}),
+  /** handlers on hook points: the core's or a required package's */
   hooks: z.array(HookDecl).default([]),
+  /** hook points and UI slots it offers to other packages */
+  provides: z
+    .object({
+      hooks: z.array(z.object({ point: PackagePoint, kind: z.enum(['filter', 'event', 'stream']), description: z.string(), payload: z.string().optional() })).default([]),
+      slots: z.array(z.object({ id: PackagePoint, description: z.string(), accepts: SlotAccepts })).default([]),
+    })
+    .default({ hooks: [], slots: [] }),
+  /** what it places into slots: the core's or a required package's */
+  ui: z.array(Contribution).default([]),
   tools: z.array(z.object({ name: ToolName, description: z.string().optional(), schema: z.string().optional() })).default([]),
   capabilities: z
     .object({

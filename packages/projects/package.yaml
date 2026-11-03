@@ -1,0 +1,63 @@
+# Projects: start a project; other packages add its modules (Board, …) as tabs.
+name: projects
+version: 0.1.0
+description: Projects you work on. Other packages add a project's modules as tabs.
+hostApi: ">=0.1 <1"
+
+collections:
+  - schema/projects.json
+
+capabilities:
+  collections: { read: [projects], write: [projects] }
+
+tools:
+  - name: projects.create
+    description: Start a project. Runs projects.project.create.before, then emits projects.project.create.after.
+  - name: projects.archive
+    description: Archive a project. Runs projects.project.archive.before, then emits projects.project.archive.after.
+
+provides:
+  hooks:
+    - point: projects.project.create.before
+      kind: filter
+      description: Before a project is created. Change its fields, or veto.
+      payload: hooks/project.json
+    - point: projects.project.create.after
+      kind: event
+      description: A project was created.
+      payload: hooks/project.json
+    - point: projects.project.archive.before
+      kind: filter
+      description: Before a project is archived. Veto to keep it open.
+      payload: hooks/project.json
+    - point: projects.project.archive.after
+      kind: event
+      description: A project was archived.
+      payload: hooks/project.json
+  slots:
+    - id: projects.project.tabs
+      accepts: view
+      description: A module of a project, shown as a tab on its page. The view gets context.project, the project's id.
+    - id: projects.overview.cards
+      accepts: view
+      description: A card on a project's Overview tab. The view gets context.project, the project's id.
+
+ui:
+  - slot: shell.sidebar
+    id: nav
+    label: Projects
+    page: list
+    order: 10
+  - slot: shell.pages
+    id: list
+    view: { kind: catalog, source: ui/list.json }
+  - slot: shell.pages
+    id: new
+    view: { kind: catalog, source: ui/new.json }
+  - slot: shell.pages
+    id: project
+    view: { kind: catalog, source: ui/project.json }
+  - slot: shell.commands
+    id: new-project
+    label: New project
+    action: { type: navigate, page: new }

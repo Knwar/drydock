@@ -1,0 +1,43 @@
+# Board: a kanban board inside every project, with the lanes from the previous Drydock.
+name: board
+version: 0.1.0
+description: A kanban board for each project (backlog → queued → in progress → in review → done).
+hostApi: ">=0.1 <1"
+
+requires:
+  projects: ">=0.1 <1"
+
+collections:
+  - schema/cards.json
+
+capabilities:
+  collections: { read: [cards, projects], write: [cards] }
+
+tools:
+  - name: board.move
+    description: Move a card to another lane. Runs board.card.move.before, then emits board.card.move.after.
+
+hooks:
+  # a project with unfinished cards cannot be archived
+  - point: projects.project.archive.before
+
+provides:
+  hooks:
+    - point: board.card.move.before
+      kind: filter
+      description: Before a card moves lanes. Change where it goes, or veto.
+      payload: hooks/move.json
+    - point: board.card.move.after
+      kind: event
+      description: A card moved lanes.
+      payload: hooks/move.json
+
+ui:
+  - slot: projects.project.tabs
+    id: board
+    label: Board
+    order: 20
+    view: { kind: iframe, source: ui/board.html }
+  - slot: projects.overview.cards
+    id: in-progress
+    view: { kind: catalog, source: ui/in-progress.json }

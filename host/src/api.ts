@@ -4,8 +4,8 @@
 // result, so nothing the schemas do not allow leaves the daemon.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ErrorCode, hookCatalog, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest } from '@drydock/sdk';
-import { allowed, canRead, canWrite, type Principal } from './auth.js';
+import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest } from '@drydock/sdk';
+import { allowed, canCallTool, canRead, canWrite, type Principal } from './auth.js';
 import type { Dispatcher } from './dispatcher.js';
 import type { ExtensionHost } from './ext-host.js';
 import { newId, noteIdFromTitle } from './files.js';
@@ -49,6 +49,17 @@ const readable = (p: Principal, collection: string) => {
 const writable = (p: Principal, collection: string) => {
   if (!canWrite(p, collection)) throw new Fault(ErrorCode.Forbidden, `may not write ${collection}`);
 };
+
+/** Only the package that provides a point fires it (or the owner, for testing), with a payload that fits. */
+function fireable(p: Principal, s: Services, point: string, kind: 'filter' | 'event' | 'stream', payload: unknown): void {
+  const info = s.bus.point(point);
+  if (!info) throw new Fault(ErrorCode.NotFound, `no hook point ${point}`);
+  if (info.provider === null) throw new Fault(ErrorCode.Forbidden, `${point} is fired by the core only`);
+  if (!(p.kind === 'package' && p.id === info.provider) && p.kind !== 'user' && p.kind !== 'local') throw new Fault(ErrorCode.Forbidden, `only ${info.provider} fires ${point}`);
+  if (info.kind !== kind) throw new Fault(ErrorCode.InvalidParams, `${point} is a ${info.kind}, not a ${kind}`);
+  const problem = info.check(payload);
+  if (problem) throw new Fault(ErrorCode.InvalidParams, `payload for ${point}: ${problem}`);
+}
 
 /** A free id for a new entity: from the note's title, else time-ordered. */
 function freshId(s: Services, collection: string, props: Record<string, unknown>): string {
@@ -125,7 +136,56 @@ const HANDLERS: Handlers = {
 
   search: ({ q, limit }, p, s) => s.store.index.search(q, (c) => canRead(p, c), limit),
 
-  'hooks.list': () => hookCatalog(),
+  'hooks.list': (_params, _p, s) => s.bus.catalog().map(({ check: _, ...info }) => info),
+
+  'hooks.filter': async ({ point, payload }, p, s) => {
+    fireable(p, s, point, 'filter', payload);
+    const out = await s.bus.filter(point, payload);
+    return 'veto' in out ? { veto: out.veto } : { value: out.value };
+  },
+
+  'hooks.emit': ({ point, payload }, p, s) => {
+    fireable(p, s, point, 'event', payload);
+    const id = s.store.index.appendEvent(point, payload);
+    s.kick();
+    return { id };
+  },
+
+  'hooks.stream': ({ point, payload }, p, s) => {
+    fireable(p, s, point, 'stream', payload);
+    s.bus.publish(point, payload);
+    return { ok: true as const };
+  },
+
+  'tools.call': async ({ tool, args }, p, s) => {
+    const owner = s.packages.list().find((x) => s.packages.active(x.name)?.manifest.tools.some((t) => t.name === tool));
+    if (!owner) throw new Fault(ErrorCode.NotFound, `no started package has a tool ${tool}`);
+    if (!canCallTool(p, tool)) throw new Fault(ErrorCode.Forbidden, `may not call ${tool}`);
+    const caller = callerOf(p);
+    const out = await s.bus.filter('tool.call.before', { tool, args, caller });
+    if ('veto' in out) throw new Fault(ErrorCode.Vetoed, out.veto.message, out.veto);
+    try {
+      const result = await s.ext.tool(owner.name, tool, out.value.args);
+      s.store.index.appendEvent('tool.call.after', { tool, args: out.value.args, ok: true, caller });
+      s.kick();
+      return { result };
+    } catch (e) {
+      s.store.index.appendEvent('tool.call.after', { tool, args: out.value.args, ok: false, error: (e as Error).message, caller });
+      s.kick();
+      if (e instanceof Fault) throw e;
+      throw new Fault(ErrorCode.Internal, `${tool} failed: ${(e as Error).message}`);
+    }
+  },
+
+  'ui.contributions': (_params, _p, s) => s.packages.ui(),
+
+  'ui.catalog': ({ package: name, source }, _p, s) => {
+    const pkg = s.packages.active(name);
+    if (!pkg?.manifest.ui.some((c) => c.view?.kind === 'catalog' && c.view.source === source)) throw new Fault(ErrorCode.NotFound, `${name} has no catalog view ${source}`);
+    const parsed = CatalogView.safeParse(JSON.parse(readFileSync(join(pkg.dir, source), 'utf8')));
+    if (!parsed.success) throw new Fault(ErrorCode.SchemaViolation, `${name}/${source} is not a valid catalog view`, { errors: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) });
+    return parsed.data;
+  },
 
   'hooks.registered': (_params, _p, s) => s.bus.registered(),
 
@@ -142,7 +202,7 @@ const HANDLERS: Handlers = {
   'packages.list': (_params, _p, s) => s.manager.list(),
   'packages.install': ({ source }, _p, s) => s.manager.install(source),
   'packages.enable': ({ name }, _p, s) => s.manager.enable(name),
-  'packages.disable': ({ name }, _p, s) => s.manager.disable(name),
+  'packages.disable': ({ name, cascade }, _p, s) => s.manager.disable(name, cascade),
   'packages.upgrade': ({ name, source }, _p, s) => s.manager.upgrade(name, source),
   'packages.uninstall': ({ name }, _p, s) => s.manager.uninstall(name),
 
@@ -166,7 +226,7 @@ const HANDLERS: Handlers = {
     const file = readWorkspaceFile(s.store.ws);
     if (pkg !== null && !s.packages.active(pkg)) throw new Fault(ErrorCode.NotFound, `no enabled package ${pkg}`);
     writeWorkspaceFile(s.store.ws, { ...file, theme: pkg });
-    s.store.collectionsChanged(); // tells clients to reload what they show
+    s.store.workspaceChanged(); // tells clients to reload what they show
     return { active: pkg };
   },
 

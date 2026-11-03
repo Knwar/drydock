@@ -30,6 +30,11 @@ function apis(client: Client): { read: ReadApi; full: HostApi } {
     ...read,
     save: (input) => client.call('entities.save', input),
     delete: async (collection, id) => (await client.call('entities.delete', { collection, id })).deleted,
+    hooks: {
+      filter: (point, payload) => client.call('hooks.filter', { point, payload }) as never,
+      emit: async (point, payload) => void (await client.call('hooks.emit', { point, payload })),
+      stream: async (point, payload) => void (await client.call('hooks.stream', { point, payload })),
+    },
   };
   return { read: Object.freeze(read), full: Object.freeze(full) };
 }
@@ -76,6 +81,13 @@ const handlers: Record<string, (p: any) => Promise<unknown>> = {
     if (!fn) throw new Error(`${p.package} has no handler for ${p.point}`);
     await fn(p.payload, ctx(p.package, l.read));
     return null;
+  },
+
+  async tool(p: { package: string; tool: string; args: unknown }) {
+    const l = need(p.package);
+    const fn = l.def.tools?.[p.tool.slice(p.package.length + 1)] ?? l.def.tools?.[p.tool];
+    if (!fn) throw new Error(`${p.package} has no code for ${p.tool}`);
+    return (await fn(p.args, ctx(p.package, l.full))) ?? null;
   },
 
   async migrationInfo(p: { dir: string; file: string }) {

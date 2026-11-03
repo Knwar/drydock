@@ -1,6 +1,7 @@
 import { api, useQuery } from '../lib/api';
-import { newBoard, newNote, titleOf } from '../lib/create';
+import { newNote, titleOf } from '../lib/create';
 import { href } from '../lib/router';
+import { findPage, inSlot, pageRoute, useUi } from '../lib/ui';
 
 interface Props {
   route: string[];
@@ -11,7 +12,7 @@ interface Props {
 
 export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
   const notes = useQuery(() => api.call('entities.list', { collection: 'notes', limit: 50 }), [], ['notes']);
-  const boards = useQuery(() => api.call('entities.list', { collection: 'boards', limit: 50 }), [], ['boards']);
+  const ui = useUi();
   const collections = useQuery(() => api.call('collections.list'), []);
   const on = (...r: string[]) => (r.every((x, i) => route[i] === x) && route.length === r.length ? 'on' : undefined);
 
@@ -29,10 +30,14 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
         {notes.data?.map((n) => <a key={n.id} href={href('notes', n.id)} className={on('notes', n.id)}>{titleOf(n)}</a>)}
       </section>
 
+      {/* what packages placed in the sidebar */}
       <section>
-        <h4>Boards <button title="New board" onClick={() => newBoard()}>+</button></h4>
-        {boards.data?.length === 0 && <div className="empty">No boards yet</div>}
-        {boards.data?.map((b) => <a key={b.id} href={href('boards', b.id)} className={on('boards', b.id)}>{titleOf(b)}</a>)}
+        {inSlot(ui.data, 'shell.sidebar').map((link) => {
+          const page = findPage(ui.data, link.page!, link.package);
+          if (!page) return null;
+          const to = pageRoute(page.package, page.id);
+          return <a key={`${link.package}:${link.id}`} href={href(...to)} className={route[0] === 'p' && route[1] === page.package && route[2] === page.id ? 'on' : undefined}>{link.label}</a>;
+        })}
       </section>
 
       <section>
@@ -42,8 +47,7 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
       </section>
 
       <section style={{ marginTop: 'auto' }}>
-        <a href={href('packages')} className={on('packages')}>Packages</a>
-        <a href={href('inspector')} className={on('inspector')}>Hook inspector</a>
+        <a href={href('settings')} className={route[0] === 'settings' ? 'on' : undefined}>Settings</a>
       </section>
     </nav>
   );

@@ -26,7 +26,7 @@ import { readWorkspaceFile, writeWorkspaceFile, type WorkspacePaths } from './wo
 const SKIP = new Set(['.git', 'node_modules', '.DS_Store']);
 
 /** Capabilities, normalized so two sets compare by content. */
-const caps = (m: Manifest) => ({
+export const caps = (m: Manifest) => ({
   collections: { read: [...m.capabilities.collections.read].sort(), write: [...m.capabilities.collections.write].sort() },
   network: m.capabilities.network,
   connectors: [...m.capabilities.connectors].sort(),
@@ -79,6 +79,8 @@ export class PackageManager {
       needsApproval: Boolean(p.manifest && asksForMore(entry?.approved, caps(p.manifest))),
       source: entry?.source ?? null,
       error: p.error,
+      requires: p.manifest?.requires ?? {},
+      dependents: this.packages.dependents(name),
     };
   }
 
@@ -131,7 +133,7 @@ export class PackageManager {
       this.store.index.appendEvent('package.install.after', { package: manifest.name, version: manifest.version, source });
       this.kick();
       commitAll(this.ws.root, `Install ${manifest.name} ${manifest.version}`);
-      this.store.collectionsChanged();
+      this.store.workspaceChanged();
       return this.info(manifest.name);
     } finally {
       got.cleanup();
@@ -142,23 +144,35 @@ export class PackageManager {
     const p = this.packages.get(name);
     if (!p) throw new Fault(ErrorCode.NotFound, `no package ${name}`);
     if (!p.manifest) throw new Fault(ErrorCode.InvalidParams, `${name} cannot be enabled: ${p.error}`);
+    // everything it requires must be on first; the caller can enable those and try again
+    const needs = Object.keys(p.manifest.requires).filter((dep) => !this.packages.active(dep));
+    if (needs.length) {
+      const missing = needs.filter((dep) => !this.packages.get(dep));
+      throw new Fault(ErrorCode.Conflict, missing.length ? `${name} needs ${missing.join(', ')}, which ${missing.length > 1 ? 'are' : 'is'} not installed` : `${name} needs ${needs.join(', ')} turned on first`, { needs, missing });
+    }
     const file = readWorkspaceFile(this.ws);
     file.packages[name] = { ...file.packages[name], enabled: true, approved: caps(p.manifest) };
     writeWorkspaceFile(this.ws, file);
     this.packages.load();
-    this.store.collectionsChanged();
+    this.store.workspaceChanged();
     return this.info(name);
   }
 
-  async disable(name: string): Promise<PackageInfo> {
+  /** Turn a package off. While enabled packages need it, refuse unless `cascade` turns those off too. */
+  async disable(name: string, cascade = false): Promise<{ disabled: string[] }> {
     if (!this.packages.get(name)) throw new Fault(ErrorCode.NotFound, `no package ${name}`);
     const file = readWorkspaceFile(this.ws);
-    file.packages[name] = { ...file.packages[name], enabled: false };
+    const dependents = this.packages.dependents(name).filter((d) => file.packages[d]?.enabled);
+    if (dependents.length && !cascade) throw new Fault(ErrorCode.Conflict, `${dependents.join(', ')} ${dependents.length > 1 ? 'need' : 'needs'} ${name}; turn ${dependents.length > 1 ? 'them' : 'it'} off too?`, { dependents });
+    const disabled = [...dependents, name];
+    for (const n of disabled) {
+      file.packages[n] = { ...file.packages[n], enabled: false };
+      await this.ext.deactivate(n);
+    }
     writeWorkspaceFile(this.ws, file);
-    await this.ext.deactivate(name);
     this.packages.load();
-    this.store.collectionsChanged();
-    return this.info(name);
+    this.store.workspaceChanged();
+    return { disabled };
   }
 
   async upgrade(name: string, source?: string): Promise<PackageInfo> {
@@ -250,6 +264,8 @@ export class PackageManager {
   async uninstall(name: string): Promise<{ archived: string[] }> {
     const p = this.packages.get(name);
     if (!p) throw new Fault(ErrorCode.NotFound, `no package ${name}`);
+    const dependents = this.packages.dependents(name);
+    if (dependents.length) throw new Fault(ErrorCode.Conflict, `${dependents.join(', ')} ${dependents.length > 1 ? 'need' : 'needs'} ${name}; remove ${dependents.length > 1 ? 'them' : 'it'} first`, { dependents });
     await this.ext.deactivate(name);
     const archived: string[] = [];
     for (const c of this.store.index.collections()) {

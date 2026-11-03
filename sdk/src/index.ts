@@ -6,3 +6,4 @@ export * from './rpc.js';
 export * from './workspace.js';
 export * from './client.js';
 export * from './package-api.js';
+export * from './catalog.js';

@@ -1,0 +1,62 @@
+{
+  "access": "granted",
+  "description": "Run the filters on a point your package provides. Returns the filtered value or the veto.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "point": {
+        "type": "string"
+      },
+      "payload": {}
+    },
+    "required": [
+      "point",
+      "payload"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "anyOf": [
+      {
+        "type": "object",
+        "properties": {
+          "value": {}
+        },
+        "required": [
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "veto": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "package": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "package"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "veto"
+        ],
+        "additionalProperties": false
+      }
+    ]
+  }
+}

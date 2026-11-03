@@ -33,11 +33,53 @@ describe('package manifests', () => {
     bad('name: x\nversion: 0.1.0\nhostApi: ">=2"\n', /needs host API/);
     bad('name: x\nversion: 0.1.0\nhostApi: "nonsense"\n', /not a version range/);
     bad('name: x\nversion: 0.1.0\nhostApi: ">=0.1"\ntrust: registry\n', /isolated runtime/);
-    bad('name: x\nversion: 0.1.0\nhostApi: ">=0.1"\nhooks: [{ point: entity.saved }]\n', /not a hook point/);
+    bad('name: x\nversion: 0.1.0\nhostApi: ">=0.1"\nrequires: { x: "1" }\n', /cannot require itself/);
+    bad('name: x\nversion: 0.1.0\nhostApi: ">=0.1"\nprovides: { hooks: [{ point: other.thing, kind: event, description: d }] }\n', /must be named x\./);
+    bad('name: x\nversion: 0.1.0\nhostApi: ">=0.1"\nui: [{ slot: shell.pages, id: p, view: { kind: iframe, source: index.html } }]\n', /ui\/ folder/);
     bad('name: x\nversion: 0.1.0\nhostApi: ">=0.1"\ntools: [{ name: other.do }]\n', /must be named x\./);
     bad('name: x\nversion: 0.1.0\nhostApi: ">=0.1"\nmain: ../../evil.ts\n', /outside the package/);
     bad('name: X\n', /package.yaml: /);
     assert.throws(() => readManifest(join(tmp, 'missing')), /no package.yaml/);
+  });
+});
+
+describe('dependencies, provided hooks and slots', () => {
+  it('starts packages in dependency order; a package can hook and fill what the packages it requires provide', () => {
+    const ws = setupWorkspace(join(tmp, 'deps'), { DRYDOCK_HOME: join(tmp, 'home2') });
+    const store = new Store(ws, new Index(':memory:'));
+    const bus = new HookBus({ filter: async () => undefined, event: async () => {}, stream: async () => {} });
+    const yaml = (name: string, rest: string) => `name: ${name}\nversion: 0.2.0\nhostApi: ">=0.1"\n${rest}`;
+    pkg(join(ws.packages, 'base'), yaml('base', 'provides:\n  hooks: [{ point: base.thing.before, kind: filter, description: d, payload: hooks/thing.json }]\n  slots: [{ id: base.tabs, accepts: view, description: tabs }]\nui: [{ slot: shell.sidebar, id: home, label: Base, page: main }, { slot: shell.pages, id: main, view: { kind: catalog, source: ui/main.json } }]\n'), {
+      'hooks/thing.json': JSON.stringify({ type: 'object', required: ['n'], properties: { n: { type: 'number' } } }),
+      'ui/main.json': '{}',
+    });
+    pkg(join(ws.packages, 'addon'), yaml('addon', 'requires: { base: ">=0.2 <1" }\nhooks: [{ point: base.thing.before }]\nui: [{ slot: base.tabs, id: extra, label: Extra, view: { kind: catalog, source: ui/tab.json } }]\n'), { 'ui/tab.json': '{}' });
+    pkg(join(ws.packages, 'stranger'), yaml('stranger', 'hooks: [{ point: base.thing.before }]\n'));
+    pkg(join(ws.packages, 'old'), yaml('old', 'requires: { base: ">=1" }\n'));
+    pkg(join(ws.packages, 'wrongslot'), yaml('wrongslot', 'ui: [{ slot: shell.sidebar, id: x, label: X }]\n'));
+    const enable = (names: string[], off: string[] = []) => writeWorkspaceFile(ws, { ...readWorkspaceFile(ws), packages: Object.fromEntries([...names.map((n) => [n, { enabled: true }]), ...off.map((n) => [n, { enabled: false }])]) });
+    enable(['addon', 'base', 'stranger', 'old', 'wrongslot']);
+
+    const packages = new Packages(ws, bus, store);
+    packages.load();
+    assert.ok(packages.active('base') && packages.active('addon'), 'addon is listed first but starts after base');
+    assert.equal(bus.point('base.thing.before')?.provider, 'base');
+    assert.equal(bus.point('base.thing.before')!.check({ n: 'x' }), 'payload/n must be number');
+    assert.deepEqual(bus.handlers('base.thing.before').map((r) => r.package), ['addon']);
+    assert.match(packages.get('stranger')!.error!, /does not require/);
+    assert.match(packages.get('old')!.error!, /needs base >=1; 0.2.0 is installed/);
+    assert.match(packages.get('wrongslot')!.error!, /needs a page/);
+    const ui = packages.ui();
+    assert.deepEqual(ui.items.map((i) => `${i.package}:${i.slot}:${i.id}`), ['addon:base.tabs:extra', 'base:shell.sidebar:home', 'base:shell.pages:main']);
+    assert.ok(ui.slots.some((sl) => sl.id === 'base.tabs' && sl.provider === 'base'));
+    assert.deepEqual(packages.dependents('base'), ['addon', 'old']);
+
+    enable(['addon', 'stranger'], ['base']);
+    packages.load();
+    assert.match(packages.get('addon')!.error!, /needs base, which is turned off/);
+    assert.equal(bus.point('base.thing.before'), undefined, 'its points go with it');
+    assert.deepEqual(packages.ui().items, []);
+    store.index.close();
   });
 });
 

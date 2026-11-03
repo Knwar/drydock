@@ -17,6 +17,15 @@ export interface ReadApi {
 export interface HostApi extends ReadApi {
   save(input: Params<'entities.save'> & EntityInput): Promise<Entity>;
   delete(collection: string, id: string): Promise<boolean>;
+  /** Fire the hook points this package provides (provides.hooks). */
+  hooks: {
+    /** Run the filters: the filtered payload, or the veto that stopped it. */
+    filter<T>(point: string, payload: T): Promise<{ value: T } | { veto: { code: string; message: string; package: string } }>;
+    /** Queue an event; handlers get it at least once. */
+    emit(point: string, payload: unknown): Promise<void>;
+    /** Push a live item to stream subscribers. */
+    stream(point: string, payload: unknown): Promise<void>;
+  };
 }
 
 export interface Context<A extends ReadApi = ReadApi> {
@@ -30,13 +39,14 @@ type FilterPoint = { [P in HookPoint]: P extends `${string}.before` | 'agent.sel
 type EventPoint = { [P in HookPoint]: P extends `${string}.after` ? P : never }[HookPoint];
 type StreamPoint = { [P in HookPoint]: P extends `${string}.stream` ? P : never }[HookPoint];
 
+/** Handlers keyed by point. The core's points are typed; other packages' points take `any` payloads (their JSON Schema is checked at runtime). */
 export type Hooks = {
   [P in FilterPoint]?: (payload: HookPayload<P>, ctx: Context<ReadApi>) => FilterResult<HookPayload<P>> | Promise<FilterResult<HookPayload<P>>>;
 } & {
   [P in EventPoint]?: (event: HookEvent<P>, ctx: Context<HostApi>) => void | Promise<void>;
 } & {
   [P in StreamPoint]?: (item: HookPayload<P>, ctx: Context<ReadApi>) => void | Promise<void>;
-};
+} & Record<string, (arg: any, ctx: any) => unknown>;
 
 export interface PackageDefinition {
   hooks?: Hooks;

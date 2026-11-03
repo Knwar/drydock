@@ -40,13 +40,13 @@ export class Store {
     return () => this.listeners.delete(fn);
   }
 
-  /** Live notice that the set of collections or their schemas may have changed (packages, schema files). */
-  onCollections(fn: () => void): () => void {
+  /** Live notice that packages, collections, schemas, UI contributions or the theme may have changed. */
+  onWorkspace(fn: () => void): () => void {
     this.collectionListeners.add(fn);
     return () => this.collectionListeners.delete(fn);
   }
 
-  collectionsChanged(): void {
+  workspaceChanged(): void {
     for (const fn of this.collectionListeners) fn();
   }
 
@@ -71,7 +71,7 @@ export class Store {
     for (const name of live) this.index.setCollection(name, this.readSchema(join(this.ws.collections, name), name));
     for (const [name, dir] of archived) this.index.setCollection(name, this.readSchema(dir, name), true);
     for (const c of this.index.collections()) if (!live.has(c.name) && !archived.has(c.name)) this.index.removeCollection(c.name);
-    this.collectionsChanged();
+    this.workspaceChanged();
   }
 
   private readSchema(dir: string, name: string): CollectionSchema | null {
@@ -89,7 +89,7 @@ export class Store {
     const s = CollectionSchema.parse(schema);
     writeAtomic(join(this.ws.collections, s.name, 'schema.json'), JSON.stringify(s, null, 2) + '\n');
     this.index.setCollection(s.name, s);
-    this.collectionsChanged();
+    this.workspaceChanged();
     return s;
   }
 

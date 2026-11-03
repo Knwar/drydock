@@ -1,0 +1,12 @@
+{
+  "root": {
+    "type": "stack",
+    "children": [
+      { "type": "heading", "text": "New project" },
+      { "type": "form",
+        "collection": "projects",
+        "fields": ["name", "description"],
+        "submit": { "label": "Start project", "tool": "projects.create", "then": { "type": "navigate", "page": "project", "params": ["{{result.id}}"] } } }
+    ]
+  }
+}

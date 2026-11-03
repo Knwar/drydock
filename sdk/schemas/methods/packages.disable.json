@@ -1,12 +1,16 @@
 {
   "access": "owner",
-  "description": "Disable a package. Its data stays live.",
+  "description": "Disable a package. Its data stays live. Refused (Conflict, data.dependents) while enabled packages need it, unless cascade turns those off first.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
       "name": {
         "type": "string"
+      },
+      "cascade": {
+        "default": false,
+        "type": "boolean"
       }
     },
     "required": [
@@ -17,51 +21,15 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
-      "name": {
-        "type": "string"
-      },
-      "version": {
-        "type": "string"
-      },
-      "description": {
-        "type": [
-          "string",
-          "null"
-        ]
-      },
-      "enabled": {
-        "type": "boolean"
-      },
-      "active": {
-        "type": "boolean"
-      },
-      "capabilities": {},
-      "needsApproval": {
-        "type": "boolean"
-      },
-      "source": {
-        "type": [
-          "string",
-          "null"
-        ]
-      },
-      "error": {
-        "type": [
-          "string",
-          "null"
-        ]
+      "disabled": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "required": [
-      "name",
-      "version",
-      "description",
-      "enabled",
-      "active",
-      "capabilities",
-      "needsApproval",
-      "source",
-      "error"
+      "disabled"
     ],
     "additionalProperties": false
   }

@@ -1,0 +1,12 @@
+{
+  "root": {
+    "type": "card",
+    "title": "In progress",
+    "children": [
+      { "type": "table",
+        "data": { "method": "entities.query", "params": { "collection": "cards", "where": { "project": "{{context.project}}", "lane": "in_progress" } } },
+        "columns": [ { "label": "Card", "value": "{{item.props.title}}" } ],
+        "empty": "Nothing in progress." }
+    ]
+  }
+}

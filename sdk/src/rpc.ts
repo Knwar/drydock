@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from './entities.js';
 import { HookKind } from './hooks.js';
+import { Contribution } from './manifest.js';
 
 export const RpcRequest = z.object({
   jsonrpc: z.literal('2.0'),
@@ -42,7 +43,7 @@ const m = <P extends z.ZodType, R extends z.ZodType>(access: Access, description
 
 const Ref = z.object({ collection: CollectionName, id: EntityId });
 
-export const HookInfo = z.object({ point: z.string(), kind: HookKind, since: z.string(), description: z.string(), payload: z.unknown() });
+export const HookInfo = z.object({ point: z.string(), kind: HookKind, since: z.string(), description: z.string(), payload: z.unknown(), provider: z.string().nullable() });
 
 /** A theme's design tokens: CSS custom property names (without the leading --) to values, for both schemes or per scheme. */
 const TokenMap = z.record(z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), z.string().max(200).regex(/^[^;{}<>\\]*$/, 'no ; { } < > or backslashes'));
@@ -61,6 +62,10 @@ export const PackageInfo = z.object({
   needsApproval: z.boolean(),
   source: z.string().nullable(),
   error: z.string().nullable(),
+  /** packages it needs, with version ranges */
+  requires: z.record(z.string(), z.string()),
+  /** installed packages that need it (directly or through others) */
+  dependents: z.array(z.string()),
 });
 export type PackageInfo = z.infer<typeof PackageInfo>;
 
@@ -92,10 +97,27 @@ export const METHODS = {
 
   'packages.list': m('granted', 'Installed packages and whether each is enabled and active.', z.object({}).default({}), z.array(PackageInfo)),
   'packages.install': m('owner', 'Install a package from a folder path or a git URL. It starts disabled.', z.object({ source: z.string().min(1) }), PackageInfo),
-  'packages.enable': m('owner', 'Enable a package, approving the capabilities it asks for.', z.object({ name: z.string() }), PackageInfo),
-  'packages.disable': m('owner', 'Disable a package. Its data stays live.', z.object({ name: z.string() }), PackageInfo),
+  'packages.enable': m('owner', 'Enable a package, approving the capabilities it asks for. Refused (Conflict, data.needs) while a package it requires is off.', z.object({ name: z.string() }), PackageInfo),
+  'packages.disable': m('owner', 'Disable a package. Its data stays live. Refused (Conflict, data.dependents) while enabled packages need it, unless cascade turns those off first.', z.object({ name: z.string(), cascade: z.boolean().default(false) }), z.object({ disabled: z.array(z.string()) })),
   'packages.upgrade': m('owner', 'Upgrade a package from its source (or a new one), running its migrations.', z.object({ name: z.string(), source: z.string().optional() }), PackageInfo),
   'packages.uninstall': m('owner', 'Remove a package. Its collections are archived, never deleted.', z.object({ name: z.string() }), z.object({ archived: z.array(z.string()) })),
+
+  'hooks.filter': m('granted', 'Run the filters on a point your package provides. Returns the filtered value or the veto.', z.object({ point: z.string(), payload: z.unknown() }), z.union([z.object({ value: z.unknown() }), z.object({ veto: z.object({ code: z.string(), message: z.string(), package: z.string() }) })])),
+  'hooks.emit': m('granted', 'Queue an event on a point your package provides.', z.object({ point: z.string(), payload: z.unknown() }), z.object({ id: z.number() })),
+  'hooks.stream': m('granted', 'Push one item to the subscribers of a stream point your package provides.', z.object({ point: z.string(), payload: z.unknown() }), z.object({ ok: z.literal(true) })),
+
+  'tools.call': m('granted', 'Call a package tool. Runs tool.call.before filters.', z.object({ tool: z.string(), args: z.unknown().default({}) }), z.object({ result: z.unknown() })),
+
+  'ui.contributions': m(
+    'granted',
+    'Every UI slot that exists now and what started packages placed in them, in order.',
+    z.object({}).default({}),
+    z.object({
+      slots: z.array(z.object({ id: z.string(), accepts: z.enum(['link', 'view', 'command']), description: z.string(), provider: z.string().nullable() })),
+      items: z.array(Contribution.extend({ package: z.string() })),
+    }),
+  ),
+  'ui.catalog': m('granted', 'The JSON of a started package’s catalog view.', z.object({ package: z.string(), source: z.string() }), z.unknown()),
 
   'themes.list': m('granted', 'Enabled packages that carry a theme, and which one is in use.', z.object({}).default({}), z.object({ active: z.string().nullable(), themes: z.array(z.object({ package: z.string(), tokens: ThemeTokens.nullable(), error: z.string().nullable() })) })),
   'themes.use': m('owner', 'Use a theme package (null for the built-in look).', z.object({ package: z.string().nullable() }), z.object({ active: z.string().nullable() })),

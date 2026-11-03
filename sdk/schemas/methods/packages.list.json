@@ -46,6 +46,21 @@
             "string",
             "null"
           ]
+        },
+        "requires": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "dependents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -57,7 +72,9 @@
         "capabilities",
         "needsApproval",
         "source",
-        "error"
+        "error",
+        "requires",
+        "dependents"
       ],
       "additionalProperties": false
     }

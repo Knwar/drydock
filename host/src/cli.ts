@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createClient } from '@drydock/sdk';
+import { installBundled } from './bundled.js';
 import { DEFAULT_PORT, runFile } from './daemon.js';
 import { installService, serviceInstalled, uninstallService } from './service.js';
 import { drydockHome, readConfig, setupWorkspace, writeConfig } from './workspace.js';
@@ -152,7 +153,8 @@ async function main(): Promise<void> {
   if (cmd === 'init') {
     if (!args[0]) fail('Which folder? drydock init ~/Documents/Drydock');
     const ws = setupWorkspace(resolve(args[0].replace(/^~(?=$|\/)/, homedir())));
-    console.log(`\n  ${green('●')} Workspace ready: ${bold(short(ws.root))}\n\n  Start Drydock with: ${bold('drydock start')}\n`);
+    const added = installBundled(ws);
+    console.log(`\n  ${green('●')} Workspace ready: ${bold(short(ws.root))}${added.length ? `\n  ${dim('Packages')}    ${added.join(', ')} (turn any off in Settings)` : ''}\n\n  Start Drydock with: ${bold('drydock start')}\n`);
     return;
   }
   if (cmd === 'start') return start(args);

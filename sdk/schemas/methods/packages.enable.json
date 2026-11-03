@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "Enable a package, approving the capabilities it asks for.",
+  "description": "Enable a package, approving the capabilities it asks for. Refused (Conflict, data.needs) while a package it requires is off.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -50,6 +50,21 @@
           "string",
           "null"
         ]
+      },
+      "requires": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "dependents": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "required": [
@@ -61,7 +76,9 @@
       "capabilities",
       "needsApproval",
       "source",
-      "error"
+      "error",
+      "requires",
+      "dependents"
     ],
     "additionalProperties": false
   }

@@ -6,13 +6,12 @@ import { Sidebar } from './components/Sidebar';
 import { useRoute } from './lib/router';
 import { useTheme } from './lib/theme';
 import { useThemeTokens } from './lib/theme-tokens';
-import { BoardView } from './views/BoardView';
 import { CollectionView } from './views/CollectionView';
 import { Home } from './views/Home';
-import { InspectorView } from './views/InspectorView';
 import { NoteView } from './views/NoteView';
-import { PackagesView } from './views/PackagesView';
+import { PackagePage } from './views/PackagePage';
 import { RecordView } from './views/RecordView';
+import { SettingsView } from './views/SettingsView';
 
 export function App() {
   const route = useRoute();
@@ -34,11 +33,13 @@ export function App() {
   const [section, a, b] = route;
   let view;
   if (section === 'notes' && a) view = <NoteView key={a} id={a} />;
-  else if (section === 'boards' && a) view = <BoardView key={a} id={a} />;
   else if (section === 'c' && a && b) view = <RecordView key={`${a}/${b}`} collection={a} id={b} />;
   else if (section === 'c' && a) view = <CollectionView key={a} collection={a} />;
-  else if (section === 'packages') view = <PackagesView />;
-  else if (section === 'inspector') view = <InspectorView />;
+  else if (section === 'p' && a && b) view = <PackagePage key={route.join('/')} pkg={a} id={b} params={route.slice(3)} />;
+  else if (section === 'settings') view = <SettingsView section={a} />;
+  // old addresses
+  else if (section === 'packages') view = <SettingsView section="packages" />;
+  else if (section === 'inspector') view = <SettingsView section="inspector" />;
   else view = <Home />;
 
   return (

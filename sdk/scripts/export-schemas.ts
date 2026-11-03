@@ -3,7 +3,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { CollectionSchema, Entity, EntityInput, hookCatalog, Manifest, METHODS, WorkspaceFile } from '../src/index.js';
+import { CatalogView, CollectionSchema, Entity, EntityInput, hookCatalog, Manifest, METHODS, ThemeTokens, WorkspaceFile } from '../src/index.js';
 
 const out = join(import.meta.dirname, '..', 'schemas');
 rmSync(out, { recursive: true, force: true });
@@ -18,6 +18,8 @@ write('entity-input.json', json(EntityInput, 'input'));
 write('collection-schema.json', json(CollectionSchema, 'input'));
 write('package-manifest.json', json(Manifest, 'input'));
 write('workspace.json', json(WorkspaceFile, 'input'));
+write('catalog-view.json', json(CatalogView, 'input'));
+write('theme-tokens.json', json(ThemeTokens, 'input'));
 for (const h of hookCatalog()) write(`hooks/${h.point}.json`, { kind: h.kind, since: h.since, description: h.description, payload: h.payload });
 for (const [name, spec] of Object.entries(METHODS))
   write(`methods/${name}.json`, { access: spec.access, description: spec.description, params: json(spec.params, 'input'), result: json(spec.result, 'output') });

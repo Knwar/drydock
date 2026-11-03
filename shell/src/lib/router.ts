@@ -1,4 +1,4 @@
-// Hash routes: #/notes/<id>, #/boards/<id>, #/c/<collection>[/<id>], #/packages, #/inspector.
+// Hash routes: #/notes/<id>, #/c/<collection>[/<id>], #/p/<package>/<page>[/<params…>], #/settings[/<section>].
 import { useEffect, useState } from 'react';
 
 export const parts = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);

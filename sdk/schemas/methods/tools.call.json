@@ -1,0 +1,30 @@
+{
+  "access": "granted",
+  "description": "Call a package tool. Runs tool.call.before filters.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "tool": {
+        "type": "string"
+      },
+      "args": {
+        "default": {}
+      }
+    },
+    "required": [
+      "tool"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "result": {}
+    },
+    "required": [
+      "result"
+    ],
+    "additionalProperties": false
+  }
+}

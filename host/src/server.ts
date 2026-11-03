@@ -11,6 +11,7 @@ import { ErrorCode, RpcRequest, type EntityChanged } from '@drydock/sdk';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { dispatch, Fault, type Services } from './api.js';
 import { canRead, type Auth, type Principal } from './auth.js';
+import { grantOf } from './packages.js';
 import { checkRequest, gatePolicy, type GatePolicy } from './request-gate.js';
 
 const MAX_BODY = 10 * 1024 * 1024;
@@ -53,8 +54,8 @@ export class ApiServer {
       this.wss.handleUpgrade(req, socket, head, (ws) => this.socket(ws, p));
     });
     services.store.onChange((c) => this.notify(c));
-    services.store.onCollections(() => {
-      for (const ws of this.subs.keys()) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'collections.changed', params: {} }));
+    services.store.onWorkspace(() => {
+      for (const ws of this.subs.keys()) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'workspace.changed', params: {} }));
     });
   }
 
@@ -130,6 +131,8 @@ export class ApiServer {
       return;
     }
     if (req.method === 'GET' && path.startsWith('/app/')) return this.shell(path.slice('/app/'.length), res);
+    const pkgFile = req.method === 'GET' ? /^\/pkg\/([a-z][a-z0-9-]*)\/ui\/(.+)$/.exec(path) : null;
+    if (pkgFile) return this.packageFile(pkgFile[1], pkgFile[2], res);
 
     if (path !== '/rpc') return send(404, { error: 'not found' });
     if (req.method !== 'POST') return send(405, { error: 'POST only' });
@@ -146,13 +149,49 @@ export class ApiServer {
     } catch {
       return send(400, { jsonrpc: '2.0', id: null, error: { code: ErrorCode.ParseError, message: 'body is not JSON' } });
     }
-    const p = this.auth.resolve({ authorization: req.headers.authorization, cookie: req.headers.cookie });
+    const p = this.asPackage(this.auth.resolve({ authorization: req.headers.authorization, cookie: req.headers.cookie }), req.headers['x-drydock-package']);
+    if (!p) return send(403, { jsonrpc: '2.0', id: null, error: { code: ErrorCode.Forbidden, message: 'no such started package to act as' } });
     const out = await this.rpc(raw, p);
     if (!out) {
       res.writeHead(204).end();
       return;
     }
     send(200, out);
+  }
+
+  /**
+   * The shell acting for a package's view (a catalog or an iframe) sends
+   * x-drydock-package: the call then runs with that package's grant, never
+   * more than it. Only the owner may ask; it only ever lowers privileges.
+   */
+  private asPackage(p: Principal, header: string | string[] | undefined): Principal | null {
+    if (header === undefined) return p;
+    const name = Array.isArray(header) ? header[0] : header;
+    if (p.kind !== 'user' && p.kind !== 'local') return null;
+    const pkg = this.services.packages.active(name);
+    return pkg ? { kind: 'package', id: name, grant: grantOf(pkg.manifest) } : null;
+  }
+
+  /**
+   * A file from a started package's ui/ folder, for its iframe views. Served
+   * with a sandbox policy: the page gets an opaque origin, so it can reach
+   * neither the API nor the shell except through the shell's message bridge.
+   */
+  private packageFile(name: string, rel: string, res: ServerResponse): void {
+    const pkg = this.services.packages.active(name);
+    const root = pkg ? join(pkg.dir, 'ui') : null;
+    const file = root ? normalize(join(root, decodeURIComponent(rel))) : null;
+    if (!root || !file || !file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) {
+      res.writeHead(404, { 'content-type': 'text/plain' }).end('not found');
+      return;
+    }
+    res.writeHead(200, {
+      'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+      'cache-control': 'no-cache',
+      'content-security-policy': "sandbox allow-scripts allow-forms; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-ancestors 'self'",
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(readFileSync(file));
   }
 
   /** A file of the built shell; any path that is not a file is the app itself (client-side routes). */

@@ -50,7 +50,7 @@ describe('Phase 1 gate', () => {
     // a schema-only package from a git URL
     await d.client.call('packages.install', { source: `file://${repo}` });
     await d.client.call('packages.enable', { name: 'reading-list' });
-    await until(() => got.some((m) => m.method === 'collections.changed'), 5000, 'collections notification');
+    await until(() => got.some((m) => m.method === 'workspace.changed'), 5000, 'collections notification');
     const books = (await d.client.call('collections.list')).find((c) => c.name === 'books');
     assert.equal(books?.schema?.title, 'Books');
     assert.equal(books?.schema?.owner, 'reading-list');

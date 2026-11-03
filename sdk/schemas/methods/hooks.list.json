@@ -30,14 +30,21 @@
         "description": {
           "type": "string"
         },
-        "payload": {}
+        "payload": {},
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       },
       "required": [
         "point",
         "kind",
         "since",
         "description",
-        "payload"
+        "payload",
+        "provider"
       ],
       "additionalProperties": false
     }

@@ -56,7 +56,7 @@ activation:
     );
     assert.equal(m.main, 'src/index.ts');
     assert.equal(m.hooks[1].priority, 100, 'default priority');
-    assert.equal(m.views[0].slot, 'main');
+    assert.deepEqual(m.ui, [], 'no contributions unless declared');
     assert.equal(Manifest.safeParse({ ...m, hooks: [{ point: 'x', timeout_ms: 5000 }] }).success, false, 'filters cap at 2 s');
     assert.equal(Manifest.safeParse({ ...m, tools: [{ name: 'move_card' }] }).success, false, 'tools are namespaced');
   });

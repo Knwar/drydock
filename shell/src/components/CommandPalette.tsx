@@ -1,8 +1,10 @@
 // ⌘K: jump to anything, run a command, or search every entity's text.
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
-import { newBoard, newNote } from '../lib/create';
+import { newNote } from '../lib/create';
 import { go } from '../lib/router';
+import { inSlot, useUi } from '../lib/ui';
+import { runAction } from './Catalog';
 
 interface Item {
   key: string;
@@ -12,22 +14,24 @@ interface Item {
   run: () => void;
 }
 
-const open = (collection: string, id: string) => (collection === 'notes' ? go('notes', id) : collection === 'boards' ? go('boards', id) : go('c', collection, id));
+const open = (collection: string, id: string) => (collection === 'notes' ? go('notes', id) : go('c', collection, id));
 
 export function CommandPalette({ close, toggleTheme }: { close: () => void; toggleTheme: () => void }) {
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<Item[]>([]);
   const [sel, setSel] = useState(0);
+  const ui = useUi();
 
   const commands = useMemo<Item[]>(
     () => [
       { key: 'new-note', kind: 'Command', label: 'New note', run: () => newNote(q.trim() || 'Untitled') },
-      { key: 'new-board', kind: 'Command', label: 'New board', run: () => newBoard(q.trim() || 'Ideas') },
-      { key: 'packages', kind: 'Go to', label: 'Packages', run: () => go('packages') },
-      { key: 'inspector', kind: 'Go to', label: 'Hook inspector', run: () => go('inspector') },
+      { key: 'settings', kind: 'Go to', label: 'Settings', run: () => go('settings') },
+      { key: 'packages', kind: 'Go to', label: 'Packages', run: () => go('settings', 'packages') },
+      { key: 'inspector', kind: 'Go to', label: 'Hook inspector', run: () => go('settings', 'inspector') },
+      ...inSlot(ui.data, 'shell.commands').map((c) => ({ key: `${c.package}:${c.id}`, kind: c.package, label: c.label!, run: () => void runAction(c.action!, { pkg: c.package, scope: { params: [], context: {} }, ui: ui.data }).catch(() => {}) })),
       { key: 'theme', kind: 'Command', label: 'Switch light and dark', run: toggleTheme },
     ],
-    [q, toggleTheme],
+    [q, toggleTheme, ui.data],
   );
 
   useEffect(() => {
@@ -52,7 +56,7 @@ export function CommandPalette({ close, toggleTheme }: { close: () => void; togg
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
-          placeholder="Search notes, boards and records, or run a command…"
+          placeholder="Search notes and records, or run a command…"
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
