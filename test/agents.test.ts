@@ -119,27 +119,24 @@ describe('a session', () => {
   });
 });
 
-describe('the sidebar widget’s usage', () => {
-  it('a subscription: the model from its last session, plan usage from the agent (or why not), and Drydock’s own count', async () => {
+describe('usage, as the widgets show it', () => {
+  it('a subscription: the model from its last session, and plan usage from the agent (or why not)', async () => {
     const u = await d.client.call('agents.usage', { fresh: true });
     assert.equal(u.option, 'claude:cli');
     assert.equal(u.model, 'Opus 5.5');
     assert.equal(u.modelFrom, 'last-session');
-    assert.equal(u.local.sessionsWeek, 1);
-    assert.ok(u.local.promptsWeek >= 4);
-    assert.equal(u.local.costWeek, null, 'a plan has no cost of its own');
+    assert.match(u.notice!, /usage limits/);
     // the fake claude here is no Claude Code, so it cannot answer; that is said, not hidden
     assert.match(u.note!, /did not report its plan usage/);
   });
 
-  it('an API key: what the agent reported it cost, and why there is no balance', async () => {
-    await d.client.call('agents.setDefault', { option: 'claude:key:work' });
-    const u = await d.client.call('agents.usage', {});
+  it('any option by name; an API key has no plan windows, and says why', async () => {
+    const u = await d.client.call('agents.usage', { option: 'claude:key:work' });
     assert.equal(u.via, 'api-key');
+    assert.equal(u.model, 'Opus 5.5');
     assert.deepEqual(u.windows, []);
-    assert.deepEqual(u.local, { sessionsToday: 1, sessionsWeek: 1, promptsWeek: 1, costWeek: 0.42 });
     assert.match(u.note!, /Anthropic does not tell an API key how much it has left/);
-    await d.client.call('agents.setDefault', { option: 'claude:cli' });
+    await assert.rejects(d.client.call('agents.usage', { option: 'nope' }), /no agent option nope/);
   });
 });
 

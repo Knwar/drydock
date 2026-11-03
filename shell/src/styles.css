@@ -183,11 +183,18 @@ span.wiki { text-decoration: none; border-bottom: 1px dashed var(--muted); curso
 .aw-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--g-fg); box-shadow: 0 0 0 3px var(--g-bg); flex: none; }
 .aw-dot.warn { background: var(--r-fg); box-shadow: 0 0 0 3px var(--r-bg); }
 .aw-dot.off { background: var(--muted); box-shadow: none; }
-.side a.aw-model, .aw-model { flex: 1; min-width: 0; padding: 0; font-weight: 600; font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.side a.aw-model:hover { background: none; text-decoration: underline; }
+.aw-model { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-sub { color: var(--text2); margin: 3px 0 0 15px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-toggle { display: block; width: 100%; border: 0; background: none; padding: 0; margin: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.aw-toggle:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; border-radius: 6px; }
+.aw-chev { color: var(--muted); font-size: 11px; flex: none; }
+.aw-badge { flex: none; min-width: 16px; height: 16px; border-radius: 999px; background: var(--r-fg); color: var(--surface); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; padding: 0 4px; }
+.aw-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); font-size: 12px; }
+.side .aw-actions a { display: inline; padding: 0; color: var(--text2); }
+.aw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.aw-grid .agent-widget { margin: 0; }
 .aw-icon { border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 5px; padding: 0 5px; font-size: 13px; line-height: 20px; }
 .aw-icon:hover { background: var(--hover); color: var(--text); }
-.aw-sub { color: var(--text2); margin: 3px 0 0 15px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aw-chip { display: inline-block; border-radius: 999px; padding: 0 7px; font-size: 11px; line-height: 17px; }
 .aw-chip.plan { background: var(--g-bg); color: var(--g-fg); }
 .aw-chip.key { background: var(--a-bg); color: var(--a-fg); }
@@ -196,7 +203,7 @@ span.wiki { text-decoration: none; border-bottom: 1px dashed var(--muted); curso
 .aw-switch button:hover { background: var(--hover); color: var(--text); }
 .aw-switch button.on { color: var(--text); font-weight: 600; }
 .aw-switch button.on::before { content: '✓ '; color: var(--g-fg); }
-.aw-meters { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.aw-meters { display: flex; flex-direction: column; gap: 8px; margin-top: 9px; }
 .aw-meter-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--text2); margin-bottom: 3px; }
 .aw-bar { height: 6px; border-radius: 999px; background: var(--hover); overflow: hidden; }
 .aw-fill { height: 100%; border-radius: 999px; transition: width 0.4s ease; }
@@ -204,10 +211,6 @@ span.wiki { text-decoration: none; border-bottom: 1px dashed var(--muted); curso
 .aw-fill.a { background: var(--a-fg); }
 .aw-fill.r { background: var(--r-fg); }
 .aw-reset { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
-.aw-local { display: flex; gap: 12px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
-.aw-stat { display: flex; flex-direction: column; min-width: 0; }
-.aw-stat b { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.aw-stat span { font-size: 10.5px; color: var(--muted); }
 .aw-note { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
 .side a.aw-alert, .aw-alert { display: block; margin-top: 8px; padding: 4px 8px; border-radius: 6px; background: var(--r-bg); color: var(--r-fg); font-size: 12px; font-weight: 500; text-align: center; }
 .aw-loading { display: flex; flex-direction: column; gap: 6px; }

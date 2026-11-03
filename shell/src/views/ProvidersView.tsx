@@ -4,7 +4,7 @@
 import type { CliAgent, ProviderKind, ProviderProfile } from '@drydock/sdk';
 import { useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
-import { AgentPicker } from './AgentsView';
+import { UsageCards } from '../components/AgentWidget';
 
 const KINDS: { kind: ProviderKind; label: string; hint: string }[] = [
   { kind: 'anthropic', label: 'Anthropic', hint: 'An API key from console.anthropic.com' },
@@ -153,7 +153,8 @@ export function ProvidersView() {
   const [adding, setAdding] = useState(false);
   const { busy, run } = useAction();
   const policy = list.data?.policy;
-  const clis = list.data?.clis.filter((c) => c.installed) ?? [];
+  // signed-in CLIs have a card above; these are found but cannot run
+  const clis = list.data?.clis.filter((c) => c.installed && c.signedIn !== true) ?? [];
   const profiles = list.data?.profiles ?? [];
   return (
     <div className="page">
@@ -165,11 +166,17 @@ export function ProvidersView() {
       </div>
       {list.error && <div className="error">Could not load providers: {list.error}</div>}
       <p className="sub" style={{ marginTop: 6 }}>Coding agents you are signed in to on this machine are picked up by themselves, subscriptions included: no key needed. Drydock asks each one whether it is signed in and uses that sign-in only by running the agent itself; it never reads or copies its login. API keys are the other way in.</p>
-      <div className="card" style={{ marginBottom: 12 }}><AgentPicker /></div>
+      <UsageCards />
+      {clis.length > 0 && (
+        <>
+          <h2>Found, not signed in</h2>
+          <div className="stack">{clis.map((c) => <CliCard key={c.id} c={c} />)}</div>
+        </>
+      )}
+      <h2>API keys</h2>
       <div className="stack">
-        {clis.map((c) => <CliCard key={c.id} c={c} />)}
         {profiles.map((p) => <ProviderCard key={p.name} p={p} reload={list.reload} />)}
-        {list.data && !clis.length && !profiles.length && <p className="muted">None yet. Sign in to Claude Code, Codex or Gemini CLI on this machine (Drydock notices within 15 minutes, or press Look again), or add an API key.</p>}
+        {list.data && !profiles.length && <p className="muted">None. A key is another way in, besides a signed-in agent.</p>}
       </div>
       {policy && (
         <p className="muted" style={{ margin: '12px 0' }}>

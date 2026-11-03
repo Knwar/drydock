@@ -78,7 +78,7 @@ export type PendingPermission = z.infer<typeof PendingPermission>;
 export const UsageWindow = z.object({ label: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable() });
 export type UsageWindow = z.infer<typeof UsageWindow>;
 
-/** The default agent, and how much of it is used: its plan's limits (from the agent itself), and Drydock's own count of runs. */
+/** An agent option's model and how much of its plan is used, as the agent itself reports it. */
 export const AgentUsage = z.object({
   option: z.string().nullable(),
   label: z.string().nullable(),
@@ -91,11 +91,11 @@ export const AgentUsage = z.object({
   plan: z.string().nullable(),
   /** plan limits; empty when the agent cannot report them (API keys have none) */
   windows: z.array(UsageWindow),
-  /** Drydock's own count for this option */
-  local: z.object({ sessionsToday: z.number(), sessionsWeek: z.number(), promptsWeek: z.number(), costWeek: z.number().nullable() }),
+  /** shown with it (how it is billed) */
+  notice: z.string().nullable(),
   /** when the plan usage was read; null when it was not */
   checkedAt: z.string().nullable(),
-  /** why plan usage is missing, or what the numbers mean */
+  /** why plan usage is missing, when it is */
   note: z.string().nullable(),
 });
 export type AgentUsage = z.infer<typeof AgentUsage>;

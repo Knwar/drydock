@@ -360,7 +360,7 @@ const HANDLERS: Handlers = {
     return { default: s.agents.defaultOption()?.id ?? null };
   },
 
-  'agents.usage': ({ fresh }, _p, s) => s.agents.usage(fresh),
+  'agents.usage': ({ option, fresh }, _p, s) => agentCall(() => s.agents.usage(option, fresh)),
 
   'agents.run': (input, p, s) => {
     const owner = allowed('owner', p);

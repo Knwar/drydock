@@ -1,10 +1,13 @@
 {
   "access": "owner",
-  "description": "The default agent’s model and usage: its plan limits when it reports them (read again at most every 5 minutes, or now with fresh), and Drydock’s own count of its runs.",
+  "description": "An agent option’s model and plan usage, as the agent reports it (read again at most every 5 minutes, or now with fresh). The default option when none is named.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
+      "option": {
+        "type": "string"
+      },
       "fresh": {
         "default": false,
         "type": "boolean"
@@ -97,32 +100,11 @@
           "additionalProperties": false
         }
       },
-      "local": {
-        "type": "object",
-        "properties": {
-          "sessionsToday": {
-            "type": "number"
-          },
-          "sessionsWeek": {
-            "type": "number"
-          },
-          "promptsWeek": {
-            "type": "number"
-          },
-          "costWeek": {
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "sessionsToday",
-          "sessionsWeek",
-          "promptsWeek",
-          "costWeek"
-        ],
-        "additionalProperties": false
+      "notice": {
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "checkedAt": {
         "type": [
@@ -145,7 +127,7 @@
       "modelFrom",
       "plan",
       "windows",
-      "local",
+      "notice",
       "checkedAt",
       "note"
     ],

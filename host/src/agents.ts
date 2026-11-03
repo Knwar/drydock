@@ -224,28 +224,18 @@ export class Agents {
     return { ...base, env };
   }
 
-  /** The default option's model and usage: plan limits from the agent when it reports them, and Drydock's own count. */
-  async usage(fresh: boolean): Promise<AgentUsage> {
-    const o = this.defaultOption();
-    const weekAgo = Date.now() - 7 * 86_400_000;
-    const today = new Date().setHours(0, 0, 0, 0);
-    const mine = o ? this.d.store.index.list('sessions', 1000, 0).filter((s) => s.props.option === o.id) : [];
-    const week = mine.filter((s) => s.updatedAt >= weekAgo);
-    const costs = week.map((s) => s.props.cost).filter((c): c is number => typeof c === 'number');
-    const local = {
-      sessionsToday: mine.filter((s) => s.updatedAt >= today).length,
-      sessionsWeek: week.length,
-      promptsWeek: week.reduce((n, s) => n + Number(s.props.turns ?? 0), 0),
-      costWeek: o?.via === 'api-key' && costs.length ? costs.reduce((a, b) => a + b, 0) : null,
-    };
-    if (!o) return { option: null, label: null, via: null, model: null, modelFrom: null, plan: null, windows: [], local, checkedAt: null, note: 'No agent can run yet.' };
-    const last = mine.find((s) => typeof s.props.model === 'string');
-    const base = { option: o.id, label: o.label, via: o.via, model: last ? String(last.props.model) : null, modelFrom: last ? ('last-session' as const) : null, plan: null, windows: [], local, checkedAt: null };
+  /** An option's model, and its plan usage when the agent reports it. The default option when none is named. */
+  async usage(option: string | undefined, fresh: boolean): Promise<AgentUsage> {
+    const o = option ? this.options().find((x) => x.id === option) : this.defaultOption();
+    if (option && !o) throw new AgentError(`no agent option ${option}`, 'not-found');
+    if (!o) return { option: null, label: null, via: null, model: null, modelFrom: null, plan: null, windows: [], checkedAt: null, notice: null, note: 'No agent can run yet.' };
+    const last = this.d.store.index.list('sessions', 1000, 0).find((s) => s.props.option === o.id && typeof s.props.model === 'string');
+    const base = { option: o.id, label: o.label, via: o.via, model: last ? String(last.props.model) : null, modelFrom: last ? ('last-session' as const) : null, plan: null, windows: [], checkedAt: null, notice: o.notice };
 
     if (o.id !== 'claude:cli') {
       const name = specOf(o.agent).name;
       const vendor = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' }[o.vendor] ?? o.vendor;
-      return { ...base, note: o.via === 'api-key' ? `${vendor} does not tell an API key how much it has left; these are Drydock's own runs on it.` : `Drydock cannot read ${name}'s plan usage yet; these are Drydock's own runs on it.` };
+      return { ...base, note: o.via === 'api-key' ? `${vendor} does not tell an API key how much it has left.` : `Drydock cannot read ${name}'s plan usage yet.` };
     }
     let cached = this.plans.get(o.id);
     if (fresh || !cached || Date.now() - cached.at > PLAN_USAGE_TTL_MS) {
