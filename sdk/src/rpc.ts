@@ -66,6 +66,8 @@ export const PackageInfo = z.object({
   requires: z.record(z.string(), z.string()),
   /** installed packages that need it (directly or through others) */
   dependents: z.array(z.string()),
+  /** it draws its own UI (pages, tabs, links), so its collections need no generic listing */
+  hasUi: z.boolean(),
 });
 export type PackageInfo = z.infer<typeof PackageInfo>;
 

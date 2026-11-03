@@ -76,7 +76,7 @@ function PackageCard({ p, reload }: { p: PackageInfo; reload: () => void }) {
         <span className="spacer" />
         {!p.enabled && <button className="btn primary" disabled={busy} onClick={act(enable)}>{p.needsApproval ? 'Approve and turn on' : 'Turn on'}</button>}
         {p.enabled && <button className="btn" disabled={busy} onClick={act(disable)}>Turn off</button>}
-        {p.source && <button className="btn" disabled={busy} onClick={act(() => api.call('packages.upgrade', { name: p.name }))}>Upgrade</button>}
+        {p.source && <button className="btn" disabled={busy} onClick={act(() => api.call('packages.upgrade', { name: p.name }))} title={p.source.startsWith('bundled:') ? 'Update from the version that ships with Drydock' : `Update from ${p.source}`}>Upgrade</button>}
         {!confirm ? <button className="btn danger" disabled={busy} onClick={() => setConfirm(true)}>Remove</button> : <><button className="btn danger" disabled={busy} onClick={act(() => api.call('packages.uninstall', { name: p.name }))}>Remove; keep its data</button><button className="btn" onClick={() => setConfirm(false)}>Cancel</button></>}
       </div>
       {p.description && <p style={{ margin: '6px 0' }}>{p.description}</p>}
@@ -135,7 +135,6 @@ export function PackagesView() {
 
   return (
     <div className="page">
-      <h1>Packages</h1>
       <p className="sub">Everything beyond notes comes from a package: turn any of them on or off at any time. A new one starts off until you approve what it asks for. Its data is never deleted when you turn it off or remove it.</p>
       <div className="row" style={{ marginBottom: 8 }}>
         <input className="input" style={{ flex: 1 }} placeholder="A package folder, e.g. /Users/you/packages/reading-list (or a git URL)" value={source} onChange={(e) => setSource(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && source.trim() && install()} aria-label="Package source" />

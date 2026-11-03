@@ -62,6 +62,24 @@ A package's own slots (`provides.slots`) are rendered wherever its views place a
 
 The repo's `packages/` folder holds the first-party packages. `drydock init` installs and enables them, so a new workspace starts with Projects and Board.
 
+## The iframe bridge
+
+An iframe view is sandboxed with an opaque origin, so it cannot reach the API or the shell directly. It talks to the shell with `postMessage`, and the shell makes each call with the package's own grant:
+
+| Direction | Message |
+| --- | --- |
+| shell → frame | `{ drydock: 'init', params, context, scheme, theme }` once loaded; `theme` holds the shell's design tokens |
+| frame → shell | `{ drydock: 'call', id, method, params }`: any API method, run with the package's grant |
+| shell → frame | `{ drydock: 'result', id, result }` or `{ drydock: 'error', id, error }` |
+| shell → frame | `{ drydock: 'changed', change }` when anything changes; reload what you show |
+| frame → shell | `{ drydock: 'navigate', page, params }` and `{ drydock: 'height', px }` |
+
+`packages/board/ui/board.html` is a complete example.
+
+## Status
+
+Done: all seven steps below; `test/modules.test.ts` covers them over the wire.
+
 ## Build order
 
 1. Manifest: `requires`, `provides.hooks`, `provides.slots`, `ui`. Dependency checks on load, enable, disable and remove.

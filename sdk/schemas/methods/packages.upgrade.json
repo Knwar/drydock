@@ -68,6 +68,9 @@
         "items": {
           "type": "string"
         }
+      },
+      "hasUi": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -81,7 +84,8 @@
       "source",
       "error",
       "requires",
-      "dependents"
+      "dependents",
+      "hasUi"
     ],
     "additionalProperties": false
   }

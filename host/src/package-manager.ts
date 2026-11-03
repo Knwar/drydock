@@ -18,6 +18,9 @@ import { Fault } from './api.js';
 import type { ExtensionHost } from './ext-host.js';
 import { validate } from './files.js';
 import { clone, commitAll, isGitUrl, isRepo, resetTo } from './git.js';
+
+/** Where the first-party packages ship (also in bundled.ts, which imports this module). */
+const BUNDLED_DIR = join(import.meta.dirname, '..', '..', 'packages');
 import type { HookBus } from './hook-bus.js';
 import { readManifest, type Packages } from './packages.js';
 import type { Store } from './store.js';
@@ -81,6 +84,7 @@ export class PackageManager {
       error: p.error,
       requires: p.manifest?.requires ?? {},
       dependents: this.packages.dependents(name),
+      hasUi: Boolean(p.manifest?.ui.length),
     };
   }
 
@@ -95,6 +99,7 @@ export class PackageManager {
     const dir = join(mkdtempSync(join(tmpRoot, 'pkg-')), 'pkg');
     const cleanup = () => rmSync(join(dir, '..'), { recursive: true, force: true });
     try {
+      if (source.startsWith('bundled:')) source = join(BUNDLED_DIR, source.slice('bundled:'.length));
       if (isGitUrl(source)) {
         const commit = clone(source, dir);
         rmSync(join(dir, '.git'), { recursive: true, force: true });

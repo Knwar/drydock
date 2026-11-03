@@ -14,6 +14,10 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
   const notes = useQuery(() => api.call('entities.list', { collection: 'notes', limit: 50 }), [], ['notes']);
   const ui = useUi();
   const collections = useQuery(() => api.call('collections.list'), []);
+  const packages = useQuery(() => api.call('packages.list'), []);
+  // a package with its own UI shows its data there; list only the user's collections and schema-only packages'
+  const withUi = new Set((packages.data ?? []).filter((p) => p.hasUi).map((p) => p.name));
+  const listed = (collections.data ?? []).filter((c) => !c.archived && !(c.schema?.owner && withUi.has(c.schema.owner)));
   const on = (...r: string[]) => (r.every((x, i) => route[i] === x) && route.length === r.length ? 'on' : undefined);
 
   return (
@@ -40,11 +44,10 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
         })}
       </section>
 
-      <section>
+      {listed.length > 0 && <section>
         <h4>Collections</h4>
-        {collections.data?.filter((c) => !c.archived).length === 0 && <div className="empty">Install a package to add some</div>}
-        {collections.data?.filter((c) => !c.archived).map((c) => <a key={c.name} href={href('c', c.name)} className={on('c', c.name)}>{c.schema?.title ?? c.name}</a>)}
-      </section>
+        {listed.map((c) => <a key={c.name} href={href('c', c.name)} className={on('c', c.name)}>{c.schema?.title ?? c.name}</a>)}
+      </section>}
 
       <section style={{ marginTop: 'auto' }}>
         <a href={href('settings')} className={route[0] === 'settings' ? 'on' : undefined}>Settings</a>

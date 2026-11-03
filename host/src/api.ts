@@ -173,7 +173,7 @@ const HANDLERS: Handlers = {
       s.store.index.appendEvent('tool.call.after', { tool, args: out.value.args, ok: false, error: (e as Error).message, caller });
       s.kick();
       if (e instanceof Fault) throw e;
-      throw new Fault(ErrorCode.Internal, `${tool} failed: ${(e as Error).message}`);
+      throw new Fault(ErrorCode.Internal, (e as Error).message, { tool });
     }
   },
 

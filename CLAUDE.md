@@ -1,6 +1,6 @@
 # Drydock
 
-Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifact/5BFa2S3SNe5KpsTRPq67P8). Phase task lists: `docs/phase-0.md` (done), `docs/phase-1.md` (current). Nothing from a later phase starts before the current phase's gate passes.
+Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifact/5BFa2S3SNe5KpsTRPq67P8). Phase task lists: `docs/phase-0.md` (done), `docs/phase-1.md`. How modules are packages (manifest, hooks, slots, views, bridge): `docs/base-system.md`. Nothing from a later phase starts before the current phase's gate passes.
 
 ## Layout
 
@@ -9,10 +9,12 @@ Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifac
 - `ext-host/`: the extension host, a child process of the daemon that runs package code.
 - `shell/`: the web shell (React + Vite, Tiptap editor), served by the daemon at `/app/`. Holds no state; calls the API only.
 - `desktop/`: the Electron app, a window onto the shell. Attaches to the daemon or starts it; never runs logic.
+- `packages/`: the first-party packages (Projects, Board) that `drydock init` installs. Built only on the public package format.
 - `test-packages/`: Drydock packages used by tests.
 
 ## Rules
 
+- Every module is a package (in `packages/`), switchable on and off. The core only provides the store, hooks, slots and the shell frame.
 - Headless first: all business logic lives in the daemon. Clients (Electron, browser, mobile) only call the API.
 - Gate and integration tests talk to the daemon over its socket, never by importing its code.
 - Files in the workspace are the source of truth; SQLite is a disposable index.
