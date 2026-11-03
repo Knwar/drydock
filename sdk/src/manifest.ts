@@ -1,6 +1,7 @@
 // package.yaml: everything the daemon needs before loading any package code.
 import { z } from 'zod';
 import { CollectionName } from './entities.js';
+import { SecretName } from './providers.js';
 
 export const PackageId = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 
@@ -111,8 +112,10 @@ export const Manifest = z.object({
       network: z.enum(['none', 'connectors']).default('none'),
       connectors: z.array(z.string()).default([]),
       spawnAgents: z.boolean().default(false),
+      /** secrets its code may read, by name (the user sets their values in Settings) */
+      secrets: z.array(SecretName).default([]),
     })
-    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false }),
+    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [] }),
   activation: z.array(Activation).default([]),
 });
 export type Manifest = z.infer<typeof Manifest>;

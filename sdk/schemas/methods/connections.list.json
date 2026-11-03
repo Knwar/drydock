@@ -57,12 +57,20 @@
             "spawnAgents": {
               "default": false,
               "type": "boolean"
+            },
+            "secrets": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
             "collections",
             "tools",
-            "spawnAgents"
+            "spawnAgents",
+            "secrets"
           ],
           "additionalProperties": false
         },

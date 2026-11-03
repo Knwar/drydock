@@ -5,6 +5,7 @@ import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from 
 import { HookKind } from './hooks.js';
 import { Grant } from './grants.js';
 import { Contribution } from './manifest.js';
+import { ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
   jsonrpc: z.literal('2.0'),
@@ -140,6 +141,21 @@ export const METHODS = {
     z.object({ name: z.string(), token: z.string(), grant: Grant }),
   ),
   'connections.revoke': m('owner', 'Disconnect an outside agent: its token stops working at once.', z.object({ name: z.string() }), z.object({ revoked: z.boolean() })),
+
+  'secrets.list': m('owner', 'The secrets that are set, by name (never their values).', z.object({}).default({}), z.array(z.object({ name: z.string(), updatedAt: z.string() }))),
+  'secrets.set': m('owner', 'Set a secret, encrypted at rest. Provider keys (provider:…) are set with providers.save.', z.object({ name: SecretName, value: z.string().min(1).max(16384) }), z.object({ name: z.string() })),
+  'secrets.delete': m('owner', 'Remove a secret.', z.object({ name: SecretName }), z.object({ deleted: z.boolean() })),
+  'secrets.get': m('granted', 'A secret’s value, for a package or agent whose grant names it. Nobody else, the owner included, can read a value back.', z.object({ name: SecretName }), z.object({ value: z.string() })),
+
+  'providers.list': m('owner', 'The model providers set up, and whether the two-provider rule allows automated runs.', z.object({}).default({}), z.object({ profiles: z.array(ProviderProfile), policy: ProviderPolicy })),
+  'providers.save': m(
+    'owner',
+    'Add or change a provider. Leave out key to keep the one it has. Every kind but compatible needs a key.',
+    z.object({ name: ProviderProfile.shape.name, kind: ProviderKind, baseUrl: z.string().url().nullable().default(null), key: z.string().min(8).max(4096).optional() }),
+    ProviderProfile,
+  ),
+  'providers.delete': m('owner', 'Remove a provider and its key.', z.object({ name: z.string() }), z.object({ deleted: z.boolean() })),
+  'providers.check': m('owner', 'Ask the provider to list its models with the stored key: does the key work?', z.object({ name: z.string() }), z.object({ ok: z.boolean(), message: z.string(), models: z.number().int().nullable() })),
 
   'themes.list': m('granted', 'Enabled packages that carry a theme, and which one is in use.', z.object({}).default({}), z.object({ active: z.string().nullable(), themes: z.array(z.object({ package: z.string(), tokens: ThemeTokens.nullable(), error: z.string().nullable() })) })),
   'themes.use': m('owner', 'Use a theme package (null for the built-in look).', z.object({ package: z.string().nullable() }), z.object({ active: z.string().nullable() })),

@@ -1,0 +1,93 @@
+{
+  "access": "owner",
+  "description": "Add or change a provider. Leave out key to keep the one it has. Every kind but compatible needs a key.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,39}$"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "anthropic",
+          "openai",
+          "google",
+          "openrouter",
+          "compatible"
+        ]
+      },
+      "baseUrl": {
+        "default": null,
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uri"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 4096
+      }
+    },
+    "required": [
+      "name",
+      "kind"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,39}$"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "anthropic",
+          "openai",
+          "google",
+          "openrouter",
+          "compatible"
+        ]
+      },
+      "baseUrl": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uri"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "keyHint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "createdAt": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "kind",
+      "baseUrl",
+      "keyHint",
+      "createdAt"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,10 @@
+# A test package that reads one named secret, and tries another it was not granted.
+name: vault
+version: 0.1.0
+description: Reads the secret it was granted.
+hostApi: ">=0.1 <1"
+tools:
+  - name: vault.peek
+    description: "Return the length of a secret's value (never the value)."
+capabilities:
+  secrets: [deploy-token]

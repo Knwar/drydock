@@ -15,6 +15,7 @@ function Capabilities({ caps }: { caps: any }) {
       {caps.connectors.length > 0 && <li>Connectors: {list(caps.connectors)}</li>}
       {caps.network !== 'none' && <li>Network: {caps.network}</li>}
       {caps.spawnAgents && <li>May start agents</li>}
+      {caps.secrets?.length > 0 && <li>Secrets it may read: {list(caps.secrets)}</li>}
     </ul>
   );
 }

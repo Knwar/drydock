@@ -17,6 +17,8 @@ export interface ReadApi {
 export interface HostApi extends ReadApi {
   save(input: Params<'entities.save'> & EntityInput): Promise<Entity>;
   delete(collection: string, id: string): Promise<boolean>;
+  /** A secret's value, by a name its capabilities list (capabilities.secrets). */
+  secret(name: string): Promise<string>;
   /** Fire the hook points this package provides (provides.hooks). */
   hooks: {
     /** Run the filters: the filtered payload, or the veto that stopped it. */

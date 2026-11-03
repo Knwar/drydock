@@ -5,6 +5,8 @@ export const Grant = z.object({
   collections: z.object({ read: z.array(z.string()).default([]), write: z.array(z.string()).default([]) }).default({ read: [], write: [] }),
   tools: z.array(z.string()).default([]),
   spawnAgents: z.boolean().default(false),
+  /** secrets it may read by name (never '*') */
+  secrets: z.array(z.string()).default([]),
 });
 export type Grant = z.infer<typeof Grant>;
 

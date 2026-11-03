@@ -5,13 +5,15 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest } from '@drydock/sdk';
-import { allowed, canCallTool, canRead, canWrite, type Auth, type Principal } from './auth.js';
+import { allowed, canCallTool, canRead, canReadSecret, canWrite, type Auth, type Principal } from './auth.js';
 import type { Dispatcher } from './dispatcher.js';
 import type { ExtensionHost } from './ext-host.js';
 import { newId, noteIdFromTitle } from './files.js';
 import type { HookBus } from './hook-bus.js';
 import type { PackageManager } from './package-manager.js';
 import type { Packages } from './packages.js';
+import { ProviderError, type Providers } from './providers.js';
+import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
 import { readWorkspaceFile, writeWorkspaceFile } from './workspace.js';
 
@@ -23,6 +25,8 @@ export interface Services {
   ext: ExtensionHost;
   manager: PackageManager;
   auth: Auth;
+  secrets: Secrets;
+  providers: Providers;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -60,6 +64,17 @@ function fireable(p: Principal, s: Services, point: string, kind: 'filter' | 'ev
   if (info.kind !== kind) throw new Fault(ErrorCode.InvalidParams, `${point} is a ${info.kind}, not a ${kind}`);
   const problem = info.check(payload);
   if (problem) throw new Fault(ErrorCode.InvalidParams, `payload for ${point}: ${problem}`);
+}
+
+/** Run a secrets or providers call; their errors are the caller's to see. */
+function secretsCall<T>(fn: () => T): T {
+  const fault = (e: unknown) => (e instanceof ProviderError ? new Fault(ErrorCode.InvalidParams, e.message) : e instanceof SecretsError ? new Fault(ErrorCode.Internal, e.message) : e);
+  try {
+    const out = fn();
+    return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
+  } catch (e) {
+    throw fault(e);
+  }
 }
 
 /** A free id for a new entity: from the note's title, else time-ordered. */
@@ -279,7 +294,7 @@ const HANDLERS: Handlers = {
 
   'connections.create': ({ name, readOnly }, _p, s) => {
     // an outside agent may read and write the workspace and call package tools, never manage packages or connections
-    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false };
+    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [] };
     try {
       return { name, token: s.auth.addConnection(name, grant), grant };
     } catch (e) {
@@ -288,6 +303,31 @@ const HANDLERS: Handlers = {
   },
 
   'connections.revoke': ({ name }, _p, s) => ({ revoked: s.auth.removeConnection(name) }),
+
+  'secrets.list': (_params, _p, s) => s.secrets.list(),
+
+  'secrets.set': ({ name, value }, _p, s) => {
+    if (name.startsWith('provider:')) throw new Fault(ErrorCode.InvalidParams, 'provider keys are set with providers.save');
+    secretsCall(() => s.secrets.set(name, value));
+    return { name };
+  },
+
+  'secrets.delete': ({ name }, _p, s) => {
+    if (name.startsWith('provider:')) throw new Fault(ErrorCode.InvalidParams, 'provider keys are removed with providers.delete');
+    return { deleted: s.secrets.delete(name) };
+  },
+
+  'secrets.get': ({ name }, p, s) => {
+    if (!canReadSecret(p, name)) throw new Fault(ErrorCode.Forbidden, `may not read the secret ${name}`);
+    const value = secretsCall(() => s.secrets.get(name));
+    if (value === null) throw new Fault(ErrorCode.NotFound, `the secret ${name} is not set: the user sets it in Settings › Providers and secrets`);
+    return { value };
+  },
+
+  'providers.list': (_params, _p, s) => ({ profiles: s.providers.list(), policy: s.providers.policy() }),
+  'providers.save': (input, _p, s) => secretsCall(() => s.providers.save(input)),
+  'providers.delete': ({ name }, _p, s) => ({ deleted: s.providers.delete(name) }),
+  'providers.check': ({ name }, _p, s) => secretsCall(() => s.providers.check(name)),
 
   'themes.list': (_params, _p, s) => {
     const themes = s.packages

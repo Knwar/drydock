@@ -359,7 +359,8 @@
         },
         "network": "none",
         "connectors": [],
-        "spawnAgents": false
+        "spawnAgents": false,
+        "secrets": []
       },
       "type": "object",
       "properties": {
@@ -422,6 +423,14 @@
         "spawnAgents": {
           "default": false,
           "type": "boolean"
+        },
+        "secrets": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          }
         }
       }
     },

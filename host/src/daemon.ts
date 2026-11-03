@@ -11,6 +11,8 @@ import { HookBus } from './hook-bus.js';
 import { Index } from './index-db.js';
 import { PackageManager } from './package-manager.js';
 import { Packages } from './packages.js';
+import { Providers } from './providers.js';
+import { Secrets } from './secrets.js';
 import { ApiServer } from './server.js';
 import { Store } from './store.js';
 import { Watcher } from './watcher.js';
@@ -50,6 +52,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   if (!ws) throw new Error('no workspace yet: run `drydock init <folder>` first');
 
   const auth = new Auth(drydockHome(env), env);
+  const secrets = new Secrets(drydockHome(env), env);
+  const providers = new Providers(drydockHome(env), secrets);
   const index = new Index(ws.index);
   const store = new Store(ws, index);
   let url = '';
@@ -69,7 +73,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     });
   };
   const manager = new PackageManager(ws, store, packages, bus, ext, kick);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();
@@ -101,6 +105,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         ext.stop();
         await server.close();
         index.close();
+        secrets.close();
         rmSync(runFile(env), { force: true });
         log('daemon stopped');
       })();

@@ -192,3 +192,8 @@ export function canSpawnAgents(p: Principal): boolean {
   if (isOwner(p)) return true;
   return p.kind !== 'none' && p.grant.spawnAgents;
 }
+
+/** Only a package or agent whose grant names the secret may read it: not the owner, and never through '*'. */
+export function canReadSecret(p: Principal, name: string): boolean {
+  return (p.kind === 'package' || p.kind === 'agent') && (p.grant.secrets ?? []).includes(name);
+}

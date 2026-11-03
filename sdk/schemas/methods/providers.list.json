@@ -1,0 +1,96 @@
+{
+  "access": "owner",
+  "description": "The model providers set up, and whether the two-provider rule allows automated runs.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "profiles": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,39}$"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "anthropic",
+                "openai",
+                "google",
+                "openrouter",
+                "compatible"
+              ]
+            },
+            "baseUrl": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uri"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "keyHint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "baseUrl",
+            "keyHint",
+            "createdAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "policy": {
+        "type": "object",
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "needed": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "automated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "providers",
+          "needed",
+          "automated"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "profiles",
+      "policy"
+    ],
+    "additionalProperties": false
+  }
+}

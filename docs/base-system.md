@@ -15,7 +15,7 @@
 | `provides.slots` | **New UI slots** others can fill. Named `<package>.<name>` | `projects.project.tabs` |
 | `ui` | **UI contributions**: items placed into a slot (the core's or a required package's) | a "Projects" sidebar link; a "Board" project tab |
 | `tools` | Functions its code exposes, callable by the UI (and by agents later) | `projects.create` |
-| `capabilities` | What it may read and write. The user approves this when enabling it | — |
+| `capabilities` | What it may read and write, and the secrets it may read by name (`secrets: [github-token]`). The user approves this when enabling it | — |
 
 ## Hooks
 

@@ -69,6 +69,7 @@ export function grantOf(m: Manifest): Grant {
     collections: { read: [...m.capabilities.collections.read], write: [...m.capabilities.collections.write] },
     tools: m.tools.map((t) => t.name),
     spawnAgents: m.capabilities.spawnAgents,
+    secrets: [...m.capabilities.secrets],
   };
 }
 

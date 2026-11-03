@@ -87,6 +87,10 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `ui.catalog` | granted | a package's catalog view (validated JSON) |
 | `themes.list` / `themes.use` | granted / owner | theme packages, and which one is in use |
 | `connections.list` / `.create` / `.revoke` | owner | outside agents connected over MCP; create returns the token once |
+| `providers.list` / `.save` / `.delete` | owner | model providers (anthropic, openai, google, openrouter, compatible URL) and the two-provider policy; `save` takes the key, nothing returns it |
+| `providers.check` | owner | ask the provider to list its models with the stored key |
+| `secrets.list` / `.set` / `.delete` | owner | secrets by name; values are never returned |
+| `secrets.get` | granted | a secret's value, only to a package or agent whose grant names it (`capabilities.secrets`); not even the owner reads a value back |
 | `subscribe` | granted | WebSocket only: live notifications (below) |
 
 ## Notifications (WebSocket)
@@ -126,4 +130,4 @@ How packages work (the manifest, hooks they use and provide, UI slots, catalog a
 - **events** (`*.after`): `(event, ctx)` where `event = { id, point, payload, attempt }`. Throw to be retried (backoff from 2 s, 5 attempts, then the dead-letter list). Use `event.id` to dedupe: delivery is at least once.
 - **streams** (`*.stream`): `(item, ctx)`. A handler that falls 100 items behind is dropped.
 
-`ctx.host` calls this API with the package's own token, so its capabilities apply; in event handlers and tools it can also fire the package's own points (`ctx.host.hooks.filter / emit / stream`).
+`ctx.host` calls this API with the package's own token, so its capabilities apply; in event handlers and tools it can also fire the package's own points (`ctx.host.hooks.filter / emit / stream`) and read the secrets its capabilities name (`await ctx.host.secret('github-token')`).

@@ -30,6 +30,7 @@ function apis(client: Client): { read: ReadApi; full: HostApi } {
     ...read,
     save: (input) => client.call('entities.save', input),
     delete: async (collection, id) => (await client.call('entities.delete', { collection, id })).deleted,
+    secret: async (name) => (await client.call('secrets.get', { name })).value,
     hooks: {
       filter: (point, payload) => client.call('hooks.filter', { point, payload }) as never,
       emit: async (point, payload) => void (await client.call('hooks.emit', { point, payload })),

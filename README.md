@@ -19,6 +19,11 @@ node bin/drydock.js service install   # optional: start with your computer
 node bin/drydock.js mcp add claude-code   # connect an agent; it prints the line to add Drydock to it
 ```
 
+API keys go in Settings › Providers and secrets: Anthropic, OpenAI, Google, OpenRouter, or any OpenAI-compatible URL (Ollama, LM Studio). They are encrypted in `~/.drydock/secrets.sqlite` with a key in the macOS Keychain (the Secret Service on Linux), never in the workspace. Anything automated needs two separate providers; with one, Drydock is interactive only.
+
+```bash
+```
+
 `npm link` puts `drydock` on your PATH.
 
 ## Develop
