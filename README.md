@@ -17,6 +17,7 @@ npm run build                 # the web shell, then open http://127.0.0.1:7800/a
 npm run desktop               # or the desktop app
 node bin/drydock.js service install   # optional: start with your computer
 node bin/drydock.js mcp add claude-code   # connect an agent; it prints the line to add Drydock to it
+node bin/drydock.js hooks install claude  # optional: packages may allow or block its tool calls, even in a plain terminal
 ```
 
 API keys go in Settings › Providers and secrets: Anthropic, OpenAI, Google, OpenRouter, or any OpenAI-compatible URL (Ollama, LM Studio). They are encrypted in `~/.drydock/secrets.sqlite` with a key in the macOS Keychain (the Secret Service on Linux), never in the workspace. Agent CLIs you are signed in to (Claude Code, Codex, Gemini CLI) are picked up automatically and count too, subscriptions included. Anything automated needs two separate providers; with one, Drydock is interactive only.

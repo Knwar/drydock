@@ -121,6 +121,12 @@ export const METHODS = {
   'hooks.stream': m('granted', 'Push one item to the subscribers of a stream point your package provides.', z.object({ point: z.string(), payload: z.unknown() }), z.object({ ok: z.literal(true) })),
 
   'tools.list': m('granted', 'Tools of started packages that the caller may call, with their input schemas.', z.object({}).default({}), z.array(z.object({ name: z.string(), package: z.string(), description: z.string().nullable(), inputSchema: z.record(z.string(), z.unknown()) }))),
+  'tools.check': m(
+    'owner',
+    'The vendor hook bridge: run tool.call.before for a tool call an agent CLI is about to make (Claude Code, Codex, Gemini CLI), so packages can allow or block it.',
+    z.object({ agent: z.enum(['claude', 'codex', 'gemini']), session: z.string().max(200).nullable().default(null), tool: z.string().min(1).max(200), args: z.unknown().default({}) }),
+    z.object({ allow: z.boolean(), reason: z.string().nullable(), package: z.string().nullable() }),
+  ),
   'tools.call': m('granted', 'Call a package tool. Runs tool.call.before filters.', z.object({ tool: z.string(), args: z.unknown().default({}) }), z.object({ result: z.unknown() })),
 
   'ui.contributions': m(

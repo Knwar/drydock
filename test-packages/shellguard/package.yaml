@@ -1,0 +1,8 @@
+# A test package for the vendor hook bridge: blocks dangerous shell commands
+# from any agent CLI, and Gemini CLI's file writes.
+name: shellguard
+version: 0.1.0
+description: Blocks rm -rf from agents.
+hostApi: ">=0.1 <1"
+hooks:
+  - point: tool.call.before

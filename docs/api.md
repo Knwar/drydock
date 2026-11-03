@@ -68,6 +68,7 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `hooks.list` | granted | every hook point (the core's and those enabled packages provide), with payload JSON Schemas |
 | `hooks.filter` / `hooks.emit` / `hooks.stream` | granted | fire a point your package provides: run its filters, queue an event, push a stream item. Only the provider may |
 | `tools.list` | granted | the package tools the caller may call, with input schemas |
+| `tools.check` | owner | the vendor hook bridge: run `tool.call.before` for a tool call an agent CLI is about to make; `{ allow, reason, package }` |
 | `tools.call` | granted | call a package tool; runs `tool.call.before`, emits `tool.call.after` |
 | `hooks.registered` | owner | registered handlers with call counts, timeouts, vetoes, errors, p50/p95 |
 | `events.deadLetters` / `events.retry` | owner | events whose delivery failed 5 times; put one back in the queue |

@@ -40,8 +40,13 @@
 - [x] The billing notice: with a Claude plan sign-in, runs use the plan's usage limits (Anthropic help center, checked 3 Nov 2026: the separate Agent SDK credit was paused on 15 June 2026)
 - [x] `test/agents.test.ts` against a fake ACP agent (`test/fixtures/fake-agent.ts`); `DRYDOCK_ACP_AGENT` replaces every adapter in tests
 
-## P2-T4. Vendor hook bridge
-- [ ] A thin hook command in each CLI's settings (PreToolUse for Claude Code and Codex, BeforeTool for Gemini CLI) forwarding to `tool.call.before`, so packages can allow or block an agent's tool calls even in a plain terminal
+## P2-T4. Vendor hook bridge: done
+- [x] `bin/drydock-hook.mjs <claude|codex|gemini>`: the command a CLI runs before each tool call. Plain JavaScript with no imports beyond Node (about 65 ms a call). It reads the call from stdin (`tool_name`, `tool_input`, `session_id`), asks the daemon (`tools.check` runs `tool.call.before` with the caller `agent` `claude-code:<session>`, `codex:<session>` or `gemini-cli:<session>`), and on a veto exits 2 with `Blocked by Drydock (<package>): <reason>` on stderr, which all three CLIs show the agent. When Drydock is not running or does not answer in 8 s, the call goes ahead: a stopped Drydock must not stop the terminal
+- [x] `drydock hooks install | uninstall <claude|codex|gemini|all>` and `drydock hooks status` (`host/src/bridge.ts`): Drydock's entry only, found by its command; everything else in the file is kept; a file that is not valid JSON is left alone. Claude Code: `~/.claude/settings.json` `hooks.PreToolUse`. Codex: `~/.codex/hooks.json` `hooks.PreToolUse` (Codex runs hooks only with `codex_hooks = true` under `[features]` in `config.toml`; Drydock says so and does not edit that file). Gemini CLI: `~/.gemini/settings.json` `hooks.BeforeTool`
+- [x] Sessions Drydock runs load the user's Claude Code settings, so a bridged Claude Code is checked there too
+- [x] Tests: `host/src/bridge.test.ts` (install and uninstall keep the user's own hooks and settings), `test/bridge.test.ts` (the hook script against a daemon with a test package, all three vendors, Drydock down)
+- [x] Verified with real Claude Code (`claude -p --settings` with the hook, against a throwaway Drydock with a package that blocks one harmless command): the call was blocked and Claude reported the package's reason. Codex and Gemini CLI are not installed here: their entries follow their documented formats (Codex's from third-party guides) and are untested
+- **Not covered:** a filter that changes a tool's arguments: the bridge only allows or blocks
 
 ## P2-T5. Package-maker skill and the gate
 - [ ] `SKILL.md` an agent reads to build a package (the format, hook points from `hook_points`, slots, catalog views, the bridge)

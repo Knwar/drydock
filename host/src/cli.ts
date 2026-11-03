@@ -18,6 +18,7 @@ import { installBundled } from './bundled.js';
 import { DEFAULT_PORT, runFile } from './daemon.js';
 import { installService, serviceInstalled, uninstallService } from './service.js';
 import { runMcp } from './mcp.js';
+import { install as installBridge, status as bridgeStatus, uninstall as uninstallBridge, VENDORS, type Vendor } from './bridge.js';
 import { drydockHome, readConfig, setupWorkspace, writeConfig } from './workspace.js';
 
 const MAIN = join(import.meta.dirname, 'main.ts');
@@ -222,6 +223,41 @@ async function mcp(args: string[]): Promise<void> {
   fail('drydock mcp add <name> [--read-only] | list | remove <name>');
 }
 
+/** The vendor hook bridge: packages allow or block agent CLIs' tool calls, even in a plain terminal. */
+function hooks(args: string[]): void {
+  const [sub, which = 'all'] = args;
+  if (which !== 'all' && !VENDORS.includes(which as Vendor)) fail(`Which agent? ${VENDORS.join(', ')} or all`);
+  // "all": the CLIs that have been used on this machine (their settings folder exists)
+  const home = homedir();
+  const picked = which === 'all' ? VENDORS.filter((v) => bridgeStatus(v, home).present) : [which as Vendor];
+  const line = (s: ReturnType<typeof bridgeStatus>) => `  ${s.installed ? green('●') : dim('○')} ${bold(s.name.padEnd(12))} ${s.installed ? 'Drydock checks its tool calls' : s.present ? 'not bridged' : dim('not used on this machine')}  ${dim(short(s.file))}`;
+  if (sub === 'status' || sub === undefined) {
+    console.log('');
+    for (const v of VENDORS) console.log(line(bridgeStatus(v, home)));
+    console.log(`
+  ${dim('Bridge one with')} drydock hooks install <claude|codex|gemini|all>
+`);
+    return;
+  }
+  if (sub !== 'install' && sub !== 'uninstall') fail('drydock hooks status | install <agent|all> | uninstall <agent|all>');
+  if (!picked.length) fail('No agent CLI has been used on this machine yet (no ~/.claude, ~/.codex or ~/.gemini).');
+  console.log('');
+  for (const v of picked) {
+    try {
+      const s = sub === 'install' ? installBridge(v, home, process.env.DRYDOCK_HOME ? HOME : undefined) : uninstallBridge(v, home);
+      console.log(line(s));
+      if (sub === 'install' && s.note) console.log(`    ${yellow('!')} ${s.note}`);
+    } catch (e) {
+      console.log(`  ${red('●')} ${bold(v)} ${(e as Error).message}`);
+    }
+  }
+  if (sub === 'install') console.log(`
+  Before each tool call, the CLI asks Drydock; a package can block it. When Drydock is not running, calls go ahead.
+  ${dim('Undo with')} drydock hooks uninstall ${which}
+`);
+  else console.log('');
+}
+
 async function main(): Promise<void> {
   const [cmd = 'help', ...args] = process.argv.slice(2);
   if (cmd === 'init') {
@@ -253,6 +289,7 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd === 'mcp') return mcp(args);
+  if (cmd === 'hooks') return hooks(args);
   if (cmd === 'service') {
     if (args[0] === 'install') {
       if (!readConfig().workspace) fail('No workspace yet. Make one first: drydock init ~/Documents/Drydock');
@@ -280,6 +317,8 @@ async function main(): Promise<void> {
   ${bold('drydock')} service uninstall      stop doing that
   ${bold('drydock')} mcp add <name>         connect an outside agent (Claude Code, Codex, …)
   ${bold('drydock')} mcp list | remove <n>  see or disconnect them
+  ${bold('drydock')} hooks install <agent>  let packages allow or block an agent CLI's tool calls (claude, codex, gemini, all)
+  ${bold('drydock')} hooks status | uninstall <agent>
 `);
   if (cmd !== 'help' && cmd !== '--help' && cmd !== '-h') process.exit(1);
 }

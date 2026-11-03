@@ -258,6 +258,14 @@ const HANDLERS: Handlers = {
         }));
     }),
 
+  'tools.check': async ({ agent, session, tool, args }, _p, s) => {
+    // the caller is the agent CLI, by vendor and its own session id
+    const vendor = { claude: 'claude-code', codex: 'codex', gemini: 'gemini-cli' }[agent as 'claude' | 'codex' | 'gemini'];
+    const caller = { kind: 'agent' as const, id: `${vendor}:${session ?? 'terminal'}` };
+    const out = await s.bus.filter('tool.call.before', { tool, args, caller });
+    return 'veto' in out ? { allow: false, reason: out.veto.message, package: out.veto.package } : { allow: true, reason: null, package: null };
+  },
+
   'tools.call': async ({ tool, args }, p, s) => {
     const owner = s.packages.list().find((x) => s.packages.active(x.name)?.manifest.tools.some((t) => t.name === tool));
     if (!owner) throw new Fault(ErrorCode.NotFound, `no started package has a tool ${tool}`);
