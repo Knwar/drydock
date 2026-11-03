@@ -1,0 +1,45 @@
+{
+  "access": "granted",
+  "description": "Start an agent session on a prompt. The owner may; a package or agent only with spawnAgents, and only when the two-provider rule allows automated runs.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "prompt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100000
+      },
+      "option": {
+        "type": "string"
+      },
+      "cwd": {
+        "type": "string"
+      },
+      "worktree": {
+        "default": false,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "prompt"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "string"
+      },
+      "option": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "session",
+      "option"
+    ],
+    "additionalProperties": false
+  }
+}

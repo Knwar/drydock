@@ -54,6 +54,9 @@ export class ApiServer {
       this.wss.handleUpgrade(req, socket, head, (ws) => this.socket(ws, p));
     });
     services.store.onChange((c) => this.notify(c));
+    services.agents.onUpdate((session) => {
+      for (const [ws, sub] of this.subs) if (canRead(sub.p, 'sessions')) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'agent.update', params: { session } }));
+    });
     services.store.onWorkspace(() => {
       for (const ws of this.subs.keys()) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'workspace.changed', params: {} }));
     });

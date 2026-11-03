@@ -1,9 +1,10 @@
-// Model providers and secrets: agent CLIs found signed in here, add an API key (it is stored encrypted, outside
+// Model providers and secrets: the agent runs use, agent CLIs found signed in here, add an API key (it is stored encrypted, outside
 // the workspace, and never shown again), check that it works, and see whether
 // the two-provider rule allows automated runs.
 import type { CliAgent, ProviderKind, ProviderProfile } from '@drydock/sdk';
 import { useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
+import { AgentPicker } from './AgentsView';
 
 const KINDS: { kind: ProviderKind; label: string; hint: string }[] = [
   { kind: 'anthropic', label: 'Anthropic', hint: 'An API key from console.anthropic.com' },
@@ -104,32 +105,15 @@ function AddProvider({ taken, reload }: { taken: string[]; reload: () => void })
   );
 }
 
-function Clis({ clis, scannedAt, reload }: { clis: CliAgent[]; scannedAt: string | null; reload: () => void }) {
-  const { busy, error, run } = useAction();
-  const found = clis.filter((c) => c.installed);
+function CliCard({ c }: { c: CliAgent }) {
   return (
-    <>
-      <div className="row">
-        <h2 style={{ margin: 0 }}>Agent CLIs on this machine</h2>
-        <span className="spacer" />
-        <span className="muted">{scannedAt ? `looked ${new Date(scannedAt).toLocaleTimeString()}` : 'looking…'}</span>
-        <button className="btn" disabled={busy} onClick={() => run(() => api.call('providers.scan')).then(reload)}>{busy ? 'Looking…' : 'Look again'}</button>
-      </div>
-      <p className="sub" style={{ marginTop: 6 }}>A coding agent you are signed in to counts as a provider, subscription included, with no key here. Drydock asks each CLI whether it is signed in, and uses that sign-in only by running the CLI itself; it never reads or copies its login.</p>
-      <div className="stack" style={{ marginBottom: 24 }}>
-        {scannedAt && found.length === 0 && <p className="muted">None found. Install Claude Code, Codex or Gemini CLI and sign in; Drydock picks it up within 15 minutes, or press Look again.</p>}
-        {found.map((c) => (
-          <div key={c.id} className="row card">
-            <b>{c.name}</b>
-            <span className="muted">{c.version}</span>
-            {c.signedIn === true ? <span className="pill g">{c.detail}</span> : c.signedIn === false ? <span className="pill a">{c.detail ?? 'not signed in'}</span> : <span className="pill">sign-in can't be checked</span>}
-            <span className="spacer" />
-            <span className="muted mono">{c.path}</span>
-          </div>
-        ))}
-      </div>
-      {error && <div className="error">{error}</div>}
-    </>
+    <div className="row card">
+      <b>{c.name}</b>
+      <span className="muted">{c.version}</span>
+      {c.signedIn === true ? <span className="pill g">{c.detail}</span> : c.signedIn === false ? <span className="pill a">{c.detail ?? 'not signed in'}</span> : <span className="pill">sign-in can't be checked</span>}
+      <span className="spacer" />
+      <span className="muted mono">{c.path}</span>
+    </div>
   );
 }
 
@@ -166,25 +150,32 @@ function Secrets() {
 
 export function ProvidersView() {
   const list = useQuery(() => api.call('providers.list'), []);
+  const [adding, setAdding] = useState(false);
+  const { busy, run } = useAction();
   const policy = list.data?.policy;
+  const clis = list.data?.clis.filter((c) => c.installed) ?? [];
+  const profiles = list.data?.profiles ?? [];
   return (
     <div className="page">
-      <p className="sub">Agents and automations use your own API keys: any vendor, OpenRouter, or a local model. Drydock never pretends to be another app or reuses another product's sign-in.</p>
-      {policy && (
-        <div className={policy.automated ? 'card' : 'warn'} style={{ marginBottom: 16 }}>
-          {policy.automated ? (
-            <><span className="pill g">Automated runs allowed</span> <span className="muted">{policy.providers.length} separate providers: {policy.providers.join(', ')}</span></>
-          ) : (
-            <>Interactive only: automated runs need {policy.needed} separate providers, so one going down or refusing does not stop your work. {policy.providers.length ? `You have ${policy.providers.join(', ')}.` : 'You have none yet.'} An OpenRouter key counts as one provider.</>
-          )}
-        </div>
-      )}
-      {list.data && <Clis clis={list.data.clis} scannedAt={list.data.scannedAt} reload={list.reload} />}
-      <h2>API keys</h2>
-      <div className="stack">
-        {list.data?.profiles.map((p) => <ProviderCard key={p.name} p={p} reload={list.reload} />)}
-        <AddProvider taken={list.data?.profiles.map((p) => p.name) ?? []} reload={list.reload} />
+      <div className="row">
+        <h2 style={{ margin: 0 }}>Your providers</h2>
+        <span className="spacer" />
+        <span className="muted">{list.data?.scannedAt ? `checked this machine at ${new Date(list.data.scannedAt).toLocaleTimeString()}` : 'checking this machine…'}</span>
+        <button className="btn" disabled={busy} onClick={() => run(() => api.call('providers.scan')).then(list.reload)}>{busy ? 'Looking…' : 'Look again'}</button>
       </div>
+      <p className="sub" style={{ marginTop: 6 }}>Coding agents you are signed in to on this machine are picked up by themselves, subscriptions included: no key needed. Drydock asks each one whether it is signed in and uses that sign-in only by running the agent itself; it never reads or copies its login. API keys are the other way in.</p>
+      <div className="card" style={{ marginBottom: 12 }}><AgentPicker /></div>
+      <div className="stack">
+        {clis.map((c) => <CliCard key={c.id} c={c} />)}
+        {profiles.map((p) => <ProviderCard key={p.name} p={p} reload={list.reload} />)}
+        {list.data && !clis.length && !profiles.length && <p className="muted">None yet. Sign in to Claude Code, Codex or Gemini CLI on this machine (Drydock notices within 15 minutes, or press Look again), or add an API key.</p>}
+      </div>
+      {policy && (
+        <p className="muted" style={{ margin: '12px 0' }}>
+          {policy.automated ? <><span className="pill g">Automated runs allowed</span> {policy.providers.length} separate providers: {policy.providers.join(', ')}.</> : <>Automated runs (started by a package or an agent) need {policy.needed} separate providers, so one going down or refusing does not stop your work; you have {policy.providers.length ? policy.providers.join(', ') : 'none'}. Runs you start yourself work with one. An OpenRouter key counts as one provider.</>}
+        </p>
+      )}
+      {adding ? <AddProvider taken={profiles.map((p) => p.name)} reload={() => (setAdding(false), list.reload())} /> : <button className="btn" onClick={() => setAdding(true)}>Add an API key</button>}
       <Secrets />
     </div>
   );

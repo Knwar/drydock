@@ -1,0 +1,93 @@
+{
+  "access": "owner",
+  "description": "Every way to run an agent here (agent × sign-in), which can run, and the default.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "options": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "agent": {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "gemini"
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "vendor": {
+              "type": "string"
+            },
+            "via": {
+              "type": "string",
+              "enum": [
+                "subscription",
+                "api-key",
+                "cloud"
+              ]
+            },
+            "profile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "available": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "notice": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "agent",
+            "label",
+            "vendor",
+            "via",
+            "profile",
+            "available",
+            "reason",
+            "notice"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "default": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "options",
+      "default"
+    ],
+    "additionalProperties": false
+  }
+}

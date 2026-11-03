@@ -4,6 +4,7 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Services } from './api.js';
+import { Agents } from './agents.js';
 import { Auth } from './auth.js';
 import { CliScanner } from './clis.js';
 import { Dispatcher } from './dispatcher.js';
@@ -75,8 +76,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       dispatcher.runOnce().catch((e) => log('dispatcher failed', { error: String(e) }));
     });
   };
+  const agents = new Agents({
+    store,
+    bus,
+    auth,
+    secrets,
+    profiles: () => providers.list(),
+    clis: () => clis.list().clis,
+    getDefault: () => readConfig(env).defaultAgent ?? null,
+    home: drydockHome(env),
+    env,
+    kick,
+    log,
+  });
   const manager = new PackageManager(ws, store, packages, bus, ext, kick);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();
@@ -109,6 +123,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       stopping ??= (async () => {
         clearInterval(tick);
         clearInterval(rescan);
+        agents.stopAll();
         watcher.stop();
         ext.stop();
         await server.close();

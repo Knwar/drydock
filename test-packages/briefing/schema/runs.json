@@ -1,0 +1,1 @@
+{ "name": "runs", "fields": { "session": { "type": "text", "required": true }, "ok": { "type": "boolean" } } }

@@ -1,0 +1,13 @@
+# A test package for agent hooks: adds context to every run (too much, to test
+# the cap), and keeps a receipt of every run that ends.
+name: briefing
+version: 0.1.0
+description: Briefs agents; logs their runs.
+hostApi: ">=0.1 <1"
+collections:
+  - schema/runs.json
+hooks:
+  - point: agent.run.before
+  - point: agent.run.after
+capabilities:
+  collections: { read: [sessions], write: [runs] }

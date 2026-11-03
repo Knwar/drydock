@@ -5,6 +5,7 @@ import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from 
 import { HookKind } from './hooks.js';
 import { Grant } from './grants.js';
 import { Contribution } from './manifest.js';
+import { AgentOption, PendingPermission, TranscriptEntry } from './agents.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -163,6 +164,25 @@ export const METHODS = {
   'providers.delete': m('owner', 'Remove a provider and its key.', z.object({ name: z.string() }), z.object({ deleted: z.boolean() })),
   'providers.check': m('owner', 'Ask the provider to list its models with the stored key: does the key work?', z.object({ name: z.string() }), z.object({ ok: z.boolean(), message: z.string(), models: z.number().int().nullable() })),
 
+  'agents.options': m('owner', 'Every way to run an agent here (agent × sign-in), which can run, and the default.', z.object({}).default({}), z.object({ options: z.array(AgentOption), default: z.string().nullable() })),
+  'agents.setDefault': m('owner', 'The agent Drydock uses unless a run or an agent.select filter picks another (null: the first available).', z.object({ option: z.string().nullable() }), z.object({ default: z.string().nullable() })),
+  'agents.run': m(
+    'granted',
+    'Start an agent session on a prompt. The owner may; a package or agent only with spawnAgents, and only when the two-provider rule allows automated runs.',
+    z.object({ prompt: z.string().min(1).max(100_000), option: z.string().optional(), cwd: z.string().optional(), worktree: z.boolean().default(false) }),
+    z.object({ session: z.string(), option: z.string() }),
+  ),
+  'agents.prompt': m('granted', 'Send the next prompt to a session that is ready.', z.object({ session: z.string(), prompt: z.string().min(1).max(100_000) }), z.object({ ok: z.literal(true) })),
+  'agents.permit': m('owner', 'Answer a permission the agent asked for: one of its options, or null to refuse.', z.object({ session: z.string(), request: z.string(), optionId: z.string().nullable() }), z.object({ ok: z.literal(true) })),
+  'agents.cancel': m('granted', 'Stop the turn a session is on; it stays open for the next prompt.', z.object({ session: z.string() }), z.object({ ok: z.literal(true) })),
+  'agents.close': m('granted', 'End a session: the agent process stops and its token dies.', z.object({ session: z.string() }), z.object({ ok: z.literal(true) })),
+  'agents.transcript': m(
+    'granted',
+    'A session’s transcript from entry `after` on, and the permissions it waits on. Needs read access to sessions.',
+    z.object({ session: z.string(), after: z.number().int().nonnegative().default(0) }),
+    z.object({ entries: z.array(TranscriptEntry), next: z.number().int(), pending: z.array(PendingPermission) }),
+  ),
+
   'themes.list': m('granted', 'Enabled packages that carry a theme, and which one is in use.', z.object({}).default({}), z.object({ active: z.string().nullable(), themes: z.array(z.object({ package: z.string(), tokens: ThemeTokens.nullable(), error: z.string().nullable() })) })),
   'themes.use': m('owner', 'Use a theme package (null for the built-in look).', z.object({ package: z.string().nullable() }), z.object({ active: z.string().nullable() })),
 
@@ -172,6 +192,9 @@ export const METHODS = {
 export type Method = keyof typeof METHODS;
 export type Params<M extends Method> = z.input<(typeof METHODS)[M]['params']>;
 export type Result<M extends Method> = z.infer<(typeof METHODS)[M]['result']>;
+
+/** Notification the daemon pushes to WebSocket subscribers who may read sessions: a session's transcript grew, or what it waits on changed. */
+export const AgentUpdate = z.object({ session: z.string() });
 
 /** Notification the daemon pushes to WebSocket subscribers when an entity changes. */
 export const EntityChanged = z.object({ op: z.enum(['save', 'delete']), collection: z.string(), id: z.string(), hash: z.string().nullable() });

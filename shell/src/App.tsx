@@ -13,6 +13,7 @@ import { NoteView } from './views/NoteView';
 import { PackagePage } from './views/PackagePage';
 import { RecordView } from './views/RecordView';
 import { SettingsView } from './views/SettingsView';
+import { AgentsView, SessionView } from './views/AgentsView';
 import { TagView } from './views/TagView';
 
 export function App() {
@@ -40,6 +41,8 @@ export function App() {
   else if (section === 'p' && a && b) view = <PackagePage key={route.join('/')} pkg={a} id={b} params={route.slice(3)} />;
   else if (section === 'graph') view = <GraphView />;
   else if (section === 'tags' && a) view = <TagView key={a} tag={a} />;
+  else if (section === 'agents' && a) view = <SessionView key={a} id={a} />;
+  else if (section === 'agents') view = <AgentsView />;
   else if (section === 'settings') view = <SettingsView section={a} />;
   // old addresses
   else if (section === 'packages') view = <SettingsView section="packages" />;

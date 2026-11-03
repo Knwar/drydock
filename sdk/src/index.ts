@@ -1,3 +1,4 @@
+export * from './agents.js';
 export * from './entities.js';
 export * from './grants.js';
 export * from './hooks.js';

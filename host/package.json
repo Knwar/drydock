@@ -7,6 +7,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "^0.100.0",
+    "@agentclientprotocol/sdk": "^2.4.0",
     "@drydock/sdk": "*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ajv": "^8.20.0",

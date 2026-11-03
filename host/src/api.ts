@@ -5,18 +5,19 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest } from '@drydock/sdk';
-import { allowed, canCallTool, canRead, canReadSecret, canWrite, type Auth, type Principal } from './auth.js';
+import { allowed, canCallTool, canRead, canReadSecret, canSpawnAgents, canWrite, type Auth, type Principal } from './auth.js';
 import type { Dispatcher } from './dispatcher.js';
 import type { ExtensionHost } from './ext-host.js';
 import { newId, noteIdFromTitle } from './files.js';
 import type { HookBus } from './hook-bus.js';
 import type { PackageManager } from './package-manager.js';
 import type { Packages } from './packages.js';
+import { AgentError, type Agents } from './agents.js';
 import type { CliScanner } from './clis.js';
 import { policyOf, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
-import { readWorkspaceFile, writeWorkspaceFile } from './workspace.js';
+import { readWorkspaceFile, writeConfig, writeWorkspaceFile } from './workspace.js';
 
 export interface Services {
   store: Store;
@@ -29,6 +30,7 @@ export interface Services {
   secrets: Secrets;
   providers: Providers;
   clis: CliScanner;
+  agents: Agents;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -79,6 +81,18 @@ function secretsCall<T>(fn: () => T): T {
   }
 }
 
+/** Run an agents call; its errors are the caller's to see. */
+function agentCall<T>(fn: () => T): T {
+  const code = { invalid: ErrorCode.InvalidParams, forbidden: ErrorCode.Forbidden, 'not-found': ErrorCode.NotFound, vetoed: ErrorCode.Vetoed };
+  const fault = (e: unknown) => (e instanceof AgentError ? new Fault(code[e.kind], e.message) : e);
+  try {
+    const out = fn();
+    return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
+  } catch (e) {
+    throw fault(e);
+  }
+}
+
 /** A free id for a new entity: from the note's title, else time-ordered. */
 function freshId(s: Services, collection: string, props: Record<string, unknown>): string {
   if (collection !== 'notes') return newId();
@@ -118,6 +132,7 @@ const HANDLERS: Handlers = {
 
   'entities.save': async (input, p, s) => {
     writable(p, input.collection);
+    if (s.store.schema(input.collection)?.owner === 'core') throw new Fault(ErrorCode.Forbidden, `${input.collection} is written by Drydock only`);
     if (input.collection !== 'notes' && input.id?.includes('/')) throw new Fault(ErrorCode.InvalidParams, 'only notes can sit in folders');
     const id: string = input.id ?? freshId(s, input.collection, input.props);
     const previous = s.store.index.get(input.collection, id);
@@ -335,6 +350,32 @@ const HANDLERS: Handlers = {
   'providers.save': (input, _p, s) => secretsCall(() => s.providers.save(input)),
   'providers.delete': ({ name }, _p, s) => ({ deleted: s.providers.delete(name) }),
   'providers.check': ({ name }, _p, s) => secretsCall(() => s.providers.check(name)),
+
+  'agents.options': (_params, _p, s) => ({ options: s.agents.options(), default: s.agents.defaultOption()?.id ?? null }),
+
+  'agents.setDefault': ({ option }, _p, s) => {
+    if (option !== null && !s.agents.options().some((o) => o.id === option)) throw new Fault(ErrorCode.NotFound, `no agent option ${option}`);
+    writeConfig({ defaultAgent: option });
+    s.store.workspaceChanged(); // the sidebar shows it
+    return { default: s.agents.defaultOption()?.id ?? null };
+  },
+
+  'agents.run': (input, p, s) => {
+    const owner = allowed('owner', p);
+    if (!owner && !canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not start agents (capabilities.spawnAgents)');
+    const automated = policyOf(s.providers.list(), s.clis.list().clis).automated;
+    return agentCall(() => s.agents.run(input, callerOf(p), owner, automated));
+  },
+
+  'agents.prompt': ({ session, prompt }, p, s) => agentCall(() => (s.agents.prompt(session, prompt, callerOf(p), allowed('owner', p)), { ok: true as const })),
+  'agents.permit': ({ session, request, optionId }, _p, s) => agentCall(() => (s.agents.permit(session, request, optionId), { ok: true as const })),
+  'agents.cancel': ({ session }, p, s) => agentCall(() => (s.agents.cancel(session, callerOf(p), allowed('owner', p)), { ok: true as const })),
+  'agents.close': ({ session }, p, s) => agentCall(() => (s.agents.close(session, callerOf(p), allowed('owner', p)), { ok: true as const })),
+
+  'agents.transcript': ({ session, after }, p, s) => {
+    readable(p, 'sessions');
+    return agentCall(() => s.agents.transcript(session, after));
+  },
 
   'themes.list': (_params, _p, s) => {
     const themes = s.packages

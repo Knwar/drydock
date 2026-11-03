@@ -90,6 +90,11 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `providers.list` / `.save` / `.delete` | owner | model providers (anthropic, openai, google, openrouter, compatible URL) and the two-provider policy; `save` takes the key, nothing returns it |
 | `providers.check` | owner | ask the provider to list its models with the stored key |
 | `providers.scan` | owner | look for agent CLIs (Claude Code, Codex, Gemini CLI, Copilot CLI, Cursor Agent) and whether they are signed in; also on start and every 15 minutes. `providers.list` returns the last result |
+| `agents.options` / `agents.setDefault` | owner | every agent × sign-in, which can run, and the default |
+| `agents.run` | granted | start a session (owner; packages and agents need `spawnAgents` and the two-provider rule) |
+| `agents.prompt` / `.cancel` / `.close` | granted | the next prompt, stop a turn, end a session (its starter or the owner) |
+| `agents.permit` | owner | answer a permission the agent asked for |
+| `agents.transcript` | granted | a session's transcript and what it waits on (needs read on `sessions`); live: the `agent.update` notification |
 | `secrets.list` / `.set` / `.delete` | owner | secrets by name; values are never returned |
 | `secrets.get` | granted | a secret's value, only to a package or agent whose grant names it (`capabilities.secrets`); not even the owner reads a value back |
 | `subscribe` | granted | WebSocket only: live notifications (below) |
@@ -99,6 +104,7 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 After `subscribe` (optionally `{ "collections": ["tasks"] }`):
 
 - `entity.changed` `{ op, collection, id, hash }`: an entity was saved or deleted, by anyone, including edits made on disk. Only for collections you may read.
+- `agent.update` `{ session }`: a session's transcript grew or what it waits on changed; read it with `agents.transcript`. Only if you may read `sessions`.
 - `workspace.changed` (no params): packages, collections, schemas, UI contributions or the theme may have changed. Reload what you show.
 
 ## Errors

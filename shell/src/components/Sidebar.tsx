@@ -34,6 +34,20 @@ function PackageSection({ link, ui, route }: { link: Item; ui: Ui; route: string
   );
 }
 
+/** The agent runs use now, and how many sessions need you. */
+function AgentIndicator({ on }: { on: boolean }) {
+  const opts = useQuery(() => api.call('agents.options'), [], ['*']);
+  const sessions = useQuery(() => api.call('entities.query', { collection: 'sessions', where: { status: 'waiting' }, limit: 50 }), [], ['sessions']);
+  const chosen = opts.data?.options.find((o) => o.id === opts.data!.default);
+  const waiting = sessions.data?.length ?? 0;
+  return (
+    <a href={href('agents')} className={on ? 'on' : undefined} title={chosen ? `Agents run with ${chosen.label}` : 'No agent can run yet'}>
+      <span style={{ color: chosen ? 'var(--g-fg)' : 'var(--muted)' }}>●</span> {chosen ? chosen.label : 'No agent yet'}
+      {waiting > 0 && <span className="pill r" style={{ marginLeft: 6 }}>{waiting} {waiting > 1 ? 'need' : 'needs'} you</span>}
+    </a>
+  );
+}
+
 interface Props {
   route: string[];
   theme: string;
@@ -48,7 +62,7 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
   const packages = useQuery(() => api.call('packages.list'), []);
   // a package with its own UI shows its data there; list only the user's collections and schema-only packages'
   const withUi = new Set((packages.data ?? []).filter((p) => p.hasUi).map((p) => p.name));
-  const listed = (collections.data ?? []).filter((c) => !c.archived && !(c.schema?.owner && withUi.has(c.schema.owner)));
+  const listed = (collections.data ?? []).filter((c) => !c.archived && c.schema?.owner !== 'core' && !(c.schema?.owner && withUi.has(c.schema.owner)));
   const on = (...r: string[]) => (r.every((x, i) => route[i] === x) && route.length === r.length ? 'on' : undefined);
 
   return (
@@ -77,6 +91,7 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
       )}
 
       <section style={{ marginTop: 'auto' }}>
+        <AgentIndicator on={route[0] === 'agents'} />
         <a href={href('settings')} className={route[0] === 'settings' ? 'on' : undefined}>Settings</a>
       </section>
     </nav>

@@ -1,0 +1,35 @@
+{
+  "access": "owner",
+  "description": "The agent Drydock uses unless a run or an agent.select filter picks another (null: the first available).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "option": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "option"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "default": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "default"
+    ],
+    "additionalProperties": false
+  }
+}

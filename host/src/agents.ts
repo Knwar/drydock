@@ -1,0 +1,471 @@
+// Agents Drydock runs itself, over the Agent Client Protocol (ACP). An option
+// is an agent plus a sign-in: the agent's own CLI login (a subscription, found
+// by the CLI scanner) or an API-key profile. A run:
+//   1. picks an option: the one asked for, else the default, then agent.select
+//      filters may choose another;
+//   2. writes a session record (collection `sessions`, written by the daemon only);
+//   3. starts the agent's ACP adapter in the session's folder (or a fresh git
+//      worktree), with Drydock's MCP server injected under a token minted for
+//      this session alone;
+//   4. per prompt: agent.run.before filters add context (capped per package and
+//      in total, the sizes kept on the record), the agent's progress goes to the
+//      transcript and agent.run.stream, and agent.run.after follows.
+// A subscription is used only by running the vendor's own CLI or SDK, which
+// signs in by itself; Drydock never touches its credentials.
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { isAbsolute, join } from 'node:path';
+import { Readable, Writable } from 'node:stream';
+import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type PromptResponse, type SessionUpdate } from '@agentclientprotocol/sdk';
+import { SESSIONS_SCHEMA, type AgentKind, type AgentOption, type Caller, type CliAgent, type HookPayload, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
+import type { Auth } from './auth.js';
+import { searchDirs } from './clis.js';
+import { newId } from './files.js';
+import type { HookBus } from './hook-bus.js';
+import { keyName } from './providers.js';
+import type { Secrets } from './secrets.js';
+import type { Store } from './store.js';
+
+const BIN = join(import.meta.dirname, '..', '..', 'bin', 'drydock.js');
+const CLAUDE_ADAPTER = join(createRequire(import.meta.url).resolve('@agentclientprotocol/claude-agent-acp/package.json'), '..', 'dist', 'index.js');
+
+/** agent.run.before: at most this many characters from one package, and in all. */
+export const CONTEXT_PER_SOURCE = 4000;
+export const CONTEXT_TOTAL = 12000;
+const TOKEN_TTL_MS = 24 * 3600_000;
+
+const CLAUDE_PLAN_NOTICE = 'Runs use your Claude plan’s usage limits, the same as using Claude Code yourself (Anthropic help center, 7 Oct 2026).';
+
+export class AgentError extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'invalid' | 'forbidden' | 'not-found' | 'vetoed' = 'invalid',
+  ) {
+    super(message);
+  }
+}
+
+interface Launch {
+  command: string;
+  args: string[];
+  /** variables to set, and (null) to remove so a subscription is not overridden by a stray key */
+  env: Record<string, string | null>;
+}
+
+interface Spec {
+  agent: AgentKind;
+  name: string;
+  vendor: string;
+  keyKind: ProviderKind;
+  keyEnv: string;
+  /** how to start its ACP adapter; a string says why it cannot */
+  launch(cli: CliAgent | undefined, dirs: string[]): Omit<Launch, 'env'> | string;
+}
+
+const find = (bin: string, dirs: string[]) => dirs.map((d) => join(d, bin)).find((p) => existsSync(p)) ?? null;
+
+const SPECS: Spec[] = [
+  {
+    agent: 'claude',
+    name: 'Claude Code',
+    vendor: 'anthropic',
+    keyKind: 'anthropic',
+    keyEnv: 'ANTHROPIC_API_KEY',
+    // the adapter runs the Claude Agent SDK, which ships Claude Code itself
+    launch: () => ({ command: process.execPath, args: [CLAUDE_ADAPTER] }),
+  },
+  {
+    agent: 'codex',
+    name: 'Codex',
+    vendor: 'openai',
+    keyKind: 'openai',
+    keyEnv: 'OPENAI_API_KEY',
+    launch: (_cli, dirs) => {
+      const acp = find('codex-acp', dirs);
+      return acp ? { command: acp, args: [] } : 'needs the Codex ACP adapter: npm install -g @zed-industries/codex-acp';
+    },
+  },
+  {
+    agent: 'gemini',
+    name: 'Gemini CLI',
+    vendor: 'google',
+    keyKind: 'google',
+    keyEnv: 'GEMINI_API_KEY',
+    launch: (cli) => (cli?.installed && cli.path ? { command: cli.path, args: ['--experimental-acp'] } : 'needs Gemini CLI: npm install -g @google/gemini-cli'),
+  },
+];
+const specOf = (agent: AgentKind) => SPECS.find((s) => s.agent === agent)!;
+
+/** Who started a session, as the record keeps it. */
+const who = (c: Caller) => (c.kind === 'package' || c.kind === 'agent' ? `${c.kind}:${c.id}` : c.kind);
+
+interface Live {
+  id: string;
+  option: AgentOption;
+  proc: ChildProcess;
+  conn: ClientConnection;
+  acpSession: string;
+  token: string;
+  entries: TranscriptEntry[];
+  pending: Map<string, PendingPermission & { answer: (optionId: string | null) => void }>;
+  busy: boolean;
+  startedBy: string;
+  usage: { contextTokens?: number; cost?: number };
+}
+
+export interface AgentDeps {
+  store: Store;
+  bus: HookBus;
+  auth: Auth;
+  secrets: Secrets;
+  profiles: () => ProviderProfile[];
+  clis: () => CliAgent[];
+  /** the default option, from ~/.drydock/config.json */
+  getDefault: () => string | null;
+  home: string;
+  env: NodeJS.ProcessEnv;
+  kick: () => void;
+  log: (msg: string, data?: object) => void;
+}
+
+export class Agents {
+  private live = new Map<string, Live>();
+  private listeners = new Set<(session: string) => void>();
+
+  constructor(private d: AgentDeps) {
+    if (!d.store.schema('sessions')) d.store.defineCollection(SESSIONS_SCHEMA);
+    // sessions that were running when the daemon stopped have no process any more
+    for (const s of d.store.index.list('sessions', 1000, 0)) {
+      if (s.props.status !== 'closed' && s.props.status !== 'failed') this.record(s.id, { status: 'closed' });
+    }
+  }
+
+  onUpdate(fn: (session: string) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private updated(id: string): void {
+    for (const fn of this.listeners) fn(id);
+  }
+
+  /** Every agent × sign-in, and whether it can run now. */
+  options(): AgentOption[] {
+    const clis = this.d.clis();
+    const dirs = searchDirs(this.d.env);
+    const out: AgentOption[] = [];
+    for (const spec of SPECS) {
+      const cli = clis.find((c) => c.id === spec.agent);
+      const launch = this.d.env.DRYDOCK_ACP_AGENT ? null : spec.launch(cli, dirs);
+      const cannot = typeof launch === 'string' ? launch : null;
+      if (cli?.installed) {
+        const signedIn = cli.signedIn === true;
+        out.push({
+          id: `${spec.agent}:cli`,
+          agent: spec.agent,
+          label: `${spec.name} · ${cli.detail ?? 'its own sign-in'}`,
+          vendor: spec.vendor,
+          via: cli.auth ?? 'subscription',
+          profile: null,
+          available: signedIn && !cannot,
+          reason: !signedIn ? (cli.detail ?? `not signed in to ${spec.name}`) : cannot,
+          notice: spec.agent === 'claude' && cli.auth === 'subscription' ? CLAUDE_PLAN_NOTICE : null,
+        });
+      }
+      for (const p of this.d.profiles().filter((x) => x.kind === spec.keyKind)) {
+        out.push({ id: `${spec.agent}:key:${p.name}`, agent: spec.agent, label: `${spec.name} · API key (${p.name})`, vendor: spec.vendor, via: 'api-key', profile: p.name, available: !cannot, reason: cannot, notice: null });
+      }
+    }
+    return out;
+  }
+
+  /** The default if it can run, else the first option that can. */
+  defaultOption(): AgentOption | null {
+    const all = this.options().filter((o) => o.available);
+    return all.find((o) => o.id === this.d.getDefault()) ?? all[0] ?? null;
+  }
+
+  private launchFor(option: AgentOption): Launch {
+    const override = this.d.env.DRYDOCK_ACP_AGENT;
+    const spec = specOf(option.agent);
+    const cli = this.d.clis().find((c) => c.id === option.agent);
+    const base = override ? (JSON.parse(override) as Omit<Launch, 'env'>) : spec.launch(cli, searchDirs(this.d.env));
+    if (typeof base === 'string') throw new AgentError(base);
+    const env: Record<string, string | null> = {};
+    if (option.profile) {
+      const key = this.d.secrets.get(keyName(option.profile));
+      if (!key) throw new AgentError(`the API key of ${option.profile} is not set`);
+      env[spec.keyEnv] = key;
+    } else {
+      // the CLI's own sign-in: a key in the daemon's environment must not take over
+      env[spec.keyEnv] = null;
+      if (option.agent === 'claude') {
+        env.ANTHROPIC_AUTH_TOKEN = null;
+        if (cli?.path) env.CLAUDE_CODE_EXECUTABLE = cli.path;
+      }
+    }
+    return { ...base, env };
+  }
+
+  private record(id: string, patch: Record<string, unknown>): void {
+    const now = this.d.store.index.get('sessions', id);
+    this.d.store.write('sessions', id, { ...(now?.props ?? {}), ...patch }, null, { kind: 'daemon' });
+    this.d.kick();
+  }
+
+  private transcriptFile(id: string): string {
+    return join(this.d.store.ws.data, 'sessions', `${id}.jsonl`);
+  }
+
+  private add(l: Live, entry: Omit<TranscriptEntry, 'at'>): void {
+    const last = l.entries.at(-1);
+    // stream chunks of text join the entry before them
+    if (last && (entry.kind === 'text' || entry.kind === 'thought') && last.kind === entry.kind) last.text = (last.text ?? '') + (entry.text ?? '');
+    else {
+      const e = { at: new Date().toISOString(), ...entry };
+      l.entries.push(e);
+      if (entry.kind !== 'text' && entry.kind !== 'thought') this.flush(l);
+    }
+    this.updated(l.id);
+  }
+
+  /** Write the transcript out whole: chunks of text change its last line. */
+  private flush(l: Live): void {
+    const file = this.transcriptFile(l.id);
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, l.entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  }
+
+  async run(input: { prompt: string; option?: string; cwd?: string; worktree: boolean }, caller: Caller, owner: boolean, automatedAllowed: boolean): Promise<{ session: string; option: string }> {
+    if (!owner && !automatedAllowed) throw new AgentError('automated runs need two separate providers (Settings › Providers and secrets); with one, Drydock is interactive only', 'forbidden');
+    const options = this.options();
+    const wanted = input.option ? options.find((o) => o.id === input.option) : this.defaultOption();
+    if (!wanted) throw new AgentError(input.option ? `no agent option ${input.option}` : 'no agent can run: sign in to Claude Code, Codex or Gemini CLI, or add an API key in Settings › Providers and secrets', 'not-found');
+    if (!wanted.available) throw new AgentError(`${wanted.label} cannot run: ${wanted.reason}`);
+    const candidates = options.filter((o) => o.available).map((o) => ({ id: o.id, provider: o.vendor }));
+    const sel = await this.d.bus.filter('agent.select', { task: { kind: 'prompt', text: input.prompt, meta: {} }, candidates, chosen: wanted.id });
+    if ('veto' in sel) throw new AgentError(sel.veto.message, 'vetoed');
+    const option = options.find((o) => o.id === sel.value.chosen && o.available) ?? wanted;
+
+    const id = newId();
+    let cwd = input.cwd ?? this.d.store.ws.root;
+    if (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) throw new AgentError(`${cwd} is not a folder (give an absolute path)`);
+    let branch: string | null = null;
+    if (input.worktree) {
+      let top: string;
+      try {
+        top = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      } catch {
+        throw new AgentError(`${cwd} is not in a git repository, so it cannot have a worktree`);
+      }
+      branch = `drydock/${id}`;
+      const path = join(this.d.store.ws.data, 'worktrees', id);
+      execFileSync('git', ['-C', top, 'worktree', 'add', '-b', branch, path], { stdio: 'ignore' });
+      cwd = path;
+    }
+
+    const launch = this.launchFor(option);
+    this.record(id, {
+      title: input.prompt.replace(/\s+/g, ' ').slice(0, 80),
+      option: option.id,
+      agent: option.agent,
+      label: option.label,
+      status: 'starting',
+      cwd,
+      ...(branch ? { worktree: branch } : {}),
+      startedBy: who(caller),
+      turns: 0,
+      contextChars: 0,
+    });
+
+    // the session's own token: it may read and write the workspace and call package tools, nothing more
+    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: false, secrets: [] } }, { ttlMs: TOKEN_TTL_MS });
+    const env: NodeJS.ProcessEnv = { ...this.d.env };
+    for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
+    delete env.DRYDOCK_TOKEN;
+    const proc = spawn(launch.command, launch.args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stderr = '';
+    proc.stderr!.on('data', (b) => (stderr = (stderr + b).slice(-4000)));
+
+    const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {} } as unknown as Live;
+    const app = client({ name: 'drydock' })
+      .onNotification(methods.client.session.update, ({ params }) => this.onUpdate_(l, params.update))
+      .onRequest(methods.client.session.requestPermission, ({ params }) =>
+        new Promise((resolve) => {
+          const pid = newId();
+          l.pending.set(pid, {
+            id: pid,
+            title: params.toolCall.title ?? 'The agent asks to go on',
+            options: params.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })),
+            answer: (optionId) => {
+              l.pending.delete(pid);
+              this.add(l, { kind: 'permission', text: optionId ? `${params.toolCall.title ?? 'permission'}: ${params.options.find((o) => o.optionId === optionId)?.name ?? optionId}` : `${params.toolCall.title ?? 'permission'}: refused` });
+              if (l.pending.size === 0 && l.busy) this.record(id, { status: 'running' });
+              resolve({ outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } });
+            },
+          });
+          this.record(id, { status: 'waiting' });
+          this.updated(id);
+        }),
+      );
+    l.conn = app.connect(ndJsonStream(Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(proc.stdout!) as ReadableStream<Uint8Array>));
+    this.live.set(id, l);
+    proc.on('exit', (code) => {
+      if (!this.live.has(id)) return;
+      this.end(l, code === 0 ? 'closed' : 'failed', code === 0 ? undefined : `the agent stopped (exit ${code}): ${stderr.trim().split('\n').slice(-3).join(' ')}`);
+    });
+
+    try {
+      await l.conn.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
+      const created = await l.conn.agent.request(methods.agent.session.new, {
+        cwd,
+        mcpServers: [{ name: 'drydock', command: process.execPath, args: [BIN, 'mcp'], env: [{ name: 'DRYDOCK_MCP_TOKEN', value: token }, { name: 'DRYDOCK_HOME', value: this.d.home }] }],
+      });
+      l.acpSession = created.sessionId;
+    } catch (e) {
+      this.end(l, 'failed', `the agent did not start: ${(e as Error).message}${stderr ? ` (${stderr.trim().split('\n').slice(-2).join(' ')})` : ''}`);
+      throw new AgentError(`${option.label} did not start: ${(e as Error).message}`);
+    }
+    void this.turn(l, input.prompt);
+    return { session: id, option: option.id };
+  }
+
+  private onUpdate_(l: Live, u: SessionUpdate): void {
+    const text = (c: { type: string; text?: string }) => (c.type === 'text' ? (c.text ?? '') : `[${c.type}]`);
+    switch (u.sessionUpdate) {
+      case 'agent_message_chunk':
+        this.add(l, { kind: 'text', text: text(u.content) });
+        break;
+      case 'agent_thought_chunk':
+        this.add(l, { kind: 'thought', text: text(u.content) });
+        break;
+      case 'tool_call':
+        this.add(l, { kind: 'tool', text: u.title, data: { id: u.toolCallId, status: u.status ?? 'pending', kind: u.kind } });
+        break;
+      case 'tool_call_update': {
+        const t = [...l.entries].reverse().find((e) => e.kind === 'tool' && (e.data as { id?: string })?.id === u.toolCallId);
+        if (t) {
+          t.data = { ...(t.data as object), ...(u.status ? { status: u.status } : {}) };
+          if (u.title) t.text = u.title;
+          this.flush(l);
+          this.updated(l.id);
+        }
+        break;
+      }
+      case 'plan':
+        this.add(l, { kind: 'plan', data: u.entries.map((e) => ({ content: e.content, status: e.status })) });
+        break;
+      case 'usage_update':
+        l.usage = { contextTokens: u.used, ...(u.cost ? { cost: u.cost.amount } : {}) };
+        break;
+      default:
+        return;
+    }
+    this.d.bus.publish('agent.run.stream', { session: l.id, kind: u.sessionUpdate.startsWith('tool') ? 'tool_call' : u.sessionUpdate === 'plan' ? 'status' : 'text', data: u });
+  }
+
+  private async turn(l: Live, prompt: string): Promise<void> {
+    l.busy = true;
+    const rec = this.d.store.index.get('sessions', l.id)!;
+    const before = await this.d.bus.filter<HookPayload<'agent.run.before'>>('agent.run.before', { session: { id: l.id, agent: l.option.id }, prompt, context: [] });
+    if ('veto' in before) {
+      l.busy = false;
+      this.add(l, { kind: 'error', text: `Refused by ${before.veto.package}: ${before.veto.message}` });
+      this.record(l.id, { status: 'ready' });
+      return;
+    }
+    // packages' context: labeled, capped per package and in all, its size kept on the record
+    let room = CONTEXT_TOTAL;
+    const context = before.value.context
+      .map((c) => {
+        const text = c.text.slice(0, Math.min(CONTEXT_PER_SOURCE, room));
+        room -= text.length;
+        return { source: c.source, text };
+      })
+      .filter((c) => c.text);
+    const chars = context.reduce((n, c) => n + c.text.length, 0);
+    this.add(l, { kind: 'user', text: before.value.prompt });
+    for (const c of context) this.add(l, { kind: 'context', text: c.text, data: { source: c.source } });
+    const sources = [...new Set([...((rec.props.contextSources as string[]) ?? []), ...context.map((c) => c.source)])];
+    this.record(l.id, { status: 'running', turns: Number(rec.props.turns ?? 0) + 1, contextChars: Number(rec.props.contextChars ?? 0) + chars, ...(sources.length ? { contextSources: sources } : {}) });
+
+    let ok = false;
+    try {
+      const blocks: ContentBlock[] = [...context.map((c) => ({ type: 'text' as const, text: `<context source="${c.source}">\n${c.text}\n</context>` })), { type: 'text' as const, text: before.value.prompt }];
+      const res: PromptResponse = await l.conn.agent.request(methods.agent.session.prompt, { sessionId: l.acpSession, prompt: blocks });
+      ok = res.stopReason === 'end_turn';
+      if (res.stopReason !== 'end_turn') this.add(l, { kind: 'status', text: res.stopReason === 'cancelled' ? 'Stopped.' : `Stopped: ${res.stopReason}` });
+    } catch (e) {
+      if (!this.live.has(l.id)) return;
+      this.add(l, { kind: 'error', text: (e as Error).message });
+    }
+    l.busy = false;
+    if (!this.live.has(l.id)) return;
+    this.flush(l);
+    this.record(l.id, { status: 'ready', ...(l.usage.contextTokens !== undefined ? { contextTokens: l.usage.contextTokens } : {}), ...(l.usage.cost !== undefined ? { cost: l.usage.cost } : {}) });
+    this.d.store.index.appendEvent('agent.run.after', { session: l.id, agent: l.option.id, ok });
+    this.d.kick();
+  }
+
+  private get(id: string, caller: Caller, owner: boolean): Live {
+    const l = this.live.get(id);
+    if (!l) throw new AgentError(`session ${id} is not open`, 'not-found');
+    if (!owner && l.startedBy !== who(caller)) throw new AgentError(`session ${id} was started by someone else`, 'forbidden');
+    return l;
+  }
+
+  prompt(id: string, prompt: string, caller: Caller, owner: boolean): void {
+    const l = this.get(id, caller, owner);
+    if (l.busy) throw new AgentError('the agent is still on the last prompt: wait, or stop it');
+    void this.turn(l, prompt);
+  }
+
+  permit(id: string, request: string, optionId: string | null): void {
+    const l = this.get(id, { kind: 'user' }, true);
+    const p = l.pending.get(request);
+    if (!p) throw new AgentError('that permission was already answered', 'not-found');
+    if (optionId !== null && !p.options.some((o) => o.optionId === optionId)) throw new AgentError(`no option ${optionId}`);
+    p.answer(optionId);
+  }
+
+  cancel(id: string, caller: Caller, owner: boolean): void {
+    const l = this.get(id, caller, owner);
+    for (const p of [...l.pending.values()]) p.answer(null);
+    void l.conn.agent.notify(methods.agent.session.cancel, { sessionId: l.acpSession });
+  }
+
+  close(id: string, caller: Caller, owner: boolean): void {
+    this.end(this.get(id, caller, owner), 'closed');
+  }
+
+  private end(l: Live, status: 'closed' | 'failed', error?: string): void {
+    this.live.delete(l.id);
+    for (const p of [...l.pending.values()]) p.answer(null);
+    if (error) l.entries.push({ at: new Date().toISOString(), kind: 'error', text: error });
+    l.entries.push({ at: new Date().toISOString(), kind: 'status', text: status === 'closed' ? 'Session closed.' : 'Session failed.' });
+    this.flush(l);
+    this.d.auth.revoke(l.token);
+    l.conn?.close();
+    l.proc.kill();
+    this.record(l.id, { status, ...(error ? { error: error.slice(0, 2000) } : {}) });
+    if (l.busy) this.d.store.index.appendEvent('agent.run.after', { session: l.id, agent: l.option.id, ok: false });
+    this.updated(l.id);
+  }
+
+  transcript(id: string, after: number): { entries: TranscriptEntry[]; next: number; pending: PendingPermission[] } {
+    const l = this.live.get(id);
+    let entries: TranscriptEntry[];
+    if (l) entries = l.entries;
+    else {
+      const file = this.transcriptFile(id);
+      if (!this.d.store.index.get('sessions', id)) throw new AgentError(`no session ${id}`, 'not-found');
+      entries = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((x) => JSON.parse(x)) : [];
+    }
+    return { entries: entries.slice(after), next: entries.length, pending: l ? [...l.pending.values()].map(({ answer: _, ...p }) => p) : [] };
+  }
+
+  stopAll(): void {
+    for (const l of [...this.live.values()]) this.end(l, 'closed');
+  }
+}

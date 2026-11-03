@@ -12,6 +12,8 @@ import { parse, stringify } from 'yaml';
 export interface HomeConfig {
   workspace?: string;
   port?: number;
+  /** the agent option runs use unless told otherwise */
+  defaultAgent?: string | null;
 }
 
 export interface WorkspacePaths {

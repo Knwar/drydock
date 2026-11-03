@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 export const api = createClient(location.origin);
 
 const listeners = new Set<(c: EntityChanged) => void>();
+const agentListeners = new Set<(session: string) => void>();
 let socket: WebSocket | null = null;
 
 /** Get the session cookie, then keep a live socket open (reconnecting with backoff). */
@@ -23,6 +24,7 @@ export async function connect(): Promise<void> {
     socket.onmessage = (e) => {
       const msg = JSON.parse(e.data);
       if (msg.method === 'entity.changed') for (const fn of listeners) fn(msg.params);
+      if (msg.method === 'agent.update') for (const fn of agentListeners) fn(msg.params.session);
       // packages or schemas changed: everything may look different
       if (msg.method === 'workspace.changed') for (const fn of listeners) fn({ op: 'save', collection: '*', id: '*', hash: null });
     };
@@ -37,6 +39,12 @@ export async function connect(): Promise<void> {
 export function onChange(fn: (c: EntityChanged) => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
+}
+
+/** A session's transcript or what it waits on changed. */
+export function onAgentUpdate(fn: (session: string) => void): () => void {
+  agentListeners.add(fn);
+  return () => agentListeners.delete(fn);
 }
 
 /**

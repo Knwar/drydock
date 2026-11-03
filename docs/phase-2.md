@@ -26,10 +26,18 @@
 
 **Left for P2-T3:** attaching a profile to an agent session as environment variables, and the Claude subscription notice before the first run (the plan asks to confirm Anthropic's current terms first).
 
-## P2-T3. Agents Drydock runs (ACP)
-- [ ] ACP client in the daemon; Claude Code (Agent SDK adapter) and Codex (`--acp`); sessions bound to a folder or git worktree
-- [ ] Sessions as records (status, transcript, tokens); each with a scoped agent token and the MCP server injected
-- [ ] `agent.select`, `agent.run.before` (context injection, capped and labeled per package), `agent.run.stream`, `agent.run.after`
+## P2-T3. Agents Drydock runs (ACP): done
+- [x] ACP client in the daemon (`host/src/agents.ts`, `@agentclientprotocol/sdk` 2.4). Agents: Claude Code through `@agentclientprotocol/claude-agent-acp` (the Claude Agent SDK, which ships Claude Code; `CLAUDE_CODE_EXECUTABLE` points it at the installed CLI), Codex through `codex-acp`, Gemini CLI through `gemini --experimental-acp`. Only Claude Code was run for real (on the user's Max plan); Codex and Gemini are untested here
+- [x] Options = agent × sign-in: the CLI's own sign-in (from the scanner; the daemon's own API key is removed from its environment so a subscription is not overridden) or an API-key profile (its key goes in as `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY`). The default lives in `~/.drydock/config.json` (`defaultAgent`)
+- [x] Sessions bound to a folder (default: the workspace) or a fresh git worktree (`<workspace>/.drydock/worktrees/<id>`, branch `drydock/<id>`)
+- [x] Sessions as records in the core collection `sessions` (written by the daemon only): status, agent, sign-in, folder, turns, tokens in context, cost, context size and sources. Transcript in `<workspace>/.drydock/sessions/<id>.jsonl`. Sessions left open by a stopped daemon are closed on start
+- [x] Each session gets its own token (read and write the workspace, call package tools; no secrets, no agents) and Drydock's MCP server under it; the token dies with the session
+- [x] Permissions the agent asks for wait for the user (status `waiting`; `agents.permit`)
+- [x] Hooks: `agent.select` (may pick another available option), `agent.run.before` (veto, or add context: labeled per package, at most 4000 characters each and 12000 in all), `agent.run.stream` (every update), `agent.run.after` (each turn)
+- [x] Who may start one: the owner; a package or agent only with `spawnAgents`, and only when the two-provider rule allows automated runs
+- [x] Shell: the Agents page (default picker, new session, sessions), a live session view (transcript, permission buttons, next prompt, stop, close), the agent indicator at the foot of the sidebar (with a count of sessions that need you), and Settings › Providers led by "Your providers" and the picker
+- [x] The billing notice: with a Claude plan sign-in, runs use the plan's usage limits (Anthropic help center, checked 3 Nov 2026: the separate Agent SDK credit was paused on 15 June 2026)
+- [x] `test/agents.test.ts` against a fake ACP agent (`test/fixtures/fake-agent.ts`); `DRYDOCK_ACP_AGENT` replaces every adapter in tests
 
 ## P2-T4. Vendor hook bridge
 - [ ] A thin hook command in each CLI's settings (PreToolUse for Claude Code and Codex, BeforeTool for Gemini CLI) forwarding to `tool.call.before`, so packages can allow or block an agent's tool calls even in a plain terminal
