@@ -174,3 +174,44 @@ span.wiki { text-decoration: none; border-bottom: 1px dashed var(--muted); curso
 .palette li.on { background: var(--hover); }
 .palette li .kind { color: var(--muted); font-size: 12px; min-width: 64px; }
 .palette li .snip { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* the sidebar's agent widget */
+.agent-widget { display: block; border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 10px 11px; margin: 0 0 8px; color: var(--text); text-decoration: none; box-shadow: var(--shadow); font-size: 13px; }
+.side a.agent-widget { white-space: normal; padding: 10px 11px; }
+.agent-widget.on { border-color: var(--accent); }
+.aw-head { display: flex; align-items: center; gap: 7px; }
+.aw-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--g-fg); box-shadow: 0 0 0 3px var(--g-bg); flex: none; }
+.aw-dot.warn { background: var(--r-fg); box-shadow: 0 0 0 3px var(--r-bg); }
+.aw-dot.off { background: var(--muted); box-shadow: none; }
+.side a.aw-model, .aw-model { flex: 1; min-width: 0; padding: 0; font-weight: 600; font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side a.aw-model:hover { background: none; text-decoration: underline; }
+.aw-icon { border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 5px; padding: 0 5px; font-size: 13px; line-height: 20px; }
+.aw-icon:hover { background: var(--hover); color: var(--text); }
+.aw-sub { color: var(--text2); margin: 3px 0 0 15px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-chip { display: inline-block; border-radius: 999px; padding: 0 7px; font-size: 11px; line-height: 17px; }
+.aw-chip.plan { background: var(--g-bg); color: var(--g-fg); }
+.aw-chip.key { background: var(--a-bg); color: var(--a-fg); }
+.aw-switch { display: flex; flex-direction: column; gap: 2px; margin: 8px 0 2px; border-top: 1px solid var(--border); padding-top: 6px; }
+.aw-switch button { text-align: left; border: 0; background: none; color: var(--text2); padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+.aw-switch button:hover { background: var(--hover); color: var(--text); }
+.aw-switch button.on { color: var(--text); font-weight: 600; }
+.aw-switch button.on::before { content: '✓ '; color: var(--g-fg); }
+.aw-meters { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.aw-meter-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--text2); margin-bottom: 3px; }
+.aw-bar { height: 6px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+.aw-fill { height: 100%; border-radius: 999px; transition: width 0.4s ease; }
+.aw-fill.g { background: var(--g-fg); }
+.aw-fill.a { background: var(--a-fg); }
+.aw-fill.r { background: var(--r-fg); }
+.aw-reset { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+.aw-local { display: flex; gap: 12px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.aw-stat { display: flex; flex-direction: column; min-width: 0; }
+.aw-stat b { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aw-stat span { font-size: 10.5px; color: var(--muted); }
+.aw-note { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+.side a.aw-alert, .aw-alert { display: block; margin-top: 8px; padding: 4px 8px; border-radius: 6px; background: var(--r-bg); color: var(--r-fg); font-size: 12px; font-weight: 500; text-align: center; }
+.aw-loading { display: flex; flex-direction: column; gap: 6px; }
+.aw-skel { height: 12px; border-radius: 4px; background: var(--hover); animation: aw-pulse 1.2s ease-in-out infinite; }
+.aw-skel.short { width: 60%; }
+@keyframes aw-pulse { 50% { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .aw-fill { transition: none; } .aw-skel { animation: none; } }

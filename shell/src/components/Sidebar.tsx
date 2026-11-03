@@ -1,4 +1,5 @@
 import { api, useQuery } from '../lib/api';
+import { AgentWidget } from './AgentWidget';
 import { FileTree } from './FileTree';
 import { href } from '../lib/router';
 import { fill, text } from '../lib/template';
@@ -31,20 +32,6 @@ function PackageSection({ link, ui, route }: { link: Item; ui: Ui; route: string
         return <a key={item?.id ?? i} href={href(...to)} className={at(to) ? 'on' : undefined}>{text(list.label, scope) || item?.id}</a>;
       })}
     </section>
-  );
-}
-
-/** The agent runs use now, and how many sessions need you. */
-function AgentIndicator({ on }: { on: boolean }) {
-  const opts = useQuery(() => api.call('agents.options'), [], ['*']);
-  const sessions = useQuery(() => api.call('entities.query', { collection: 'sessions', where: { status: 'waiting' }, limit: 50 }), [], ['sessions']);
-  const chosen = opts.data?.options.find((o) => o.id === opts.data!.default);
-  const waiting = sessions.data?.length ?? 0;
-  return (
-    <a href={href('agents')} className={on ? 'on' : undefined} title={chosen ? `Agents run with ${chosen.label}` : 'No agent can run yet'}>
-      <span style={{ color: chosen ? 'var(--g-fg)' : 'var(--muted)' }}>●</span> {chosen ? chosen.label : 'No agent yet'}
-      {waiting > 0 && <span className="pill r" style={{ marginLeft: 6 }}>{waiting} {waiting > 1 ? 'need' : 'needs'} you</span>}
-    </a>
   );
 }
 
@@ -91,7 +78,7 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
       )}
 
       <section style={{ marginTop: 'auto' }}>
-        <AgentIndicator on={route[0] === 'agents'} />
+        <AgentWidget on={route[0] === 'agents'} />
         <a href={href('settings')} className={route[0] === 'settings' ? 'on' : undefined}>Settings</a>
       </section>
     </nav>

@@ -91,6 +91,7 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `providers.check` | owner | ask the provider to list its models with the stored key |
 | `providers.scan` | owner | look for agent CLIs (Claude Code, Codex, Gemini CLI, Copilot CLI, Cursor Agent) and whether they are signed in; also on start and every 15 minutes. `providers.list` returns the last result |
 | `agents.options` / `agents.setDefault` | owner | every agent × sign-in, which can run, and the default |
+| `agents.usage` | owner | the default agent's model, its plan windows (Claude Code: 5-hour and weekly, read through the Agent SDK with no prompt, cached 5 minutes; `fresh` reads now) and Drydock's own count of its runs (sessions, prompts, reported cost for API keys) |
 | `agents.run` | granted | start a session (owner; packages and agents need `spawnAgents` and the two-provider rule) |
 | `agents.prompt` / `.cancel` / `.close` | granted | the next prompt, stop a turn, end a session (its starter or the owner) |
 | `agents.permit` | owner | answer a permission the agent asked for |

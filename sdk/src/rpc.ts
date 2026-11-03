@@ -5,7 +5,7 @@ import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from 
 import { HookKind } from './hooks.js';
 import { Grant } from './grants.js';
 import { Contribution } from './manifest.js';
-import { AgentOption, PendingPermission, TranscriptEntry } from './agents.js';
+import { AgentOption, AgentUsage, PendingPermission, TranscriptEntry } from './agents.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -166,6 +166,7 @@ export const METHODS = {
 
   'agents.options': m('owner', 'Every way to run an agent here (agent × sign-in), which can run, and the default.', z.object({}).default({}), z.object({ options: z.array(AgentOption), default: z.string().nullable() })),
   'agents.setDefault': m('owner', 'The agent Drydock uses unless a run or an agent.select filter picks another (null: the first available).', z.object({ option: z.string().nullable() }), z.object({ default: z.string().nullable() })),
+  'agents.usage': m('owner', 'The default agent’s model and usage: its plan limits when it reports them (read again at most every 5 minutes, or now with fresh), and Drydock’s own count of its runs.', z.object({ fresh: z.boolean().default(false) }), AgentUsage),
   'agents.run': m(
     'granted',
     'Start an agent session on a prompt. The owner may; a package or agent only with spawnAgents, and only when the two-provider rule allows automated runs.',

@@ -1,0 +1,154 @@
+{
+  "access": "owner",
+  "description": "The default agent’s model and usage: its plan limits when it reports them (read again at most every 5 minutes, or now with fresh), and Drydock’s own count of its runs.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "fresh": {
+        "default": false,
+        "type": "boolean"
+      }
+    }
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "option": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "label": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "via": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "subscription",
+              "api-key",
+              "cloud"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "model": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "modelFrom": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "last-session",
+              "agent-default"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "plan": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "windows": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "usedPercent": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "resetsAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "label",
+            "usedPercent",
+            "resetsAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "local": {
+        "type": "object",
+        "properties": {
+          "sessionsToday": {
+            "type": "number"
+          },
+          "sessionsWeek": {
+            "type": "number"
+          },
+          "promptsWeek": {
+            "type": "number"
+          },
+          "costWeek": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sessionsToday",
+          "sessionsWeek",
+          "promptsWeek",
+          "costWeek"
+        ],
+        "additionalProperties": false
+      },
+      "checkedAt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "note": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "option",
+      "label",
+      "via",
+      "model",
+      "modelFrom",
+      "plan",
+      "windows",
+      "local",
+      "checkedAt",
+      "note"
+    ],
+    "additionalProperties": false
+  }
+}

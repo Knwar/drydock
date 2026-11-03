@@ -18,8 +18,9 @@ import { createRequire } from 'node:module';
 import { isAbsolute, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type PromptResponse, type SessionUpdate } from '@agentclientprotocol/sdk';
-import { SESSIONS_SCHEMA, type AgentKind, type AgentOption, type Caller, type CliAgent, type HookPayload, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
+import { SESSIONS_SCHEMA, type AgentKind, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
 import type { Auth } from './auth.js';
+import { claudePlanUsage, type PlanUsage } from './claude-usage.js';
 import { searchDirs } from './clis.js';
 import { newId } from './files.js';
 import type { HookBus } from './hook-bus.js';
@@ -34,6 +35,8 @@ const CLAUDE_ADAPTER = join(createRequire(import.meta.url).resolve('@agentclient
 export const CONTEXT_PER_SOURCE = 4000;
 export const CONTEXT_TOTAL = 12000;
 const TOKEN_TTL_MS = 24 * 3600_000;
+/** Plan usage is read again after this long, or after a run on that plan. */
+const PLAN_USAGE_TTL_MS = 5 * 60_000;
 
 const CLAUDE_PLAN_NOTICE = 'Runs use your Claude plan’s usage limits, the same as using Claude Code yourself (Anthropic help center, 7 Oct 2026).';
 
@@ -97,6 +100,18 @@ const SPECS: Spec[] = [
 ];
 const specOf = (agent: AgentKind) => SPECS.find((s) => s.agent === agent)!;
 
+/** The model a session runs on: the current value of its "model" config option, by name. */
+function modelName(options: { category?: string | null; type: string; currentValue?: unknown; options?: unknown }[] | null | undefined): string | null {
+  const o = options?.find((x) => x.category === 'model' && x.type === 'select');
+  if (!o) return null;
+  type Choice = { value?: string; name?: string; description?: string };
+  const flat = ((o.options ?? []) as (Choice & { options?: Choice[] })[]).flatMap((x) => x.options ?? [x]);
+  const hit = flat.find((x) => x.value === o.currentValue);
+  // "Default (recommended)" names no model; its description does ("Opus 5.5 · Best for…")
+  if (hit?.name?.startsWith('Default') && hit.description) return hit.description.split(' · ')[0];
+  return hit?.name ?? (typeof o.currentValue === 'string' ? o.currentValue : null);
+}
+
 /** Who started a session, as the record keeps it. */
 const who = (c: Caller) => (c.kind === 'package' || c.kind === 'agent' ? `${c.kind}:${c.id}` : c.kind);
 
@@ -132,9 +147,10 @@ export interface AgentDeps {
 export class Agents {
   private live = new Map<string, Live>();
   private listeners = new Set<(session: string) => void>();
+  private plans = new Map<string, { at: number; value: PlanUsage | { error: string } }>();
 
   constructor(private d: AgentDeps) {
-    if (!d.store.schema('sessions')) d.store.defineCollection(SESSIONS_SCHEMA);
+    if ((d.store.schema('sessions')?.version ?? 0) < SESSIONS_SCHEMA.version) d.store.defineCollection(SESSIONS_SCHEMA);
     // sessions that were running when the daemon stopped have no process any more
     for (const s of d.store.index.list('sessions', 1000, 0)) {
       if (s.props.status !== 'closed' && s.props.status !== 'failed') this.record(s.id, { status: 'closed' });
@@ -206,6 +222,51 @@ export class Agents {
       }
     }
     return { ...base, env };
+  }
+
+  /** The default option's model and usage: plan limits from the agent when it reports them, and Drydock's own count. */
+  async usage(fresh: boolean): Promise<AgentUsage> {
+    const o = this.defaultOption();
+    const weekAgo = Date.now() - 7 * 86_400_000;
+    const today = new Date().setHours(0, 0, 0, 0);
+    const mine = o ? this.d.store.index.list('sessions', 1000, 0).filter((s) => s.props.option === o.id) : [];
+    const week = mine.filter((s) => s.updatedAt >= weekAgo);
+    const costs = week.map((s) => s.props.cost).filter((c): c is number => typeof c === 'number');
+    const local = {
+      sessionsToday: mine.filter((s) => s.updatedAt >= today).length,
+      sessionsWeek: week.length,
+      promptsWeek: week.reduce((n, s) => n + Number(s.props.turns ?? 0), 0),
+      costWeek: o?.via === 'api-key' && costs.length ? costs.reduce((a, b) => a + b, 0) : null,
+    };
+    if (!o) return { option: null, label: null, via: null, model: null, modelFrom: null, plan: null, windows: [], local, checkedAt: null, note: 'No agent can run yet.' };
+    const last = mine.find((s) => typeof s.props.model === 'string');
+    const base = { option: o.id, label: o.label, via: o.via, model: last ? String(last.props.model) : null, modelFrom: last ? ('last-session' as const) : null, plan: null, windows: [], local, checkedAt: null };
+
+    if (o.id !== 'claude:cli') {
+      const name = specOf(o.agent).name;
+      const vendor = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' }[o.vendor] ?? o.vendor;
+      return { ...base, note: o.via === 'api-key' ? `${vendor} does not tell an API key how much it has left; these are Drydock's own runs on it.` : `Drydock cannot read ${name}'s plan usage yet; these are Drydock's own runs on it.` };
+    }
+    let cached = this.plans.get(o.id);
+    if (fresh || !cached || Date.now() - cached.at > PLAN_USAGE_TTL_MS) {
+      const env: NodeJS.ProcessEnv = { ...this.d.env };
+      delete env.ANTHROPIC_API_KEY;
+      delete env.ANTHROPIC_AUTH_TOKEN;
+      delete env.DRYDOCK_TOKEN;
+      cached = { at: Date.now(), value: await claudePlanUsage(this.d.clis().find((c) => c.id === 'claude')?.path ?? undefined, env) };
+      this.plans.set(o.id, cached);
+    }
+    const v = cached.value;
+    if ('error' in v) return { ...base, note: `Claude Code did not report its plan usage: ${v.error}` };
+    return {
+      ...base,
+      model: base.model ?? v.model,
+      modelFrom: base.modelFrom ?? (v.model ? 'agent-default' : null),
+      plan: v.plan,
+      windows: v.windows,
+      checkedAt: new Date(cached.at).toISOString(),
+      note: v.windows.length ? null : 'Claude Code reported no plan limits for this sign-in.',
+    };
   }
 
   private record(id: string, patch: Record<string, unknown>): void {
@@ -323,6 +384,8 @@ export class Agents {
         mcpServers: [{ name: 'drydock', command: process.execPath, args: [BIN, 'mcp'], env: [{ name: 'DRYDOCK_MCP_TOKEN', value: token }, { name: 'DRYDOCK_HOME', value: this.d.home }] }],
       });
       l.acpSession = created.sessionId;
+      const model = modelName(created.configOptions);
+      if (model) this.record(id, { model });
     } catch (e) {
       this.end(l, 'failed', `the agent did not start: ${(e as Error).message}${stderr ? ` (${stderr.trim().split('\n').slice(-2).join(' ')})` : ''}`);
       throw new AgentError(`${option.label} did not start: ${(e as Error).message}`);
@@ -356,6 +419,11 @@ export class Agents {
       case 'plan':
         this.add(l, { kind: 'plan', data: u.entries.map((e) => ({ content: e.content, status: e.status })) });
         break;
+      case 'config_option_update': {
+        const model = modelName(u.configOptions);
+        if (model) this.record(l.id, { model });
+        return;
+      }
       case 'usage_update':
         l.usage = { contextTokens: u.used, ...(u.cost ? { cost: u.cost.amount } : {}) };
         break;
@@ -406,6 +474,7 @@ export class Agents {
     this.record(l.id, { status: 'ready', ...(l.usage.contextTokens !== undefined ? { contextTokens: l.usage.contextTokens } : {}), ...(l.usage.cost !== undefined ? { cost: l.usage.cost } : {}) });
     this.d.store.index.appendEvent('agent.run.after', { session: l.id, agent: l.option.id, ok });
     this.d.kick();
+    this.plans.delete(l.option.id);
   }
 
   private get(id: string, caller: Caller, owner: boolean): Live {

@@ -15,7 +15,10 @@ agent({ name: 'fake' })
   .onRequest(methods.agent.session.new, ({ params }) => {
     cwd = params.cwd;
     mcp = params.mcpServers.find((s): s is McpServerStdio => 'command' in s && s.name === 'drydock');
-    return { sessionId: 'fake-1' };
+    return {
+      sessionId: 'fake-1',
+      configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'default', options: [{ value: 'default', name: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks' }] }],
+    };
   })
   .onNotification(methods.agent.session.cancel, () => cancelled?.())
   .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
@@ -25,7 +28,7 @@ agent({ name: 'fake' })
     await say('Heard: ');
     await say(prompt);
     await say(`\ncontext blocks=${texts.length - 1} cwd=${cwd} key=${process.env.ANTHROPIC_API_KEY ? 'set' : 'unset'} mcp=${mcp ? 'drydock' : 'none'}`);
-    await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: 1234, size: 200000 } });
+    await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: 1234, size: 200000, cost: { amount: 0.42, currency: 'USD' } } });
     if (prompt.includes('ask')) {
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit plan.md', kind: 'edit', status: 'pending' } });
       const r = await client.request(methods.client.session.requestPermission, {

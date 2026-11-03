@@ -360,6 +360,8 @@ const HANDLERS: Handlers = {
     return { default: s.agents.defaultOption()?.id ?? null };
   },
 
+  'agents.usage': ({ fresh }, _p, s) => s.agents.usage(fresh),
+
   'agents.run': (input, p, s) => {
     const owner = allowed('owner', p);
     if (!owner && !canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not start agents (capabilities.spawnAgents)');

@@ -35,13 +35,14 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
   name: 'sessions',
   title: 'Agent sessions',
   owner: 'core',
-  version: 1,
+  version: 2,
   views: [],
   fields: {
     title: { type: 'text', required: true, multiple: false, description: 'The first prompt, shortened' },
     option: { type: 'text', required: true, multiple: false, description: 'How it runs, e.g. claude:cli' },
     agent: { type: 'select', required: true, options: [...AgentKind.options], multiple: false, description: 'Agent' },
     label: { type: 'text', required: true, multiple: false, description: 'Agent and sign-in' },
+    model: { type: 'text', required: false, multiple: false, description: 'The model, as the agent named it' },
     status: { type: 'select', required: true, options: [...SessionStatus.options], multiple: false, description: 'starting, running, waiting (for a permission), ready (for the next prompt), failed, closed' },
     cwd: { type: 'text', required: true, multiple: false, description: 'The folder it works in' },
     worktree: { type: 'text', required: false, multiple: false, description: 'Its git worktree branch, when it has one' },
@@ -72,3 +73,29 @@ export const PendingPermission = z.object({
   options: z.array(z.object({ optionId: z.string(), name: z.string(), kind: z.string() })),
 });
 export type PendingPermission = z.infer<typeof PendingPermission>;
+
+/** A plan limit window, as the agent reports it: how much of it is used and when it resets. */
+export const UsageWindow = z.object({ label: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable() });
+export type UsageWindow = z.infer<typeof UsageWindow>;
+
+/** The default agent, and how much of it is used: its plan's limits (from the agent itself), and Drydock's own count of runs. */
+export const AgentUsage = z.object({
+  option: z.string().nullable(),
+  label: z.string().nullable(),
+  via: z.enum(['subscription', 'api-key', 'cloud']).nullable(),
+  /** e.g. Opus 5.5 */
+  model: z.string().nullable(),
+  /** where the model name came from: the last session on this option, or the agent's default */
+  modelFrom: z.enum(['last-session', 'agent-default']).nullable(),
+  /** the plan, e.g. max, when the agent reports one */
+  plan: z.string().nullable(),
+  /** plan limits; empty when the agent cannot report them (API keys have none) */
+  windows: z.array(UsageWindow),
+  /** Drydock's own count for this option */
+  local: z.object({ sessionsToday: z.number(), sessionsWeek: z.number(), promptsWeek: z.number(), costWeek: z.number().nullable() }),
+  /** when the plan usage was read; null when it was not */
+  checkedAt: z.string().nullable(),
+  /** why plan usage is missing, or what the numbers mean */
+  note: z.string().nullable(),
+});
+export type AgentUsage = z.infer<typeof AgentUsage>;
