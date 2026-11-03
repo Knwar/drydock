@@ -12,6 +12,7 @@ export const StatusPill = ({ status }: { status: string }) => <span className={`
 export function AgentPicker() {
   const opts = useQuery(() => api.call('agents.options'), [], ['*']);
   const [error, setError] = useState<string | null>(null);
+  if (opts.error) return <div className="error">Could not load the agents: {opts.error}</div>;
   if (!opts.data) return null;
   const { options, default: def } = opts.data;
   const chosen = options.find((o) => o.id === def);

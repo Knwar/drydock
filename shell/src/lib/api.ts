@@ -62,7 +62,7 @@ export function useQuery<T>(load: () => Promise<T>, deps: unknown[], collections
         setData(d);
         setError(null);
       },
-      (e) => setError(e instanceof Error ? e.message : String(e)),
+      (e) => setError(message(e)),
     );
   }, []);
   useEffect(() => {
@@ -75,4 +75,8 @@ export function useQuery<T>(load: () => Promise<T>, deps: unknown[], collections
   return { data, error, reload };
 }
 
-export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** An error for people. A daemon older than this page lacks its newer methods: say so. */
+export function message(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  return /^no method /.test(m) ? `${m}. This Drydock is running older code than this page: restart it with drydock restart.` : m;
+}

@@ -160,9 +160,10 @@ export function ProvidersView() {
       <div className="row">
         <h2 style={{ margin: 0 }}>Your providers</h2>
         <span className="spacer" />
-        <span className="muted">{list.data?.scannedAt ? `checked this machine at ${new Date(list.data.scannedAt).toLocaleTimeString()}` : 'checking this machine…'}</span>
+        <span className="muted">{list.data?.scannedAt ? `checked this machine at ${new Date(list.data.scannedAt).toLocaleTimeString()}` : list.data ? 'not checked yet' : list.error ? '' : 'loading…'}</span>
         <button className="btn" disabled={busy} onClick={() => run(() => api.call('providers.scan')).then(list.reload)}>{busy ? 'Looking…' : 'Look again'}</button>
       </div>
+      {list.error && <div className="error">Could not load providers: {list.error}</div>}
       <p className="sub" style={{ marginTop: 6 }}>Coding agents you are signed in to on this machine are picked up by themselves, subscriptions included: no key needed. Drydock asks each one whether it is signed in and uses that sign-in only by running the agent itself; it never reads or copies its login. API keys are the other way in.</p>
       <div className="card" style={{ marginBottom: 12 }}><AgentPicker /></div>
       <div className="stack">
