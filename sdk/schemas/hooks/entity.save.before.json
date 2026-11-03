@@ -56,8 +56,7 @@
                 "type": "string",
                 "enum": [
                   "note",
-                  "record",
-                  "board"
+                  "record"
                 ]
               },
               "collection": {

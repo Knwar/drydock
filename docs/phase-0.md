@@ -4,6 +4,8 @@
 
 **Status:** done. The gate test is `test/gate-0.test.ts`.
 
+**Changed since:** the built-in `boards/` were removed (2026-11-03); the Board is now a package inside Projects. Notes gained folders, tags and a graph. See `docs/base-system.md`.
+
 **Not in Phase 0:** web UI, Electron, the package manager UI, git install, migrations, MCP, ACP, connectors, secrets.
 
 ## T0. Repo and tooling

@@ -18,7 +18,6 @@ export interface WorkspacePaths {
   root: string;
   notes: string;
   collections: string;
-  boards: string;
   packages: string;
   /** derived and private data: the index, logs */
   data: string;
@@ -28,7 +27,7 @@ export interface WorkspacePaths {
 }
 
 /** Folders created inside a new workspace. */
-const LAYOUT = ['notes', 'collections', 'boards', 'packages', '.drydock/log', '.drydock/quarantine'];
+const LAYOUT = ['notes', 'collections', 'packages', '.drydock/log', '.drydock/quarantine'];
 
 /** The daemon's home: config pointer, local token, logs. DRYDOCK_HOME overrides it (tests). */
 export const drydockHome = (env: NodeJS.ProcessEnv = process.env): string => env.DRYDOCK_HOME ?? join(homedir(), '.drydock');
@@ -57,7 +56,6 @@ export function workspacePaths(root: string): WorkspacePaths {
     root,
     notes: join(root, 'notes'),
     collections: join(root, 'collections'),
-    boards: join(root, 'boards'),
     packages: join(root, 'packages'),
     data,
     index: join(data, 'index.sqlite'),

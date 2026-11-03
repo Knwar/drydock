@@ -1,14 +1,13 @@
 // The entity model. Every file in a workspace maps to one entity. Notes live
-// in the reserved collection "notes", boards in "boards"; every other
-// collection holds records. An entity's id is its file name without the
+// in the reserved collection "notes"; every other collection holds records. An entity's id is its file name without the
 // extension, unique within its collection: a rename is a new entity. A note's
 // id is its path inside notes/ ("Projects/Plan" is notes/Projects/Plan.md),
 // as in an Obsidian vault.
 import { z } from 'zod';
 
-export const RESERVED_COLLECTIONS = ['notes', 'boards'] as const;
+export const RESERVED_COLLECTIONS = ['notes'] as const;
 
-export const EntityType = z.enum(['note', 'record', 'board']);
+export const EntityType = z.enum(['note', 'record']);
 export type EntityType = z.infer<typeof EntityType>;
 
 /** A collection name: lowercase words joined by - or _, as on disk. */
@@ -43,9 +42,9 @@ export const Entity = z.object({
   collection: CollectionName,
   /** relative to the workspace root, with forward slashes */
   path: z.string(),
-  /** frontmatter for notes; the JSON fields for records and boards */
+  /** frontmatter for notes; the JSON fields for records */
   props: z.record(z.string(), z.unknown()),
-  /** a note's Markdown body; null for records and boards */
+  /** a note's Markdown body; null for records */
   body: z.string().nullable(),
   links: z.array(Link),
   /** epoch ms */
@@ -68,12 +67,11 @@ export type EntityInput = z.infer<typeof EntityInput>;
 
 export const entityKey = (e: { collection: string; id: string }) => `${e.collection}/${e.id}`;
 
-export const typeOf = (collection: string): EntityType => (collection === 'notes' ? 'note' : collection === 'boards' ? 'board' : 'record');
+export const typeOf = (collection: string): EntityType => (collection === 'notes' ? 'note' : 'record');
 
 /** Where an entity's file lives, relative to the workspace root. */
 export function entityPath(collection: string, id: string): string {
   if (collection === 'notes') return `notes/${id}.md`;
-  if (collection === 'boards') return `boards/${id}.json`;
   return `collections/${collection}/${id}.json`;
 }
 

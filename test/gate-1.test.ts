@@ -1,4 +1,4 @@
-// Phase 1 gate, over the wire: a fresh workspace, notes and a board, a
+// Phase 1 gate, over the wire: a fresh workspace, notes, a
 // schema-only package installed from a git URL, and its collection usable with
 // no package code, with live notifications reaching a connected client.
 // (Signed builds are the part of the gate this cannot cover.)
@@ -39,13 +39,12 @@ describe('Phase 1 gate', () => {
     ws.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'subscribe', params: {} }));
     await until(() => got.some((m: any) => m.id === 1));
 
-    // notes and a board
+    // notes
     const note = await d.client.call('entities.save', { collection: 'notes', props: { title: 'Plan' }, body: 'See [[Launch]].' });
     assert.equal(note.id, 'Plan');
     await d.client.call('entities.save', { collection: 'notes', id: 'Launch', props: {}, body: 'Soon.' });
     assert.deepEqual(await d.client.call('entities.backlinks', { collection: 'notes', id: 'Launch' }), [{ collection: 'notes', id: 'Plan', kind: 'wiki', field: null }]);
-    await d.client.call('entities.save', { collection: 'boards', id: 'ideas', props: { title: 'Ideas', columns: [{ id: 'c1', title: 'Ideas', cards: [{ id: 'a', text: 'Voice notes' }] }] } });
-    await until(() => got.some((m) => m.method === 'entity.changed' && m.params.collection === 'boards'), 5000, 'board notification');
+    await until(() => got.some((m) => m.method === 'entity.changed' && m.params.collection === 'notes' && m.params.id === 'Launch'), 5000, 'note notification');
 
     // a schema-only package from a git URL
     await d.client.call('packages.install', { source: `file://${repo}` });

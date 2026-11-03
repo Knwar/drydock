@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `requires` | Other packages it needs, with version ranges. It cannot be on while they are off | `board` requires `projects: ">=0.1 <1"` |
 | `collections` | The data it owns (schema files) | `projects`, `cards` |
-| `hooks` | Handlers on hook points: the core's, or any required package's | `board` vetoes `projects.project.delete.before` while a project still has open cards |
+| `hooks` | Handlers on hook points: the core's, or any required package's | `board` vetoes `projects.project.archive.before` while a project still has unfinished cards |
 | `provides.hooks` | **New hook points** this package fires, for others to use. Named `<package>.<name>` | `projects.project.create.before` (filter), `projects.project.create.after` (event) |
 | `provides.slots` | **New UI slots** others can fill. Named `<package>.<name>` | `projects.project.tabs` |
 | `ui` | **UI contributions**: items placed into a slot (the core's or a required package's) | a "Projects" sidebar link; a "Board" project tab |
@@ -35,7 +35,7 @@ The core provides these slots:
 
 | Slot | Accepts | Rendered as |
 | --- | --- | --- |
-| `shell.sidebar` | links (`label`, `icon`, `page`) | a sidebar entry |
+| `shell.sidebar` | links (`label`, `page`; optional `action` for a + button and `list` for items under it) | a sidebar entry; Projects lists its active projects under its heading |
 | `shell.pages` | views (`view`) | a page at `#/p/<package>/<id>/…` |
 | `shell.commands` | commands (`label`, `action`) | an entry in ⌘K |
 | `shell.settings` | views | a section on the Settings page |

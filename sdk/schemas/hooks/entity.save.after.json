@@ -17,8 +17,7 @@
             "type": "string",
             "enum": [
               "note",
-              "record",
-              "board"
+              "record"
             ]
           },
           "collection": {
@@ -103,8 +102,7 @@
                 "type": "string",
                 "enum": [
                   "note",
-                  "record",
-                  "board"
+                  "record"
                 ]
               },
               "collection": {

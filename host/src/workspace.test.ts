@@ -12,7 +12,7 @@ after(() => rmSync(tmp, { recursive: true, force: true }));
 describe('workspace', () => {
   it('lays out a new workspace and points the config at it', () => {
     const ws = setupWorkspace(join(tmp, 'ws'), env);
-    for (const d of ['notes', 'collections', 'boards', 'packages', '.drydock/quarantine']) assert.ok(existsSync(join(ws.root, d)), d);
+    for (const d of ['notes', 'collections', 'packages', '.drydock/quarantine']) assert.ok(existsSync(join(ws.root, d)), d);
     const file = readWorkspaceFile(ws);
     assert.equal(file.name, 'ws');
     assert.deepEqual(file.packages, {});

@@ -66,6 +66,6 @@ activation:
     for (const bad of ['../x', 'a//b', '.hidden', 'x.', '', 'a/.git/b', 'Ideas#top', 'a|b', '[[x]]']) assert.equal(EntityId.safeParse(bad).success, false, bad);
     assert.equal(entityPath('notes', 'a'), 'notes/a.md');
     assert.equal(entityPath('tasks', 'a'), 'collections/tasks/a.json');
-    assert.equal(typeOf('boards'), 'board');
+    assert.equal(typeOf('tasks'), 'record');
   });
 });

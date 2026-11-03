@@ -1,10 +1,10 @@
 # Drydock
 
-Local workspace software with no central hub. It starts as an empty workspace (notes, an idea board) and grows by installing packages, or by letting connected coding agents build packages for you.
+Local workspace software with no central hub. It starts as a notes vault (Markdown files, folders, links, tags, a graph, like Obsidian) and grows by packages: every module, Projects and Board included, is a package you can turn on or off, and packages extend each other through hooks and UI slots. Coding agents connect next (Phase 2).
 
 A headless daemon holds all the logic; the desktop app, the browser and other clients talk to it over a JSON-RPC API.
 
-**Status:** Phase 0 done; Phase 1 (shell) done except packaged, signed builds. See `docs/phase-1.md`; the API is described in `docs/api.md`.
+**Status:** Phase 0 done; Phase 1 done except packaged, signed builds. How modules work as packages: `docs/base-system.md`. The API: `docs/api.md`.
 
 ## Run it
 

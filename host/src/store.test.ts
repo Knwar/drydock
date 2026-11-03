@@ -16,7 +16,7 @@ const put = (rel: string, text: string) => {
   writeFileSync(join(ws.root, rel), text);
 };
 const events = () => (store.index.db.prepare('SELECT point, payload FROM outbox ORDER BY id').all() as { point: string; payload: string }[]).map((r) => ({ point: r.point, ...JSON.parse(r.payload) }));
-const snapshot = (s: Store) => ['notes', 'boards', 'tasks', 'projects'].flatMap((c) => s.index.list(c, 1000)).sort((a, b) => a.path.localeCompare(b.path));
+const snapshot = (s: Store) => ['notes', 'tasks', 'projects'].flatMap((c) => s.index.list(c, 1000)).sort((a, b) => a.path.localeCompare(b.path));
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'drydock-store-')));
@@ -68,7 +68,7 @@ describe('store', () => {
   it('indexes files written by hand, and rebuilds an identical index after the database is deleted', () => {
     put('notes/Plan.md', '---\ntags: [q4]\n---\nSee [[Roadmap]] and [[Missing]].\n');
     put('notes/Roadmap.md', 'The roadmap.');
-    put('boards/ideas.json', '{"cards": []}');
+    put('collections/projects/p2.json', '{"name": "Other"}');
     put('collections/projects/p1.json', '{"name": "Drydock"}');
     put('collections/tasks/t1.json', '{"title": "Ship it", "project": "p1"}');
     assert.equal(store.reconcileAll(), 5);
@@ -115,9 +115,9 @@ describe('store', () => {
     assert.equal(store.index.get('tasks', 't1'), null);
     assert.equal(store.index.quarantined()[0].path, 'collections/tasks/t1.json');
 
-    put('boards/b.json', '{not json');
-    store.reconcile('boards/b.json');
-    assert.match(store.index.quarantined().find((q) => q.path === 'boards/b.json')!.error, /valid JSON/);
+    put('collections/projects/b.json', '{not json');
+    store.reconcile('collections/projects/b.json');
+    assert.match(store.index.quarantined().find((q) => q.path === 'collections/projects/b.json')!.error, /valid JSON/);
   });
 
   it('keeps a note whose frontmatter is broken, as plain text', () => {

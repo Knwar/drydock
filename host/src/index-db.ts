@@ -11,7 +11,7 @@ import type { CollectionSchema, Entity, Link } from '@drydock/sdk';
 export type DB = Database.Database;
 
 /** Bump when the derived tables change shape: they are dropped and rebuilt from the files. */
-const INDEX_VERSION = 2;
+const INDEX_VERSION = 3;
 
 const DERIVED = `
 CREATE TABLE entities (

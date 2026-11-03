@@ -22,10 +22,9 @@ const tasks = CollectionSchema.parse({
 describe('entity files', () => {
   it('locates entities by path, and nothing else', () => {
     assert.deepEqual(locate('notes/Meeting notes.md'), { collection: 'notes', id: 'Meeting notes' });
-    assert.deepEqual(locate('boards/ideas.json'), { collection: 'boards', id: 'ideas' });
     assert.deepEqual(locate('collections/tasks/a1.json'), { collection: 'tasks', id: 'a1' });
     assert.deepEqual(locate('notes/Projects/Drydock/Plan.md'), { collection: 'notes', id: 'Projects/Drydock/Plan' }, 'notes may sit in folders');
-    for (const p of ['collections/tasks/schema.json', 'collections/_archived/kanban/a.json', 'notes/.obsidian/x.md', 'notes/.trash/x.md', 'notes/.x.tmp', 'notes/a.txt', 'collections/notes/a.json', 'workspace.yaml', 'collections/Tasks/a.json', 'collections/tasks/sub/a.json'])
+    for (const p of ['collections/tasks/schema.json', 'collections/_archived/kanban/a.json', 'notes/.obsidian/x.md', 'notes/.trash/x.md', 'notes/.x.tmp', 'notes/a.txt', 'collections/notes/a.json', 'boards/ideas.json', 'workspace.yaml', 'collections/Tasks/a.json', 'collections/tasks/sub/a.json'])
       assert.equal(locate(p), null, p);
   });
 

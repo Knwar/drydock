@@ -2,7 +2,6 @@
 // validation, and the one way the daemon writes a file (atomically).
 //
 //   notes/<id>.md                      a note: optional YAML frontmatter + Markdown
-//   boards/<id>.json                   a board
 //   collections/<name>/<id>.json       a record; collections/<name>/schema.json is its schema
 //   collections/_archived/...          records of uninstalled packages; not indexed
 import { createHash, randomBytes } from 'node:crypto';
@@ -21,11 +20,10 @@ export function locate(rel: string): { collection: string; id: string } | null {
   if (parts.length >= 2 && parts[0] === 'notes') {
     const name = stem(parts[parts.length - 1], '.md');
     found = { collection: 'notes', id: name === null ? null : [...parts.slice(1, -1), name].join('/') };
-  } else if (parts.length === 2 && parts[0] === 'boards') found = { collection: 'boards', id: stem(parts[1], '.json') };
-  else if (parts.length === 3 && parts[0] === 'collections' && parts[2] !== 'schema.json') found = { collection: parts[1], id: stem(parts[2], '.json') };
+  } else if (parts.length === 3 && parts[0] === 'collections' && parts[2] !== 'schema.json') found = { collection: parts[1], id: stem(parts[2], '.json') };
   if (!found?.id) return null;
   if (!CollectionName.safeParse(found.collection).success || !EntityId.safeParse(found.id).success) return null;
-  // collections/notes and collections/boards would shadow the reserved collections
+  // collections/notes would shadow the notes
   if (parts[0] === 'collections' && (RESERVED_COLLECTIONS as readonly string[]).includes(found.collection)) return null;
   return { collection: found.collection, id: found.id };
 }

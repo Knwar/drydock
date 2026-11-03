@@ -4,7 +4,7 @@
 // or entity.delete.after) in one transaction, then announced to live
 // subscribers as entity.changed.
 //
-// An outside edit (an agent, an editor, git) that breaks a record or board
+// An outside edit (an agent, an editor, git) that breaks a record
 // (bad JSON, or props its collection's schema rejects) is moved to
 // .drydock/quarantine/ with the reason, and the record leaves the index. A
 // note with broken frontmatter is kept and read as plain text.
@@ -104,7 +104,7 @@ export class Store {
       existsSync(dir)
         ? readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.name.startsWith('.') ? [] : d.isDirectory() ? notes(join(dir, d.name), `${rel}/${d.name}`) : [`${rel}/${d.name}`]))
         : [];
-    out.push(...notes(this.ws.notes, 'notes'), ...files(this.ws.boards, 'boards'));
+    out.push(...notes(this.ws.notes, 'notes'));
     if (existsSync(this.ws.collections))
       for (const c of readdirSync(this.ws.collections)) {
         const dir = join(this.ws.collections, c);
@@ -148,7 +148,7 @@ export class Store {
     }
     if (previous && previous.hash === hashOf(bytes)) return false;
 
-    const schema = at.collection === 'notes' || at.collection === 'boards' ? null : this.schema(at.collection);
+    const schema = at.collection === 'notes' ? null : this.schema(at.collection);
     let entity: Entity;
     try {
       entity = parseEntity(rel, bytes, mtime, schema);
@@ -242,7 +242,7 @@ export class Store {
    * has already run the filters; this validates against the schema last.
    */
   write(collection: string, id: string, props: Record<string, unknown>, body: string | null | undefined, caller: Caller): Entity {
-    const schema = collection === 'notes' || collection === 'boards' ? null : this.schema(collection);
+    const schema = collection === 'notes' ? null : this.schema(collection);
     if (schema) {
       const errors = validate(props, schema);
       if (errors.length) throw new SchemaError(errors);

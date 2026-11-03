@@ -33,7 +33,7 @@ export function commitAll(root: string, message: string): string | null {
 /** Put the working tree back to `rev`: tracked files restored, new files removed. */
 export function resetTo(root: string, rev: string): void {
   git(root, ['reset', '-q', '--hard', rev]);
-  git(root, ['clean', '-q', '-fd', '--', 'notes', 'boards', 'collections', 'packages']);
+  git(root, ['clean', '-q', '-fd', '--', 'notes', 'collections', 'packages']);
 }
 
 /** Clone a git URL's default branch into `dir`; returns the commit. */
