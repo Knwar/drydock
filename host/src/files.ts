@@ -13,13 +13,15 @@ import { parse, stringify } from 'yaml';
 
 export const hashOf = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 
-/** Which entity a workspace-relative path holds, or null when it holds none. */
+/** Which entity a workspace-relative path holds, or null when it holds none. Notes may sit in folders; hidden ones (.obsidian, .trash) are skipped. */
 export function locate(rel: string): { collection: string; id: string } | null {
   const parts = rel.split('/');
   const stem = (file: string, ext: string) => (file.endsWith(ext) && !file.startsWith('.') ? file.slice(0, -ext.length) : null);
   let found: { collection: string; id: string | null } | null = null;
-  if (parts.length === 2 && parts[0] === 'notes') found = { collection: 'notes', id: stem(parts[1], '.md') };
-  else if (parts.length === 2 && parts[0] === 'boards') found = { collection: 'boards', id: stem(parts[1], '.json') };
+  if (parts.length >= 2 && parts[0] === 'notes') {
+    const name = stem(parts[parts.length - 1], '.md');
+    found = { collection: 'notes', id: name === null ? null : [...parts.slice(1, -1), name].join('/') };
+  } else if (parts.length === 2 && parts[0] === 'boards') found = { collection: 'boards', id: stem(parts[1], '.json') };
   else if (parts.length === 3 && parts[0] === 'collections' && parts[2] !== 'schema.json') found = { collection: parts[1], id: stem(parts[2], '.json') };
   if (!found?.id) return null;
   if (!CollectionName.safeParse(found.collection).success || !EntityId.safeParse(found.id).success) return null;
@@ -31,6 +33,9 @@ export function locate(rel: string): { collection: string; id: string } | null {
 export class ParseError extends Error {}
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
+/** #tag as Obsidian reads it: after a space or line start, letters, digits, _ - and / (nesting), not all digits. */
+const TAG = /(?:^|[\s(])#([\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;
+const CODE = /```[\s\S]*?```|`[^`\n]*`/g;
 const WIKI = /\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
 
 /** Read a file's bytes into an entity (links unresolved). Throws ParseError on bad content. */
@@ -53,7 +58,7 @@ export function parseEntity(rel: string, bytes: Buffer, mtimeMs: number, schema:
       props = (fm as Record<string, unknown>) ?? {};
     }
     const body = m ? text.slice(m[0].length) : text;
-    return { ...base, props, body, links: wikiLinks(body) };
+    return { ...base, props, body, links: [...wikiLinks(body), ...tagLinks(body, props)] };
   }
   let props: unknown;
   try {
@@ -69,6 +74,15 @@ export function wikiLinks(body: string): Link[] {
   const seen = new Set<string>();
   for (const m of body.matchAll(WIKI)) seen.add(m[1].trim());
   return [...seen].map((name) => ({ kind: 'wiki' as const, target: `notes/${name}`, resolved: false }));
+}
+
+/** The note's tags: #tags in its text (not in code) and its frontmatter `tags`, lowercased, each once. */
+export function tagLinks(body: string, props: Record<string, unknown>): Link[] {
+  const seen = new Set<string>();
+  for (const m of body.replace(CODE, ' ').matchAll(TAG)) seen.add(m[1].replace(/\/+$/, '').toLowerCase());
+  const fm = props.tags;
+  for (const t of Array.isArray(fm) ? fm : typeof fm === 'string' ? fm.split(/[,\s]+/) : []) if (typeof t === 'string' && t.replace(/^#/, '')) seen.add(t.replace(/^#/, '').toLowerCase());
+  return [...seen].filter(Boolean).map((t) => ({ kind: 'tag' as const, target: `tags/${t}`, resolved: true }));
 }
 
 export function relationLinks(props: Record<string, unknown>, schema: CollectionSchema): Link[] {
@@ -134,8 +148,8 @@ export function newId(now = Date.now()): string {
   return `${now.toString(36).padStart(9, '0')}${randomBytes(4).toString('hex')}`;
 }
 
-/** A note id from a title: the title itself, cleaned to a safe file name. */
+/** A note name from a title: the title itself, without the characters a file name or a link cannot hold. */
 export function noteIdFromTitle(title: string): string {
-  const id = title.replace(/[^A-Za-z0-9 ._-]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[ ._-]+|[ .]+$/g, '').slice(0, 120);
-  return id || newId();
+  const id = title.replace(/[/\\:*?"<>|#^[\]\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 120);
+  return id || 'Untitled';
 }

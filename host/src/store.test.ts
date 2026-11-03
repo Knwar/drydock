@@ -29,6 +29,38 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
+describe('notes as a vault', () => {
+  it('finds notes in folders, resolves [[Name]] by name, and lists tags', () => {
+    put('notes/Projects/Drydock/Plan.md', 'See [[Roadmap]] and [[Projects/Drydock/Plan]]. #work/drydock');
+    put('notes/Roadmap.md', 'Back to [[Plan]]. #work');
+    put('notes/Archive/Plan.md', 'An older plan, deeper in another folder? No: same depth. #old');
+    put('notes/.obsidian/config.md', 'ignored');
+    store.reconcileAll();
+    assert.deepEqual(store.noteFolders(), ['Archive', 'Projects', 'Projects/Drydock']);
+    assert.equal(store.index.resolveNote('Roadmap'), 'Roadmap');
+    assert.equal(store.index.resolveNote('Plan'), 'Archive/Plan', 'two notes named Plan: the shorter path wins, then the name order');
+    assert.equal(store.index.resolveNote('Projects/Drydock/Plan'), 'Projects/Drydock/Plan');
+    assert.equal(store.index.get('notes', 'config'), null);
+    assert.deepEqual(store.index.backlinks('notes', 'Roadmap').map((b) => b.src), ['notes/Projects/Drydock/Plan']);
+    assert.deepEqual(store.index.tags(), [{ tag: 'old', count: 1 }, { tag: 'work', count: 1 }, { tag: 'work/drydock', count: 1 }]);
+    assert.deepEqual(store.index.tagged('work'), ['Projects/Drydock/Plan', 'Roadmap'], 'nested tags count for their parent');
+  });
+
+  it('renames a note and rewrites the links to it, keeping how each was written', () => {
+    put('notes/Ideas.md', 'Start here.');
+    put('notes/A.md', 'See [[Ideas]], [[Ideas|my ideas]] and [[Ideas#Top]].');
+    put('notes/Deep/B.md', 'Also [[Ideas]]. Not [[Ideas2]].');
+    store.reconcileAll();
+    assert.equal(store.moveNote('Ideas', 'Thinking/Ideas 2026'), 2);
+    assert.ok(!existsSync(join(ws.root, 'notes/Ideas.md')));
+    assert.equal(readFileSync(join(ws.root, 'notes/Thinking/Ideas 2026.md'), 'utf8'), 'Start here.');
+    assert.equal(readFileSync(join(ws.root, 'notes/A.md'), 'utf8'), 'See [[Ideas 2026]], [[Ideas 2026|my ideas]] and [[Ideas 2026#Top]].');
+    assert.equal(readFileSync(join(ws.root, 'notes/Deep/B.md'), 'utf8'), 'Also [[Ideas 2026]]. Not [[Ideas2]].');
+    assert.deepEqual(store.index.backlinks('notes', 'Thinking/Ideas 2026').map((b) => b.src).sort(), ['notes/A', 'notes/Deep/B']);
+    assert.throws(() => store.moveNote('A', 'Deep/B'), /already/);
+  });
+});
+
 describe('store', () => {
   it('indexes files written by hand, and rebuilds an identical index after the database is deleted', () => {
     put('notes/Plan.md', '---\ntags: [q4]\n---\nSee [[Roadmap]] and [[Missing]].\n');
@@ -41,7 +73,7 @@ describe('store', () => {
 
     const plan = store.index.get('notes', 'Plan')!;
     assert.deepEqual(plan.props, { tags: ['q4'] });
-    assert.deepEqual(plan.links.map((l) => [l.target, l.resolved]), [['notes/Roadmap', true], ['notes/Missing', false]]);
+    assert.deepEqual(plan.links.filter((l) => l.kind === 'wiki').map((l) => [l.target, l.resolved]), [['notes/Roadmap', true], ['notes/Missing', false]]);
     assert.deepEqual(store.index.get('tasks', 't1')!.links.map((l) => [l.target, l.resolved]), [['projects/p1', true]]);
     assert.deepEqual(store.index.backlinks('projects', 'p1'), [{ src: 'tasks/t1', kind: 'relation', field: 'project' }]);
     assert.deepEqual(store.index.search('ship', () => true).map((h) => h.id), ['t1']);

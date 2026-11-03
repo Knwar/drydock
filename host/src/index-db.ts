@@ -11,7 +11,7 @@ import type { CollectionSchema, Entity, Link } from '@drydock/sdk';
 export type DB = Database.Database;
 
 /** Bump when the derived tables change shape: they are dropped and rebuilt from the files. */
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 2;
 
 const DERIVED = `
 CREATE TABLE entities (
@@ -84,6 +84,9 @@ interface Row {
   updated_at: number;
   hash: string;
 }
+
+/** Text for a LIKE pattern, with its wildcards escaped (ESCAPE '\\'). */
+const like = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 /** An FTS5 query that matches every word as a prefix, with no operators a user could trip over. */
 export function ftsQuery(q: string): string | null {
@@ -195,17 +198,51 @@ export class Index {
     return out;
   }
 
+  /** Entities that link here. For a note, a [[Name]] that resolves to it counts, however it was written. */
   backlinks(collection: string, id: string): { src: string; kind: string; field: string | null }[] {
-    return this.db.prepare('SELECT src, kind, field FROM links WHERE target = ? ORDER BY src').all(`${collection}/${id}`) as { src: string; kind: string; field: string | null }[];
+    const rows = this.db.prepare("SELECT src, kind, field, target FROM links WHERE kind != 'tag' AND (target = ? OR target LIKE ? ESCAPE '\\') ORDER BY src").all(`${collection}/${id}`, `${collection}/%${like(id.slice(id.lastIndexOf('/') + 1))}`) as {
+      src: string;
+      kind: string;
+      field: string | null;
+      target: string;
+    }[];
+    const key = `${collection}/${id}`;
+    return rows.filter((r) => r.target === key || (collection === 'notes' && this.resolveNote(r.target.slice('notes/'.length)) === id)).map(({ target: _, ...r }) => r);
+  }
+
+  /**
+   * The note a [[Name]] means, as Obsidian reads it: the note with that exact
+   * path, else the one whose name it is (the shortest path wins). A link may
+   * also leave out ".md". Null when there is none.
+   */
+  resolveNote(name: string): string | null {
+    const n = name.replace(/\.md$/i, '').replace(/^\/+/, '');
+    if (this.db.prepare("SELECT 1 FROM entities WHERE collection = 'notes' AND id = ?").get(n)) return n;
+    const rows = this.db.prepare("SELECT id FROM entities WHERE collection = 'notes' AND id LIKE ? ESCAPE '\\'").all(`%/${like(n)}`) as { id: string }[];
+    const match = rows.map((r) => r.id).filter((id) => id.toLowerCase().endsWith(`/${n.toLowerCase()}`));
+    return match.sort((a, b) => a.length - b.length || a.localeCompare(b))[0] ?? null;
+  }
+
+  /** Every tag with how many notes carry it, most used first. */
+  tags(): { tag: string; count: number }[] {
+    return (this.db.prepare("SELECT substr(target, 6) AS tag, COUNT(DISTINCT src) AS count FROM links WHERE kind = 'tag' GROUP BY target ORDER BY count DESC, tag").all() as { tag: string; count: number }[]);
+  }
+
+  /** Notes with a tag (or a tag nested under it: #project finds #project/drydock). */
+  tagged(tag: string): string[] {
+    const t = tag.replace(/^#/, '').toLowerCase();
+    return (this.db.prepare("SELECT DISTINCT src FROM links WHERE kind = 'tag' AND (target = ? OR target LIKE ? ESCAPE '\\') ORDER BY src").all(`tags/${t}`, `tags/${like(t)}/%`) as { src: string }[]).map((r) => r.src.slice('notes/'.length));
   }
 
   private exists(key: string): boolean {
     const slash = key.indexOf('/');
-    return Boolean(this.db.prepare('SELECT 1 FROM entities WHERE collection = ? AND id = ?').get(key.slice(0, slash), key.slice(slash + 1)));
+    const collection = key.slice(0, slash);
+    if (collection === 'notes') return this.resolveNote(key.slice(slash + 1)) !== null;
+    return Boolean(this.db.prepare('SELECT 1 FROM entities WHERE collection = ? AND id = ?').get(collection, key.slice(slash + 1)));
   }
 
   private entity(r: Row): Entity {
-    const links = (JSON.parse(r.links) as Link[]).map((l) => ({ ...l, resolved: this.exists(l.target) }));
+    const links = (JSON.parse(r.links) as Link[]).map((l) => ({ ...l, resolved: l.kind === 'tag' || this.exists(l.target) }));
     return { id: r.id, collection: r.collection, type: r.type as Entity['type'], path: r.path, props: JSON.parse(r.props), body: r.body, links, updatedAt: r.updated_at, hash: r.hash };
   }
 

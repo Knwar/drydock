@@ -82,9 +82,17 @@ export const METHODS = {
     z.object({ collection: CollectionName, where: z.record(z.string(), z.unknown()).default({}), limit: z.number().int().positive().max(1000).default(100) }),
     z.array(Entity),
   ),
-  'entities.backlinks': m('granted', 'Entities that link to this one (wiki-links and relations), among those the caller may read.', Ref, z.array(z.object({ collection: z.string(), id: z.string(), kind: z.enum(['wiki', 'relation']), field: z.string().nullable() }))),
+  'entities.backlinks': m('granted', 'Entities that link to this one (wiki-links and relations), among those the caller may read.', Ref, z.array(z.object({ collection: z.string(), id: z.string(), kind: z.enum(['wiki', 'relation', 'tag']), field: z.string().nullable() }))),
   'entities.save': m('granted', 'Create or change an entity. Runs entity.save.before filters.', EntityInput, Entity),
   'entities.delete': m('granted', 'Delete an entity. Runs entity.delete.before filters.', Ref, z.object({ deleted: z.boolean() })),
+
+  'notes.tree': m('granted', 'Every folder and note under notes/, for a file tree.', z.object({}).default({}), z.object({ folders: z.array(z.string()), notes: z.array(z.object({ id: z.string(), updatedAt: z.number() })) })),
+  'notes.resolve': m('granted', 'The note a [[Name]] link means (exact path, else the shortest path with that name), or null.', z.object({ name: z.string() }), z.object({ id: z.string().nullable() })),
+  'notes.move': m('granted', 'Rename or move a note. Links to it in other notes are updated.', z.object({ from: EntityId, to: EntityId }), z.object({ id: z.string(), linksUpdated: z.number() })),
+  'notes.mkdir': m('granted', 'Make a folder under notes/.', z.object({ path: EntityId }), z.object({ path: z.string() })),
+  'notes.rmdir': m('granted', 'Remove an empty folder under notes/.', z.object({ path: EntityId }), z.object({ removed: z.boolean() })),
+  'notes.tags': m('granted', 'Every tag in the notes, with how many notes carry it.', z.object({}).default({}), z.array(z.object({ tag: z.string(), count: z.number() }))),
+  'notes.tagged': m('granted', 'Notes with a tag (nested tags included: #a finds #a/b).', z.object({ tag: z.string() }), z.array(z.string())),
 
   'collections.list': m('granted', 'Collections the caller may read, with their schemas.', z.object({}).default({}), z.array(z.object({ name: CollectionName, schema: CollectionSchema.nullable(), archived: z.boolean() }))),
   'collections.define': m('owner', 'Create or replace a collection’s schema.', CollectionSchema, CollectionSchema),

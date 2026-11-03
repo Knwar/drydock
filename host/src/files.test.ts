@@ -24,7 +24,8 @@ describe('entity files', () => {
     assert.deepEqual(locate('notes/Meeting notes.md'), { collection: 'notes', id: 'Meeting notes' });
     assert.deepEqual(locate('boards/ideas.json'), { collection: 'boards', id: 'ideas' });
     assert.deepEqual(locate('collections/tasks/a1.json'), { collection: 'tasks', id: 'a1' });
-    for (const p of ['collections/tasks/schema.json', 'collections/_archived/kanban/a.json', 'notes/sub/x.md', 'notes/.x.tmp', 'notes/a.txt', 'collections/notes/a.json', 'workspace.yaml', 'collections/Tasks/a.json'])
+    assert.deepEqual(locate('notes/Projects/Drydock/Plan.md'), { collection: 'notes', id: 'Projects/Drydock/Plan' }, 'notes may sit in folders');
+    for (const p of ['collections/tasks/schema.json', 'collections/_archived/kanban/a.json', 'notes/.obsidian/x.md', 'notes/.trash/x.md', 'notes/.x.tmp', 'notes/a.txt', 'collections/notes/a.json', 'workspace.yaml', 'collections/Tasks/a.json', 'collections/tasks/sub/a.json'])
       assert.equal(locate(p), null, p);
   });
 
@@ -32,7 +33,8 @@ describe('entity files', () => {
     const e = parseEntity('notes/plan.md', Buffer.from('---\ntags: [a]\n---\nSee [[Roadmap]], [[Roadmap|again]] and [[Ideas#top]].\n'), 1000.4, null);
     assert.deepEqual(e.props, { tags: ['a'] });
     assert.equal(e.body, 'See [[Roadmap]], [[Roadmap|again]] and [[Ideas#top]].\n');
-    assert.deepEqual(e.links.map((l) => l.target), ['notes/Roadmap', 'notes/Ideas']);
+    assert.deepEqual(e.links.filter((l) => l.kind === 'wiki').map((l) => l.target), ['notes/Roadmap', 'notes/Ideas']);
+    assert.deepEqual(e.links.filter((l) => l.kind === 'tag').map((l) => l.target), ['tags/a'], 'frontmatter tags');
     assert.equal(e.type, 'note');
     assert.equal(e.updatedAt, 1000);
     assert.equal(parseEntity('notes/x.md', Buffer.from('no frontmatter'), 0, null).body, 'no frontmatter');
@@ -75,6 +77,12 @@ describe('entity files', () => {
   it('makes ids: time-ordered for records, from the title for notes', () => {
     assert.ok(newId(1000) < newId(2000));
     assert.equal(noteIdFromTitle('What: next? / plan'), 'What next plan');
-    assert.match(noteIdFromTitle('???'), /^[0-9a-z]+$/);
+    assert.equal(noteIdFromTitle('Café & Q&A'), 'Café & Q&A', 'any character a file name can hold');
+    assert.equal(noteIdFromTitle('???'), 'Untitled');
+  });
+
+  it('reads tags the way Obsidian does', () => {
+    const e = parseEntity('notes/t.md', Buffer.from('---\ntags: [Work, "#idea"]\n---\nShip #drydock/v1 today. Not #123, not a#b, not `#code`.\n```\n#nope\n```\n(#Later)'), 0, null);
+    assert.deepEqual(e.links.filter((l) => l.kind === 'tag').map((l) => l.target).sort(), ['tags/drydock/v1', 'tags/idea', 'tags/later', 'tags/work']);
   });
 });

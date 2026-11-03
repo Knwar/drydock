@@ -62,8 +62,8 @@ activation:
   });
 
   it('ids are file name stems and map to paths', () => {
-    for (const ok of ['fix-login', 'Meeting notes 2026', '01J8ZQ']) assert.ok(EntityId.safeParse(ok).success, ok);
-    for (const bad of ['../x', 'a/b', '.hidden', 'x.', '']) assert.equal(EntityId.safeParse(bad).success, false, bad);
+    for (const ok of ['fix-login', 'Meeting notes 2026', '01J8ZQ', 'Projects/Plan', 'Café & Q&A']) assert.ok(EntityId.safeParse(ok).success, ok);
+    for (const bad of ['../x', 'a//b', '.hidden', 'x.', '', 'a/.git/b', 'Ideas#top', 'a|b', '[[x]]']) assert.equal(EntityId.safeParse(bad).success, false, bad);
     assert.equal(entityPath('notes', 'a'), 'notes/a.md');
     assert.equal(entityPath('tasks', 'a'), 'collections/tasks/a.json');
     assert.equal(typeOf('boards'), 'board');

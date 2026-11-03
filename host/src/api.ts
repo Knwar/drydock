@@ -2,7 +2,7 @@
 // result schemas); this is the daemon's implementation. dispatch() checks the
 // caller's access, validates the params, runs the method and validates the
 // result, so nothing the schemas do not allow leaves the daemon.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest } from '@drydock/sdk';
 import { allowed, canCallTool, canRead, canWrite, type Principal } from './auth.js';
@@ -100,6 +100,7 @@ const HANDLERS: Handlers = {
 
   'entities.save': async (input, p, s) => {
     writable(p, input.collection);
+    if (input.collection !== 'notes' && input.id?.includes('/')) throw new Fault(ErrorCode.InvalidParams, 'only notes can sit in folders');
     const id: string = input.id ?? freshId(s, input.collection, input.props);
     const previous = s.store.index.get(input.collection, id);
     if (input.ifHash === null && previous) throw new Fault(ErrorCode.Conflict, `${input.collection}/${id} already exists`);
@@ -128,6 +129,54 @@ const HANDLERS: Handlers = {
     s.store.delete(entity, callerOf(p));
     s.kick();
     return { deleted: true };
+  },
+
+  'notes.tree': (_params, p, s) => {
+    readable(p, 'notes');
+    return { folders: s.store.noteFolders(), notes: s.store.index.list('notes', 100_000).map((n) => ({ id: n.id, updatedAt: n.updatedAt })).sort((a, b) => a.id.localeCompare(b.id)) };
+  },
+
+  'notes.resolve': ({ name }, p, s) => {
+    readable(p, 'notes');
+    return { id: s.store.index.resolveNote(name) };
+  },
+
+  'notes.move': ({ from, to }, p, s) => {
+    writable(p, 'notes');
+    try {
+      const linksUpdated = s.store.moveNote(from, to);
+      s.kick();
+      return { id: to, linksUpdated };
+    } catch (e) {
+      throw new Fault(/already/.test((e as Error).message) ? ErrorCode.Conflict : ErrorCode.NotFound, (e as Error).message);
+    }
+  },
+
+  'notes.mkdir': ({ path }, p, s) => {
+    writable(p, 'notes');
+    mkdirSync(join(s.store.ws.notes, path), { recursive: true });
+    s.store.workspaceChanged();
+    return { path };
+  },
+
+  'notes.rmdir': ({ path }, p, s) => {
+    writable(p, 'notes');
+    const dir = join(s.store.ws.notes, path);
+    if (!existsSync(dir)) return { removed: false };
+    if (readdirSync(dir).some((f) => f !== '.DS_Store')) throw new Fault(ErrorCode.Conflict, `${path} is not empty`);
+    rmSync(dir, { recursive: true });
+    s.store.workspaceChanged();
+    return { removed: true };
+  },
+
+  'notes.tags': (_params, p, s) => {
+    readable(p, 'notes');
+    return s.store.index.tags();
+  },
+
+  'notes.tagged': ({ tag }, p, s) => {
+    readable(p, 'notes');
+    return s.store.index.tagged(tag);
   },
 
   'collections.list': (_params, p, s) => s.store.index.collections().filter((c) => canRead(p, c.name)),

@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { CollectionSchema, entityPath, type Caller, type Entity, type EntityChanged } from '@drydock/sdk';
-import { hashOf, locate, parseEntity, ParseError, serialize, validate, wikiLinks, writeAtomic } from './files.js';
+import { hashOf, locate, parseEntity, ParseError, serialize, tagLinks, validate, wikiLinks, writeAtomic } from './files.js';
 import type { Index } from './index-db.js';
 import type { WorkspacePaths } from './workspace.js';
 
@@ -99,7 +99,12 @@ export class Store {
   private walk(): string[] {
     const out: string[] = [];
     const files = (dir: string, rel: string) => (existsSync(dir) ? readdirSync(dir).map((f) => `${rel}/${f}`) : []);
-    out.push(...files(this.ws.notes, 'notes'), ...files(this.ws.boards, 'boards'));
+    // notes: the whole tree under notes/, skipping hidden folders (.obsidian, .trash)
+    const notes = (dir: string, rel: string): string[] =>
+      existsSync(dir)
+        ? readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.name.startsWith('.') ? [] : d.isDirectory() ? notes(join(dir, d.name), `${rel}/${d.name}`) : [`${rel}/${d.name}`]))
+        : [];
+    out.push(...notes(this.ws.notes, 'notes'), ...files(this.ws.boards, 'boards'));
     if (existsSync(this.ws.collections))
       for (const c of readdirSync(this.ws.collections)) {
         const dir = join(this.ws.collections, c);
@@ -153,7 +158,7 @@ export class Store {
       if (at.collection === 'notes' && e instanceof ParseError) {
         // keep the note; read it as plain text until its frontmatter is fixed
         const body = bytes.toString('utf8');
-        entity = { ...parseEntity(rel, Buffer.from(''), mtime, null), body, links: wikiLinks(body), hash: hashOf(bytes) };
+        entity = { ...parseEntity(rel, Buffer.from(''), mtime, null), body, links: [...wikiLinks(body), ...tagLinks(body, {})], hash: hashOf(bytes) };
       } else {
         this.quarantine(rel, e instanceof Error ? e.message : String(e), previous);
         return true;
@@ -177,6 +182,57 @@ export class Store {
       }
     });
     if (previous) this.announce({ op: 'delete', collection: previous.collection, id: previous.id, hash: null });
+  }
+
+  // ── notes as a vault ─────────────────────────────────────────────
+
+  /** Every folder under notes/ (hidden ones skipped), as paths like "Projects/Drydock". */
+  noteFolders(): string[] {
+    const out: string[] = [];
+    const walk = (dir: string, rel: string) => {
+      if (!existsSync(dir)) return;
+      for (const d of readdirSync(dir, { withFileTypes: true })) {
+        if (!d.isDirectory() || d.name.startsWith('.')) continue;
+        const path = rel ? `${rel}/${d.name}` : d.name;
+        out.push(path);
+        walk(join(dir, d.name), path);
+      }
+    };
+    walk(this.ws.notes, '');
+    return out.sort((a, b) => a.localeCompare(b));
+  }
+
+  /**
+   * Rename or move a note. Its bytes move as they are; every [[link]] to it in
+   * other notes is rewritten to its new name (to its new path when the link
+   * was written with one). Returns how many notes had links rewritten.
+   */
+  moveNote(from: string, to: string): number {
+    const note = this.index.get('notes', from);
+    if (!note) throw new Error(`there is no note ${from}`);
+    if (from === to) return 0;
+    const toRel = entityPath('notes', to);
+    if (this.index.get('notes', to) || existsSync(join(this.ws.root, toRel))) throw new Error(`there is already a note ${to}`);
+    const linking = this.index.backlinks('notes', from).filter((b) => b.kind === 'wiki' && b.src.startsWith('notes/'));
+    mkdirSync(dirname(join(this.ws.root, toRel)), { recursive: true });
+    renameSync(join(this.ws.root, note.path), join(this.ws.root, toRel));
+    this.reconcile(note.path);
+    this.reconcile(toRel);
+    const oldName = from.slice(from.lastIndexOf('/') + 1);
+    const newName = to.slice(to.lastIndexOf('/') + 1);
+    const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    let updated = 0;
+    for (const b of linking) {
+      const id = b.src === `notes/${from}` ? to : b.src.slice('notes/'.length);
+      const rel = entityPath('notes', id);
+      const text = readFileSync(join(this.ws.root, rel), 'utf8');
+      const next = text.replace(new RegExp(`\\[\\[(${escape(from)}|${escape(oldName)})(?=[\\]|#])`, 'gi'), (_m, written: string) => `[[${written.includes('/') ? to : newName}`);
+      if (next === text) continue;
+      writeAtomic(join(this.ws.root, rel), next);
+      this.reconcile(rel);
+      updated++;
+    }
+    return updated;
   }
 
   // ── writes ───────────────────────────────────────────────────────

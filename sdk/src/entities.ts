@@ -1,7 +1,9 @@
 // The entity model. Every file in a workspace maps to one entity. Notes live
 // in the reserved collection "notes", boards in "boards"; every other
 // collection holds records. An entity's id is its file name without the
-// extension, unique within its collection: a rename is a new entity.
+// extension, unique within its collection: a rename is a new entity. A note's
+// id is its path inside notes/ ("Projects/Plan" is notes/Projects/Plan.md),
+// as in an Obsidian vault.
 import { z } from 'zod';
 
 export const RESERVED_COLLECTIONS = ['notes', 'boards'] as const;
@@ -12,14 +14,24 @@ export type EntityType = z.infer<typeof EntityType>;
 /** A collection name: lowercase words joined by - or _, as on disk. */
 export const CollectionName = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 
-/** An entity id: a file name stem. No path separators, no leading dot. */
-export const EntityId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}$/).refine((s) => !s.endsWith('.'), 'must not end with a dot');
+/**
+ * One file or folder name: any characters a file name may hold on every OS,
+ * except the ones that mean something in a link (# ^ [ ] |). No leading dot
+ * (hidden files) or space, no trailing dot or space.
+ */
+const BAD = String.raw`/\\:*?"<>|#^\[\]\u0000-\u001f`;
+const NAME = String.raw`[^\s.${BAD}](?:[^${BAD}]{0,126}[^\s.${BAD}])?`;
+export const NameSegment = new RegExp(`^${NAME}$`, 'u');
+
+/** An entity id: a file name stem. Notes may add folders: "Folder/Sub/Name". */
+export const EntityId = z.string().regex(new RegExp(`^${NAME}(?:/${NAME}){0,15}$`, 'u'), 'not a valid name (no / \\ : * ? " < > | # ^ [ ], and no leading or trailing dot or space)');
 
 export const Link = z.object({
-  kind: z.enum(['wiki', 'relation']),
+  /** wiki: [[Note]]; relation: a record field; tag: #tag or frontmatter tags */
+  kind: z.enum(['wiki', 'relation', 'tag']),
   /** for relations, the field that holds it */
   field: z.string().optional(),
-  /** "<collection>/<id>" when it resolves to an entity; the raw text otherwise */
+  /** "<collection>/<id>" (for wiki-links, notes/<the name as written>; for tags, tags/<tag>) */
   target: z.string(),
   resolved: z.boolean(),
 });
