@@ -21,6 +21,7 @@ import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection,
 import { SESSIONS_SCHEMA, type AgentKind, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
 import type { Auth } from './auth.js';
 import { claudePlanUsage, type PlanUsage } from './claude-usage.js';
+import { codexPlanUsage } from './codex-usage.js';
 import { searchDirs } from './clis.js';
 import { newId } from './files.js';
 import type { HookBus } from './hook-bus.js';
@@ -232,8 +233,10 @@ export class Agents {
     const last = this.d.store.index.list('sessions', 1000, 0).find((s) => s.props.option === o.id && typeof s.props.model === 'string');
     const base = { option: o.id, label: o.label, via: o.via, model: last ? String(last.props.model) : null, modelFrom: last ? ('last-session' as const) : null, plan: null, windows: [], checkedAt: null, notice: o.notice };
 
-    if (o.id !== 'claude:cli') {
-      const name = specOf(o.agent).name;
+    const name = specOf(o.agent).name;
+    const cliPath = this.d.clis().find((c) => c.id === o.agent)?.path ?? undefined;
+    // plan usage: Claude Code and Codex report theirs
+    if (o.id !== 'claude:cli' && !(o.id === 'codex:cli' && cliPath)) {
       const vendor = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' }[o.vendor] ?? o.vendor;
       return { ...base, note: o.via === 'api-key' ? `${vendor} does not tell an API key how much it has left.` : `Drydock cannot read ${name}'s plan usage yet.` };
     }
@@ -242,12 +245,13 @@ export class Agents {
       const env: NodeJS.ProcessEnv = { ...this.d.env };
       delete env.ANTHROPIC_API_KEY;
       delete env.ANTHROPIC_AUTH_TOKEN;
+      delete env.OPENAI_API_KEY;
       delete env.DRYDOCK_TOKEN;
-      cached = { at: Date.now(), value: await claudePlanUsage(this.d.clis().find((c) => c.id === 'claude')?.path ?? undefined, env) };
+      cached = { at: Date.now(), value: o.agent === 'codex' ? await codexPlanUsage(cliPath!, env) : await claudePlanUsage(cliPath, env) };
       this.plans.set(o.id, cached);
     }
     const v = cached.value;
-    if ('error' in v) return { ...base, note: `Claude Code did not report its plan usage: ${v.error}` };
+    if ('error' in v) return { ...base, note: `${name} did not report its plan usage: ${v.error}` };
     return {
       ...base,
       model: base.model ?? v.model,
@@ -255,7 +259,7 @@ export class Agents {
       plan: v.plan,
       windows: v.windows,
       checkedAt: new Date(cached.at).toISOString(),
-      note: v.windows.length ? null : 'Claude Code reported no plan limits for this sign-in.',
+      note: v.windows.length ? null : `${name} reported no plan limits for this sign-in.`,
     };
   }
 

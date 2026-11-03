@@ -14,7 +14,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CollectionSchema, HOST_API_VERSION, Manifest, type Contribution, type Grant } from '@drydock/sdk';
+import { CatalogView, CollectionSchema, HOST_API_VERSION, Manifest, type Contribution, type Grant } from '@drydock/sdk';
 import semver from 'semver';
 import { parse } from 'yaml';
 import type { HookBus } from './hook-bus.js';
@@ -178,6 +178,76 @@ export class Packages {
     };
     for (const name of this.loaded.keys()) visit(name);
     return order;
+  }
+
+  /**
+   * Everything that would stop a package folder from installing and starting,
+   * without installing it: the manifest, its files, and whether the hook points
+   * and slots it uses exist (the core's, its own, or those of the installed
+   * packages it requires). Its code is not run here; turning it on loads it.
+   */
+  check(dir: string): { manifest: Manifest | null; problems: string[] } {
+    let m: Manifest;
+    try {
+      m = readManifest(dir).manifest;
+    } catch (e) {
+      return { manifest: null, problems: [(e as Error).message] };
+    }
+    const problems: string[] = [];
+    const json = (rel: string): unknown => {
+      try {
+        return JSON.parse(readFileSync(join(dir, rel), 'utf8'));
+      } catch (e) {
+        problems.push(`${rel}: ${existsSync(join(dir, rel)) ? `not valid JSON (${(e as Error).message})` : 'does not exist'}`);
+        return undefined;
+      }
+    };
+    if (!existsSync(join(dir, m.main))) problems.push(`main: ${m.main} does not exist`);
+    for (const rel of m.collections) {
+      const raw = json(rel);
+      if (raw === undefined) continue;
+      const s = CollectionSchema.safeParse(raw);
+      if (!s.success) problems.push(`${rel}: ${s.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+      else {
+        const owner = this.store.schema(s.data.name)?.owner;
+        if (owner && owner !== m.name) problems.push(`${rel}: the collection ${s.data.name} belongs to ${owner}`);
+      }
+    }
+    for (const h of m.provides.hooks) if (h.payload) json(h.payload);
+    for (const t of m.tools) if (t.schema) json(t.schema);
+
+    const deps = Object.keys(m.requires).map((d) => this.loaded.get(d));
+    for (const [i, d] of deps.entries()) if (!d?.manifest) problems.push(`needs ${Object.keys(m.requires)[i]}, which is not installed`);
+    const depManifests = deps.flatMap((d) => (d?.manifest ? [d.manifest] : []));
+
+    const points = new Map<string, string | null>(this.bus.catalog().map((p) => [p.point, p.provider]));
+    for (const dm of [...depManifests, m]) for (const h of dm.provides.hooks) points.set(h.point, dm.name);
+    for (const h of m.hooks) {
+      if (!points.has(h.point)) problems.push(`hooks "${h.point}", which neither the core nor a package it requires provides`);
+      else if (!this.reachable(m, points.get(h.point)!)) problems.push(`hooks "${h.point}" of ${points.get(h.point)}, which it does not require`);
+    }
+
+    const slots = new Map(this.slots);
+    for (const dm of [...depManifests, m]) for (const sl of dm.provides.slots) slots.set(sl.id, { id: sl.id, accepts: sl.accepts, description: sl.description, provider: dm.name });
+    for (const c of m.ui) {
+      const slot = slots.get(c.slot);
+      if (!slot) {
+        problems.push(`ui ${c.id} goes into "${c.slot}", which neither the core nor a package it requires provides`);
+        continue;
+      }
+      if (!this.reachable(m, slot.provider)) problems.push(`ui ${c.id} goes into ${c.slot} of ${slot.provider}, which it does not require`);
+      const missing = slot.accepts === 'link' ? (!c.label ? 'label' : !c.page ? 'page' : null) : slot.accepts === 'view' ? (!c.view ? 'view' : null) : !c.label ? 'label' : !c.action ? 'action' : null;
+      if (missing) problems.push(`ui ${c.id}: ${c.slot} takes a ${slot.accepts}, which needs a ${missing}`);
+      if (c.page && !c.page.includes('/') && !m.ui.some((x) => x.slot === 'shell.pages' && x.id === c.page)) problems.push(`ui ${c.id}: its page "${c.page}" is not one of its shell.pages`);
+      if (c.view?.kind === 'catalog') {
+        const raw = json(c.view.source);
+        const v = raw === undefined ? null : CatalogView.safeParse(raw);
+        if (v && !v.success) problems.push(`${c.view.source}: ${v.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`).join('; ')}`);
+      }
+      const v = c.view;
+      if (v?.kind === 'collection' && !grantOf(m).collections.read.concat(grantOf(m).collections.write).some((x) => x === '*' || x === v.collection)) problems.push(`ui ${c.id} shows ${v.collection}, which its capabilities do not let it read`);
+    }
+    return { manifest: m, problems };
   }
 
   /** What a package may hook or fill: the core's, its own, and those of packages it requires (directly). */

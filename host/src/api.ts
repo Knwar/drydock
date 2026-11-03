@@ -3,7 +3,7 @@
 // caller's access, validates the params, runs the method and validates the
 // result, so nothing the schemas do not allow leaves the daemon.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest } from '@drydock/sdk';
 import { allowed, canCallTool, canRead, canReadSecret, canSpawnAgents, canWrite, type Auth, type Principal } from './auth.js';
 import type { Dispatcher } from './dispatcher.js';
@@ -309,6 +309,21 @@ const HANDLERS: Handlers = {
   },
 
   'packages.list': (_params, _p, s) => s.manager.list(),
+  'packages.check': ({ source }, _p, s) => {
+    if (!isAbsolute(source) || !existsSync(join(source, 'package.yaml'))) return { ok: false, problems: [`${source} is not a package folder (give the absolute path of the folder holding package.yaml)`], name: null, version: null, hooks: [], provides: { hooks: [], slots: [] }, tools: [], ui: [], capabilities: null };
+    const { manifest: m, problems } = s.packages.check(source);
+    return {
+      ok: problems.length === 0,
+      problems,
+      name: m?.name ?? null,
+      version: m?.version ?? null,
+      hooks: m?.hooks.map((h) => h.point) ?? [],
+      provides: { hooks: m?.provides.hooks.map((h) => h.point) ?? [], slots: m?.provides.slots.map((x) => x.id) ?? [] },
+      tools: m?.tools.map((t) => t.name) ?? [],
+      ui: m?.ui.map((c) => ({ slot: c.slot, id: c.id })) ?? [],
+      capabilities: m?.capabilities ?? null,
+    };
+  },
   'packages.install': ({ source }, _p, s) => s.manager.install(source),
   'packages.enable': ({ name }, _p, s) => s.manager.enable(name),
   'packages.disable': ({ name, cascade }, _p, s) => s.manager.disable(name, cascade),

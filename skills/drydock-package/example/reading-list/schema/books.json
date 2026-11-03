@@ -1,0 +1,10 @@
+{
+  "name": "books",
+  "title": "Books",
+  "fields": {
+    "title": { "type": "text", "required": true, "description": "Title" },
+    "author": { "type": "text", "description": "Author" },
+    "status": { "type": "select", "options": ["to-read", "reading", "read"], "required": true, "description": "Status" },
+    "rating": { "type": "number", "description": "Rating, 1 to 5" }
+  }
+}

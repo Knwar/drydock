@@ -1,4 +1,5 @@
-// The hook inspector: every registered handler and how it behaves, events
+// The hook inspector: every registered handler and how it behaves, the hook
+// points and tools packages provide, events
 // that could not be delivered, and files that were set aside.
 import { useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
@@ -8,11 +9,15 @@ const ms = (v: number | null) => (v === null ? '—' : v < 1 ? '<1 ms' : `${Math
 export function InspectorView() {
   const hooks = useQuery(() => api.call('hooks.registered'), []);
   const catalog = useQuery(() => api.call('hooks.list'), []);
+  const tools = useQuery(() => api.call('tools.list'), []);
+  const provided = catalog.data?.filter((h) => h.provider) ?? [];
   const dead = useQuery(() => api.call('events.deadLetters'), []);
   const quarantine = useQuery(() => api.call('quarantine.list'), []);
   const [error, setError] = useState<string | null>(null);
   const refresh = () => {
     hooks.reload();
+    catalog.reload();
+    tools.reload();
     dead.reload();
     quarantine.reload();
   };
@@ -42,6 +47,30 @@ export function InspectorView() {
                 <td className={h.timeouts ? 'pill a' : undefined}>{h.timeouts}</td><td>{h.vetoes}</td><td className={h.errors ? 'pill r' : undefined}>{h.errors}</td>
               </tr>
             ))}
+          </tbody>
+        </table>
+      )}
+
+      <h3 style={{ marginTop: 28 }}>Hook points packages provide</h3>
+      {provided.length === 0 ? (
+        <p className="muted">No package offers hook points of its own.</p>
+      ) : (
+        <table className="grid">
+          <thead><tr><th>Point</th><th>Kind</th><th>Package</th><th>What it is</th></tr></thead>
+          <tbody>
+            {provided.map((h) => <tr key={h.point}><td className="mono">{h.point}</td><td>{h.kind}</td><td>{h.provider}</td><td>{h.description}</td></tr>)}
+          </tbody>
+        </table>
+      )}
+
+      <h3 style={{ marginTop: 28 }}>Tools</h3>
+      {tools.data?.length === 0 ? (
+        <p className="muted">No started package has tools.</p>
+      ) : (
+        <table className="grid">
+          <thead><tr><th>Tool</th><th>Package</th><th>What it does</th></tr></thead>
+          <tbody>
+            {tools.data?.map((t) => <tr key={t.name}><td className="mono">{t.name}</td><td>{t.package}</td><td>{t.description}</td></tr>)}
           </tbody>
         </table>
       )}

@@ -79,6 +79,7 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | Method | Access | What it does |
 | --- | --- | --- |
 | `packages.list` | granted | installed packages: on or off, running, error, requirements, dependents |
+| `packages.check` | granted | check a package folder without installing it: `{ ok, problems, name, hooks, provides, tools, ui }` |
 | `packages.install` | owner | from a folder path or a git URL; it starts off |
 | `packages.enable` | owner | turn on, approving its capabilities. Refused (Conflict, `data.needs`) while a package it requires is off |
 | `packages.disable` | owner | turn off; data stays. Refused (Conflict, `data.dependents`) while others need it, unless `cascade: true` |

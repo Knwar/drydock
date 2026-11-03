@@ -95,6 +95,13 @@ describe('MCP server', () => {
     await d.client.call('packages.enable', { name: 'board' });
   });
 
+  it('gives agents the package guide, and a check for the package they wrote', async () => {
+    assert.match((await call(agent, 'package_guide')).value.guide, /# Building a Drydock package/);
+    const example = join(import.meta.dirname, '..', 'skills', 'drydock-package', 'example', 'reading-list');
+    const c = (await call(agent, 'check_package', { path: example })).value;
+    assert.equal(c.ok, true, c.problems.join('; '));
+  });
+
   it('a removed connection stops working at once', async () => {
     await d.client.call('connections.revoke', { name: 'reader' });
     assert.match((await call(readOnly, 'read_note', { name: 'Ideas' })).error!, /token is required|may not/);

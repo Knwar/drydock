@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "required": ["book"],
+  "properties": {
+    "book": { "type": "string" },
+    "rating": { "type": ["number", "null"] }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "root": {
+    "type": "stack",
+    "children": [
+      { "type": "row", "children": [
+        { "type": "heading", "text": "Reading list" },
+        { "type": "button", "label": "Add a book", "variant": "primary", "action": { "type": "navigate", "page": "new" } }
+      ] },
+      { "type": "table",
+        "data": { "method": "entities.query", "params": { "collection": "books", "where": { "status": "to-read" } } },
+        "columns": [ { "label": "To read", "value": "{{item.props.title}}" }, { "label": "Author", "value": "{{item.props.author}}" } ],
+        "empty": "Nothing to read yet." },
+      { "type": "table",
+        "data": { "method": "entities.query", "params": { "collection": "books", "where": { "status": "reading" } } },
+        "columns": [ { "label": "Reading", "value": "{{item.props.title}}" }, { "label": "Author", "value": "{{item.props.author}}" } ],
+        "rowAction": { "type": "tool", "tool": "reading-list.finish", "args": { "id": "{{item.id}}" }, "confirm": "Mark it read?" },
+        "empty": "Not reading anything." }
+    ]
+  }
+}

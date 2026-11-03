@@ -1,0 +1,12 @@
+{
+  "root": {
+    "type": "stack",
+    "children": [
+      { "type": "heading", "text": "Add a book" },
+      { "type": "form",
+        "collection": "books",
+        "fields": ["title", "author", "status"],
+        "submit": { "label": "Add", "then": { "type": "navigate", "page": "list" } } }
+    ]
+  }
+}

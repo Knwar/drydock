@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "required": ["id"],
+  "properties": {
+    "id": { "type": "string", "description": "The book's id" },
+    "rating": { "type": "number", "minimum": 1, "maximum": 5 }
+  }
+}

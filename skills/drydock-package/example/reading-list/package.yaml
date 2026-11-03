@@ -1,0 +1,50 @@
+# Reading list: books to read, with a page in the sidebar, a form to add one,
+# a tool to finish one, and hook points of its own around finishing.
+name: reading-list
+version: 0.1.0
+description: Books to read, reading and read.
+hostApi: ">=0.1 <1"
+
+collections:
+  - schema/books.json
+
+capabilities:
+  collections: { read: [books], write: [books] }
+
+tools:
+  - name: reading-list.finish
+    description: Mark a book read, with an optional rating. Runs reading-list.book.finish.before, then emits reading-list.book.finish.after.
+    schema: schema/finish-args.json
+
+hooks:
+  # every book saved, by anyone: tidy its title, start it as to-read
+  - point: entity.save.before
+
+provides:
+  hooks:
+    - point: reading-list.book.finish.before
+      kind: filter
+      description: Before a book is marked read. Change the rating, or veto.
+      payload: hooks/finish.json
+    - point: reading-list.book.finish.after
+      kind: event
+      description: A book was marked read.
+      payload: hooks/finish.json
+
+ui:
+  - slot: shell.sidebar
+    id: nav
+    label: Reading list
+    page: list
+    order: 30
+    action: { type: navigate, page: new }
+  - slot: shell.pages
+    id: list
+    view: { kind: catalog, source: ui/list.json }
+  - slot: shell.pages
+    id: new
+    view: { kind: catalog, source: ui/new.json }
+  - slot: shell.commands
+    id: add-book
+    label: Add a book
+    action: { type: navigate, page: new }

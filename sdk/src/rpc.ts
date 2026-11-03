@@ -110,6 +110,22 @@ export const METHODS = {
   'events.retry': m('owner', 'Put a dead-lettered delivery back in the queue.', z.object({ id: z.number().int() }), z.object({ ok: z.boolean() })),
 
   'packages.list': m('granted', 'Installed packages and whether each is enabled and active.', z.object({}).default({}), z.array(PackageInfo)),
+  'packages.check': m(
+    'granted',
+    'Check a package folder without installing it: everything that would stop it installing or starting (its code is not run). For agents building packages.',
+    z.object({ source: z.string().min(1) }),
+    z.object({
+      ok: z.boolean(),
+      problems: z.array(z.string()),
+      name: z.string().nullable(),
+      version: z.string().nullable(),
+      hooks: z.array(z.string()),
+      provides: z.object({ hooks: z.array(z.string()), slots: z.array(z.string()) }),
+      tools: z.array(z.string()),
+      ui: z.array(z.object({ slot: z.string(), id: z.string() })),
+      capabilities: z.unknown(),
+    }),
+  ),
   'packages.install': m('owner', 'Install a package from a folder path or a git URL. It starts disabled.', z.object({ source: z.string().min(1) }), PackageInfo),
   'packages.enable': m('owner', 'Enable a package, approving the capabilities it asks for. Refused (Conflict, data.needs) while a package it requires is off.', z.object({ name: z.string() }), PackageInfo),
   'packages.disable': m('owner', 'Disable a package. Its data stays live. Refused (Conflict, data.dependents) while enabled packages need it, unless cascade turns those off first.', z.object({ name: z.string(), cascade: z.boolean().default(false) }), z.object({ disabled: z.array(z.string()) })),

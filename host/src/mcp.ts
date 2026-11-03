@@ -12,7 +12,11 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { createClient, HOST_API_VERSION, RpcFault, type Client, type Result } from '@drydock/sdk';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { WebSocket } from 'ws';
+
+const GUIDE = join(import.meta.dirname, '..', '..', 'skills', 'drydock-package', 'SKILL.md');
 
 export const INSTRUCTIONS = `This is the user's Drydock workspace: Markdown notes (an Obsidian-style vault: folders, [[links]], #tags) and records in collections that packages own (projects, cards, …). Use these tools to read and change it; your changes go through the same checks and hooks as the user's own, and some may be refused (vetoed) by a package, with a reason.
 
@@ -52,6 +56,16 @@ const CORE: Tool[] = [
   { name: 'move_note', description: 'Rename or move a note. Links to it in other notes are updated.', inputSchema: object({ from: str('its path now'), to: str('its new path') }, ['from', 'to']) },
   { name: 'notes_with_tag', description: 'Notes carrying a tag (nested tags count: "work" finds #work/drydock).', inputSchema: object({ tag: str('without #') }, ['tag']) },
   { name: 'backlinks', description: 'What links to a note or record.', inputSchema: object({ collection: str('"notes" or a collection'), id: str('its id or path') }, ['collection', 'id']) },
+  {
+    name: 'package_guide',
+    description: 'How to build a Drydock package: the package.yaml format, hooks, UI slots and views, tools, permissions, and how to check it. Read this before building one.',
+    inputSchema: object({}),
+  },
+  {
+    name: 'check_package',
+    description: 'Check a package folder you wrote, without installing it: the manifest, its files, and whether the hook points and slots it uses exist. Fix every problem it lists; then the user installs it.',
+    inputSchema: object({ path: str('absolute path of the folder holding package.yaml') }, ['path']),
+  },
   {
     name: 'hook_points',
     description: 'Every hook point packages can use (the core’s and those enabled packages provide): kind (filter = before, can change or veto; event = after; stream = during), and payload schema. For building packages.',
@@ -107,6 +121,10 @@ async function core(api: Client, name: string, a: Record<string, any>): Promise<
       return api.call('notes.tagged', { tag: a.tag });
     case 'backlinks':
       return api.call('entities.backlinks', { collection: a.collection, id: a.id });
+    case 'package_guide':
+      return { guide: readFileSync(GUIDE, 'utf8') };
+    case 'check_package':
+      return api.call('packages.check', { source: a.path });
     case 'hook_points':
       return (await api.call('hooks.list')).map((h) => ({ point: h.point, kind: h.kind, provider: h.provider ?? 'core', description: h.description, payload: h.payload }));
   }

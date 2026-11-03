@@ -1,0 +1,110 @@
+{
+  "access": "granted",
+  "description": "Check a package folder without installing it: everything that would stop it installing or starting (its code is not run). For agents building packages.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "source": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "source"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "problems": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "hooks": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "provides": {
+        "type": "object",
+        "properties": {
+          "hooks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "hooks",
+          "slots"
+        ],
+        "additionalProperties": false
+      },
+      "tools": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "ui": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "slot": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "slot",
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "capabilities": {}
+    },
+    "required": [
+      "ok",
+      "problems",
+      "name",
+      "version",
+      "hooks",
+      "provides",
+      "tools",
+      "ui",
+      "capabilities"
+    ],
+    "additionalProperties": false
+  }
+}
