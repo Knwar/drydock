@@ -81,6 +81,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .page h1 { font-size: 24px; margin: 0 0 4px; }
 .sub { color: var(--muted); margin: 0 0 20px; }
 
+/* ── file tree ────────────────────────────────────────── */
+.tree-row { display: flex; align-items: center; gap: 4px; border-radius: 6px; min-height: 26px; padding-right: 4px; }
+.side a.tree-row { padding-top: 3px; padding-bottom: 3px; }
+.tree-row:hover { background: var(--hover); }
+.tree-row.drop, .side h4.drop { outline: 2px dashed var(--ring); }
+.tree-toggle { flex: 1; text-align: left; border: 0; background: none; padding: 3px 0; cursor: pointer; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tree-toggle .caret { display: inline-block; width: 12px; color: var(--muted); }
+.tree-actions { display: none; }
+.tree-row:hover .tree-actions, .tree-row:focus-within .tree-actions { display: flex; }
+.tree-actions button, .side h4 span button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; border-radius: 4px; }
+.tree-actions button:hover { background: var(--side); color: var(--text); }
+.side-tags summary { list-style: none; cursor: pointer; }
+.side-tags summary::-webkit-details-marker { display: none; }
+
 /* ── controls ───────────────────────────────────────────── */
 .btn { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 5px 12px; cursor: pointer; box-shadow: var(--shadow); }
 .btn:hover { background: var(--hover); }

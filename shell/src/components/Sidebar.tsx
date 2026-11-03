@@ -1,5 +1,5 @@
 import { api, useQuery } from '../lib/api';
-import { newNote, titleOf } from '../lib/create';
+import { FileTree } from './FileTree';
 import { href } from '../lib/router';
 import { fill, text } from '../lib/template';
 import { clientFor, findPage, inSlot, pageRoute, useUi, type Item, type Ui } from '../lib/ui';
@@ -42,7 +42,7 @@ interface Props {
 }
 
 export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
-  const notes = useQuery(() => api.call('entities.list', { collection: 'notes', limit: 50 }), [], ['notes']);
+  const tags = useQuery(() => api.call('notes.tags'), [], ['notes']);
   const ui = useUi();
   const collections = useQuery(() => api.call('collections.list'), []);
   const packages = useQuery(() => api.call('packages.list'), []);
@@ -59,11 +59,7 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
       </div>
       <button className="search" onClick={openPalette}>Search or run…  <span className="muted" style={{ float: 'right' }}>⌘K</span></button>
 
-      <section>
-        <h4>Notes <button title="New note" onClick={() => newNote()}>+</button></h4>
-        {notes.data?.length === 0 && <div className="empty">No notes yet</div>}
-        {notes.data?.map((n) => <a key={n.id} href={href('notes', n.id)} className={on('notes', n.id)}>{titleOf(n)}</a>)}
-      </section>
+      <FileTree current={route[0] === 'notes' && route[1] ? route[1] : null} />
 
       {/* what packages placed in the sidebar */}
       {ui.data && inSlot(ui.data, 'shell.sidebar').map((link) => <PackageSection key={`${link.package}:${link.id}`} link={link} ui={ui.data!} route={route} />)}
@@ -72,6 +68,13 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
         <h4>Collections</h4>
         {listed.map((c) => <a key={c.name} href={href('c', c.name)} className={on('c', c.name)}>{c.schema?.title ?? c.name}</a>)}
       </section>}
+
+      {!!tags.data?.length && (
+        <details className="side-tags" open>
+          <summary><h4>Tags</h4></summary>
+          {tags.data.slice(0, 40).map((t) => <a key={t.tag} href={href('tags', t.tag)} className={on('tags', t.tag)}>#{t.tag} <span className="muted">{t.count}</span></a>)}
+        </details>
+      )}
 
       <section style={{ marginTop: 'auto' }}>
         <a href={href('settings')} className={route[0] === 'settings' ? 'on' : undefined}>Settings</a>

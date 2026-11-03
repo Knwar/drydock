@@ -87,3 +87,22 @@ describe('themes', () => {
     assert.match(broken.themes[0].error!, /all\.bg/);
   });
 });
+
+describe('notes as a vault, over the wire', () => {
+  it('folders, renames that rewrite links, tags, and name resolution', async () => {
+    await d.client.call('notes.mkdir', { path: 'Projects/Drydock' });
+    await d.client.call('entities.save', { collection: 'notes', id: 'Projects/Drydock/Launch plan', props: {}, body: 'Ship it. #work/drydock' });
+    await d.client.call('entities.save', { collection: 'notes', id: 'Inbox', props: {}, body: 'Read [[Launch plan]] first.' });
+    const tree = await d.client.call('notes.tree');
+    assert.ok(tree.folders.includes('Projects/Drydock'));
+    assert.deepEqual((await d.client.call('notes.resolve', { name: 'Launch plan' })).id, 'Projects/Drydock/Launch plan');
+    assert.deepEqual(await d.client.call('notes.tagged', { tag: 'work' }), ['Projects/Drydock/Launch plan']);
+
+    const moved = await d.client.call('notes.move', { from: 'Projects/Drydock/Launch plan', to: 'Projects/Shipping' });
+    assert.deepEqual(moved, { id: 'Projects/Shipping', linksUpdated: 1 });
+    assert.equal((await d.client.call('entities.get', { collection: 'notes', id: 'Inbox' }))?.body, 'Read [[Shipping]] first.');
+    await assert.rejects(d.client.call('notes.rmdir', { path: 'Projects' }), /not empty/);
+    assert.deepEqual(await d.client.call('notes.rmdir', { path: 'Projects/Drydock' }), { removed: true });
+    await assert.rejects(d.client.call('entities.save', { collection: 'books', id: 'a/b', props: { title: 'x' } }), /only notes can sit in folders/);
+  });
+});

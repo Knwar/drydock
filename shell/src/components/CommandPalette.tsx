@@ -1,7 +1,7 @@
 // ⌘K: jump to anything, run a command, or search every entity's text.
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
-import { newNote } from '../lib/create';
+import { newNote, openDaily } from '../lib/notes';
 import { go } from '../lib/router';
 import { inSlot, useUi } from '../lib/ui';
 import { runAction } from './Catalog';
@@ -24,7 +24,8 @@ export function CommandPalette({ close, toggleTheme }: { close: () => void; togg
 
   const commands = useMemo<Item[]>(
     () => [
-      { key: 'new-note', kind: 'Command', label: 'New note', run: () => newNote(q.trim() || 'Untitled') },
+      { key: 'new-note', kind: 'Command', label: 'New note', run: () => void newNote('', q.trim() || 'Untitled') },
+      { key: 'daily', kind: 'Command', label: 'Today’s daily note', run: () => void openDaily() },
       { key: 'settings', kind: 'Go to', label: 'Settings', run: () => go('settings') },
       { key: 'packages', kind: 'Go to', label: 'Packages', run: () => go('settings', 'packages') },
       { key: 'inspector', kind: 'Go to', label: 'Hook inspector', run: () => go('settings', 'inspector') },

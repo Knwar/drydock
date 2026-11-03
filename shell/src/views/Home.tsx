@@ -1,5 +1,5 @@
 import { api, useQuery } from '../lib/api';
-import { newNote, titleOf } from '../lib/create';
+import { baseName, folderOf, newNote, openDaily } from '../lib/notes';
 import { href } from '../lib/router';
 
 export function Home() {
@@ -11,13 +11,14 @@ export function Home() {
       <p className="sub mono">{status.data?.workspace}</p>
       <div className="row" style={{ marginBottom: 28 }}>
         <button className="btn primary" onClick={() => newNote()}>New note</button>
+        <button className="btn" onClick={() => openDaily()}>Today’s note</button>
         <a className="btn" href={href('settings', 'packages')} style={{ textDecoration: 'none' }}>Add a package</a>
       </div>
       <h3>Recent notes</h3>
-      {recent.data?.length === 0 && <p className="muted">Nothing yet. Notes are Markdown files in the workspace’s notes folder; edit them here or in any editor.</p>}
+      {recent.data?.length === 0 && <p className="muted">Nothing yet. Notes are Markdown files in the workspace’s notes folder, in folders if you like: edit them here, in Obsidian, or in any editor.</p>}
       <ul>
         {recent.data?.map((n) => (
-          <li key={n.id}><a href={href('notes', n.id)}>{titleOf(n)}</a> <span className="muted">{new Date(n.updatedAt).toLocaleString()}</span></li>
+          <li key={n.id}><a href={href('notes', n.id)}>{baseName(n.id)}</a> {folderOf(n.id) && <span className="muted">in {folderOf(n.id)} ·</span>} <span className="muted">{new Date(n.updatedAt).toLocaleString()}</span></li>
         ))}
       </ul>
     </div>

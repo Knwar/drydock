@@ -12,6 +12,7 @@ import { NoteView } from './views/NoteView';
 import { PackagePage } from './views/PackagePage';
 import { RecordView } from './views/RecordView';
 import { SettingsView } from './views/SettingsView';
+import { TagView } from './views/TagView';
 
 export function App() {
   const route = useRoute();
@@ -36,6 +37,7 @@ export function App() {
   else if (section === 'c' && a && b) view = <RecordView key={`${a}/${b}`} collection={a} id={b} />;
   else if (section === 'c' && a) view = <CollectionView key={a} collection={a} />;
   else if (section === 'p' && a && b) view = <PackagePage key={route.join('/')} pkg={a} id={b} params={route.slice(3)} />;
+  else if (section === 'tags' && a) view = <TagView key={a} tag={a} />;
   else if (section === 'settings') view = <SettingsView section={a} />;
   // old addresses
   else if (section === 'packages') view = <SettingsView section="packages" />;
