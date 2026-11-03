@@ -169,6 +169,11 @@ const HANDLERS: Handlers = {
     return { removed: true };
   },
 
+  'notes.graph': (_params, p, s) => {
+    readable(p, 'notes');
+    return s.store.index.noteGraph();
+  },
+
   'notes.tags': (_params, p, s) => {
     readable(p, 'notes');
     return s.store.index.tags();

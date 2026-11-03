@@ -26,6 +26,7 @@ export function CommandPalette({ close, toggleTheme }: { close: () => void; togg
     () => [
       { key: 'new-note', kind: 'Command', label: 'New note', run: () => void newNote('', q.trim() || 'Untitled') },
       { key: 'daily', kind: 'Command', label: 'Today’s daily note', run: () => void openDaily() },
+      { key: 'graph', kind: 'Go to', label: 'Graph of notes', run: () => go('graph') },
       { key: 'settings', kind: 'Go to', label: 'Settings', run: () => go('settings') },
       { key: 'packages', kind: 'Go to', label: 'Packages', run: () => go('settings', 'packages') },
       { key: 'inspector', kind: 'Go to', label: 'Hook inspector', run: () => go('settings', 'inspector') },

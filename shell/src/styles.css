@@ -81,6 +81,21 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .page h1 { font-size: 24px; margin: 0 0 4px; }
 .sub { color: var(--muted); margin: 0 0 20px; }
 
+/* ── graph ─────────────────────────────────────────────── */
+.graph { display: flex; flex-direction: column; height: 100%; }
+.graph-bar { display: flex; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.graph svg { flex: 1; width: 100%; cursor: grab; touch-action: none; }
+.graph .edge { stroke: var(--border2); stroke-width: 1; }
+.graph .edge.on { stroke: var(--accent); stroke-width: 1.5; }
+.graph .edge.dim { opacity: 0.25; }
+.graph .node { cursor: pointer; }
+.graph .node circle { fill: var(--muted); stroke: var(--bg); stroke-width: 1.5; }
+.graph .node.on circle, .graph .node:focus circle { fill: var(--accent); }
+.graph .node.missing circle { fill: none; stroke: var(--muted); stroke-dasharray: 2 2; }
+.graph .node.dim { opacity: 0.25; }
+.graph .node text { fill: var(--text2); font-size: 11px; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.graph .node:focus { outline: none; }
+
 /* ── file tree ────────────────────────────────────────── */
 .tree-row { display: flex; align-items: center; gap: 4px; border-radius: 6px; min-height: 26px; padding-right: 4px; }
 .side a.tree-row { padding-top: 3px; padding-bottom: 3px; }

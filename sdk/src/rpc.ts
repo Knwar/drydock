@@ -91,6 +91,7 @@ export const METHODS = {
   'notes.move': m('granted', 'Rename or move a note. Links to it in other notes are updated.', z.object({ from: EntityId, to: EntityId }), z.object({ id: z.string(), linksUpdated: z.number() })),
   'notes.mkdir': m('granted', 'Make a folder under notes/.', z.object({ path: EntityId }), z.object({ path: z.string() })),
   'notes.rmdir': m('granted', 'Remove an empty folder under notes/.', z.object({ path: EntityId }), z.object({ removed: z.boolean() })),
+  'notes.graph': m('granted', 'Every note and the [[links]] between them (links to notes not made yet are nodes marked missing).', z.object({}).default({}), z.object({ nodes: z.array(z.object({ id: z.string(), missing: z.boolean() })), edges: z.array(z.object({ from: z.string(), to: z.string() })) })),
   'notes.tags': m('granted', 'Every tag in the notes, with how many notes carry it.', z.object({}).default({}), z.array(z.object({ tag: z.string(), count: z.number() }))),
   'notes.tagged': m('granted', 'Notes with a tag (nested tags included: #a finds #a/b).', z.object({ tag: z.string() }), z.array(z.string())),
 

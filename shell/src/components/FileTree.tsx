@@ -135,6 +135,7 @@ export function FileTree({ current }: { current: string | null }) {
       <h4 {...drop('')} className={over === '' ? 'drop' : undefined}>
         Notes
         <span>
+          <button title="Graph of your notes" aria-label="Graph of your notes" onClick={() => go('graph')}>⋰</button>
           <button title="Today’s daily note" aria-label="Today’s daily note" onClick={() => run(openDaily)}>◷</button>
           <button title="New folder" aria-label="New folder" onClick={() => setMaking('')}>⊞</button>
           <button title="New note" aria-label="New note" onClick={() => run(() => newNote())}>+</button>

@@ -44,6 +44,9 @@ describe('notes as a vault', () => {
     assert.deepEqual(store.index.backlinks('notes', 'Roadmap').map((b) => b.src), ['notes/Projects/Drydock/Plan']);
     assert.deepEqual(store.index.tags(), [{ tag: 'old', count: 1 }, { tag: 'work', count: 1 }, { tag: 'work/drydock', count: 1 }]);
     assert.deepEqual(store.index.tagged('work'), ['Projects/Drydock/Plan', 'Roadmap'], 'nested tags count for their parent');
+    const g = store.index.noteGraph();
+    assert.deepEqual(g.edges.map((e) => `${e.from} → ${e.to}`).sort(), ['Projects/Drydock/Plan → Roadmap', 'Roadmap → Archive/Plan'], 'self-links left out');
+    assert.equal(g.nodes.length, 3);
   });
 
   it('renames a note and rewrites the links to it, keeping how each was written', () => {

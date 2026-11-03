@@ -7,6 +7,7 @@ import { useRoute } from './lib/router';
 import { useTheme } from './lib/theme';
 import { useThemeTokens } from './lib/theme-tokens';
 import { CollectionView } from './views/CollectionView';
+import { GraphView } from './views/GraphView';
 import { Home } from './views/Home';
 import { NoteView } from './views/NoteView';
 import { PackagePage } from './views/PackagePage';
@@ -37,6 +38,7 @@ export function App() {
   else if (section === 'c' && a && b) view = <RecordView key={`${a}/${b}`} collection={a} id={b} />;
   else if (section === 'c' && a) view = <CollectionView key={a} collection={a} />;
   else if (section === 'p' && a && b) view = <PackagePage key={route.join('/')} pkg={a} id={b} params={route.slice(3)} />;
+  else if (section === 'graph') view = <GraphView />;
   else if (section === 'tags' && a) view = <TagView key={a} tag={a} />;
   else if (section === 'settings') view = <SettingsView section={a} />;
   // old addresses

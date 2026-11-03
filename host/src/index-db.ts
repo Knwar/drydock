@@ -223,6 +223,22 @@ export class Index {
     return match.sort((a, b) => a.length - b.length || a.localeCompare(b))[0] ?? null;
   }
 
+  /** The notes and the [[links]] between them; a link to a note that does not exist yet is a node marked missing. */
+  noteGraph(): { nodes: { id: string; missing: boolean }[]; edges: { from: string; to: string }[] } {
+    const notes = (this.db.prepare("SELECT id FROM entities WHERE collection = 'notes'").all() as { id: string }[]).map((r) => r.id);
+    const nodes = new Map(notes.map((id) => [id, { id, missing: false }]));
+    const edges = new Map<string, { from: string; to: string }>();
+    const rows = this.db.prepare("SELECT src, target FROM links WHERE kind = 'wiki' AND src LIKE 'notes/%'").all() as { src: string; target: string }[];
+    for (const r of rows) {
+      const from = r.src.slice('notes/'.length);
+      const name = r.target.slice('notes/'.length);
+      const to = this.resolveNote(name) ?? name;
+      if (!nodes.has(to)) nodes.set(to, { id: to, missing: true });
+      if (from !== to) edges.set(`${from}\u0000${to}`, { from, to });
+    }
+    return { nodes: [...nodes.values()], edges: [...edges.values()] };
+  }
+
   /** Every tag with how many notes carry it, most used first. */
   tags(): { tag: string; count: number }[] {
     return (this.db.prepare("SELECT substr(target, 6) AS tag, COUNT(DISTINCT src) AS count FROM links WHERE kind = 'tag' GROUP BY target ORDER BY count DESC, tag").all() as { tag: string; count: number }[]);
