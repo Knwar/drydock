@@ -86,7 +86,7 @@ const SPECS: Spec[] = [
     keyEnv: 'OPENAI_API_KEY',
     launch: (_cli, dirs) => {
       const acp = find('codex-acp', dirs);
-      return acp ? { command: acp, args: [] } : 'needs the Codex ACP adapter: npm install -g @zed-industries/codex-acp';
+      return acp ? { command: acp, args: [] } : 'needs the Codex ACP adapter: npm install -g @agentclientprotocol/codex-acp';
     },
   },
   {
