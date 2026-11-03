@@ -271,6 +271,56 @@
                 ]
               }
             ]
+          },
+          "list": {
+            "type": "object",
+            "properties": {
+              "data": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "entities.get",
+                      "entities.list",
+                      "entities.query",
+                      "entities.backlinks",
+                      "search",
+                      "collections.list"
+                    ]
+                  },
+                  "params": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "method"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "page": {
+                "type": "string"
+              },
+              "params": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "data",
+              "label",
+              "page"
+            ]
           }
         },
         "required": [

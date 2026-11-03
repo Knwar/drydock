@@ -8,14 +8,7 @@
 // in a table), {{context.project}} (what a slot's provider passes in). A
 // string that is a single template keeps the value's type.
 import { z } from 'zod';
-import { Action } from './manifest.js';
-
-/** A read the view binds to. Only reads: writes go through actions. Runs with the package's own grant. */
-export const Query = z.object({
-  method: z.enum(['entities.get', 'entities.list', 'entities.query', 'entities.backlinks', 'search', 'collections.list']),
-  params: z.record(z.string(), z.unknown()).default({}),
-});
-export type Query = z.infer<typeof Query>;
+import { Action, Query } from './manifest.js';
 
 /** An action, optionally followed by another once it succeeds ({{result}} is the first one's result). */
 export const CatalogAction: z.ZodType<CatalogAction> = z.lazy(() => z.intersection(Action, z.object({ then: CatalogAction.optional(), confirm: z.string().optional() })));

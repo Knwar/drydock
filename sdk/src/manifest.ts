@@ -37,6 +37,21 @@ export const Action = z.discriminatedUnion('type', [
 ]);
 export type Action = z.infer<typeof Action>;
 
+/** A read a view or sidebar list binds to. Only reads: writes go through actions. Runs with the package's own grant. */
+export const Query = z.object({
+  method: z.enum(['entities.get', 'entities.list', 'entities.query', 'entities.backlinks', 'search', 'collections.list']),
+  params: z.record(z.string(), z.unknown()).default({}),
+});
+export type Query = z.infer<typeof Query>;
+
+/** Items listed under a sidebar link: one per result of `data`, each opening `page` (templates over {{item}}). */
+export const SidebarList = z.object({
+  data: Query,
+  label: z.string(),
+  page: z.string(),
+  params: z.array(z.string()).default([]),
+});
+
 /** One thing a package places into a slot. Which fields a slot needs depends on what it accepts. */
 export const Contribution = z.object({
   slot: z.string(),
@@ -49,7 +64,10 @@ export const Contribution = z.object({
   /** a link's target page: "<id>" of this package, or "<package>/<id>" */
   page: z.string().optional(),
   view: ViewSpec.optional(),
+  /** on a link: a + button beside it; on a command: what it does */
   action: Action.optional(),
+  /** on a sidebar link: items listed under it */
+  list: SidebarList.optional(),
 });
 export type Contribution = z.infer<typeof Contribution>;
 

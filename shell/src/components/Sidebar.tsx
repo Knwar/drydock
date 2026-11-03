@@ -1,7 +1,38 @@
 import { api, useQuery } from '../lib/api';
 import { newNote, titleOf } from '../lib/create';
 import { href } from '../lib/router';
-import { findPage, inSlot, pageRoute, useUi } from '../lib/ui';
+import { fill, text } from '../lib/template';
+import { clientFor, findPage, inSlot, pageRoute, useUi, type Item, type Ui } from '../lib/ui';
+import { runAction } from './Catalog';
+
+/** A package's sidebar link, with the items it lists under it (e.g. Projects and each project). */
+function PackageSection({ link, ui, route }: { link: Item; ui: Ui; route: string[] }) {
+  const list = link.list;
+  const items = useQuery(() => (list ? clientFor(link.package).call(list.data.method as 'entities.list', list.data.params as never) : Promise.resolve([])), [link.package, link.id]);
+  const page = findPage(ui, link.page!, link.package);
+  if (!page) return null;
+  const at = (to: string[]) => to.every((x, i) => route[i] === x) && route.length === to.length;
+  const head = pageRoute(page.package, page.id);
+  const add = link.action;
+  if (!list) return <a href={href(...head)} className={at(head) ? 'on' : undefined}>{link.label}</a>;
+  const rows = (Array.isArray(items.data) ? items.data : []) as unknown[];
+  return (
+    <section>
+      <h4>
+        <a href={href(...head)} style={{ padding: 0, color: 'inherit' }}>{link.label}</a>
+        {add && <button title={`New in ${link.label}`} onClick={() => runAction(add, { pkg: link.package, scope: { params: [], context: {} }, ui }).catch(() => {})}>+</button>}
+      </h4>
+      {rows.length === 0 && <div className="empty">None yet</div>}
+      {rows.map((item: any, i) => {
+        const scope = { item };
+        const target = findPage(ui, text(list.page, scope), link.package);
+        if (!target) return null;
+        const to = pageRoute(target.package, target.id, list.params.map((p) => String(fill(p, scope) ?? '')));
+        return <a key={item?.id ?? i} href={href(...to)} className={at(to) ? 'on' : undefined}>{text(list.label, scope) || item?.id}</a>;
+      })}
+    </section>
+  );
+}
 
 interface Props {
   route: string[];
@@ -35,14 +66,7 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
       </section>
 
       {/* what packages placed in the sidebar */}
-      <section>
-        {inSlot(ui.data, 'shell.sidebar').map((link) => {
-          const page = findPage(ui.data, link.page!, link.package);
-          if (!page) return null;
-          const to = pageRoute(page.package, page.id);
-          return <a key={`${link.package}:${link.id}`} href={href(...to)} className={route[0] === 'p' && route[1] === page.package && route[2] === page.id ? 'on' : undefined}>{link.label}</a>;
-        })}
-      </section>
+      {ui.data && inSlot(ui.data, 'shell.sidebar').map((link) => <PackageSection key={`${link.package}:${link.id}`} link={link} ui={ui.data!} route={route} />)}
 
       {listed.length > 0 && <section>
         <h4>Collections</h4>

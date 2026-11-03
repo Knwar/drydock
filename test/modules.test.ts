@@ -38,6 +38,9 @@ describe('modules as packages', () => {
     const ui = await d.client.call('ui.contributions');
     const at = (slot: string) => ui.items.filter((i) => i.slot === slot).map((i) => `${i.package}:${i.id}`);
     assert.deepEqual(at('shell.sidebar'), ['projects:nav']);
+    const nav = ui.items.find((i) => i.id === 'nav')!;
+    assert.equal(nav.list?.page, 'project', 'Projects lists its projects under its sidebar heading');
+    assert.equal(nav.action?.type, 'navigate');
     assert.deepEqual(at('shell.pages'), ['projects:list', 'projects:new', 'projects:project']);
     assert.deepEqual(at('projects.project.tabs'), ['board:board'], 'Board placed itself in Projects’ slot');
     assert.ok(ui.slots.some((s) => s.id === 'projects.project.tabs' && s.provider === 'projects'));

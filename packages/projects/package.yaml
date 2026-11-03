@@ -1,6 +1,6 @@
 # Projects: start a project; other packages add its modules (Board, …) as tabs.
 name: projects
-version: 0.1.0
+version: 0.2.0
 description: Projects you work on. Other packages add a project's modules as tabs.
 hostApi: ">=0.1 <1"
 
@@ -48,6 +48,13 @@ ui:
     label: Projects
     page: list
     order: 10
+    # + beside the heading starts a project; the active ones are listed under it
+    action: { type: navigate, page: new }
+    list:
+      data: { method: entities.query, params: { collection: projects, where: { status: active }, limit: 50 } }
+      label: "{{item.props.name}}"
+      page: project
+      params: ["{{item.id}}"]
   - slot: shell.pages
     id: list
     view: { kind: catalog, source: ui/list.json }
