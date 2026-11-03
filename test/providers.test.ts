@@ -1,6 +1,6 @@
 // Provider keys and secrets, through the API as the shell and agents use it.
 import { strict as assert } from 'node:assert';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createClient } from '@drydock/sdk';
@@ -45,6 +45,18 @@ describe('providers and secrets over the API', () => {
     assert.equal((await d.client.call('providers.list')).policy.automated, true);
     await d.client.call('providers.delete', { name: 'openrouter' });
     assert.equal((await d.client.call('providers.list')).policy.automated, false);
+  });
+
+  it('a signed-in agent CLI is picked up as a provider, with no key', async () => {
+    const bin = join(box.dir, 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'codex'), '#!/bin/sh\ncase "$1" in --version) echo "codex-cli 0.58.0";; login) echo "Logged in using ChatGPT";; esac\n', { mode: 0o755 });
+    chmodSync(join(bin, 'codex'), 0o755);
+    const { clis } = await d.client.call('providers.scan');
+    assert.equal(clis.find((c) => c.id === 'codex')!.detail, 'ChatGPT subscription');
+    const listed = await d.client.call('providers.list');
+    assert.ok(listed.scannedAt);
+    assert.deepEqual(listed.policy, { providers: ['anthropic', 'openai'], needed: 2, automated: true }, 'the Anthropic key and the ChatGPT subscription');
   });
 
   it('a package reads only the secret its capabilities name', async () => {

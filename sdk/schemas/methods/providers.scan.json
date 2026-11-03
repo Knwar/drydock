@@ -1,0 +1,102 @@
+{
+  "access": "owner",
+  "description": "Look for agent CLIs again now (Drydock also does on start and every 15 minutes).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "clis": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex",
+                "gemini",
+                "copilot",
+                "cursor"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "vendor": {
+              "type": "string"
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "signedIn": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "auth": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "subscription",
+                    "api-key",
+                    "cloud"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "vendor",
+            "installed",
+            "path",
+            "version",
+            "signedIn",
+            "auth",
+            "detail"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "scannedAt": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "clis",
+      "scannedAt"
+    ],
+    "additionalProperties": false
+  }
+}

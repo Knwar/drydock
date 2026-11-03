@@ -21,9 +21,27 @@ export const ProviderProfile = z.object({
 });
 export type ProviderProfile = z.infer<typeof ProviderProfile>;
 
+/** A coding agent's CLI found on this machine, and whether it is signed in. Found by asking the CLI itself; Drydock never reads or reuses its login. */
+export const CliAgent = z.object({
+  id: z.enum(['claude', 'codex', 'gemini', 'copilot', 'cursor']),
+  name: z.string(),
+  /** the provider it counts as, when signed in */
+  vendor: z.string(),
+  installed: z.boolean(),
+  path: z.string().nullable(),
+  version: z.string().nullable(),
+  /** null when the CLI has no way to ask without starting it */
+  signedIn: z.boolean().nullable(),
+  /** how: a subscription, an API key, a cloud account */
+  auth: z.enum(['subscription', 'api-key', 'cloud']).nullable(),
+  /** what to show, e.g. "Claude Max subscription" */
+  detail: z.string().nullable(),
+});
+export type CliAgent = z.infer<typeof CliAgent>;
+
 /** The plan's rule: anything automated needs at least two separate providers; with fewer, Drydock is interactive only. */
 export const ProviderPolicy = z.object({
-  /** separate providers set up: one per vendor, one per host for 'compatible' (an OpenRouter key is one provider) */
+  /** separate providers set up: one per vendor (an API key or a signed-in CLI), one per host for 'compatible' (an OpenRouter key is one provider) */
   providers: z.array(z.string()),
   needed: z.number().int(),
   automated: z.boolean(),

@@ -4,7 +4,7 @@
 // workspace may name a profile, never hold a key.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ProviderKind, ProviderPolicy, ProviderProfile } from '@drydock/sdk';
+import type { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile } from '@drydock/sdk';
 import type { Secrets } from './secrets.js';
 
 /** Automated runs need this many separate providers (the plan's rule). */
@@ -24,8 +24,9 @@ export const keyName = (profile: string) => `provider:${profile}`;
 /** Which provider a profile counts as: its vendor, or for a compatible URL its host (two Ollama ports are one). */
 export const vendorOf = (p: Pick<ProviderProfile, 'kind' | 'baseUrl'>) => (p.kind === 'compatible' ? `compatible:${new URL(p.baseUrl!).hostname}` : p.kind);
 
-export function policyOf(profiles: ProviderProfile[]): ProviderPolicy {
-  const providers = [...new Set(profiles.map(vendorOf))].sort();
+/** Separate providers: API-key profiles by vendor, plus each signed-in agent CLI's vendor (a Claude subscription through Claude Code is anthropic). */
+export function policyOf(profiles: ProviderProfile[], clis: CliAgent[] = []): ProviderPolicy {
+  const providers = [...new Set([...profiles.map(vendorOf), ...clis.filter((c) => c.signedIn).map((c) => c.vendor)])].sort();
   return { providers, needed: PROVIDERS_NEEDED, automated: providers.length >= PROVIDERS_NEEDED };
 }
 
@@ -75,10 +76,6 @@ export class Providers {
     this.write(this.list().filter((p) => p.name !== name));
     this.secrets.delete(keyName(name));
     return had;
-  }
-
-  policy(): ProviderPolicy {
-    return policyOf(this.list());
   }
 
   /** Ask the provider for its models with the stored key. Never puts the key in the message. */

@@ -5,7 +5,7 @@ import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from 
 import { HookKind } from './hooks.js';
 import { Grant } from './grants.js';
 import { Contribution } from './manifest.js';
-import { ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
+import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
   jsonrpc: z.literal('2.0'),
@@ -147,7 +147,13 @@ export const METHODS = {
   'secrets.delete': m('owner', 'Remove a secret.', z.object({ name: SecretName }), z.object({ deleted: z.boolean() })),
   'secrets.get': m('granted', 'A secret’s value, for a package or agent whose grant names it. Nobody else, the owner included, can read a value back.', z.object({ name: SecretName }), z.object({ value: z.string() })),
 
-  'providers.list': m('owner', 'The model providers set up, and whether the two-provider rule allows automated runs.', z.object({}).default({}), z.object({ profiles: z.array(ProviderProfile), policy: ProviderPolicy })),
+  'providers.list': m(
+    'owner',
+    'The model providers set up (API keys, and agent CLIs found signed in on this machine), and whether the two-provider rule allows automated runs.',
+    z.object({}).default({}),
+    z.object({ profiles: z.array(ProviderProfile), clis: z.array(CliAgent), scannedAt: z.string().nullable(), policy: ProviderPolicy }),
+  ),
+  'providers.scan': m('owner', 'Look for agent CLIs again now (Drydock also does on start and every 15 minutes).', z.object({}).default({}), z.object({ clis: z.array(CliAgent), scannedAt: z.string() })),
   'providers.save': m(
     'owner',
     'Add or change a provider. Leave out key to keep the one it has. Every kind but compatible needs a key.',

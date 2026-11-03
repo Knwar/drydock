@@ -5,6 +5,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Services } from './api.js';
 import { Auth } from './auth.js';
+import { CliScanner } from './clis.js';
 import { Dispatcher } from './dispatcher.js';
 import { ExtensionHost } from './ext-host.js';
 import { HookBus } from './hook-bus.js';
@@ -20,6 +21,7 @@ import { currentWorkspace, drydockHome, readConfig, setupWorkspace } from './wor
 
 export const DEFAULT_PORT = 7800;
 const TICK_MS = 250;
+const CLI_SCAN_MS = 15 * 60_000;
 
 export interface DaemonOptions {
   /** a workspace folder to use (created if needed); else the configured one */
@@ -54,6 +56,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const auth = new Auth(drydockHome(env), env);
   const secrets = new Secrets(drydockHome(env), env);
   const providers = new Providers(drydockHome(env), secrets);
+  const clis = new CliScanner(drydockHome(env), env);
   const index = new Index(ws.index);
   const store = new Store(ws, index);
   let url = '';
@@ -73,7 +76,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     });
   };
   const manager = new PackageManager(ws, store, packages, bus, ext, kick);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();
@@ -88,6 +91,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
 
   const tick = setInterval(() => dispatcher.runOnce().catch((e) => log('dispatcher failed', { error: String(e) })), TICK_MS);
   kick();
+  // agent CLIs signed in here count as providers: look now, and again now and then
+  const scanClis = () => void clis.scan().catch((e) => log('CLI scan failed', { error: String(e) }));
+  scanClis();
+  const rescan = setInterval(scanClis, CLI_SCAN_MS);
   log('daemon started', { url, workspace: ws.root, caughtUp, packages: packages.list().length });
 
   let stopping: Promise<void> | null = null;
@@ -101,6 +108,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     stop() {
       stopping ??= (async () => {
         clearInterval(tick);
+        clearInterval(rescan);
         watcher.stop();
         ext.stop();
         await server.close();

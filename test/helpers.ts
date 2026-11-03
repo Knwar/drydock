@@ -27,7 +27,7 @@ export class Sandbox {
   readonly dir = realpathSync(mkdtempSync(join(tmpdir(), 'drydock-it-')));
   readonly home = join(this.dir, 'home');
   readonly workspace = join(this.dir, 'ws');
-  readonly env = { ...process.env, DRYDOCK_HOME: this.home, DRYDOCK_TOKEN: TOKEN, DRYDOCK_SECRETS_KEY: 'ab'.repeat(32) };
+  readonly env = { ...process.env, DRYDOCK_HOME: this.home, DRYDOCK_TOKEN: TOKEN, DRYDOCK_SECRETS_KEY: 'ab'.repeat(32), DRYDOCK_CLI_PATH: join(this.dir, 'bin') };
 
   /** Copy a package from test-packages/ into the workspace and enable it. */
   install(name: string): void {

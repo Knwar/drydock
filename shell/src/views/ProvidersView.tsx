@@ -1,7 +1,7 @@
-// Model providers and secrets: add an API key (it is stored encrypted, outside
+// Model providers and secrets: agent CLIs found signed in here, add an API key (it is stored encrypted, outside
 // the workspace, and never shown again), check that it works, and see whether
 // the two-provider rule allows automated runs.
-import type { ProviderKind, ProviderProfile } from '@drydock/sdk';
+import type { CliAgent, ProviderKind, ProviderProfile } from '@drydock/sdk';
 import { useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
 
@@ -104,6 +104,35 @@ function AddProvider({ taken, reload }: { taken: string[]; reload: () => void })
   );
 }
 
+function Clis({ clis, scannedAt, reload }: { clis: CliAgent[]; scannedAt: string | null; reload: () => void }) {
+  const { busy, error, run } = useAction();
+  const found = clis.filter((c) => c.installed);
+  return (
+    <>
+      <div className="row">
+        <h2 style={{ margin: 0 }}>Agent CLIs on this machine</h2>
+        <span className="spacer" />
+        <span className="muted">{scannedAt ? `looked ${new Date(scannedAt).toLocaleTimeString()}` : 'looking…'}</span>
+        <button className="btn" disabled={busy} onClick={() => run(() => api.call('providers.scan')).then(reload)}>{busy ? 'Looking…' : 'Look again'}</button>
+      </div>
+      <p className="sub" style={{ marginTop: 6 }}>A coding agent you are signed in to counts as a provider, subscription included, with no key here. Drydock asks each CLI whether it is signed in, and uses that sign-in only by running the CLI itself; it never reads or copies its login.</p>
+      <div className="stack" style={{ marginBottom: 24 }}>
+        {scannedAt && found.length === 0 && <p className="muted">None found. Install Claude Code, Codex or Gemini CLI and sign in; Drydock picks it up within 15 minutes, or press Look again.</p>}
+        {found.map((c) => (
+          <div key={c.id} className="row card">
+            <b>{c.name}</b>
+            <span className="muted">{c.version}</span>
+            {c.signedIn === true ? <span className="pill g">{c.detail}</span> : c.signedIn === false ? <span className="pill a">{c.detail ?? 'not signed in'}</span> : <span className="pill">sign-in can't be checked</span>}
+            <span className="spacer" />
+            <span className="muted mono">{c.path}</span>
+          </div>
+        ))}
+      </div>
+      {error && <div className="error">{error}</div>}
+    </>
+  );
+}
+
 function Secrets() {
   const list = useQuery(() => api.call('secrets.list'), []);
   const [name, setName] = useState('');
@@ -150,6 +179,8 @@ export function ProvidersView() {
           )}
         </div>
       )}
+      {list.data && <Clis clis={list.data.clis} scannedAt={list.data.scannedAt} reload={list.reload} />}
+      <h2>API keys</h2>
       <div className="stack">
         {list.data?.profiles.map((p) => <ProviderCard key={p.name} p={p} reload={list.reload} />)}
         <AddProvider taken={list.data?.profiles.map((p) => p.name) ?? []} reload={list.reload} />

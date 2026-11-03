@@ -12,7 +12,8 @@ import { newId, noteIdFromTitle } from './files.js';
 import type { HookBus } from './hook-bus.js';
 import type { PackageManager } from './package-manager.js';
 import type { Packages } from './packages.js';
-import { ProviderError, type Providers } from './providers.js';
+import type { CliScanner } from './clis.js';
+import { policyOf, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
 import { readWorkspaceFile, writeWorkspaceFile } from './workspace.js';
@@ -27,6 +28,7 @@ export interface Services {
   auth: Auth;
   secrets: Secrets;
   providers: Providers;
+  clis: CliScanner;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -324,7 +326,12 @@ const HANDLERS: Handlers = {
     return { value };
   },
 
-  'providers.list': (_params, _p, s) => ({ profiles: s.providers.list(), policy: s.providers.policy() }),
+  'providers.list': (_params, _p, s) => {
+    const profiles = s.providers.list();
+    const { clis, scannedAt } = s.clis.list();
+    return { profiles, clis, scannedAt, policy: policyOf(profiles, clis) };
+  },
+  'providers.scan': (_params, _p, s) => s.clis.scan(),
   'providers.save': (input, _p, s) => secretsCall(() => s.providers.save(input)),
   'providers.delete': ({ name }, _p, s) => ({ deleted: s.providers.delete(name) }),
   'providers.check': ({ name }, _p, s) => secretsCall(() => s.providers.check(name)),
