@@ -57,13 +57,37 @@
         "items": {
           "type": "string"
         }
+      },
+      "teams": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "vertical": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "vertical"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "required": [
       "phase",
       "brief",
       "pm",
-      "verticals"
+      "verticals",
+      "teams"
     ],
     "additionalProperties": false
   }

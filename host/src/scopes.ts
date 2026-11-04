@@ -45,6 +45,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 /** A workspace is a scope: its PM (lead) posts and reports there; packages' scopes (Board's cards) sit inside it. */
 const WORKSPACE_SCOPE = { collection: 'workspaces', title: 'name' };
+/** A vertical's team: inside its workspace; the PM is above its lead. */
+const TEAM_SCOPE = { collection: 'teams', title: 'name', parent: { field: 'workspace', collection: 'workspaces' } };
 
 export class Scopes {
   private wakes = new Map<string, Wake>();
@@ -63,6 +65,7 @@ export class Scopes {
   /** What makes a collection a scope: the core's (workspaces), else the package's that declares it. */
   spec(collection: string): { collection: string; title: string; parent?: { field: string; collection: string } } | null {
     if (collection === 'workspaces') return WORKSPACE_SCOPE;
+    if (collection === 'teams') return TEAM_SCOPE;
     for (const p of this.d.packages.list()) {
       const a = this.d.packages.active(p.name);
       const s = a?.manifest.provides.scopes.find((x) => x.collection === collection);
@@ -93,10 +96,19 @@ export class Scopes {
 
   parentOf(scope: string): string {
     const r = this.record(scope);
-    const s = r && this.spec(r.collection);
-    if (!r || !s?.parent) return 'home';
-    const v = r.props[s.parent.field];
-    return typeof v === 'string' && v ? `${s.parent.collection}/${v}` : 'home';
+    return (r && this.parentFor(r.collection, r.props)) ?? 'home';
+  }
+
+  /** The scope a record with these props sits in: its parent field's, or, for a vertical with a team of its own (a card), that team. */
+  private parentFor(collection: string, props: Record<string, unknown>): string | null {
+    const s = this.spec(collection);
+    const v = s?.parent ? props[s.parent.field] : null;
+    if (!s?.parent || typeof v !== 'string' || !v) return null;
+    if (s.parent.collection === 'workspaces' && collection !== 'teams' && typeof props.vertical === 'string' && props.vertical) {
+      const team = this.d.store.index.query('teams', { workspace: v, vertical: props.vertical }, 1)[0];
+      if (team) return `teams/${team.id}`;
+    }
+    return `${s.parent.collection}/${v}`;
   }
 
   /** The scopes above, nearest first, ending with home. */
@@ -317,7 +329,7 @@ export class Scopes {
     const spec = this.spec(collection);
     if (!spec) return;
     // where the record is: itself if it exists, else the scope its parent field names
-    const target = id && this.d.store.index.get(collection, id) ? `${collection}/${id}` : spec.parent && typeof props[spec.parent.field] === 'string' ? `${spec.parent.collection}/${props[spec.parent.field]}` : null;
+    const target = id && this.d.store.index.get(collection, id) ? `${collection}/${id}` : this.parentFor(collection, props);
     if (!target || !this.within(target, mine)) throw new ScopeError(`an agent on ${this.title(mine)} may not change ${collection} outside it`, 'forbidden');
   }
 }

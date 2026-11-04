@@ -578,7 +578,7 @@ Answer with one JSON object and nothing else:
     const prof = p.kind === 'agent' ? s.profiles.ofSession(p.id) : null;
     const session = prof && p.kind === 'agent' ? s.store.index.get('sessions', p.id.slice('session:'.length)) : null;
     const role = session?.props.role;
-    return { profile: prof ? { id: prof.id, name: String(prof.props.name), delegates: Boolean(prof.props.main) || role === 'lead' || role === 'senior', scope: String(session?.props.scope ?? 'home'), pm: typeof prof.props.pm === 'string' ? prof.props.pm : null } : null };
+    return { profile: prof ? { id: prof.id, name: String(prof.props.name), delegates: Boolean(prof.props.main) || role === 'lead' || role === 'senior', scope: String(session?.props.scope ?? 'home'), pm: typeof prof.props.pm === 'string' ? prof.props.pm : null, main: Boolean(prof.props.main) } : null };
   },
   'profiles.propose': ({ kind, text, why }, p, s) => {
     if (p.kind !== 'agent') throw new Fault(ErrorCode.Forbidden, 'only an agent session proposes memories');
@@ -609,6 +609,10 @@ Answer with one JSON object and nothing else:
   'workspaces.decideMember': ({ post, index, add }, _p, s) => pmCall(() => s.pm.decideMember(post, index, add)),
   'workspaces.decideVertical': ({ post, add }, _p, s) => pmCall(() => s.pm.decideVertical(post, add)),
   'workspaces.setVerticals': ({ id, verticals }, _p, s) => pmCall(() => s.pm.setVerticals(id, verticals)),
+  'workspaces.startProposed': ({ post, name, description, folder, git }, p, s) => workspaceCall(() => s.workspaces.startProposed(post, { name, description, folder, git }, callerOf(p))),
+  'workspaces.declineProposed': ({ post }, _p, s) => workspaceCall(() => (s.workspaces.declineProposed(post), { ok: true as const })),
+  'home.proposeWorkspace': (input, p, s) => homeCall(() => ({ post: s.home.proposeWorkspace(callerOf(p), input) })),
+  'pm.proposeTeam': ({ vertical, name, members, why }, p, s) => pmCall(() => ({ post: s.pm.proposeTeam(callerOf(p), vertical, name, members, why) })),
   'pm.writeBrief': ({ text }, p, s) => pmCall(() => (s.pm.writeBrief(callerOf(p), text), { ok: true as const })),
   'pm.submitBrief': ({ summary }, p, s) => pmCall(() => ({ post: s.pm.submitBrief(callerOf(p), summary) })),
   'pm.proposeMembers': ({ members, why }, p, s) => pmCall(() => ({ post: s.pm.proposeMembers(callerOf(p), members, why) })),

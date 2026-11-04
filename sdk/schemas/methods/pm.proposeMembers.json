@@ -19,6 +19,7 @@
             "role": {
               "type": "string",
               "enum": [
+                "lead",
                 "senior",
                 "reviewer",
                 "worker"

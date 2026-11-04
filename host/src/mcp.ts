@@ -201,8 +201,36 @@ const PM_TOOLS: Tool[] = [
       ['members'],
     ),
   },
+  {
+    name: 'propose_team',
+    description: 'Propose a team of its own for a vertical that has grown: one team lead (role lead) who reports to you, and members under the lead (senior, reviewer, worker). That vertical’s cards then sit under the team. The user adds members one by one or all.',
+    inputSchema: object(
+      {
+        vertical: str('the vertical it works on'),
+        name: str('optional: its name; default "<vertical> team"'),
+        members: { type: 'array', items: { type: 'object', properties: { name: str('its name'), role: str('lead (the team lead, one), senior, reviewer or worker'), soul: str('who it is and what it is there for'), why: str('why the team needs it'), reuse: str('optional: an existing agent’s name instead of a new one'), skill: str('optional: a skill by name'), engine: str('optional: an agent option'), model: str('optional: a model') }, required: ['name', 'role', 'soul'] } },
+        why: str('optional: why this vertical needs its own team now'),
+      },
+      ['vertical', 'members'],
+    ),
+  },
   { name: 'propose_vertical', description: 'Propose a new vertical: a line of work the workspace’s cards belong to (Web, API, Mobile; YouTube scripts). The user approves it.', inputSchema: object({ name: str('a short name'), why: str('what it covers') }, ['name']) },
 ];
+
+/** The main agent only: suggest a workspace, which the user starts (or not) from the card. */
+const WORKSPACE_TOOL: Tool = {
+  name: 'propose_workspace',
+  description: 'Suggest a new workspace to the user, on a card in this conversation: when what you are discussing should be a workspace of its own. Ask them in words too. Nothing is made until they start it from the card, where they choose its folder. Give its PM what you have settled so far as context.',
+  inputSchema: object(
+    {
+      name: str('its name'),
+      description: str('what it is, in a sentence'),
+      folder: { type: 'object', description: 'optional: where its folder could come from', properties: { mode: str('new, existing or clone'), path: str('optional: a folder'), url: str('optional: a git link, for clone') } },
+      context: str('what the user has already said and decided about it, for its PM'),
+    },
+    ['name', 'description', 'context'],
+  ),
+};
 
 /** Serve MCP on stdio until the client goes away. */
 export async function runMcp({ url, token }: { url: string; token: string }): Promise<void> {
@@ -210,7 +238,7 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
   // a session that runs as an agent gets the tools to keep its memory
   const me = await api.call('profiles.me').catch(() => ({ profile: null }));
   const memoryTools = me.profile ? MEMORY_TOOLS : [];
-  const homeTools = me.profile ? [...HOME_TOOLS, ...(me.profile.delegates ? [DELEGATE_TOOL] : []), ...(me.profile.scope !== 'home' ? [REPORT_TOOL, ...CHANGE_TOOLS] : []), ...(me.profile.pm ? PM_TOOLS : [])] : [];
+  const homeTools = me.profile ? [...HOME_TOOLS, ...(me.profile.delegates ? [DELEGATE_TOOL] : []), ...(me.profile.scope !== 'home' ? [REPORT_TOOL, ...CHANGE_TOOLS] : []), ...(me.profile.pm ? PM_TOOLS : []), ...(me.profile.main ? [WORKSPACE_TOOL] : [])] : [];
   let packageTools: Result<'tools.list'> = [];
   const loadTools = async () => {
     try {
@@ -271,6 +299,13 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
             return ok(await api.call('pm.submitBrief', { summary: String(args.summary ?? '') }));
           case 'propose_members':
             return ok(await api.call('pm.proposeMembers', { members: Array.isArray(args.members) ? args.members : [], why: String(args.why ?? '') }));
+          case 'propose_team':
+            return ok(await api.call('pm.proposeTeam', { vertical: String(args.vertical ?? ''), ...(args.name ? { name: String(args.name) } : {}), members: Array.isArray(args.members) ? args.members : [], why: String(args.why ?? '') }));
+          case 'propose_workspace': {
+            const f = args.folder && typeof args.folder === 'object' ? (args.folder as Record<string, unknown>) : null;
+            const mode = f && ['new', 'existing', 'clone'].includes(String(f.mode)) ? (String(f.mode) as 'new') : null;
+            return ok(await api.call('home.proposeWorkspace', { name: String(args.name ?? ''), description: String(args.description ?? ''), context: String(args.context ?? ''), ...(mode ? { folder: { mode, ...(f!.path ? { path: String(f!.path) } : {}), ...(f!.url ? { url: String(f!.url) } : {}) } } : {}) }));
+          }
           case 'propose_vertical':
             return ok(await api.call('pm.proposeVertical', { name: String(args.name ?? ''), why: String(args.why ?? '') }));
           case 'report':

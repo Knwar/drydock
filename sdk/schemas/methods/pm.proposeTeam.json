@@ -1,0 +1,91 @@
+{
+  "access": "granted",
+  "description": "As a workspace’s PM: propose a team of its own for a vertical, with a team lead (role lead) who reports to you; that vertical’s cards sit under it.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "vertical": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 60
+      },
+      "members": {
+        "minItems": 1,
+        "maxItems": 12,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$"
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "lead",
+                "senior",
+                "reviewer",
+                "worker"
+              ]
+            },
+            "soul": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            },
+            "why": {
+              "default": "",
+              "type": "string",
+              "maxLength": 1000
+            },
+            "reuse": {
+              "type": "string"
+            },
+            "skill": {
+              "type": "string"
+            },
+            "engine": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "role",
+            "soul"
+          ]
+        }
+      },
+      "why": {
+        "default": "",
+        "type": "string",
+        "maxLength": 2000
+      }
+    },
+    "required": [
+      "vertical",
+      "members"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post"
+    ],
+    "additionalProperties": false
+  }
+}

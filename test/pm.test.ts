@@ -154,3 +154,65 @@ describe('verticals', () => {
     assert.deepEqual(mobile.map((x) => x.id), [app.id]);
   });
 });
+
+describe('a vertical’s own team', () => {
+  it('the PM proposes one with a team lead; added, the lead reports to the PM and the vertical’s cards sit under the team', async () => {
+    await d.client.call('workspaces.send', { id: ws, text: 'vertical-team:Mobile_app' });
+    const c = await until(async () => (await feed(ws)).find((p) => p.card?.kind === 'team' && (p.card.data as { vertical?: string }).vertical === 'Mobile app') ?? null, 30_000, 'the vertical team card');
+    const data = c.card!.data as { team: string; members: { name: string; role: string; reportsTo: string }[] };
+    assert.equal(data.team, 'Mobile app team');
+    assert.deepEqual(data.members.map((m) => [m.name, m.role, m.reportsTo]), [['Wes', 'worker', 'Mo'], ['Mo', 'lead', 'Punjab Garage PM']]);
+    await idle();
+    await d.client.call('workspaces.decideMember', { post: c.id, add: true });
+    const team = (await d.client.call('workspaces.state', { id: ws })).teams[0];
+    assert.deepEqual([team.name, team.vertical], ['Mobile app team', 'Mobile app']);
+    const t = await d.client.call('scopes.get', { scope: `teams/${team.id}` });
+    assert.deepEqual(t.assignments.map((a) => [a.name, a.role, a.reportsTo]).sort(), [['Mo', 'lead', 'Punjab Garage PM (Punjab Garage)'], ['Wes', 'worker', 'Mo']]);
+    assert.ok((await feed(ws)).some((p) => p.kind === 'line' && p.text === 'Added to the Mobile app team: Mo (team lead), Wes (worker)'));
+    const app = await d.client.call('entities.save', { collection: 'cards', props: { title: 'Push notifications', workspace: ws, lane: 'backlog', vertical: 'Mobile app' } });
+    assert.deepEqual((await d.client.call('scopes.get', { scope: `cards/${app.id}` })).chain.map((x) => x.scope), [`teams/${team.id}`, `workspaces/${ws}`, 'home']);
+    const web = await d.client.call('entities.save', { collection: 'cards', props: { title: 'Footer', workspace: ws, lane: 'backlog', vertical: 'Web' } });
+    assert.deepEqual((await d.client.call('scopes.get', { scope: `cards/${web.id}` })).chain.map((x) => x.scope), [`workspaces/${ws}`, 'home'], 'a vertical without a team of its own sits under the PM');
+  });
+
+  it('a team lead belongs to a vertical’s team, not the workspace’s', async () => {
+    await d.client.call('workspaces.send', { id: ws, text: 'lead-member' });
+    await answered(ws, /Proposed a lead: you are the workspace’s lead; a team lead belongs to a vertical’s team/);
+    await idle();
+  });
+});
+
+describe('workspaces the main agent proposes', () => {
+  it('a PM proposes verticals, never workspaces', async () => {
+    await d.client.call('workspaces.send', { id: ws, text: 'propose-workspace:Parts_shop' });
+    await answered(ws, /Proposed a workspace: only the main agent proposes workspaces/);
+    await idle();
+  });
+
+  it('the main agent puts one on a card; nothing is made until the user starts it, and its PM gets the context', async () => {
+    const before = (await d.client.call('entities.list', { collection: 'workspaces', limit: 100 })).length;
+    await d.client.call('home.send', { text: 'propose-workspace:Parts_shop' });
+    const c = await until(async () => ((await d.client.call('home.feed', { scope: 'home' })) as Post[]).find((p) => p.card?.kind === 'new-workspace') ?? null, 30_000, 'the proposal card');
+    assert.deepEqual((c.card!.data as { name: string; status: string }).status, 'proposed');
+    assert.equal((await d.client.call('entities.list', { collection: 'workspaces', limit: 100 })).length, before, 'nothing made yet');
+    await idle();
+    const w = await d.client.call('workspaces.startProposed', { post: c.id, name: 'Parts shop', folder: { mode: 'new', path: join(box.dir, 'parts') } });
+    assert.equal(w.props.startedFrom, 'The user wants to sell car parts online, UK only, from January.');
+    const card = ((await d.client.call('home.feed', { scope: 'home' })) as Post[]).find((p) => p.id === c.id)!;
+    assert.deepEqual((card.card!.data as { status: string; workspace: string }).status, 'started');
+    const opening = await answered(w.id, /Phase: Kickoff/);
+    assert.match(opening.text!, /What the user already settled[^]*sell car parts online/);
+    assert.match(opening.text!, /write a first Brief from what they already settled/);
+    await assert.rejects(d.client.call('workspaces.startProposed', { post: c.id, name: 'Again', folder: { mode: 'new', path: join(box.dir, 'again') } }), /started already/);
+    await idle();
+  });
+
+  it('the user can turn one down', async () => {
+    await d.client.call('home.send', { text: 'propose-workspace:Another_idea' });
+    const c = await until(async () => ((await d.client.call('home.feed', { scope: 'home' })) as Post[]).find((p) => p.card?.kind === 'new-workspace' && (p.card.data as { name: string }).name === 'Another idea') ?? null, 30_000, 'the second proposal');
+    await idle();
+    await d.client.call('workspaces.declineProposed', { post: c.id });
+    const after = ((await d.client.call('home.feed', { scope: 'home' })) as Post[]).find((p) => p.id === c.id)!;
+    assert.equal((after.card!.data as { status: string }).status, 'declined');
+  });
+});

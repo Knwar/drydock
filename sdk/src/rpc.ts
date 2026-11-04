@@ -11,7 +11,7 @@ import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
 import { ChangeItem } from './changes.js';
-import { DirEntry, FolderChoice, FolderInfo, ProposedMember, WorkspaceState } from './workspaces.js';
+import { DirEntry, FolderChoice, FolderInfo, FolderSuggestion, ProposedMember, WorkspaceState } from './workspaces.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -248,7 +248,7 @@ export const METHODS = {
   'profiles.pin': m('owner', 'Pin a learning (it survives compaction) or unpin it.', z.object({ id: z.string(), text: z.string(), pinned: z.boolean() }), z.object({ ok: z.literal(true) })),
   'profiles.compact': m('owner', 'Compact an agent’s memory and learnings now (it also happens when they go over budget). The previous version is kept.', z.object({ id: z.string() }), z.object({ before: z.number().int(), after: z.number().int() })),
   'profiles.undoCompact': m('owner', 'Put back the memory and learnings from before the last compaction.', z.object({ id: z.string() }), z.object({ restored: z.boolean() })),
-  'profiles.me': m('granted', 'For an agent session: the agent profile it runs as, if any, and whether it may hand work to others.', z.object({}).default({}), z.object({ profile: z.object({ id: z.string(), name: z.string(), delegates: z.boolean(), scope: z.string(), pm: z.string().nullable().default(null).describe('the workspace it is the PM of') }).nullable() })),
+  'profiles.me': m('granted', 'For an agent session: the agent profile it runs as, if any, and whether it may hand work to others.', z.object({}).default({}), z.object({ profile: z.object({ id: z.string(), name: z.string(), delegates: z.boolean(), scope: z.string(), pm: z.string().nullable().default(null).describe('the workspace it is the PM of'), main: z.boolean().default(false) }).nullable() })),
   'profiles.propose': m(
     'granted',
     'For an agent session with a profile: propose a fact to remember or a lesson learned. It waits for the user unless the profile approves at once.',
@@ -294,7 +294,7 @@ export const METHODS = {
   'workspaces.create': m(
     'owner',
     'Start a workspace: its name, what it is, and its folder (an existing one, a new one, or a git repository cloned into one). Git is set up in the folder unless `git` is false. Runs workspace.create.before, then emits workspace.create.after.',
-    z.object({ name: z.string().min(1).max(200), description: z.string().max(4000).optional(), folder: FolderChoice.optional(), git: z.boolean().default(true), pm: z.boolean().default(true).describe('give it a PM, who opens its first phase (Kickoff, or Discovery for a folder with things in it)') }),
+    z.object({ name: z.string().min(1).max(200), description: z.string().max(4000).optional(), folder: FolderChoice.optional(), git: z.boolean().default(true), pm: z.boolean().default(true).describe('give it a PM, who opens its first phase (Kickoff, or Discovery for a folder with things in it)'), context: z.string().max(20_000).optional().describe('what is already known (from a conversation), handed to its PM') }),
     Entity,
   ),
   'workspaces.update': m('owner', 'Rename a workspace or change what it is.', z.object({ id: EntityId, name: z.string().min(1).max(200).optional(), description: z.string().max(4000).optional() }), Entity),
@@ -309,6 +309,10 @@ export const METHODS = {
   'workspaces.decideMember': m('owner', 'Add a proposed member to the team (made as an agent, or the one it reuses, and assigned its role), or turn it down. Without `index`, every member still proposed on the card (Add all).', z.object({ post: EntityId, index: z.number().int().min(0).optional(), add: z.boolean() }), z.object({ members: z.array(z.object({ name: z.string(), status: z.string(), agent: z.string().optional() })) })),
   'workspaces.decideVertical': m('owner', 'Add a proposed vertical to the workspace, or turn it down.', z.object({ post: EntityId, add: z.boolean() }), z.object({ verticals: z.array(z.string()) })),
   'workspaces.setVerticals': m('owner', 'Set a workspace’s verticals.', z.object({ id: EntityId, verticals: z.array(z.string().min(1).max(60)).max(50) }), z.object({ verticals: z.array(z.string()) })),
+  'workspaces.startProposed': m('owner', 'Start the workspace the main agent proposed on a card, as the user filled it in. The conversation’s context goes to its PM.', z.object({ post: EntityId, name: z.string().min(1).max(200), description: z.string().max(4000).optional(), folder: FolderChoice, git: z.boolean().default(true) }), Entity),
+  'workspaces.declineProposed': m('owner', 'Turn down a proposed workspace.', z.object({ post: EntityId }), z.object({ ok: z.literal(true) })),
+  'home.proposeWorkspace': m('granted', 'As the main agent: propose a new workspace on a card in the conversation. Nothing is made until the user starts it there.', z.object({ name: z.string().min(1).max(200), description: z.string().max(4000).default(''), folder: FolderSuggestion.optional(), context: z.string().max(20_000).default('') }), z.object({ post: z.string() })),
+  'pm.proposeTeam': m('granted', 'As a workspace’s PM: propose a team of its own for a vertical, with a team lead (role lead) who reports to you; that vertical’s cards sit under it.', z.object({ vertical: z.string().min(1).max(60), name: z.string().max(60).optional(), members: z.array(ProposedMember).min(1).max(12), why: z.string().max(2000).default('') }), z.object({ post: z.string() })),
   'pm.writeBrief': m('granted', 'As a workspace’s PM: replace its Brief (Markdown) with this whole text.', z.object({ text: z.string().min(1).max(100_000) }), z.object({ ok: z.literal(true) })),
   'pm.submitBrief': m('granted', 'As a workspace’s PM: ask the user to approve the Brief (ends Kickoff or Discovery).', z.object({ summary: z.string().max(2000).default('') }), z.object({ post: z.string() })),
   'pm.proposeMembers': m('granted', 'As a workspace’s PM: propose members for its team, on one card the user decides from.', z.object({ members: z.array(ProposedMember).min(1).max(12), why: z.string().max(2000).default('') }), z.object({ post: z.string() })),

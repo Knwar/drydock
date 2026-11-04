@@ -12,7 +12,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { WORKSPACES_SCHEMA, type Caller, type DirEntry, type Entity, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
+import { TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type DirEntry, type Entity, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
 import { newId } from './files.js';
 import { git, isRepo } from './git.js';
 import type { HookBus } from './hook-bus.js';
@@ -57,6 +57,7 @@ const draftOf = (e: Entity): WorkspaceDraft => ({ id: e.id, ...(e.props as Works
 export class Workspaces {
   constructor(private d: WorkspacesDeps) {
     if ((d.store.schema('workspaces')?.version ?? 0) < WORKSPACES_SCHEMA.version) d.store.defineCollection(WORKSPACES_SCHEMA);
+    if ((d.store.schema('teams')?.version ?? 0) < TEAMS_SCHEMA.version) d.store.defineCollection(TEAMS_SCHEMA);
     d.store.placeOf = (collection, _id, props) => this.placeOf(collection, props);
   }
 
@@ -171,7 +172,7 @@ export class Workspaces {
 
   // ── the workspace itself ──
 
-  async create(input: { name: string; description?: string; folder?: FolderChoice; git: boolean; pm?: boolean }, caller: Caller): Promise<Entity> {
+  async create(input: { name: string; description?: string; folder?: FolderChoice; git: boolean; pm?: boolean; context?: string }, caller: Caller): Promise<Entity> {
     if (input.folder) this.checkPath(input.folder.path);
     const draft: WorkspaceDraft = { name: input.name.trim(), ...(input.description?.trim() ? { description: input.description.trim() } : {}), status: 'active', started: today(), ...(input.folder ? { folder: expand(input.folder.path) } : {}) };
     const out = await this.d.bus.filter('workspace.create.before', { workspace: draft, caller });
@@ -187,7 +188,9 @@ export class Workspaces {
     const id = again && !this.d.store.index.get('workspaces', again) ? again : newId();
     // a folder with work in it is discovered first; anything else starts with Kickoff
     const phase = this.d.pm().firstPhase(folder);
-    const saved = this.d.store.write('workspaces', id, { ...fields, name: fields.name || draft.name, status: fields.status ?? 'active', phase, ...(folder ? { folder } : {}) }, null, caller);
+    // what a conversation already settled (a workspace the main agent proposed) goes to its PM
+    const startedFrom = input.context?.trim();
+    const saved = this.d.store.write('workspaces', id, { ...fields, name: fields.name || draft.name, status: fields.status ?? 'active', phase, ...(folder ? { folder } : {}), ...(startedFrom ? { startedFrom } : {}) }, null, caller);
     if (folder) {
       this.stamp(folder, id, String(saved.props.name));
       this.mount(id, folder);
@@ -205,6 +208,24 @@ export class Workspaces {
       }
     }
     return saved;
+  }
+
+  /** The user starts a workspace the main agent proposed, as they filled in its card. */
+  async startProposed(postId: string, input: { name: string; description?: string; folder: FolderChoice; git: boolean }, caller: Caller): Promise<Entity> {
+    const post = this.d.store.index.get('posts', postId);
+    const card = post?.props.card as { kind?: string; data?: { status?: string; context?: string } } | undefined;
+    if (!post || card?.kind !== 'new-workspace' || !card.data) throw new WorkspaceError('that is not a proposed workspace', 'not-found');
+    if (card.data.status !== 'proposed') throw new WorkspaceError(`it was ${card.data.status} already`, 'conflict');
+    const w = await this.create({ ...input, ...(card.data.context ? { context: card.data.context } : {}) }, caller);
+    this.d.store.write('posts', post.id, { ...post.props, card: { ...card, data: { ...card.data, status: 'started', workspace: w.id } } }, null, DAEMON);
+    return w;
+  }
+
+  declineProposed(postId: string): void {
+    const post = this.d.store.index.get('posts', postId);
+    const card = post?.props.card as { kind?: string; data?: { status?: string } } | undefined;
+    if (!post || card?.kind !== 'new-workspace' || !card.data) throw new WorkspaceError('that is not a proposed workspace', 'not-found');
+    if (card.data.status === 'proposed') this.d.store.write('posts', post.id, { ...post.props, card: { ...card, data: { ...card.data, status: 'declined' } } }, null, DAEMON);
   }
 
   update(id: string, patch: { name?: string; description?: string }, caller: Caller): Entity {

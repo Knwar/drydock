@@ -83,6 +83,11 @@
         "default": true,
         "description": "give it a PM, who opens its first phase (Kickoff, or Discovery for a folder with things in it)",
         "type": "boolean"
+      },
+      "context": {
+        "description": "what is already known (from a conversation), handed to its PM",
+        "type": "string",
+        "maxLength": 20000
       }
     },
     "required": [

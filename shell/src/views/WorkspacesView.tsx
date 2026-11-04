@@ -5,8 +5,8 @@
 // (packages place them in the workspace.tabs slot) and its overview
 // (workspace.overview.cards). Also the cards the PM posts: the Brief, the
 // proposed team, a proposed vertical.
-import type { Entity, FolderChoice, MemberCard, Post, ScopeInfo, WorkspaceState } from '@drydock/sdk';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { Entity, FolderChoice, FolderSuggestion, MemberCard, Post, ScopeInfo, WorkspaceState } from '@drydock/sdk';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { View } from '../components/Catalog';
 import { Markdown } from '../components/Markdown';
 import { Composer, PostView, Sheet } from './HomeView';
@@ -128,31 +128,102 @@ export function FolderPicker({ start, onPick, pickLabel, note }: { start?: strin
 const slug = (s: string) => s.trim().replace(/[/\\:]+/g, '-').replace(/\s+/g, ' ');
 const repoName = (url: string) => url.replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).pop() ?? '';
 
+/**
+ * Where a new workspace's folder comes from: a new folder made in one you
+ * choose, a folder already here, or a git repository cloned into one. Named
+ * after the workspace (or the repository) until the user names it.
+ */
+function useFolderChoice(name: string, initial?: FolderSuggestion) {
+  const id = useId();
+  const [mode, setMode] = useState<FolderChoice['mode']>(initial?.mode ?? 'new');
+  const [parent, setParent] = useState<string | null>(initial?.mode !== 'existing' && initial?.path ? initial.path : null);
+  const [folderName, setFolderName] = useState('');
+  const [existing, setExisting] = useState<string | null>(initial?.mode === 'existing' && initial.path ? initial.path : null);
+  const [url, setUrl] = useState(initial?.url ?? '');
+  const [gitOn, setGitOn] = useState(true);
+  const [picking, setPicking] = useState(false);
+  const fname = folderName || (mode === 'clone' ? repoName(url) : slug(name));
+  const path = mode === 'existing' ? existing : parent && fname ? `${parent}/${fname}` : null;
+  const choice: FolderChoice | null = !path || (mode === 'clone' && !url.trim()) ? null : mode === 'clone' ? { mode, path, url: url.trim() } : { mode, path };
+  const fields = (
+    <fieldset className="stack ws-folder" style={{ gap: 10 }}>
+      <legend><b>Folder</b></legend>
+      <div className="row" role="radiogroup" aria-label="Where its folder comes from">
+        {(
+          [
+            ['new', 'A new folder'],
+            ['existing', 'A folder on this Mac'],
+            ['clone', 'Clone from git'],
+          ] as const
+        ).map(([m, label]) => (
+          <label key={m} className={`ws-mode${mode === m ? ' on' : ''}`}>
+            <input type="radio" name={`ws-mode-${id}`} checked={mode === m} onChange={() => (setMode(m), setPicking(false))} /> {label}
+          </label>
+        ))}
+      </div>
+      {mode === 'clone' && (
+        <label className="stack" style={{ gap: 4 }}>
+          <span>Git link</span>
+          <input className="input mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/you/app.git or git@github.com:you/app.git" />
+          <span className="muted" style={{ fontSize: 12 }}>A private repository uses this Mac’s own git sign-in. Drydock never asks for a token.</span>
+        </label>
+      )}
+      {mode === 'existing' ? (
+        <div className="row">
+          <span className="mono ws-path">{existing ?? 'No folder chosen'}</span>
+          <button className="btn" onClick={() => setPicking(true)}>{existing ? 'Change' : 'Choose folder…'}</button>
+        </div>
+      ) : (
+        <div className="stack" style={{ gap: 6 }}>
+          <div className="row">
+            <span className="muted" style={{ minWidth: 70 }}>{mode === 'clone' ? 'Clone into' : 'Make it in'}</span>
+            <span className="mono ws-path">{parent ?? 'No folder chosen'}</span>
+            <button className="btn" onClick={() => setPicking(true)}>{parent ? 'Change' : 'Choose folder…'}</button>
+          </div>
+          <div className="row">
+            <span className="muted" style={{ minWidth: 70 }}>Named</span>
+            <input className="input mono" style={{ flex: 1 }} value={fname} onChange={(e) => setFolderName(e.target.value)} aria-label="Folder name" />
+          </div>
+        </div>
+      )}
+      {picking && (
+        <FolderPicker
+          start={(mode === 'existing' ? existing : parent) ?? undefined}
+          pickLabel={mode === 'existing' ? 'Use this folder' : mode === 'clone' ? 'Clone into here' : 'Make it in here'}
+          note={mode === 'existing' ? 'Open the folder itself, then use it.' : 'Choose the folder it goes in; its own folder is made inside.'}
+          onPick={(p) => {
+            if (mode === 'existing') setExisting(p);
+            else setParent(p);
+            setPicking(false);
+          }}
+        />
+      )}
+      {path && <div className="muted" style={{ fontSize: 13 }}>Folder: <span className="mono">{path}</span></div>}
+      {mode !== 'clone' && (
+        <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+          <input type="checkbox" checked={gitOn} onChange={(e) => setGitOn(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>Track changes with git (needed for agents’ code to wait for your review). You can add a remote any time.</span>
+        </label>
+      )}
+    </fieldset>
+  );
+  return { fields, choice, git: gitOn, mode };
+}
+
 export function NewWorkspace() {
   const [name, setName] = useState('');
   const [about, setAbout] = useState('');
-  const [mode, setMode] = useState<FolderChoice['mode']>('new');
-  const [parent, setParent] = useState<string | null>(null);
-  const [folderName, setFolderName] = useState('');
-  const [existing, setExisting] = useState<string | null>(null);
-  const [url, setUrl] = useState('');
-  const [gitOn, setGitOn] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [picking, setPicking] = useState(false);
-
-  // the new folder is named after the workspace (or the repository) until the user names it
-  const fname = folderName || (mode === 'clone' ? repoName(url) : slug(name));
-  const path = mode === 'existing' ? existing : parent && fname ? `${parent}/${fname}` : null;
-  const ready = name.trim() && path && (mode !== 'clone' || url.trim());
+  const folder = useFolderChoice(name);
+  const ready = name.trim() && folder.choice;
 
   const start = async () => {
     if (!ready) return;
     setBusy(true);
     setError(null);
     try {
-      const folder: FolderChoice = mode === 'clone' ? { mode, path: path!, url: url.trim() } : { mode, path: path! };
-      const w = await api.call('workspaces.create', { name: name.trim(), ...(about.trim() ? { description: about.trim() } : {}), folder, git: gitOn });
+      const w = await api.call('workspaces.create', { name: name.trim(), ...(about.trim() ? { description: about.trim() } : {}), folder: folder.choice!, git: folder.git });
       go('workspaces', w.id);
     } catch (e) {
       setError(message(e));
@@ -174,73 +245,69 @@ export function NewWorkspace() {
           <b>What it is</b>
           <textarea className="input" rows={3} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="A booking site for a car garage; a YouTube channel; …" />
         </label>
-        <fieldset className="stack ws-folder" style={{ gap: 10 }}>
-          <legend><b>Folder</b></legend>
-          <div className="row" role="radiogroup" aria-label="Where its folder comes from">
-            {(
-              [
-                ['new', 'A new folder'],
-                ['existing', 'A folder on this Mac'],
-                ['clone', 'Clone from git'],
-              ] as const
-            ).map(([m, label]) => (
-              <label key={m} className={`ws-mode${mode === m ? ' on' : ''}`}>
-                <input type="radio" name="ws-mode" checked={mode === m} onChange={() => (setMode(m), setPicking(false))} /> {label}
-              </label>
-            ))}
-          </div>
-          {mode === 'clone' && (
-            <label className="stack" style={{ gap: 4 }}>
-              <span>Git link</span>
-              <input className="input mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/you/app.git or git@github.com:you/app.git" />
-              <span className="muted" style={{ fontSize: 12 }}>A private repository uses this Mac’s own git sign-in. Drydock never asks for a token.</span>
-            </label>
-          )}
-          {mode === 'existing' ? (
-            <div className="row">
-              <span className="mono ws-path">{existing ?? 'No folder chosen'}</span>
-              <button className="btn" onClick={() => setPicking(true)}>{existing ? 'Change' : 'Choose folder…'}</button>
-            </div>
-          ) : (
-            <div className="stack" style={{ gap: 6 }}>
-              <div className="row">
-                <span className="muted" style={{ minWidth: 70 }}>{mode === 'clone' ? 'Clone into' : 'Make it in'}</span>
-                <span className="mono ws-path">{parent ?? 'No folder chosen'}</span>
-                <button className="btn" onClick={() => setPicking(true)}>{parent ? 'Change' : 'Choose folder…'}</button>
-              </div>
-              <div className="row">
-                <span className="muted" style={{ minWidth: 70 }}>Named</span>
-                <input className="input mono" style={{ flex: 1 }} value={fname} onChange={(e) => setFolderName(e.target.value)} aria-label="Folder name" />
-              </div>
-            </div>
-          )}
-          {picking && (
-            <FolderPicker
-              start={(mode === 'existing' ? existing : parent) ?? undefined}
-              pickLabel={mode === 'existing' ? 'Use this folder' : mode === 'clone' ? 'Clone into here' : 'Make it in here'}
-              note={mode === 'existing' ? 'Open the folder itself, then use it.' : 'Choose the folder it goes in; its own folder is made inside.'}
-              onPick={(p) => {
-                if (mode === 'existing') setExisting(p);
-                else setParent(p);
-                setPicking(false);
-              }}
-            />
-          )}
-          {path && <div className="muted" style={{ fontSize: 13 }}>Folder: <span className="mono">{path}</span></div>}
-          {mode !== 'clone' && (
-            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-              <input type="checkbox" checked={gitOn} onChange={(e) => setGitOn(e.target.checked)} style={{ marginTop: 3 }} />
-              <span>Track changes with git (needed for agents’ code to wait for your review). You can add a remote any time.</span>
-            </label>
-          )}
-        </fieldset>
+        {folder.fields}
         {error && <div className="error">{error}</div>}
         <div className="row">
-          <button className="btn primary" disabled={!ready || busy} onClick={start}>{busy ? (mode === 'clone' ? 'Cloning…' : 'Starting…') : 'Start workspace'}</button>
+          <button className="btn primary" disabled={!ready || busy} onClick={start}>{busy ? (folder.mode === 'clone' ? 'Cloning…' : 'Starting…') : 'Start workspace'}</button>
           <button className="btn" onClick={() => history.back()}>Cancel</button>
         </div>
       </div>
     </div>
+  );
+}
+
+/** The main agent suggests a workspace: the user fills it in and starts it, or turns it down. */
+export function WorkspaceProposalCard({ post }: { post: Post }) {
+  const data = (post.card?.data ?? {}) as { name: string; description?: string; folder?: FolderSuggestion; context?: string; status: string; workspace?: string };
+  const [name, setName] = useState(data.name);
+  const [about, setAbout] = useState(data.description ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const folder = useFolderChoice(name, data.folder);
+  if (data.status !== 'proposed') {
+    return (
+      <article className="card hm-card" aria-label="Proposed workspace">
+        <div className="row"><span className={`pill ${data.status === 'started' ? 'g' : ''}`}>{data.status === 'started' ? 'Workspace started' : 'Not started'}</span><b>{data.name}</b>{data.workspace && <a href={href('workspaces', data.workspace)}>Open it</a>}</div>
+      </article>
+    );
+  }
+  const start = async () => {
+    if (!name.trim() || !folder.choice) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const w = await api.call('workspaces.startProposed', { post: post.id, name: name.trim(), ...(about.trim() ? { description: about.trim() } : {}), folder: folder.choice, git: folder.git });
+      go('workspaces', w.id);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <article className="card hm-card hm-wait stack" aria-label="Proposed workspace" style={{ gap: 10 }}>
+      <div className="row"><span className="pill a">New workspace?</span><b>{post.authorName}</b><span className="muted" style={{ fontSize: 13 }}>suggests starting one. Nothing is made until you start it.</span></div>
+      <label className="stack" style={{ gap: 4 }}>
+        <b>Name</b>
+        <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <label className="stack" style={{ gap: 4 }}>
+        <b>What it is</b>
+        <textarea className="input" rows={2} value={about} onChange={(e) => setAbout(e.target.value)} />
+      </label>
+      {folder.fields}
+      {data.context && (
+        <details>
+          <summary className="muted" style={{ fontSize: 13 }}>What its PM will be told from this conversation</summary>
+          <div className="muted" style={{ whiteSpace: 'pre-wrap', fontSize: 13, marginTop: 4 }}>{data.context}</div>
+        </details>
+      )}
+      {error && <div className="error">{error}</div>}
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button className="btn" disabled={busy} onClick={() => api.call('workspaces.declineProposed', { post: post.id }).catch((e) => setError(message(e)))}>Not now</button>
+        <button className="btn primary" disabled={busy || !name.trim() || !folder.choice} onClick={start}>{busy ? 'Starting…' : 'Start workspace'}</button>
+      </div>
+    </article>
   );
 }
 
@@ -425,6 +492,7 @@ function WorkspaceRail({ ws, state, team, posts }: { ws: Entity; state: Workspac
               {a.headline && <span style={{ fontSize: 12 }}>{a.headline}</span>}
             </div>
           ))}
+          {state?.teams.map((t) => <VerticalTeam key={t.id} id={t.id} name={t.name} />)}
           {proposed.map((p) => <a key={p.id} className="hm-rail-item" href={href('workspaces', ws.id, 'chat', p.id)}><span className="pill a">proposed</span>{(p.card!.data as { members: { status: string }[] }).members.filter((m) => m.status === 'proposed').length} members wait for you</a>)}
         </div>
       </section>
@@ -452,6 +520,23 @@ function WorkspaceRail({ ws, state, team, posts }: { ws: Entity; state: Workspac
       </section>
       {error && <div className="error">{error}</div>}
     </aside>
+  );
+}
+
+/** A vertical's own team, under the PM: its lead and members. */
+function VerticalTeam({ id, name }: { id: string; name: string }) {
+  const t = useQuery(() => api.call('scopes.get', { scope: `teams/${id}` }), [id], ['assignments', 'agent_profiles']).data;
+  return (
+    <div className="hm-rail-item" style={{ flexDirection: 'column', gap: 4 }}>
+      <b style={{ fontSize: 12, textTransform: 'uppercase', letterSpacing: '.04em', color: 'var(--muted)' }}>{name}</b>
+      {t?.assignments.length === 0 && <span className="muted">Nobody yet.</span>}
+      {t?.assignments.map((a) => (
+        <div key={a.id} className="stack" style={{ gap: 0, paddingLeft: 8, borderLeft: '2px solid var(--border)' }}>
+          <span className="row" style={{ gap: 6 }}><b>{a.name}</b><span className="pill">{a.role === 'lead' ? 'team lead' : a.role}</span></span>
+          <span className="muted" style={{ fontSize: 12 }}>reports to {a.reportsTo}</span>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -512,19 +597,19 @@ export function BriefCard({ post }: { post: Post }) {
 
 /** Proposed team members: add one, turn one down, or add all. */
 export function TeamCard({ post }: { post: Post }) {
-  const data = (post.card?.data ?? {}) as { why?: string; members: MemberCard[] };
+  const data = (post.card?.data ?? {}) as { why?: string; vertical?: string; team?: string; members: MemberCard[] };
   const [error, setError] = useState<string | null>(null);
   const decide = (index: number | undefined, add: boolean) => api.call('workspaces.decideMember', { post: post.id, ...(index === undefined ? {} : { index }), add }).then(() => setError(null), (e) => setError(message(e)));
   const open = data.members.filter((m) => m.status === 'proposed').length;
   return (
     <article className={`card hm-card${open ? ' hm-wait' : ''}`} aria-label="Proposed team">
-      <div className="row"><span className={`pill ${open ? 'a' : 'g'}`}>Team</span><b>{post.authorName}</b><span className="muted" style={{ fontSize: 13 }}>proposes {data.members.length === 1 ? 'a member' : `${data.members.length} members`}</span></div>
+      <div className="row"><span className={`pill ${open ? 'a' : 'g'}`}>{data.vertical ? data.team ?? `${data.vertical} team` : 'Team'}</span><b>{post.authorName}</b><span className="muted" style={{ fontSize: 13 }}>proposes {data.vertical ? `a team for the ${data.vertical} vertical: ` : ''}{data.members.length === 1 ? 'a member' : `${data.members.length} members`}</span></div>
       {data.why && <div className="muted" style={{ margin: '6px 0', fontSize: 13 }}>{data.why}</div>}
       <div className="stack" style={{ gap: 8, marginTop: 8 }}>
         {data.members.map((m, i) => (
           <div key={i} className="ws-member">
             <div className="row" style={{ justifyContent: 'space-between' }}>
-              <span className="row" style={{ gap: 6 }}><b>{m.name}</b><span className="pill">{m.role}</span><span className="muted" style={{ fontSize: 12 }}>reports to {m.reportsTo}{m.reuse ? ` · an agent you have` : ''}</span></span>
+              <span className="row" style={{ gap: 6 }}><b>{m.name}</b><span className={`pill${m.role === 'lead' ? ' a' : ''}`}>{m.role === 'lead' ? 'team lead' : m.role}</span><span className="muted" style={{ fontSize: 12 }}>reports to {m.reportsTo}{m.reuse ? ` · an agent you have` : ''}</span></span>
               {m.status === 'proposed' ? (
                 <span className="row" style={{ gap: 4 }}>
                   <button className="btn" onClick={() => decide(i, false)}>Turn down</button>

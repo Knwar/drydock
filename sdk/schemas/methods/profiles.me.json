@@ -35,6 +35,10 @@
                   "string",
                   "null"
                 ]
+              },
+              "main": {
+                "default": false,
+                "type": "boolean"
               }
             },
             "required": [
@@ -42,7 +46,8 @@
               "name",
               "delegates",
               "scope",
-              "pm"
+              "pm",
+              "main"
             ],
             "additionalProperties": false
           },

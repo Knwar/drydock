@@ -12,7 +12,7 @@ import { go, href } from '../lib/router';
 import { useUi } from '../lib/ui';
 import { SessionView } from './AgentsView';
 import { ReviewSheet } from './ReviewSheet';
-import { BriefCard, TeamCard, VerticalCard, WorkspaceCard } from './WorkspacesView';
+import { BriefCard, TeamCard, VerticalCard, WorkspaceCard, WorkspaceProposalCard } from './WorkspacesView';
 
 const when = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const STATUS: Record<string, [string, string]> = { starting: ['run', 'starting'], running: ['run', 'working'], waiting: ['wait', 'needs you'], ready: ['ok', 'ready'], closed: ['ok', 'done'], failed: ['bad', 'failed'] };
@@ -237,6 +237,7 @@ export function PostView({ post, open, working }: { post: Post; open: () => void
   if (c.kind === 'brief') return <BriefCard post={post} />;
   if (c.kind === 'team') return <TeamCard post={post} />;
   if (c.kind === 'vertical') return <VerticalCard post={post} />;
+  if (c.kind === 'new-workspace') return <WorkspaceProposalCard post={post} />;
   if (c.kind === 'change') return <ChangeCard post={post} open={open} />;
   if (c.kind === 'review') return <ReviewCard post={post} open={open} />;
   if (c.kind === 'applied') return <AppliedCard post={post} />;

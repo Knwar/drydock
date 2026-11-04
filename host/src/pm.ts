@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Caller, Entity, MemberCard, Phase, ProposedMember, WorkspaceState } from '@drydock/sdk';
-import { writeAtomic } from './files.js';
+import { newId, writeAtomic } from './files.js';
 import type { Home } from './home.js';
 import type { Profiles } from './profiles.js';
 import type { Scopes } from './scopes.js';
@@ -51,7 +51,7 @@ const DISCOVERY = `Phase: Discovery. This workspace's folder already holds work.
 - ask the user your open questions, two or three at a time.
 When they are answered, ask the user to approve the Brief with \`submit_brief\`.`;
 
-const ACTIVE = `Phase: under way (the Brief is approved). Keep the Brief current with \`write_brief\` when requirements change, and tell the user what changed. As the work grows, propose members (\`propose_members\`) when a role is missing, and a vertical (\`propose_vertical\`) when a new line of work appears (a web app that adds an API and a mobile app has three; a channel that adds film scripts has a new one). Put work on the board as cards, each with its vertical (the card's \`vertical\` field), and hand cards to your team with \`delegate\` (an agent, on a card).`;
+const ACTIVE = `Phase: under way (the Brief is approved). Keep the Brief current with \`write_brief\` when requirements change, and tell the user what changed. As the work grows, propose members (\`propose_members\`) when a role is missing, and a vertical (\`propose_vertical\`) when a new line of work appears (a web app that adds an API and a mobile app has three; a channel that adds film scripts has a new one). Something new that comes up is a new vertical here, never a new workspace: only the user and the main agent start workspaces. When a vertical has grown enough to need people of its own, propose a team for it with \`propose_team\`: a team lead (role lead) who reports to you, and its members; that vertical's cards then sit under its lead. Put work on the board as cards, each with its vertical (the card's \`vertical\` field), and hand cards to your team with \`delegate\` (an agent, on a card). Pick agents for a card by what they are good at.`;
 
 const name40 = (s: string) => s.replace(/[^A-Za-z0-9 _-]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[^A-Za-z0-9]+/, '').slice(0, 37).trim() || 'Workspace';
 
@@ -137,7 +137,19 @@ export class Pm {
   state(wsId: string): WorkspaceState {
     const w = this.ws(wsId);
     const pm = this.pmOf(wsId);
-    return { phase: this.phaseOf(w), brief: this.brief(wsId), pm: pm ? { id: pm.id, name: String(pm.props.name) } : null, verticals: (w.props.verticals as string[] | undefined) ?? [] };
+    return { phase: this.phaseOf(w), brief: this.brief(wsId), pm: pm ? { id: pm.id, name: String(pm.props.name) } : null, verticals: (w.props.verticals as string[] | undefined) ?? [], teams: this.teams(wsId).map((t) => ({ id: t.id, name: String(t.props.name), vertical: String(t.props.vertical) })) };
+  }
+
+  teams(wsId: string): Entity[] {
+    return this.d.store.index.query('teams', { workspace: wsId }, 100);
+  }
+
+  /** A vertical's team: made the first time one of its members is added. */
+  private teamFor(wsId: string, vertical: string, name?: string): Entity {
+    const had = this.d.store.index.query('teams', { workspace: wsId, vertical }, 1)[0];
+    if (had) return had;
+    if (!this.state(wsId).verticals.some((v) => v === vertical)) this.setVerticals(wsId, [...this.state(wsId).verticals, vertical]);
+    return this.d.store.write('teams', newId(), { name: name?.trim() || `${vertical} team`, workspace: wsId, vertical }, null, DAEMON);
   }
 
   /** What an agent in the workspace is told before the user's words: who it is there, the phase, the Brief, the team, the verticals, the recent thread. */
@@ -147,7 +159,11 @@ export class Pm {
     const scope = `workspaces/${wsId}`;
     const pm = this.pmOf(wsId);
     const isPm = pm?.id === profile;
-    const team = scopes.assignmentsOf(scope).map((a) => `- ${String(this.d.store.index.get('agent_profiles', String(a.props.profile))?.props.name ?? a.props.profile)} (${a.props.role})`);
+    const nameOf = (a: Entity) => String(this.d.store.index.get('agent_profiles', String(a.props.profile))?.props.name ?? a.props.profile);
+    const team = [
+      ...scopes.assignmentsOf(scope).map((a) => `- ${nameOf(a)} (${a.props.role})`),
+      ...this.teams(wsId).flatMap((t) => [`- ${t.props.name} (the ${t.props.vertical} vertical, teams/${t.id}):`, ...scopes.assignmentsOf(`teams/${t.id}`).map((a) => `  - ${nameOf(a)} (${a.props.role === 'lead' ? 'team lead' : a.props.role})`)]),
+    ];
     const verticals = (w.props.verticals as string[] | undefined) ?? [];
     const recent = this.d.store.index
       .query('posts', { scope }, 500)
@@ -156,10 +172,12 @@ export class Pm {
       .map((p) => `- ${p.props.authorName}: ${String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' ').slice(0, 300)}`);
     const brief = this.brief(wsId).trim();
     const phase = this.phaseOf(w);
+    const from = phase !== 'active' && typeof w.props.startedFrom === 'string' ? `What the user already settled before this workspace started (from their talk with the main agent; build on it, do not ask it again):\n${w.props.startedFrom.slice(0, 8000)}` : '';
     return [
       `Workspace: ${w.props.name}${w.props.description ? ` — ${w.props.description}` : ''}`,
       typeof w.props.folder === 'string' ? `Its folder: ${w.props.folder} (you work in it)` : 'It has no folder yet.',
       isPm ? (phase === 'kickoff' ? KICKOFF : phase === 'discovery' ? DISCOVERY : ACTIVE) : `You are on this workspace's team; ${pm ? `${pm.props.name} is its PM` : 'it has no PM'}. Phase: ${phase}.`,
+      from,
       `The Brief:\n${brief ? brief.slice(0, 12_000) : '(empty so far)'}`,
       `Verticals: ${verticals.length ? verticals.join(', ') : 'none yet'}`,
       `Team:\n${team.length ? team.join('\n') : '- nobody yet'}`,
@@ -197,7 +215,9 @@ export class Pm {
       wsId,
       phase === 'discovery'
         ? 'The user just opened this workspace. Start Discovery now: read the folder as above, then write the Brief, and tell the user in a few lines what you found and your first questions.'
-        : 'The user just started this workspace. Start the Kickoff: say who you are in one line, then ask your first two or three questions.',
+        : this.ws(wsId).props.startedFrom
+          ? 'The user just started this workspace from a talk with the main agent. Start the Kickoff: write a first Brief from what they already settled (above), say who you are in one line, then ask your first two or three questions about what is still missing.'
+          : 'The user just started this workspace. Start the Kickoff: say who you are in one line, then ask your first two or three questions.',
       phase === 'discovery' ? 'Discovery' : 'Kickoff',
     );
   }
@@ -242,6 +262,7 @@ export class Pm {
 
   proposeMembers(caller: Caller, members: ProposedMember[], why: string): string {
     const c = this.mine(caller);
+    if (members.some((m) => m.role === 'lead')) throw new PmError('you are the workspace’s lead; a team lead belongs to a vertical’s team (propose_team)');
     const scopes = this.d.scopes();
     const team = scopes.assignmentsOf(`workspaces/${c.ws.id}`);
     const above = (m: ProposedMember) => {
@@ -255,10 +276,27 @@ export class Pm {
     return this.postAs(c, { summary: `${c.pm.props.name} proposes ${members.length === 1 ? 'a member' : `${members.length} members`} for the team: ${members.map((m) => `${m.name} (${m.role})`).join(', ')}`, card: { kind: 'team', data: { workspace: c.ws.id, why, members: cards } } });
   }
 
+  /** A team of its own for a vertical: a team lead (role lead) under the PM, and its members under the lead. */
+  proposeTeam(caller: Caller, vertical: string, name: string | undefined, members: ProposedMember[], why: string): string {
+    const c = this.mine(caller);
+    const v = vertical.trim();
+    const leads = members.filter((m) => m.role === 'lead');
+    const had = this.d.store.index.query('teams', { workspace: c.ws.id, vertical: v }, 1)[0];
+    const lead = had ? this.d.scopes().assignmentsOf(`teams/${had.id}`).find((a) => a.props.role === 'lead') : undefined;
+    if (leads.length > 1) throw new PmError('a team has one lead');
+    if (!leads.length && !lead) throw new PmError(`the ${v} team needs a team lead: one member with role lead`);
+    const leadName = leads[0]?.name ?? String(this.d.store.index.get('agent_profiles', String(lead!.props.profile))?.props.name);
+    const senior = members.find((x) => x.role === 'senior') ?? members.find((x) => x.role === 'reviewer');
+    const above = (m: ProposedMember) => (m.role === 'lead' ? String(c.pm.props.name) : m.role === 'worker' && senior ? senior.name : leadName);
+    const team = name?.trim() || String(had?.props.name ?? `${v} team`);
+    const cards: MemberCard[] = members.map((m) => ({ ...m, status: 'proposed', reportsTo: above(m) }));
+    return this.postAs(c, { summary: `${c.pm.props.name} proposes a team for the ${v} vertical (${team}): ${members.map((m) => `${m.name} (${m.role === 'lead' ? 'team lead' : m.role})`).join(', ')}`, card: { kind: 'team', data: { workspace: c.ws.id, vertical: v, team, why, members: cards } } });
+  }
+
   /** Add (or turn down) one proposed member, or every one still proposed. */
   decideMember(postId: string, index: number | undefined, add: boolean): { members: { name: string; status: string; agent?: string }[] } {
     const post = this.d.store.index.get('posts', postId);
-    const card = post?.props.card as { kind?: string; data?: { workspace: string; members: MemberCard[] } } | undefined;
+    const card = post?.props.card as { kind?: string; data?: { workspace: string; vertical?: string; team?: string; members: MemberCard[] } } | undefined;
     if (!post || card?.kind !== 'team' || !card.data) throw new PmError('that is not a team card', 'not-found');
     const wsId = card.data.workspace;
     const members = card.data.members.map((m) => ({ ...m }));
@@ -266,6 +304,9 @@ export class Pm {
     if (index !== undefined && !members[index]) throw new PmError('there is no such member on the card', 'not-found');
     const profiles = this.d.profiles();
     const done: string[] = [];
+    // a vertical's team is its own scope under the workspace; its lead first, so the others report to it
+    if (card.data.vertical) which.sort((a, b) => Number(members[b].role === 'lead') - Number(members[a].role === 'lead'));
+    const scopeOf = () => (card.data!.vertical ? `teams/${this.teamFor(wsId, card.data!.vertical, card.data!.team).id}` : `workspaces/${wsId}`);
     for (const i of which) {
       const m = members[i];
       if (m.status !== 'proposed') continue;
@@ -282,13 +323,14 @@ export class Pm {
         for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${m.name.slice(0, 36)} ${n}`;
         agent = profiles.save({ name, soul: m.soul, engine: m.engine ?? null, model: m.model ?? null, autonomy: 'ask', skill: skill?.id ?? null, folder: null, budget: 1500, approval: 'approve' });
       }
-      this.d.scopes().assign(`workspaces/${wsId}`, agent.id, m.role);
+      if (m.role === 'lead' && !card.data.vertical) throw new PmError('a team lead belongs to a vertical’s team');
+      this.d.scopes().assign(scopeOf(), agent.id, m.role);
       m.status = 'added';
       m.agent = agent.id;
-      done.push(`${agent.props.name} (${m.role})`);
+      done.push(`${agent.props.name} (${m.role === 'lead' ? 'team lead' : m.role})`);
     }
     this.d.store.write('posts', post.id, { ...post.props, card: { ...card, data: { ...card.data, members } } }, null, DAEMON);
-    if (done.length) this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: `Added to the team: ${done.join(', ')}` });
+    if (done.length) this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: `Added to ${card.data.vertical ? `the ${card.data.team ?? `${card.data.vertical} team`}` : 'the team'}: ${done.join(', ')}` });
     return { members: members.map((m) => ({ name: m.name, status: m.status, ...(m.agent ? { agent: m.agent } : {}) })) };
   }
 

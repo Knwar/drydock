@@ -26,6 +26,8 @@ Projects become **workspaces**, built into Drydock. A workspace is a folder on t
   - Each workspace keeps a list of verticals (for example Web, API, Mobile; or YouTube scripts, Netflix scripts). The PM proposes a new one as an approval card.
   - Each card has **one** vertical. Board can filter by vertical and group its lanes by vertical.
   - Agents are not tied to verticals yet.
+- **Who starts workspaces:** the user, and the main agent, which only proposes one on a card in the conversation (when what is discussed should be a workspace of its own); nothing is made until the user starts it there. What the conversation settled goes to the new workspace's PM. **Agents never archive or delete workspaces.** A PM never starts workspaces: something new inside its workspace is a new vertical. (Agreed 5 Nov 2026.)
+- **A vertical's own team:** when a vertical grows, the PM can propose a team for it with a team lead, who reports to the PM; that vertical's cards then sit under the team. Agents are otherwise picked for a card by what they are good at, not by vertical.
 - **Existing projects** become workspaces with no folder. You can attach a folder later.
 
 ## Build order
@@ -67,8 +69,12 @@ Each milestone is usable on its own and ends with its own check.
 - [x] A card's `vertical` (one; Board 0.6). Board: a filter, "Group by vertical" (a row of lanes per vertical), a tag on each card, the vertical chosen when editing; a new card belongs to the vertical being shown
 - **Check: passed.** Tests: proposing, adding, a duplicate refused, setting the list, cards queried by vertical. In the browser: Board filtered and grouped by vertical
 
+### W5. Workspaces the main agent proposes; a vertical's own team: done
+- [x] `propose_workspace` (the main agent only): a "New workspace" card in the conversation, with its name, what it is and a folder to choose (new, existing or clone, as on the New workspace page); **Start workspace** makes it, **Not now** turns it down. The context the main agent gives goes to the new PM, which opens Kickoff with a first Brief from it and asks only what is missing. The main agent's digest lists the workspaces and says it never archives them
+- [x] A PM cannot propose workspaces (refused); `proposeMembers` refuses a team lead outside a vertical's team
+- [x] `propose_team` (PM only): a team for a vertical with one team lead (role `lead`) and members. Added, it is a `teams` record (a scope inside the workspace, kept in its folder); the lead reports to the PM, its members to the lead; a card of that vertical sits under the team (its worker reports to the team lead), a card of a vertical without a team under the PM. A team lead may change cards of its vertical. The rail shows each vertical's team under the PM
+- **Check: passed.** Tests (`test/pm.test.ts`): a vertical's team proposed, added, its hierarchy and the chain of its cards; a lead refused outside one; a PM's workspace proposal refused; the main agent's proposal started (context handed to the PM) and another turned down. With real Claude Code: told on Home about a separate parts shop, the main agent advised, put a "Car Parts Shop" card up and asked whether to start it; started from the card, its PM opened Kickoff with a 321-word Brief drafted from that conversation and asked three questions about what was missing
+
 ## Not built yet
 
-- Agents cannot create or archive workspaces (the Projects tools did); the main agent can show a workspace card.
-- Agents are not tied to verticals; verticals do not have their own leads.
 - The Brief is a file, not a note: it has no links or backlinks.

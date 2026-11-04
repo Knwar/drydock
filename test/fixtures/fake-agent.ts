@@ -104,8 +104,29 @@ agent({ name: 'fake' })
       return { stopReason: 'end_turn' };
     }
     // a workspace's PM: the Brief, the team, verticals (words_with_underscores become spaces)
-    if (said.includes('The user says:') && /(brief:|submit-brief|propose-team|propose-vertical:)/.test(said)) {
-      const m = /brief:(\S+)/.exec(said);
+    if (said.includes('The user says:') && /(brief:|submit-brief|propose-team|propose-vertical:|propose-workspace:|vertical-team:|lead-member)/.test(said)) {
+      if (said.includes('lead-member')) {
+        const r = await drydock('pm.proposeMembers', { members: [{ name: 'Boss', role: 'lead', soul: 'Leads.' }] });
+        await say(`\nProposed a lead: ${r.error ?? 'asked'}`);
+      }
+      const pw = /propose-workspace:(\S+)/.exec(said);
+      if (pw) {
+        const r = await drydock('home.proposeWorkspace', { name: pw[1].replace(/_/g, ' '), description: 'A shop for parts.', folder: { mode: 'new' }, context: 'The user wants to sell car parts online, UK only, from January.' });
+        await say(`\nProposed a workspace: ${r.error ?? 'asked'}`);
+      }
+      const vt = /vertical-team:(\S+)/.exec(said);
+      if (vt) {
+        const r = await drydock('pm.proposeTeam', {
+          vertical: vt[1].replace(/_/g, ' '),
+          why: 'The app has grown.',
+          members: [
+            { name: 'Wes', role: 'worker', soul: 'Builds screens.' },
+            { name: 'Mo', role: 'lead', soul: 'Leads the app.' },
+          ],
+        });
+        await say(`\nProposed a vertical team: ${r.error ?? 'asked'}`);
+      }
+      const m = /(?:^|\s)brief:(\S+)/.exec(said);
       if (m && !said.includes('submit-brief:')) {
         const r = await drydock('pm.writeBrief', { text: `# Brief\n\n## Goal\n${m[1].replace(/_/g, ' ')}\n` });
         await say(`\nBrief: ${r.error ?? 'written'}`);

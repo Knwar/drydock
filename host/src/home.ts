@@ -114,8 +114,12 @@ Waiting on the user:
 ${lines([...waiting.map((s) => `${this.nameOf(s)} waits for a permission (session ${s.id})`), ...(proposals.length ? [`${proposals.length} memory proposal${proposals.length > 1 ? 's' : ''} to approve`] : [])], 'nothing')}
 Finished in the last day:
 ${lines(finished.map((s) => `${this.nameOf(s)}: ${s.props.headline} (session ${s.id}, ${ago(new Date(s.updatedAt).toISOString())})`), 'nothing')}
+Workspaces:
+${lines(this.d.store.index.query('workspaces', { status: 'active' }, 100).map((w) => `${w.props.name} (workspaces/${w.id}, ${w.props.phase ?? 'kickoff'})`), 'none yet')}
 The last posts on Home:
-${lines(recent.map((p) => `${p.authorName}: ${cut((p.text ?? p.summary ?? '').replace(/\s+/g, ' '), 200)}`), 'none')}`;
+${lines(recent.map((p) => `${p.authorName}: ${cut((p.text ?? p.summary ?? '').replace(/\s+/g, ' '), 200)}`), 'none')}
+
+When the conversation turns to something that should be a workspace of its own, ask the user whether to start one, and put it on a card with \`propose_workspace\` (its name, what it is, where its folder could come from, and what you have settled so far as context for its PM). Nothing is made until the user starts it. You never archive or delete workspaces.`;
   }
 
   /** A message on Home: posted, and answered by a fresh run of the agent it is for. */
@@ -184,6 +188,13 @@ ${lines(recent.map((p) => `${p.authorName}: ${cut((p.text ?? p.summary ?? '').re
       if (problem) throw new HomeError(problem);
     }
     return this.post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile}`, authorName: this.nameOf(s), kind: 'card', summary: c.summary, card: { package: c.package, kind: c.kind, data: c.data }, ...(c.follows ? { follows: c.follows } : {}), session: s.id });
+  }
+
+  /** The main agent suggests a new workspace: a card in its conversation; the user fills it in and starts it, or not. */
+  proposeWorkspace(caller: Caller, w: { name: string; description: string; folder?: { mode: string; path?: string; url?: string }; context: string }): string {
+    const s = this.sessionOf(caller);
+    if (!this.d.store.index.get('agent_profiles', String(s.props.profile))?.props.main) throw new HomeError('only the main agent proposes workspaces; a PM proposes a vertical', 'forbidden');
+    return this.post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)} suggests a new workspace: ${w.name}${w.description ? ` (${cut(w.description, 120)})` : ''}`, card: { package: null, kind: 'new-workspace', data: { name: w.name, description: w.description, folder: w.folder ?? { mode: 'new' }, context: w.context, status: 'proposed' } }, session: s.id });
   }
 
   catalog(): Catalog {

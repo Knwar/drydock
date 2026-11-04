@@ -22,6 +22,20 @@ export const WORKSPACES_SCHEMA: CollectionSchema = {
   },
 };
 
+/** A vertical's own team inside a workspace: its lead reports to the PM, and the cards of that vertical sit under it. Written by Drydock only. */
+export const TEAMS_SCHEMA: CollectionSchema = {
+  name: 'teams',
+  title: 'Teams',
+  owner: 'core',
+  version: 1,
+  views: [],
+  fields: {
+    name: { type: 'text', required: true, multiple: false, description: 'Its name, e.g. Mobile team' },
+    workspace: { type: 'relation', collection: 'workspaces', required: true, multiple: false, description: 'The workspace it is in' },
+    vertical: { type: 'text', required: true, multiple: false, description: 'The vertical it works on; that vertical’s cards sit under it' },
+  },
+};
+
 export const Phase = z.enum(['kickoff', 'discovery', 'active']);
 export type Phase = z.infer<typeof Phase>;
 
@@ -29,7 +43,8 @@ export type Phase = z.infer<typeof Phase>;
 export const ProposedMember = z.object({
   name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$/, 'letters, digits, spaces, _ and - (at most 40)'),
   /** under the PM (the workspace's lead): senior and reviewer report to the PM; a worker to a senior or reviewer when there is one */
-  role: z.enum(['senior', 'reviewer', 'worker']),
+  /** lead: only on a vertical's team (its team lead, reporting to the PM) */
+  role: z.enum(['lead', 'senior', 'reviewer', 'worker']),
   /** what the member is there for: a short soul */
   soul: z.string().min(1).max(4000),
   why: z.string().max(1000).default(''),
@@ -52,8 +67,14 @@ export const WorkspaceState = z.object({
   brief: z.string(),
   pm: z.object({ id: z.string(), name: z.string() }).nullable(),
   verticals: z.array(z.string()),
+  /** the verticals that have a team of their own */
+  teams: z.array(z.object({ id: z.string(), name: z.string(), vertical: z.string() })),
 });
 export type WorkspaceState = z.infer<typeof WorkspaceState>;
+
+/** Where the main agent suggests a proposed workspace's folder comes from; the user chooses on the card. */
+export const FolderSuggestion = z.object({ mode: z.enum(['new', 'existing', 'clone']), path: z.string().optional(), url: z.string().optional() });
+export type FolderSuggestion = z.infer<typeof FolderSuggestion>;
 
 /** A workspace as the hooks see it. */
 export const WorkspaceDraft = z.object({
