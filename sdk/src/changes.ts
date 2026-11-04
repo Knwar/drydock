@@ -25,11 +25,11 @@ export const CHANGESETS_SCHEMA: CollectionSchema = {
   name: 'changesets',
   title: 'Change sets',
   owner: 'core',
-  version: 1,
+  version: 2,
   views: [],
   fields: {
     scope: { type: 'text', required: true, multiple: false, description: 'The card (collection/id) the work is for' },
-    project: { type: 'text', required: false, multiple: false, description: 'The scope above it' },
+    workspace: { type: 'text', required: false, multiple: false, description: 'The workspace it is in (workspaces/<id>)' },
     phase: { type: 'text', required: false, multiple: false, description: 'The phase it is approved with, when the package groups cards' },
     status: { type: 'select', required: true, options: [...ChangeStatus.options], multiple: false, description: 'open, in_review (by the reviewer agent), changes_requested, ready (for the user), applied, rejected, reverted' },
     version: { type: 'number', required: true, multiple: false, description: 'Submissions so far' },

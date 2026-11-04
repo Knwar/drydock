@@ -12,6 +12,7 @@ import { go, href } from '../lib/router';
 import { useUi } from '../lib/ui';
 import { SessionView } from './AgentsView';
 import { ReviewSheet } from './ReviewSheet';
+import { WorkspaceCard } from './WorkspacesView';
 
 const when = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const STATUS: Record<string, [string, string]> = { starting: ['run', 'starting'], running: ['run', 'working'], waiting: ['wait', 'needs you'], ready: ['ok', 'ready'], closed: ['ok', 'done'], failed: ['bad', 'failed'] };
@@ -232,6 +233,7 @@ export function PostView({ post, open, working }: { post: Post; open: () => void
   if (c.kind === 'learning') return <LearningCard post={post} />;
   if (c.kind === 'findings') return <FindingsCard post={post} />;
   if (c.kind === 'report') return <ReportCard post={post} />;
+  if (c.kind === 'workspace') return <WorkspaceCard id={String((c.data as { workspace?: unknown })?.workspace ?? '')} />;
   if (c.kind === 'change') return <ChangeCard post={post} open={open} />;
   if (c.kind === 'review') return <ReviewCard post={post} open={open} />;
   if (c.kind === 'applied') return <AppliedCard post={post} />;
@@ -430,7 +432,7 @@ export function HomeView({ open }: { open?: string }) {
         </header>
         <section className="hm-feed" aria-label="Conversation" aria-live="polite">
           {feed.data && posts.length === 0 && (
-            <div className="muted hm-empty">Ask Drydock anything, or hand it a task. It knows your projects and agents, gives work to the right agent, and tells you what changed and what needs you.</div>
+            <div className="muted hm-empty">Ask Drydock anything, or hand it a task. It knows your workspaces and agents, gives work to the right agent, and tells you what changed and what needs you.</div>
           )}
           {posts.map((p) => <PostView key={p.id} post={p} open={() => go('home', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
           <div ref={end} />

@@ -1,6 +1,6 @@
 // Scopes and the hierarchy. A scope is somewhere agents work and post: Home,
-// or a record a package declares as one (Projects: a project; Board: a card,
-// inside its project). Agents are assigned to scopes with a role; who reports
+// a workspace, or a record a package declares as one (Board: a card, inside
+// its workspace). Agents are assigned to scopes with a role; who reports
 // to whom follows from the roles and the scopes' parents:
 //   a worker → the scope's reviewer or senior → the lead of the scope above → … → the main agent on Home.
 // Reports go up one level at a time; anything blocking also goes straight to Home.

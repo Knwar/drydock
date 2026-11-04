@@ -25,6 +25,7 @@ import { policyOf } from './providers.js';
 import { ApiServer } from './server.js';
 import { Store } from './store.js';
 import { Watcher } from './watcher.js';
+import { Workspaces } from './workspaces.js';
 import { currentLibrary, drydockHome, readConfig, setupLibrary } from './library.js';
 
 export const DEFAULT_PORT = 7800;
@@ -104,18 +105,24 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log });
   const skills = new Skills({ store, paths: { home: env.HOME ?? homedir(), drydock: drydockHome(env) }, env, kick, log });
   const manager = new PackageManager(lib, store, packages, bus, ext, kick);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, startedAt: Date.now(), kick };
+  let watcher: Watcher | null = null;
+  const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, kick, log });
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();
   store.onChange(kick);
-  const watcher = new Watcher(store, 75, (e) => log('watcher error', { error: String(e) }));
+  watcher = new Watcher(store, 75, (e) => log('watcher error', { error: String(e) }));
   watcher.start();
+  workspaces.mountAll();
 
   const server = new ApiServer(auth, services, join(lib.data, 'log'), log, opts.webPort);
   const port = await server.listen(opts.port ?? readConfig(env).port ?? DEFAULT_PORT);
   url = `http://127.0.0.1:${port}`;
   writeFileSync(runFile(env), JSON.stringify({ pid: process.pid, port, url, library: lib.root, startedAt: new Date().toISOString() }, null, 2) + '\n');
+
+  // before 5 Nov 2026: projects become workspaces
+  await workspaces.migrateProjects().catch((e) => log('moving projects to workspaces failed', { error: String(e) }));
 
   const tick = setInterval(() => dispatcher.runOnce().catch((e) => log('dispatcher failed', { error: String(e) })), TICK_MS);
   kick();
@@ -141,7 +148,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         clearInterval(tick);
         clearInterval(rescan);
         agents.stopAll();
-        watcher.stop();
+        watcher?.stop();
         ext.stop();
         await server.close();
         index.close();

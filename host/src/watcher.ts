@@ -11,6 +11,8 @@ const IGNORED = /^(?:\.drydock|\.git|packages|node_modules)(?:\/|$)|(?:^|\/)\.[^
 
 export class Watcher {
   private fsw: FSWatcher | null = null;
+  /** a watcher per mounted workspace folder (its .drydock/) */
+  private mounts = new Map<string, FSWatcher>();
   private pending = new Map<string, NodeJS.Timeout>();
 
   constructor(
@@ -28,9 +30,32 @@ export class Watcher {
     this.fsw.on('error', this.onError);
   }
 
+  /** Watch a workspace's folder: its records come back as @<id>/collections/…. */
+  watchMount(id: string, dir: string): void {
+    this.unwatchMount(id);
+    try {
+      const fsw = watch(dir, { recursive: true }, (_type, filename) => {
+        if (!filename) return this.later(`@${id}/*`);
+        const rel = filename.toString().split(sep).join('/');
+        if (rel.startsWith('collections/') && !/(?:^|\/)\.[^/]*\.tmp$/.test(rel)) this.later(`@${id}/${rel}`);
+      });
+      fsw.on('error', this.onError);
+      this.mounts.set(id, fsw);
+    } catch (e) {
+      this.onError(e);
+    }
+  }
+
+  unwatchMount(id: string): void {
+    this.mounts.get(id)?.close();
+    this.mounts.delete(id);
+  }
+
   stop(): void {
     this.fsw?.close();
     this.fsw = null;
+    for (const w of this.mounts.values()) w.close();
+    this.mounts.clear();
     for (const t of this.pending.values()) clearTimeout(t);
     this.pending.clear();
   }
@@ -43,6 +68,7 @@ export class Watcher {
         this.pending.delete(rel);
         try {
           if (rel === '*') this.store.reconcileAll();
+          else if (rel.endsWith('/*')) this.store.reconcileMount(rel.slice(1, -2));
           else this.store.reconcile(rel);
         } catch (e) {
           this.onError(e);

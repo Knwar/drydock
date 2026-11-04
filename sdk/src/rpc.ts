@@ -11,6 +11,7 @@ import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
 import { ChangeItem } from './changes.js';
+import { DirEntry, FolderChoice, FolderInfo } from './workspaces.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -255,7 +256,7 @@ export const METHODS = {
     z.object({ id: z.string(), status: z.enum(['proposed', 'approved']) }),
   ),
 
-  'home.feed': m('granted', 'The posts of a scope (home, or projects/<id>…), oldest first: the last `limit`. Needs read access to posts.', z.object({ scope: z.string().default('home'), limit: z.number().int().positive().max(500).default(100) }), z.array(Post)),
+  'home.feed': m('granted', 'The posts of a scope (home, or workspaces/<id>…), oldest first: the last `limit`. Needs read access to posts.', z.object({ scope: z.string().default('home'), limit: z.number().int().positive().max(500).default(100) }), z.array(Post)),
   'home.send': m(
     'owner',
     'Send a message on Home, to the main agent or the agent named. It runs fresh on it, with a digest of what is going on, and its answer is posted back.',
@@ -289,6 +290,20 @@ export const METHODS = {
     z.object({ session: z.string(), depth: z.enum(['headline', 'summary', 'full']).default('summary') }),
     z.object({ status: z.string(), headline: z.string().nullable(), text: z.string() }),
   ),
+
+  'workspaces.create': m(
+    'owner',
+    'Start a workspace: its name, what it is, and its folder (an existing one, a new one, or a git repository cloned into one). Git is set up in the folder unless `git` is false. Runs workspace.create.before, then emits workspace.create.after.',
+    z.object({ name: z.string().min(1).max(200), description: z.string().max(4000).optional(), folder: FolderChoice.optional(), git: z.boolean().default(true) }),
+    Entity,
+  ),
+  'workspaces.update': m('owner', 'Rename a workspace or change what it is.', z.object({ id: EntityId, name: z.string().min(1).max(200).optional(), description: z.string().max(4000).optional() }), Entity),
+  'workspaces.archive': m('owner', 'Archive a workspace. Runs workspace.archive.before (a package may veto), then emits workspace.archive.after.', z.object({ id: EntityId }), Entity),
+  'workspaces.folder': m('owner', 'A workspace’s folder: whether it is there, and its git branch and remote.', z.object({ id: EntityId }), FolderInfo),
+  'workspaces.setFolder': m('owner', 'Give a workspace a folder, or point it at where its folder moved. What it holds moves with it.', z.object({ id: EntityId, path: z.string().min(1), create: z.boolean().default(false) }), Entity),
+  'workspaces.setRemote': m('owner', 'Set up git in a workspace’s folder if needed, and set its remote (origin). Drydock never pushes on its own.', z.object({ id: EntityId, url: z.string().min(1).max(2000) }), FolderInfo),
+  'fs.list': m('owner', 'The folders in a folder (the home folder when none is given), for picking a workspace’s folder. Hidden folders are left out.', z.object({ path: z.string().optional() }), z.object({ path: z.string(), parent: z.string().nullable(), home: z.string(), dirs: z.array(DirEntry) })),
+  'fs.mkdir': m('owner', 'Make a folder (and the ones above it).', z.object({ path: z.string().min(1) }), z.object({ path: z.string() })),
 
   'changes.get': m(
     'granted',

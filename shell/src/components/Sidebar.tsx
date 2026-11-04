@@ -5,8 +5,9 @@ import { href } from '../lib/router';
 import { fill, text } from '../lib/template';
 import { clientFor, findPage, inSlot, pageRoute, useUi, type Item, type Ui } from '../lib/ui';
 import { runAction } from './Catalog';
+import { WorkspacesSection } from '../views/WorkspacesView';
 
-/** A package's sidebar link, with the items it lists under it (e.g. Projects and each project). */
+/** A package's sidebar link, with the items it lists under it (e.g. Board's). */
 function PackageSection({ link, ui, route }: { link: Item; ui: Ui; route: string[] }) {
   const list = link.list;
   const items = useQuery(() => (list ? clientFor(link.package).call(list.data.method as 'entities.list', list.data.params as never) : Promise.resolve([])), [link.package, link.id]);
@@ -61,6 +62,8 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
       <button className="search" onClick={openPalette}>Search or run…  <span className="muted" style={{ float: 'right' }}>⌘K</span></button>
 
       <FileTree current={route[0] === 'notes' && route[1] ? route[1] : null} />
+
+      <WorkspacesSection route={route} />
 
       {/* what packages placed in the sidebar */}
       {ui.data && inSlot(ui.data, 'shell.sidebar').map((link) => <PackageSection key={`${link.package}:${link.id}`} link={link} ui={ui.data!} route={route} />)}

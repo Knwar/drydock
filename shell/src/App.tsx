@@ -15,6 +15,7 @@ import { SettingsView } from './views/SettingsView';
 import { AgentsView, SessionView } from './views/AgentsView';
 import { HomeView } from './views/HomeView';
 import { TagView } from './views/TagView';
+import { NewWorkspace, WorkspaceList, WorkspacePage } from './views/WorkspacesView';
 
 export function App() {
   const route = useRoute();
@@ -39,6 +40,9 @@ export function App() {
   else if (section === 'c' && a && b) view = <RecordView key={`${a}/${b}`} collection={a} id={b} />;
   else if (section === 'c' && a) view = <CollectionView key={a} collection={a} />;
   else if (section === 'p' && a && b) view = <PackagePage key={route.join('/')} pkg={a} id={b} params={route.slice(3)} />;
+  else if (section === 'workspaces' && a === 'new') view = <NewWorkspace />;
+  else if (section === 'workspaces' && a) view = <WorkspacePage key={a} id={a} />;
+  else if (section === 'workspaces') view = <WorkspaceList />;
   else if (section === 'graph') view = <GraphView />;
   else if (section === 'tags' && a) view = <TagView key={a} tag={a} />;
   else if (section === 'agents' && a === 'with' && b) view = <AgentsView key={b} profile={b} />;

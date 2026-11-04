@@ -5,7 +5,7 @@
 //
 // Strings may hold {{templates}}: {{params.0}} (the page's route params),
 // {{<bind name>.props.title}} (a bound query's result), {{item.id}} (the row
-// in a table), {{context.project}} (what a slot's provider passes in). A
+// in a table), {{context.workspace}} (what a slot's provider passes in). A
 // string that is a single template keeps the value's type.
 import { z } from 'zod';
 import { Action, Query } from './manifest.js';

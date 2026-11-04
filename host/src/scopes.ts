@@ -43,6 +43,9 @@ interface Wake {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+/** A workspace is a scope: its PM (lead) posts and reports there; packages' scopes (Board's cards) sit inside it. */
+const WORKSPACE_SCOPE = { collection: 'workspaces', title: 'name' };
+
 export class Scopes {
   private wakes = new Map<string, Wake>();
 
@@ -57,7 +60,9 @@ export class Scopes {
 
   // ── what a scope is ──
 
-  private spec(collection: string) {
+  /** What makes a collection a scope: the core's (workspaces), else the package's that declares it. */
+  spec(collection: string): { collection: string; title: string; parent?: { field: string; collection: string } } | null {
+    if (collection === 'workspaces') return WORKSPACE_SCOPE;
     for (const p of this.d.packages.list()) {
       const a = this.d.packages.active(p.name);
       const s = a?.manifest.provides.scopes.find((x) => x.collection === collection);
@@ -75,7 +80,7 @@ export class Scopes {
   check(scope: string): void {
     if (scope === 'home') return;
     const i = scope.indexOf('/');
-    if (i < 0 || !this.spec(scope.slice(0, i))) throw new ScopeError(`${scope} is not a scope (home, or collection/id of a collection a package declares as one)`);
+    if (i < 0 || !this.spec(scope.slice(0, i))) throw new ScopeError(`${scope} is not a scope (home, a workspace, or collection/id of a collection a package declares as one)`);
     if (!this.record(scope)) throw new ScopeError(`there is no ${scope}`, 'not-found');
   }
 
@@ -104,6 +109,12 @@ export class Scopes {
     return out.length ? out : scope === 'home' ? [] : ['home'];
   }
 
+  /** The workspace a scope is in (workspaces/<id> itself, or the nearest above it), if any. */
+  workspaceOf(scope: string): string | null {
+    const s = [scope, ...this.chain(scope)].find((x) => x.startsWith('workspaces/'));
+    return s ? s.slice('workspaces/'.length) : null;
+  }
+
   /** Is `target` this scope or below it? */
   within(target: string, scope: string): boolean {
     return scope === 'home' || target === scope || this.chain(target).includes(scope);
@@ -121,7 +132,7 @@ export class Scopes {
 
   assign(scope: string, profile: string, role: Role, budget?: number): string {
     this.check(scope);
-    if (scope === 'home') throw new ScopeError('Home is the main agent’s; assign agents to a project or a card');
+    if (scope === 'home') throw new ScopeError('Home is the main agent’s; assign agents to a workspace or a card');
     if (!this.d.store.index.get('agent_profiles', profile)) throw new ScopeError(`no agent ${profile}`, 'not-found');
     if (profile === MAIN) throw new ScopeError('the main agent works on Home, above every scope');
     const all = this.assignmentsOf(scope);
@@ -202,7 +213,7 @@ export class Scopes {
     }
     if (!this.d.automated()) throw new ScopeError('automated runs need two separate providers (Settings › Providers and secrets)', 'forbidden');
     const role = a.props.role as Role;
-    // on a card of a project with a repository: the card's own branch, in its own worktree
+    // on a card of a workspace whose folder is a git repository: the card's own branch, in its own worktree
     const cwd = this.d.changes().workdir(scope, profile) ?? undefined;
     const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}) }, caller, false, true, {
       title,

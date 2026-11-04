@@ -1,25 +1,22 @@
-# Board: a kanban board inside every project, with the lanes from the previous Drydock.
+# Board: a kanban board inside every workspace, with the lanes from the previous Drydock.
 name: board
-version: 0.4.0
-description: A kanban board for each project (backlog → queued → in progress → in review → done).
+version: 0.5.0
+description: A kanban board for each workspace (backlog → queued → in progress → in review → done).
 hostApi: ">=0.1 <1"
-
-requires:
-  projects: ">=0.1 <1"
 
 collections:
   - schema/cards.json
 
 capabilities:
-  collections: { read: [cards, projects], write: [cards] }
+  collections: { read: [cards, workspaces], write: [cards] }
 
 tools:
   - name: board.move
     description: Move a card to another lane. Runs board.card.move.before, then emits board.card.move.after.
 
 hooks:
-  # a project with unfinished cards cannot be archived
-  - point: projects.project.archive.before
+  # a workspace with unfinished cards cannot be archived
+  - point: workspace.archive.before
 
 provides:
   review:
@@ -30,10 +27,10 @@ provides:
       delete: review
       phaseField: phase
   scopes:
-    # a card is a scope inside its project: its worker posts here and reports to the project's lead
+    # a card is a scope inside its workspace: its worker posts here and reports to the workspace's lead
     - collection: cards
       title: title
-      parent: { field: project, collection: projects }
+      parent: { field: workspace, collection: workspaces }
   cards:
     - kind: card
       description: A board card, live (its title, lane and requirements); expanded, with moves. data { card }
@@ -51,11 +48,11 @@ provides:
       payload: hooks/move.json
 
 ui:
-  - slot: projects.project.tabs
+  - slot: workspace.tabs
     id: board
     label: Board
     order: 20
     view: { kind: iframe, source: ui/board.html }
-  - slot: projects.overview.cards
+  - slot: workspace.overview.cards
     id: in-progress
     view: { kind: catalog, source: ui/in-progress.json }

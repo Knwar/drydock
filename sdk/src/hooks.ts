@@ -12,6 +12,7 @@
 import { z } from 'zod';
 import { Entity, EntityInput } from './entities.js';
 import { Caller } from './grants.js';
+import { WorkspaceDraft } from './workspaces.js';
 
 export const HOST_API_VERSION = '0.1.0';
 
@@ -44,6 +45,11 @@ export const HOOK_POINTS = {
   'entity.save.after': point('event', 'An entity was written, by anyone, including edits made on disk outside Drydock.', z.object({ entity: Entity, previous: Entity.nullable(), caller: Caller })),
   'entity.delete.before': point('filter', 'Before an entity is deleted. Veto to keep it.', z.object({ entity: Entity, caller: Caller })),
   'entity.delete.after': point('event', 'An entity was deleted.', z.object({ entity: Entity, caller: Caller })),
+
+  'workspace.create.before': point('filter', 'Before a workspace is created. Change its fields, or veto.', z.object({ workspace: WorkspaceDraft, caller: Caller })),
+  'workspace.create.after': point('event', 'A workspace was created.', z.object({ workspace: WorkspaceDraft, caller: Caller })),
+  'workspace.archive.before': point('filter', 'Before a workspace is archived. Veto to keep it open.', z.object({ workspace: WorkspaceDraft, caller: Caller })),
+  'workspace.archive.after': point('event', 'A workspace was archived.', z.object({ workspace: WorkspaceDraft, caller: Caller })),
 
   'view.render.before': point('filter', 'Before a view renders. Return changed params or veto.', z.object({ view: z.string(), package: z.string(), params: z.record(z.string(), z.unknown()), caller: Caller })),
   'view.render.after': point('event', 'A view rendered.', z.object({ view: z.string(), package: z.string(), caller: Caller })),

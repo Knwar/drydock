@@ -4,9 +4,9 @@ import { parse } from 'yaml';
 import { entityPath, EntityId, hookCatalog, HOOK_POINTS, Manifest, METHODS, typeOf } from './index.js';
 
 describe('protocol', () => {
-  it('the catalog has the 16 points of the plan, each with a JSON Schema payload', () => {
+  it('the catalog has the 20 points of the plan (with the 4 of workspaces), each with a JSON Schema payload', () => {
     const cat = hookCatalog();
-    assert.equal(cat.length, 16);
+    assert.equal(cat.length, 20);
     for (const h of cat) {
       assert.equal(typeof h.payload, 'object', h.point);
       if (h.point.endsWith('.before') || h.point === 'agent.select') assert.equal(h.kind, 'filter', h.point);

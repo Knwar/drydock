@@ -1,0 +1,337 @@
+// Workspaces, built in: each one a folder on the machine. The record is kept in
+// the library (the list of workspaces); everything that belongs to a workspace
+// (records whose scope is in it: Board's cards, its feed, assignments, change
+// sets) is kept in <folder>/.drydock/, which the store mounts. That folder is
+// Drydock's, not the project's: it is listed in the repository's
+// .git/info/exclude and never committed.
+//
+// A folder comes from disk, is made new, or is cloned from a git link. Git is
+// set up by default; a remote can be added at any time. Drydock never pushes.
+import { execFile } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
+import { WORKSPACES_SCHEMA, type Caller, type DirEntry, type Entity, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
+import { newId } from './files.js';
+import { git, isRepo } from './git.js';
+import type { HookBus } from './hook-bus.js';
+import { isInside } from './library.js';
+import type { PackageManager } from './package-manager.js';
+import type { Scopes } from './scopes.js';
+import type { Store } from './store.js';
+import type { Watcher } from './watcher.js';
+
+const run = promisify(execFile);
+const DAEMON: Caller = { kind: 'daemon' };
+/** records that stay in the library even when their scope is in a workspace: sessions are this machine's */
+const LIBRARY_ONLY = new Set(['workspaces', 'sessions', 'agent_profiles', 'agent_proposals', 'skills']);
+/** the core collections whose `scope` named a project before workspaces */
+const SCOPED = ['posts', 'assignments', 'changesets', 'sessions'];
+
+export class WorkspaceError extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'invalid' | 'not-found' | 'conflict' | 'vetoed' = 'invalid',
+  ) {
+    super(message);
+  }
+}
+
+export interface WorkspacesDeps {
+  store: Store;
+  bus: HookBus;
+  scopes: () => Scopes;
+  watcher: () => Watcher | null;
+  manager: () => PackageManager;
+  kick: () => void;
+  log: (msg: string, data?: object) => void;
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+const expand = (p: string) => resolve(p.replace(/^~(?=$|\/)/, homedir()));
+const draftOf = (e: Entity): WorkspaceDraft => ({ id: e.id, ...(e.props as WorkspaceDraft) });
+
+export class Workspaces {
+  constructor(private d: WorkspacesDeps) {
+    if ((d.store.schema('workspaces')?.version ?? 0) < WORKSPACES_SCHEMA.version) d.store.defineCollection(WORKSPACES_SCHEMA);
+    d.store.placeOf = (collection, _id, props) => this.placeOf(collection, props);
+  }
+
+  /** The workspace a record belongs in: by its scope's parent field (a card's workspace), or its `scope` (posts, change sets). */
+  private placeOf(collection: string, props: Record<string, unknown>): string | null {
+    if (LIBRARY_ONLY.has(collection)) return null;
+    const spec = this.d.scopes().spec(collection);
+    const scope = spec?.parent && typeof props[spec.parent.field] === 'string' ? `${spec.parent.collection}/${props[spec.parent.field]}` : typeof props.scope === 'string' ? props.scope : null;
+    return scope ? this.d.scopes().workspaceOf(scope) : null;
+  }
+
+  private get(id: string): Entity {
+    const w = this.d.store.index.get('workspaces', id);
+    if (!w) throw new WorkspaceError(`there is no workspace ${id}`, 'not-found');
+    return w;
+  }
+
+  /** Mount every workspace whose folder is there (on start). */
+  mountAll(): void {
+    for (const w of this.d.store.index.list('workspaces', 10_000, 0)) if (typeof w.props.folder === 'string') this.mount(w.id, w.props.folder);
+  }
+
+  private mount(id: string, folder: string): boolean {
+    if (!existsSync(folder)) {
+      this.d.store.unmount(id);
+      this.d.watcher()?.unwatchMount(id);
+      this.d.log('workspace folder missing', { id, folder });
+      return false;
+    }
+    const dir = join(folder, '.drydock');
+    mkdirSync(join(dir, 'collections'), { recursive: true });
+    this.d.store.mount(id, dir);
+    this.d.watcher()?.watchMount(id, dir);
+    this.d.store.reconcileMount(id);
+    return true;
+  }
+
+  // ── folders ──
+
+  /** A folder for a workspace: must be absolute, not / or home, and not inside the library. */
+  private checkPath(p: string): string {
+    if (!p.startsWith('~') && !isAbsolute(p)) throw new WorkspaceError('give the folder as a full path');
+    const path = expand(p);
+    if (path === '/' || path === resolve(homedir())) throw new WorkspaceError('pick a folder of its own, not / or your home folder');
+    if (isInside(this.d.store.lib.root, path)) throw new WorkspaceError('a workspace cannot sit inside the Drydock library');
+    return path;
+  }
+
+  private async prepare(choice: FolderChoice): Promise<string> {
+    const path = this.checkPath(choice.path);
+    if (choice.mode === 'existing') {
+      if (!existsSync(path) || !statSync(path).isDirectory()) throw new WorkspaceError(`there is no folder ${path}`, 'not-found');
+    } else if (choice.mode === 'new') {
+      if (existsSync(path) && readdirSync(path).length) throw new WorkspaceError(`${path} is already there and not empty: open it as an existing folder`, 'conflict');
+      mkdirSync(path, { recursive: true });
+    } else {
+      if (existsSync(path)) throw new WorkspaceError(`${path} is already there: clone into a new folder`, 'conflict');
+      if (choice.url.startsWith('-')) throw new WorkspaceError('that is not a git link');
+      if (!existsSync(dirname(path))) throw new WorkspaceError(`there is no folder ${dirname(path)}`, 'not-found');
+      try {
+        // no prompts (a private repository uses the machine's own git sign-in, or fails), and no ext:: transport
+        await run('git', ['-c', 'protocol.ext.allow=never', 'clone', '-q', '--', choice.url, path], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 10 * 60_000, maxBuffer: 8 << 20 });
+      } catch (e) {
+        const msg = String((e as { stderr?: string }).stderr || (e as Error).message).trim().split('\n').filter(Boolean).at(-1) ?? 'git clone failed';
+        throw new WorkspaceError(`could not clone ${choice.url}: ${msg}`);
+      }
+    }
+    return path;
+  }
+
+  /** Git in the folder (unless asked not to), with .drydock/ kept out of it. */
+  private setupGit(folder: string, init: boolean): void {
+    if (!isRepo(folder) && init) git(folder, ['init', '-q', '-b', 'main']);
+    if (!isRepo(folder)) return;
+    const exclude = resolve(folder, git(folder, ['rev-parse', '--git-path', 'info/exclude']));
+    const now = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
+    if (!now.split('\n').some((l) => l.trim() === '.drydock/' || l.trim() === '.drydock')) {
+      mkdirSync(dirname(exclude), { recursive: true });
+      appendFileSync(exclude, `${now && !now.endsWith('\n') ? '\n' : ''}# Drydock's records for this workspace\n.drydock/\n`);
+    }
+  }
+
+  /** The folder remembers which workspace it is, so opening it again finds the same one. */
+  private stamp(folder: string, id: string, name: string): void {
+    mkdirSync(join(folder, '.drydock'), { recursive: true });
+    writeFileSync(join(folder, '.drydock', 'workspace.json'), JSON.stringify({ id, name }, null, 2) + '\n');
+  }
+
+  private stamped(folder: string): string | null {
+    try {
+      const id = JSON.parse(readFileSync(join(folder, '.drydock', 'workspace.json'), 'utf8')).id;
+      return typeof id === 'string' && /^[\w-]{1,64}$/.test(id) ? id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  folderInfo(id: string): FolderInfo {
+    const folder = this.get(id).props.folder;
+    if (typeof folder !== 'string') return { path: null, exists: false, git: false, branch: null, remote: null };
+    const exists = existsSync(folder);
+    const repo = exists && isRepo(folder);
+    const quiet = (args: string[]) => {
+      try {
+        return git(folder, args) || null;
+      } catch {
+        return null;
+      }
+    };
+    return { path: folder, exists, git: repo, branch: repo ? quiet(['branch', '--show-current']) : null, remote: repo ? quiet(['remote', 'get-url', 'origin']) : null };
+  }
+
+  // ── the workspace itself ──
+
+  async create(input: { name: string; description?: string; folder?: FolderChoice; git: boolean }, caller: Caller): Promise<Entity> {
+    if (input.folder) this.checkPath(input.folder.path);
+    const draft: WorkspaceDraft = { name: input.name.trim(), ...(input.description?.trim() ? { description: input.description.trim() } : {}), status: 'active', started: today(), ...(input.folder ? { folder: expand(input.folder.path) } : {}) };
+    const out = await this.d.bus.filter('workspace.create.before', { workspace: draft, caller });
+    if ('veto' in out) throw new WorkspaceError(out.veto.message, 'vetoed');
+    // a filter may change its fields, not where its folder is
+    const { id: _ignored, folder: _f, ...fields } = out.value.workspace;
+    let folder: string | null = null;
+    if (input.folder) {
+      folder = await this.prepare(input.folder);
+      this.setupGit(folder, input.git);
+    }
+    const again = folder ? this.stamped(folder) : null;
+    const id = again && !this.d.store.index.get('workspaces', again) ? again : newId();
+    const saved = this.d.store.write('workspaces', id, { ...fields, name: fields.name || draft.name, status: fields.status ?? 'active', ...(folder ? { folder } : {}) }, null, caller);
+    if (folder) {
+      this.stamp(folder, id, String(saved.props.name));
+      this.mount(id, folder);
+    }
+    this.d.store.index.appendEvent('workspace.create.after', { workspace: draftOf(saved), caller });
+    this.d.kick();
+    return saved;
+  }
+
+  update(id: string, patch: { name?: string; description?: string }, caller: Caller): Entity {
+    const w = this.get(id);
+    const saved = this.d.store.write('workspaces', id, { ...w.props, ...(patch.name ? { name: patch.name.trim() } : {}), ...(patch.description !== undefined ? { description: patch.description.trim() } : {}) }, null, caller);
+    if (typeof saved.props.folder === 'string' && existsSync(saved.props.folder)) this.stamp(saved.props.folder, id, String(saved.props.name));
+    return saved;
+  }
+
+  async archive(id: string, caller: Caller): Promise<Entity> {
+    const w = this.get(id);
+    const out = await this.d.bus.filter('workspace.archive.before', { workspace: draftOf(w), caller });
+    if ('veto' in out) throw new WorkspaceError(out.veto.message, 'vetoed');
+    const saved = this.d.store.write('workspaces', id, { ...w.props, status: 'archived' }, null, caller);
+    this.d.store.index.appendEvent('workspace.archive.after', { workspace: draftOf(saved), caller });
+    this.d.kick();
+    return saved;
+  }
+
+  /** Give a workspace a folder, or point it at where its folder went. Its records move into the folder. */
+  setFolder(id: string, path: string, create: boolean, caller: Caller): Entity {
+    const w = this.get(id);
+    const folder = this.checkPath(path);
+    if (create) mkdirSync(folder, { recursive: true });
+    if (!existsSync(folder)) throw new WorkspaceError(`there is no folder ${folder}`, 'not-found');
+    const other = this.stamped(folder);
+    if (other && other !== id && this.d.store.index.get('workspaces', other)) throw new WorkspaceError(`${folder} is already the folder of ${this.d.store.index.get('workspaces', other)!.props.name}`, 'conflict');
+    const saved = this.d.store.write('workspaces', id, { ...w.props, folder }, null, caller);
+    this.setupGit(folder, false);
+    this.stamp(folder, id, String(saved.props.name));
+    this.mount(id, folder);
+    // what is still in the library (or the old folder's index entries) moves into the folder
+    for (const c of this.d.store.index.collections()) {
+      if (c.archived || c.name === 'notes' || LIBRARY_ONLY.has(c.name)) continue;
+      for (const e of this.d.store.index.list(c.name, 100_000, 0)) {
+        if (e.path.startsWith(`@${id}/`) || this.placeOf(c.name, e.props) !== id) continue;
+        this.d.store.write(c.name, e.id, e.props, e.body, DAEMON);
+      }
+    }
+    return saved;
+  }
+
+  setRemote(id: string, url: string): FolderInfo {
+    const folder = this.get(id).props.folder;
+    if (typeof folder !== 'string' || !existsSync(folder)) throw new WorkspaceError('this workspace has no folder yet', 'conflict');
+    if (url.startsWith('-')) throw new WorkspaceError('that is not a git link');
+    this.setupGit(folder, true);
+    const has = (() => {
+      try {
+        git(folder, ['remote', 'get-url', 'origin']);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    git(folder, ['remote', has ? 'set-url' : 'add', 'origin', url]);
+    return this.folderInfo(id);
+  }
+
+  // ── before workspaces: projects ──
+
+  /**
+   * Projects were a package before 5 Nov 2026. Its records become workspaces
+   * (same ids; a project's `repo` becomes its folder), scopes that named a
+   * project name its workspace, Board is upgraded (it asks again for approval:
+   * it now reads workspaces), and the Projects package is removed, its
+   * collection archived.
+   */
+  async migrateProjects(): Promise<void> {
+    const projects = this.d.store.schema('projects') && !this.d.store.index.collections().find((c) => c.name === 'projects')?.archived ? this.d.store.index.list('projects', 100_000, 0) : [];
+    if (!projects.length && !this.d.manager().list().some((p) => p.name === 'projects')) return;
+    this.d.log('moving projects to workspaces', { projects: projects.length });
+    for (const p of projects) {
+      if (this.d.store.index.get('workspaces', p.id)) continue;
+      const { repo, ...props } = p.props;
+      this.d.store.write('workspaces', p.id, { ...props, status: ['active', 'paused', 'archived'].includes(String(props.status)) ? props.status : 'active' }, null, DAEMON);
+      if (typeof repo === 'string' && existsSync(repo)) this.setFolder(p.id, repo, false, DAEMON);
+    }
+    for (const c of SCOPED) {
+      if (!this.d.store.schema(c)) continue;
+      for (const e of this.d.store.index.list(c, 100_000, 0)) {
+        const fix = (v: unknown) => (typeof v === 'string' && v.startsWith('projects/') ? `workspaces/${v.slice('projects/'.length)}` : v);
+        const props: Record<string, unknown> = { ...e.props, scope: fix(e.props.scope) };
+        if (c === 'changesets' && 'project' in props) {
+          props.workspace = fix(props.project);
+          delete props.project;
+        }
+        if (JSON.stringify(props) !== JSON.stringify(e.props)) this.d.store.write(c, e.id, props, e.body, DAEMON);
+      }
+    }
+    const manager = this.d.manager();
+    for (const p of manager.list()) {
+      if (p.name === 'projects' || !p.requires.projects) continue;
+      if (!String(p.source ?? '').startsWith('bundled:')) {
+        this.d.log('a package still needs projects; upgrade it to use workspaces', { package: p.name });
+        continue;
+      }
+      try {
+        await manager.upgrade(p.name);
+      } catch (e) {
+        this.d.log('could not upgrade a bundled package to workspaces', { package: p.name, error: String(e) });
+      }
+    }
+    if (manager.list().some((p) => p.name === 'projects')) {
+      try {
+        await manager.uninstall('projects');
+      } catch (e) {
+        this.d.log('could not remove the Projects package', { error: String(e) });
+      }
+    }
+  }
+}
+
+// ── the folder browser (owner only) ──
+
+export function listDirs(path?: string): { path: string; parent: string | null; home: string; dirs: DirEntry[] } {
+  const home = resolve(homedir());
+  const at = path ? expand(path) : home;
+  if (!existsSync(at) || !statSync(at).isDirectory()) throw new WorkspaceError(`there is no folder ${at}`, 'not-found');
+  const dirs: DirEntry[] = [];
+  for (const d of readdirSync(at, { withFileTypes: true })) {
+    if (d.name.startsWith('.') || !(d.isDirectory() || (d.isSymbolicLink() && statSafe(join(at, d.name))))) continue;
+    const p = join(at, d.name);
+    dirs.push({ name: d.name, path: p, git: existsSync(join(p, '.git')), workspace: existsSync(join(p, '.drydock', 'workspace.json')) });
+    if (dirs.length >= 1000) break;
+  }
+  dirs.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  return { path: at, parent: dirname(at) === at ? null : dirname(at), home, dirs };
+}
+
+const statSafe = (p: string) => {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+export function makeDir(path: string): { path: string } {
+  const at = expand(path);
+  if (!isAbsolute(at)) throw new WorkspaceError('give the folder as a full path');
+  mkdirSync(at, { recursive: true });
+  return { path: at };
+}

@@ -29,10 +29,9 @@ let readOnly: Client;
 
 before(async () => {
   d = await box.start();
-  for (const p of ['projects', 'board']) {
-    await d.client.call('packages.install', { source: join(BUNDLED, p) });
-    await d.client.call('packages.enable', { name: p });
-  }
+  await d.client.call('packages.install', { source: join(BUNDLED, 'board') });
+  await d.client.call('packages.enable', { name: 'board' });
+  await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source: join(import.meta.dirname, '..', 'test-packages', 'guard') })).name });
   agent = await connect((await d.client.call('connections.create', { name: 'claude-code' })).token);
   readOnly = await connect((await d.client.call('connections.create', { name: 'reader', readOnly: true })).token);
 });
@@ -51,9 +50,9 @@ describe('MCP server', () => {
 
   it('offers the core tools and every package tool, under its own name', async () => {
     const names = (await agent.listTools()).tools.map((t) => t.name);
-    for (const t of ['search', 'read_note', 'write_note', 'move_note', 'query_records', 'save_record', 'hook_points', 'projects.create', 'projects.archive', 'board.move']) assert.ok(names.includes(t), t);
+    for (const t of ['search', 'read_note', 'write_note', 'move_note', 'query_records', 'save_record', 'hook_points', 'board.move']) assert.ok(names.includes(t), t);
     const ro = (await readOnly.listTools()).tools.map((t) => t.name);
-    assert.ok(!ro.includes('projects.create'), 'a read-only connection is not offered package tools');
+    assert.ok(!ro.includes('board.move'), 'a read-only connection is not offered package tools');
   });
 
   it('notes: write in folders, link, read back with links, tags and backlinks', async () => {
@@ -71,18 +70,18 @@ describe('MCP server', () => {
   });
 
   it('package tools run with their hooks, and a veto reaches the agent as a refusal', async () => {
-    const { id } = (await call(agent, 'projects.create', { props: { name: 'Agentic' } })).value;
-    const card = (await call(agent, 'save_record', { collection: 'cards', props: { title: 'Wire MCP', project: id, lane: 'in_progress' } })).value;
-    const refused = await call(agent, 'projects.archive', { id });
-    assert.match(refused.error!, /1 card is not done yet/);
-    await call(agent, 'board.move', { id: card.id, to: 'done' });
-    assert.equal((await call(agent, 'projects.archive', { id })).error, null);
+    const { id } = await d.client.call('workspaces.create', { name: 'Agentic' });
+    const card = (await call(agent, 'save_record', { collection: 'cards', props: { title: 'Wire MCP', workspace: id, lane: 'in_progress' } })).value;
+    assert.equal((await call(agent, 'board.move', { id: card.id, to: 'done' })).error, null);
+    assert.equal((await d.client.call('entities.get', { collection: 'cards', id: card.id }))?.props.lane, 'done');
+    // the guard package vetoes a task without an estimate
+    assert.match((await call(agent, 'save_record', { collection: 'tasks', props: { title: 'Guess' } })).error!, /estimate/i);
   });
 
   it('a read-only connection can read but not write; a bad schema comes back as a clear error', async () => {
     assert.equal((await call(readOnly, 'read_note', { name: 'Ideas' })).value.id, 'Ideas');
     assert.match((await call(readOnly, 'write_note', { name: 'X', body: 'no' })).error!, /may not write notes/);
-    assert.match((await call(agent, 'save_record', { collection: 'cards', props: { title: 'no project' } })).error!, /project is required/);
+    assert.match((await call(agent, 'save_record', { collection: 'cards', props: { title: 'no workspace' } })).error!, /workspace is required/);
     assert.match((await call(agent, 'nope')).error!, /no tool nope/);
   });
 

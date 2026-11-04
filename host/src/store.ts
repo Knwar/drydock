@@ -8,7 +8,13 @@
 // (bad JSON, or props its collection's schema rejects) is moved to
 // .drydock/quarantine/ with the reason, and the record leaves the index. A
 // note with broken frontmatter is kept and read as plain text.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+//
+// A workspace with a folder holds its own records there, under
+// <folder>/.drydock/: the store "mounts" it, and their paths read
+// @<workspace>/collections/…. Which records belong to a workspace is the
+// daemon's call (placeOf). While a folder is missing its records stay in the
+// index as they were, untouched.
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { CollectionSchema, entityPath, type Caller, type Entity, type EntityChanged } from '@drydock/sdk';
 import { hashOf, locate, parseEntity, ParseError, serialize, tagLinks, validate, wikiLinks, writeAtomic } from './files.js';
@@ -25,6 +31,10 @@ export class SchemaError extends Error {
 
 export class Store {
   private listeners = new Set<(c: EntityChanged) => void>();
+  /** mounted workspaces: id → <folder>/.drydock */
+  private mounts = new Map<string, string>();
+  /** The workspace a record belongs in (its folder holds it), or null for the library. */
+  placeOf: (collection: string, id: string, props: Record<string, unknown>) => string | null = () => null;
   private collectionListeners = new Set<() => void>();
 
   constructor(
@@ -93,6 +103,55 @@ export class Store {
     return s;
   }
 
+  // ── workspace folders ────────────────────────────────────────────
+
+  mount(id: string, dir: string): void {
+    this.mounts.set(id, dir);
+  }
+
+  unmount(id: string): void {
+    this.mounts.delete(id);
+  }
+
+  mounted(id: string): string | null {
+    return this.mounts.get(id) ?? null;
+  }
+
+  /** Where a path is on disk: in the library, or in a mounted workspace's folder (null while that is missing). */
+  abs(rel: string): string | null {
+    const m = /^@([^/]+)\/(.*)$/.exec(rel);
+    if (!m) return join(this.lib.root, rel);
+    const dir = this.mounts.get(m[1]);
+    return dir ? join(dir, m[2]) : null;
+  }
+
+  /** Where a record goes: its workspace's folder when it belongs to one that is mounted, else the library. */
+  private placed(collection: string, id: string, props: Record<string, unknown>): string {
+    const rel = entityPath(collection, id);
+    const ws = collection === 'notes' ? null : this.placeOf(collection, id, props);
+    return ws && this.mounts.has(ws) ? `@${ws}/${rel}` : rel;
+  }
+
+  /** Index everything in a mounted workspace's folder. */
+  reconcileMount(id: string): number {
+    let changed = 0;
+    for (const rel of this.walkMount(id)) if (this.reconcile(rel)) changed++;
+    for (const rel of this.index.paths().keys()) if (rel.startsWith(`@${id}/`) && !existsSync(this.abs(rel) ?? '') && this.reconcile(rel)) changed++;
+    return changed;
+  }
+
+  private walkMount(id: string): string[] {
+    const dir = this.mounts.get(id);
+    const cols = dir ? join(dir, 'collections') : '';
+    if (!dir || !existsSync(cols)) return [];
+    const out: string[] = [];
+    for (const c of readdirSync(cols)) {
+      const d = join(cols, c);
+      if (!c.startsWith('_') && !c.startsWith('.') && statSync(d).isDirectory()) out.push(...readdirSync(d).map((f) => `@${id}/collections/${c}/${f}`));
+    }
+    return out.filter((rel) => locate(rel));
+  }
+
   // ── reconciling the index with the disk ──────────────────────────
 
   /** Every entity file on disk, library-relative. */
@@ -110,6 +169,7 @@ export class Store {
         const dir = join(this.lib.collections, c);
         if (!c.startsWith('_') && statSync(dir).isDirectory()) out.push(...files(dir, `collections/${c}`));
       }
+    for (const id of this.mounts.keys()) out.push(...this.walkMount(id));
     return out.filter((rel) => locate(rel));
   }
 
@@ -134,7 +194,8 @@ export class Store {
     }
     const at = locate(rel);
     if (!at) return false;
-    const abs = join(this.lib.root, rel);
+    const abs = this.abs(rel);
+    if (!abs) return false; // its workspace's folder is missing: leave it as it was
     const previous = this.index.get(at.collection, at.id);
     let bytes: Buffer;
     let mtime: number;
@@ -172,7 +233,13 @@ export class Store {
     const movedRel = `.drydock/quarantine/${rel}`;
     const moved = join(this.lib.root, movedRel);
     mkdirSync(dirname(moved), { recursive: true });
-    renameSync(join(this.lib.root, rel), moved);
+    try {
+      renameSync(this.abs(rel)!, moved);
+    } catch {
+      // a workspace's folder on another disk
+      copyFileSync(this.abs(rel)!, moved);
+      rmSync(this.abs(rel)!, { force: true });
+    }
     writeFileSync(`${moved}.error.txt`, `${error}\n`);
     this.index.tx(() => {
       this.index.quarantine(rel, movedRel, error);
@@ -247,18 +314,25 @@ export class Store {
       const errors = validate(props, schema);
       if (errors.length) throw new SchemaError(errors);
     }
-    const rel = entityPath(collection, id);
+    const rel = this.placed(collection, id, props);
     const bytes = Buffer.from(serialize(collection, props, collection === 'notes' ? (body ?? '') : null));
     const previous = this.index.get(collection, id);
-    writeAtomic(join(this.lib.root, rel), bytes);
-    const entity = parseEntity(rel, bytes, statSync(join(this.lib.root, rel)).mtimeMs, schema);
+    const abs = this.abs(rel)!;
+    writeAtomic(abs, bytes);
+    // it moved (into its workspace's folder, or to another workspace): the old file goes
+    if (previous && previous.path !== rel) {
+      const old = this.abs(previous.path);
+      if (old) rmSync(old, { force: true });
+    }
+    const entity = parseEntity(rel, bytes, statSync(abs).mtimeMs, schema);
     this.commitSave(entity, previous, caller);
     return this.index.get(collection, id)!;
   }
 
   /** Delete an entity's file and drop it from the index, queuing entity.delete.after. */
   delete(entity: Entity, caller: Caller): void {
-    rmSync(join(this.lib.root, entity.path), { force: true });
+    const abs = this.abs(entity.path);
+    if (abs) rmSync(abs, { force: true });
     this.commitDelete(entity, caller);
   }
 

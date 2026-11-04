@@ -44,7 +44,7 @@
 // ── the bridge to Drydock (all calls run with this package's own grant) ──
 const pending = new Map();
 let next = 1;
-let project = null;
+let workspace = null;
 function call(method, params) {
   const id = next++;
   parent.postMessage({ drydock: 'call', id, method, params }, '*');
@@ -56,7 +56,7 @@ addEventListener('message', (e) => {
   if (!m || typeof m.drydock !== 'string') return;
   if (m.drydock === 'init') {
     for (const [k, v] of Object.entries(m.theme || {})) if (v) document.documentElement.style.setProperty(`--${k}`, v);
-    project = m.context && m.context.project;
+    workspace = m.context && m.context.workspace;
     load();
   } else if (m.drydock === 'result' || m.drydock === 'error') {
     const p = pending.get(m.id);
@@ -86,9 +86,9 @@ function toast(msg) {
 }
 
 async function load() {
-  if (!project) return;
+  if (!workspace) return;
   try {
-    cards = await call('entities.query', { collection: 'cards', where: { project }, limit: 1000 });
+    cards = await call('entities.query', { collection: 'cards', where: { workspace }, limit: 1000 });
     render();
   } catch (e) {
     toast(e.message);
@@ -158,9 +158,9 @@ function render() {
 async function add() {
   const input = document.getElementById('new');
   const title = input.value.trim();
-  if (!title || !project) return;
+  if (!title || !workspace) return;
   try {
-    await call('entities.save', { collection: 'cards', props: { title, project, lane: 'backlog', order: Date.now() } });
+    await call('entities.save', { collection: 'cards', props: { title, workspace, lane: 'backlog', order: Date.now() } });
     input.value = '';
   } catch (e) {
     toast(e.message);

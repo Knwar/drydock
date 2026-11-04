@@ -1,1 +1,0 @@
-{ "type": "object", "required": ["project"], "properties": { "project": { "type": "string", "description": "A project's id" } } }

@@ -140,7 +140,7 @@ ${lines(recent.map((p) => `${p.authorName}: ${cut((p.text ?? p.summary ?? '').re
       // fresh each time: the next message starts a new run
       setImmediate(() => this.d.agents.closeQuietly(session));
     } else if (s.props.origin === 'delegate' || s.props.origin === 'wake') {
-      // on a project or a card, what it said is part of that scope's thread; on Home, its task card shows the result
+      // on a workspace or a card, what it said is part of that scope's thread; on Home, its task card shows the result
       const scope = String(s.props.scope ?? 'home');
       if (scope !== 'home' && end.text) this.post(scope, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'text', text: end.text, session });
       setImmediate(() => this.d.agents.closeQuietly(session));
@@ -162,7 +162,8 @@ ${lines(recent.map((p) => `${p.authorName}: ${cut((p.text ?? p.summary ?? '').re
 
   showCard(caller: Caller, c: { kind: string; package: string | null; data: unknown; summary: string; follows?: string }): string {
     const s = this.sessionOf(caller);
-    if (c.package === null && !['text', 'findings'].includes(c.kind)) throw new HomeError(`an agent shows core cards of kind text or findings; ${c.kind} is not one (name the package that draws it)`);
+    if (c.package === null && !['text', 'findings', 'workspace'].includes(c.kind)) throw new HomeError(`an agent shows core cards of kind text, findings or workspace; ${c.kind} is not one (name the package that draws it)`);
+    if (c.package === null && c.kind === 'workspace' && !this.d.store.index.get('workspaces', String((c.data as { workspace?: unknown })?.workspace ?? ''))) throw new HomeError('a workspace card needs data.workspace: the id of a workspace');
     if (c.package === null && c.kind === 'findings' && !Array.isArray((c.data as { items?: unknown })?.items)) throw new HomeError('a findings card needs data.items: [{ severity, text, where }]');
     if (c.package !== null) {
       const problem = this.d.packages.checkCard(c.package, c.kind, c.data);

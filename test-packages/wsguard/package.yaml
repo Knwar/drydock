@@ -1,0 +1,11 @@
+# A test package for the core's workspace hooks: it vetoes a workspace named
+# "Forbidden", tags every new one's description; it listens for created ones.
+name: wsguard
+version: 0.1.0
+description: Guards new workspaces.
+hostApi: ">=0.1 <1"
+hooks:
+  - point: workspace.create.before
+  - point: workspace.create.after
+capabilities:
+  collections: { read: [workspaces] }

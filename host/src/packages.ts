@@ -86,6 +86,8 @@ export const CORE_SLOTS: Slot[] = [
   { id: 'shell.pages', accepts: 'view', description: 'A page of its own, at #/p/<package>/<id>', provider: null },
   { id: 'shell.commands', accepts: 'command', description: 'An entry in the command palette (⌘K)', provider: null },
   { id: 'shell.settings', accepts: 'view', description: 'A section on the Settings page', provider: null },
+  { id: 'workspace.tabs', accepts: 'view', description: 'A module of a workspace, shown as a tab on its page. The view gets context.workspace, the workspace’s id.', provider: null },
+  { id: 'workspace.overview.cards', accepts: 'view', description: 'A card on a workspace’s Overview tab. The view gets context.workspace, the workspace’s id.', provider: null },
 ];
 
 export interface Slot {

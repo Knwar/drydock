@@ -1,5 +1,5 @@
 // The home feed: what the user and the agents say, in one place per scope
-// (Home for the main agent; a project or a card for the agents working there).
+// (Home for the main agent; a workspace or a card for the agents working there).
 // A post is a message, a one-line update, or a card: a widget with a plain-text
 // summary, drawn by the core (task, approval, learning, text) or by a package.
 import { z } from 'zod';
@@ -9,7 +9,7 @@ export const PostKind = z.enum(['text', 'line', 'card']);
 export type PostKind = z.infer<typeof PostKind>;
 
 /** The core's card kinds; a package's are `<package>.<kind>`. */
-export const CoreCardKind = z.enum(['task', 'approval', 'learning', 'text', 'findings']);
+export const CoreCardKind = z.enum(['task', 'approval', 'learning', 'text', 'findings', 'workspace', 'change', 'review', 'applied']);
 
 export const PostCard = z.object({
   /** null for the core's own kinds */
@@ -27,7 +27,7 @@ export const POSTS_SCHEMA: CollectionSchema = {
   version: 1,
   views: [],
   fields: {
-    scope: { type: 'text', required: true, multiple: false, description: 'Where it was posted: home, or a scope such as projects/<id>' },
+    scope: { type: 'text', required: true, multiple: false, description: 'Where it was posted: home, or a scope such as workspaces/<id>' },
     author: { type: 'text', required: true, multiple: false, description: 'user, agent:<profile id>, package:<name> or daemon' },
     authorName: { type: 'text', required: true, multiple: false, description: 'Who, as shown' },
     kind: { type: 'select', required: true, options: [...PostKind.options], multiple: false, description: 'A message, a one-line update, or a card' },

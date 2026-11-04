@@ -1,20 +1,20 @@
 # Base system: everything is a package
 
-**Goal:** every module (Projects, Board, and whatever comes next) is a package that can be switched on or off at any time, with no special treatment from the core. A package can extend the core and other packages, and can offer its own extension points for others to use.
+**Goal:** every module (Board, and whatever comes next) is a package that can be switched on or off at any time, with no special treatment from the core. A package can extend the core and other packages, and can offer its own extension points for others to use.
 
-**Done when:** Projects and Board are packages. Board depends on Projects and adds itself to a project as a tab through a slot that Projects provides. Switching either one off or on updates the app live. Turning off Projects first asks to turn off Board too.
+**Done when:** Projects and Board are packages. Board depends on Projects and adds itself to a project as a tab through a slot that Projects provides. Switching either one off or on updates the app live. Turning off Projects first asks to turn off Board too. (Done. Since 5 Nov 2026 projects are **workspaces, built into the core** (`docs/workspaces-plan.md`): the core provides their hooks and slots, and Board fills them without requiring another package.)
 
 ## What a package can do (all declared in `package.yaml`)
 
 | Key | What it does | Example |
 | --- | --- | --- |
-| `requires` | Other packages it needs, with version ranges. It cannot be on while they are off | `board` requires `projects: ">=0.1 <1"` |
-| `collections` | The data it owns (schema files) | `projects`, `cards` |
-| `hooks` | Handlers on hook points: the core's, or any required package's | `board` vetoes `projects.project.archive.before` while a project still has unfinished cards |
-| `provides.hooks` | **New hook points** this package fires, for others to use. Named `<package>.<name>` | `projects.project.create.before` (filter), `projects.project.create.after` (event) |
-| `provides.slots` | **New UI slots** others can fill. Named `<package>.<name>` | `projects.project.tabs` |
-| `ui` | **UI contributions**: items placed into a slot (the core's or a required package's) | a "Projects" sidebar link; a "Board" project tab |
-| `tools` | Functions its code exposes, callable by the UI (and by agents later) | `projects.create` |
+| `requires` | Other packages it needs, with version ranges. It cannot be on while they are off | a package that adds to Board's cards requires `board: ">=0.5 <1"` |
+| `collections` | The data it owns (schema files) | `cards` |
+| `hooks` | Handlers on hook points: the core's, or any required package's | `board` vetoes the core's `workspace.archive.before` while a workspace still has unfinished cards |
+| `provides.hooks` | **New hook points** this package fires, for others to use. Named `<package>.<name>` | `board.card.move.before` (filter), `board.card.move.after` (event) |
+| `provides.slots` | **New UI slots** others can fill. Named `<package>.<name>` | `<package>.tabs` |
+| `ui` | **UI contributions**: items placed into a slot (the core's or a required package's) | a "Board" tab on each workspace (`workspace.tabs`) |
+| `tools` | Functions its code exposes, callable by the UI and by agents | `board.move` |
 | `capabilities` | What it may read and write, and the secrets it may read by name (`secrets: [github-token]`). The user approves this when enabling it | — |
 
 ## Hooks
@@ -35,12 +35,14 @@ The core provides these slots:
 
 | Slot | Accepts | Rendered as |
 | --- | --- | --- |
-| `shell.sidebar` | links (`label`, `page`; optional `action` for a + button and `list` for items under it) | a sidebar entry; Projects lists its active projects under its heading |
+| `shell.sidebar` | links (`label`, `page`; optional `action` for a + button and `list` for items under it) | a sidebar entry, optionally listing items under its heading |
 | `shell.pages` | views (`view`) | a page at `#/p/<package>/<id>/…` |
 | `shell.commands` | commands (`label`, `action`) | an entry in ⌘K |
 | `shell.settings` | views | a section on the Settings page |
+| `workspace.tabs` | views (`label`, `view`) | a tab on each workspace's page; the view gets `context.workspace` |
+| `workspace.overview.cards` | views | a card on a workspace's Overview (and its card in a feed); gets `context.workspace` |
 
-A package's own slots (`provides.slots`) are rendered wherever its views place a `slot` component. For example, the Projects page shows `projects.project.tabs` as tabs and passes the project's id to each tab's view.
+A package's own slots (`provides.slots`) are rendered wherever its views place a `slot` component. For example, a package's page can show `<package>.tabs` as tabs and pass an id to each tab's view, as the core's workspace page does with `workspace.tabs`.
 
 ## Views: how a package draws UI
 
@@ -60,7 +62,7 @@ A package's own slots (`provides.slots`) are rendered wherever its views place a
 
 ## Bundled packages
 
-The repo's `packages/` folder holds the first-party packages. `drydock init` installs and enables them, so a new library starts with Projects and Board.
+The repo's `packages/` folder holds the first-party packages. `drydock init` installs and enables them, so a new library starts with Board (workspaces are built in).
 
 ## The iframe bridge
 

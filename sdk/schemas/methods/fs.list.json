@@ -1,0 +1,65 @@
+{
+  "access": "owner",
+  "description": "The folders in a folder (the home folder when none is given), for picking a workspace’s folder. Hidden folders are left out.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      }
+    }
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "parent": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "home": {
+        "type": "string"
+      },
+      "dirs": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "git": {
+              "type": "boolean"
+            },
+            "workspace": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "path",
+            "git",
+            "workspace"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "path",
+      "parent",
+      "home",
+      "dirs"
+    ],
+    "additionalProperties": false
+  }
+}

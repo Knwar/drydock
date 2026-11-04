@@ -19,6 +19,7 @@ import { ProfileError, type Profiles } from './profiles.js';
 import { HomeError, type Home } from './home.js';
 import { ScopeError, type Scopes } from './scopes.js';
 import { ChangeError, type Changes } from './changes.js';
+import { listDirs, makeDir, WorkspaceError, type Workspaces } from './workspaces.js';
 import { policyOf, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
@@ -41,6 +42,7 @@ export interface Services {
   home: Home;
   scopes: Scopes;
   changes: Changes;
+  workspaces: Workspaces;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -107,6 +109,18 @@ function skillCall<T>(fn: () => T): T {
 function changeCall<T>(fn: () => T): T {
   const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, forbidden: ErrorCode.Forbidden, conflict: ErrorCode.Conflict };
   const fault = (e: unknown) => (e instanceof ChangeError ? new Fault(code[e.kind], e.message) : e);
+  try {
+    const out = fn();
+    return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
+  } catch (e) {
+    throw fault(e);
+  }
+}
+
+/** Run a workspaces call; its errors are the caller's to see. */
+function workspaceCall<T>(fn: () => T): T {
+  const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict, vetoed: ErrorCode.Vetoed };
+  const fault = (e: unknown) => (e instanceof WorkspaceError ? new Fault(code[e.kind], e.message) : e);
   try {
     const out = fn();
     return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
@@ -568,6 +582,14 @@ Answer with one JSON object and nothing else:
     if (!canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not hand work to other agents');
     return homeCall(() => scopeCall(() => agentCall(() => s.home.delegate(callerOf(p), agent, task, scope))));
   },
+  'workspaces.create': (input, p, s) => workspaceCall(() => s.workspaces.create(input, callerOf(p))),
+  'workspaces.update': ({ id, name, description }, p, s) => workspaceCall(() => s.workspaces.update(id, { name, description }, callerOf(p))),
+  'workspaces.archive': ({ id }, p, s) => workspaceCall(() => s.workspaces.archive(id, callerOf(p))),
+  'workspaces.folder': ({ id }, _p, s) => workspaceCall(() => s.workspaces.folderInfo(id)),
+  'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
+  'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
+  'fs.list': ({ path }) => workspaceCall(() => listDirs(path)),
+  'fs.mkdir': ({ path }) => workspaceCall(() => makeDir(path)),
   'changes.get': ({ id }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.info(id))),
   'changes.diff': ({ id, path, since }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.diff(id, path, since))),
   'changes.file': ({ id, path }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.file(id, path))),

@@ -111,6 +111,10 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `changes.get` / `.diff` / `.file` | owner | a change set (items, versions, comments); a file's or held record's diff (`since: base` or `comment`); an image from the card's branch |
 | `changes.comment` / `.approve` / `.reject` / `.undo` / `.undoAuto` | owner | send a card back to its worker; approve (merge the branch, apply held edits) one card or a phase; turn down; undo an approval, or a note an agent made at once |
 | `changes.submit` / `.review` | agent | a worker on a card submits its work; the card's reviewer approves it for the user or sends it back |
+| `workspaces.create` | owner | start a workspace: name, what it is, and a folder (`existing`, `new`, or `clone` from a git link); git set up unless `git: false`; runs `workspace.create.before`, emits `.after` |
+| `workspaces.update` / `.archive` | owner | rename or describe it; archive it (`workspace.archive.before` may veto) |
+| `workspaces.folder` / `.setFolder` / `.setRemote` | owner | its folder (there or not, git branch, remote); give it a folder or point it at where its folder moved (its records move in); set its git remote. Drydock never pushes |
+| `fs.list` / `fs.mkdir` | owner | the folder browser: folders in a folder (marked git and workspace), and making one |
 | `subscribe` | granted | WebSocket only: live notifications (below) |
 
 ## Notifications (WebSocket)
@@ -143,9 +147,11 @@ Standard JSON-RPC codes, plus:
 
 An entity's id is its file name without the extension; a note's id includes its folders (`Projects/Plan`). Edits made on disk by any tool are picked up, indexed and turned into `entity.save.after` / `entity.delete.after` events. A record an outside edit breaks is moved to `.drydock/quarantine/` with a `.error.txt` beside it. A note with broken frontmatter stays and is read as plain text.
 
+A workspace with a folder keeps what belongs to it (records whose scope is in it: its cards, posts, assignments, change sets) in `<folder>/.drydock/collections/`; their paths read `@<workspace>/collections/…`. The workspace record itself, sessions and agents stay in the library. While a folder is missing, its records stay in the index untouched.
+
 ## Packages
 
-How packages work (the manifest, hooks they use and provide, UI slots, catalog and iframe views, the bridge, dependencies) is in `docs/base-system.md`; `packages/projects` and `packages/board` are complete examples. In short, a package's main module default-exports `{ hooks, tools }`, and hook handlers receive:
+How packages work (the manifest, hooks they use and provide, UI slots, catalog and iframe views, the bridge, dependencies) is in `docs/base-system.md`; `packages/board` is a complete example. In short, a package's main module default-exports `{ hooks, tools }`, and hook handlers receive:
 
 - **filters** (`*.before`, `agent.select`): `(payload, ctx)`; return nothing, `{ value }` or `{ veto: { code, message } }`. `ctx.host` can only read. 200 ms timeout by default (`timeout_ms` up to 2000).
 - **events** (`*.after`): `(event, ctx)` where `event = { id, point, payload, attempt }`. Throw to be retried (backoff from 2 s, 5 attempts, then the dead-letter list). Use `event.id` to dedupe: delivery is at least once.

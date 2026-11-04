@@ -1,0 +1,162 @@
+// Workspaces (W1): built in, each a folder on the machine. A new folder, an
+// existing one, or a git repository cloned into one; git set up by default
+// with .drydock/ kept out of it; what belongs to a workspace (Board's cards,
+// its feed) is kept in its folder; a moved folder can be pointed at again;
+// the core's workspace hooks reach packages. Projects from before become
+// workspaces.
+import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { ErrorCode, RpcFault } from '@drydock/sdk';
+import { Sandbox, until, type Proc } from './helpers.js';
+
+const box = new Sandbox();
+const where = join(box.dir, 'work');
+let d: Proc;
+const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
+const fault = (code: number, re?: RegExp) => (e: RpcFault) => e.code === code && (!re || re.test(e.message));
+const card = (workspace: string, title: string) => d.client.call('entities.save', { collection: 'cards', props: { title, workspace, lane: 'backlog' } });
+
+before(async () => {
+  mkdirSync(where, { recursive: true });
+  d = await box.start();
+  for (const source of ['bundled:board', join(import.meta.dirname, '..', 'test-packages', 'wsguard')]) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
+});
+after(async () => {
+  await d?.kill();
+  box.cleanup();
+});
+
+describe('starting a workspace', () => {
+  let id: string;
+  const folder = join(where, 'Punjab Garage');
+
+  it('in a new folder: git is set up, and .drydock/ is kept out of it', async () => {
+    const w = await d.client.call('workspaces.create', { name: 'Punjab Garage', description: 'A booking site', folder: { mode: 'new', path: folder } });
+    id = w.id;
+    assert.equal(w.props.folder, folder);
+    assert.equal(w.props.description, 'A booking site (checked)', 'a package’s workspace.create.before changed it');
+    assert.ok(existsSync(join(folder, '.git')));
+    assert.match(readFileSync(join(folder, '.git', 'info', 'exclude'), 'utf8'), /^\.drydock\/$/m);
+    assert.deepEqual(JSON.parse(readFileSync(join(folder, '.drydock', 'workspace.json'), 'utf8')), { id, name: 'Punjab Garage' });
+    assert.deepEqual(await d.client.call('workspaces.folder', { id }), { path: folder, exists: true, git: true, branch: 'main', remote: null });
+  });
+
+  it('what belongs to it is kept in its folder: its cards, its feed', async () => {
+    const c = await card(id, 'Wire the booking form');
+    assert.ok(existsSync(join(folder, '.drydock', 'collections', 'cards', `${c.id}.json`)));
+    assert.ok(!existsSync(join(box.library, 'collections', 'cards', `${c.id}.json`)), 'not in the library');
+    await d.client.call('scopes.say', { scope: `workspaces/${id}`, text: 'Kick-off on Monday' });
+    const post = (await d.client.call('home.feed', { scope: `workspaces/${id}` })).at(-1)!;
+    assert.ok(existsSync(join(folder, '.drydock', 'collections', 'posts', `${post.id}.json`)));
+    assert.ok(existsSync(join(box.library, 'collections', 'workspaces', `${id}.json`)), 'the workspace itself is listed in the library');
+    assert.equal(git(folder, 'status', '--porcelain'), '', 'nothing of Drydock’s shows in its git');
+  });
+
+  it('an edit made in the folder is picked up', async () => {
+    writeFileSync(join(folder, '.drydock', 'collections', 'cards', 'by-hand.json'), JSON.stringify({ title: 'Written by hand', workspace: id, lane: 'queued' }));
+    await until(async () => (await d.client.call('entities.get', { collection: 'cards', id: 'by-hand' })) ?? null, 5000, 'the card written by hand');
+  });
+
+  it('a remote can be added; Drydock never pushes', async () => {
+    const f = await d.client.call('workspaces.setRemote', { id, url: 'https://github.com/example/garage.git' });
+    assert.equal(f.remote, 'https://github.com/example/garage.git');
+  });
+
+  it('a moved folder shows as missing, keeps its records, and can be pointed at again', async () => {
+    const moved = join(where, 'Garage (moved)');
+    await d.stop();
+    renameSync(folder, moved);
+    d = await box.start();
+    assert.equal((await d.client.call('workspaces.folder', { id })).exists, false);
+    assert.ok(await d.client.call('entities.get', { collection: 'cards', id: 'by-hand' }), 'its cards stay known while it is missing');
+    await d.client.call('workspaces.setFolder', { id, path: moved });
+    assert.equal((await d.client.call('workspaces.folder', { id })).exists, true);
+    const c = await card(id, 'After the move');
+    assert.ok(existsSync(join(moved, '.drydock', 'collections', 'cards', `${c.id}.json`)));
+  });
+
+  it('a package can veto one', async () => {
+    await assert.rejects(d.client.call('workspaces.create', { name: 'Forbidden' }), fault(ErrorCode.Vetoed, /not allowed/));
+  });
+
+  it('refuses a folder that is not empty when asked for a new one, or one inside the library', async () => {
+    await assert.rejects(d.client.call('workspaces.create', { name: 'Again', folder: { mode: 'new', path: join(where, 'Garage (moved)') } }), fault(ErrorCode.Conflict, /not empty/));
+    await assert.rejects(d.client.call('workspaces.create', { name: 'Inside', folder: { mode: 'new', path: join(box.library, 'x') } }), fault(ErrorCode.InvalidParams, /inside the Drydock library/));
+    await assert.rejects(d.client.call('workspaces.create', { name: 'Relative', folder: { mode: 'new', path: 'x' } }), fault(ErrorCode.InvalidParams, /full path/));
+  });
+});
+
+describe('other folders', () => {
+  it('an existing folder without git, when asked not to set it up', async () => {
+    const folder = join(where, 'Notes');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'idea.txt'), 'hello');
+    const w = await d.client.call('workspaces.create', { name: 'Notes', folder: { mode: 'existing', path: folder }, git: false });
+    assert.equal((await d.client.call('workspaces.folder', { id: w.id })).git, false);
+    assert.ok(!existsSync(join(folder, '.git')));
+  });
+
+  it('a git repository cloned into a new folder', async () => {
+    const origin = join(box.dir, 'origin');
+    mkdirSync(origin);
+    git(origin, 'init', '-q', '-b', 'trunk');
+    writeFileSync(join(origin, 'README.md'), '# App\n');
+    git(origin, 'add', '-A');
+    git(origin, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'start');
+    const folder = join(where, 'App');
+    const w = await d.client.call('workspaces.create', { name: 'App', folder: { mode: 'clone', path: folder, url: origin } });
+    assert.equal(readFileSync(join(folder, 'README.md'), 'utf8'), '# App\n');
+    const f = await d.client.call('workspaces.folder', { id: w.id });
+    assert.deepEqual([f.git, f.branch, f.remote], [true, 'trunk', origin]);
+    await assert.rejects(d.client.call('workspaces.create', { name: 'Bad', folder: { mode: 'clone', path: join(where, 'Bad'), url: join(box.dir, 'nothing-here') } }), fault(ErrorCode.InvalidParams, /could not clone/));
+  });
+
+  it('a workspace without a folder gets one later, and its records move into it', async () => {
+    const w = await d.client.call('workspaces.create', { name: 'Later' });
+    const c = await card(w.id, 'Before it had a folder');
+    assert.ok(existsSync(join(box.library, 'collections', 'cards', `${c.id}.json`)));
+    const folder = join(where, 'Later');
+    await d.client.call('workspaces.setFolder', { id: w.id, path: folder, create: true });
+    assert.ok(existsSync(join(folder, '.drydock', 'collections', 'cards', `${c.id}.json`)));
+    assert.ok(!existsSync(join(box.library, 'collections', 'cards', `${c.id}.json`)));
+  });
+
+  it('the folder browser lists folders, which are git repositories and which are workspaces', async () => {
+    mkdirSync(join(where, '.hidden'));
+    const l = await d.client.call('fs.list', { path: where });
+    assert.equal(l.path, where);
+    const byName = Object.fromEntries(l.dirs.map((x) => [x.name, [x.git, x.workspace]]));
+    assert.deepEqual(byName.App, [true, true]);
+    assert.deepEqual(byName.Notes, [false, true]);
+    assert.ok(!('.hidden' in byName));
+    assert.deepEqual(await d.client.call('fs.mkdir', { path: join(where, 'Fresh') }), { path: join(where, 'Fresh') });
+  });
+});
+
+describe('projects from before', () => {
+  const old = new Sandbox();
+  after(() => old.cleanup());
+
+  it('become workspaces with the same ids; scopes that named them name the workspace', async () => {
+    let p = await old.start();
+    await p.stop();
+    const put = (rel: string, data: object) => {
+      mkdirSync(join(old.library, rel, '..'), { recursive: true });
+      writeFileSync(join(old.library, rel), JSON.stringify(data, null, 2));
+    };
+    put('collections/projects/schema.json', { name: 'projects', title: 'Projects', owner: 'projects', version: 2, fields: { name: { type: 'text', required: true } } });
+    put('collections/projects/p1.json', { name: 'Punjab Garage', description: 'Bookings', status: 'active', started: '2026-10-30' });
+    put('collections/posts/x1.json', { scope: 'projects/p1', author: 'user', authorName: 'You', kind: 'text', text: 'Hello', at: '2026-11-01T10:00:00.000Z' });
+    p = await old.start();
+    try {
+      const w = await p.client.call('entities.get', { collection: 'workspaces', id: 'p1' });
+      assert.deepEqual([w?.props.name, w?.props.description, w?.props.status, w?.props.started], ['Punjab Garage', 'Bookings', 'active', '2026-10-30']);
+      assert.equal((await p.client.call('entities.get', { collection: 'posts', id: 'x1' }))?.props.scope, 'workspaces/p1');
+    } finally {
+      await p.kill();
+    }
+  });
+});

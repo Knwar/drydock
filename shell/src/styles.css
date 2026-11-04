@@ -330,3 +330,15 @@ a.hm-rail-item:hover{color:var(--accent)}
 .rv-foot{padding:10px 16px;border-top:1px solid var(--border);gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .rv-foot>.muted:first-child{margin-right:auto}
 kbd{font-family:ui-monospace,monospace;font-size:11px;border:1px solid var(--border2);border-bottom-width:2px;border-radius:4px;padding:0 4px}
+
+/* workspaces: the folder picker and the new-workspace form */
+.fp{border:1px solid var(--border);border-radius:8px;background:var(--surface);overflow:hidden}
+.fp-bar{padding:8px 10px;gap:6px}
+.fp-path{flex:1;min-width:0;font-size:12.5px}
+.fp-list{max-height:280px;overflow-y:auto;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
+.fp-item{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;background:none;font:inherit;text-align:left;padding:6px 12px;color:inherit;cursor:pointer}
+.fp-item:hover{background:var(--hover)}
+.ws-folder{border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin:0}
+.ws-mode{border:1px solid var(--border2);border-radius:6px;padding:5px 10px;cursor:pointer;display:flex;gap:6px;align-items:center}
+.ws-mode.on{border-color:var(--accent);background:var(--hover)}
+.ws-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}

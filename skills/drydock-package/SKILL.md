@@ -37,13 +37,13 @@ hostApi: ">=0.1 <1"           # always this, for now
 main: src/index.ts            # the default; may be left out
 
 requires:                     # other packages it needs, with version ranges (it cannot be on while they are off)
-  projects: ">=0.1 <1"
+  board: ">=0.5 <1"           # leave out when it needs none; workspaces are built in, not a package
 
 collections:                  # the data it owns
   - schema/books.json
 
 capabilities:                 # what it may touch; the user approves this; ask for no more than it needs
-  collections: { read: [books, projects], write: [books] }   # writing implies reading; never write another package's data
+  collections: { read: [books, workspaces], write: [books] }   # writing implies reading; never write another package's data
   secrets: [goodreads-token]  # only if it must; the user sets the value in Settings
   # spawnAgents: true         # only if it starts agent sessions
 
@@ -96,7 +96,7 @@ ui:                           # what it places into slots; ids unique within the
     "title":  { "type": "text", "required": true, "description": "Title" },
     "status": { "type": "select", "options": ["to-read", "reading", "read"], "required": true },
     "rating": { "type": "number" },
-    "project": { "type": "relation", "collection": "projects" } } }
+    "workspace": { "type": "relation", "collection": "workspaces" } } }
 ```
 
 Field types: `text`, `number`, `date` (YYYY-MM-DD), `select` (with `options`), `relation` (with `collection`), `file`, `boolean`; `multiple: true` holds a list. Each record is a JSON file on disk; saves that break the schema are refused. `notes` and `sessions` are reserved.
@@ -162,8 +162,10 @@ Slots the core provides:
 | `shell.pages` | a view | `view`; shown at `#/p/<package>/<id>` |
 | `shell.commands` | a command in ⌘K | `label`, `action` |
 | `shell.settings` | a view | `view`; a section in Settings |
+| `workspace.tabs` | a view | `label`, `view`; a tab on each workspace's page (the view gets `context.workspace`, its id) |
+| `workspace.overview.cards` | a view | `view`; a card on a workspace's Overview (gets `context.workspace`) |
 
-Other packages provide slots too (Projects: `projects.project.tabs`, `projects.overview.cards`, whose views get `context.project`); fill them only if you `require` that package.
+Workspaces are built into Drydock: their hooks are the core's (`workspace.create.before`/`.after`, `workspace.archive.before`/`.after`; the payload's `workspace` has `id`, `name`, `description`, `status`, `folder`). Other packages provide slots too; fill them only if you `require` that package.
 
 **Views.** `catalog` (preferred): a JSON tree the shell draws with its own components; no package code runs in the browser. `collection`: `{ kind: collection, collection: books }`, the generic table and form. `iframe`: your own HTML, sandboxed, for what the catalog cannot do (see `packages/board/ui/board.html` in the Drydock repo).
 
@@ -184,7 +186,7 @@ A catalog file is `{ "bind": { "<name>": <query> }, "root": <node> }`. Nodes:
 
 A query is `{ "method": "entities.list" | "entities.query" | "entities.get" | "entities.backlinks" | "search" | "collections.list", "params": {…} }`, run with the package's own permissions. An action is `{ "type": "navigate", "page": "<id>", "params": [] }` or `{ "type": "tool", "tool": "<package>.<tool>", "args": {} }`, with optional `then` (the next action; `{{result}}` is this one's result) and `confirm` (a question to ask first).
 
-Templates in strings: `{{params.0}}` (the page's route params), `{{item.props.title}}` (a table row), `{{<bind name>.props.x}}`, `{{context.project}}` (what a slot's provider passes), `{{result.id}}`.
+Templates in strings: `{{params.0}}` (the page's route params), `{{item.props.title}}` (a table row), `{{<bind name>.props.x}}`, `{{context.workspace}}` (what a slot's provider passes), `{{result.id}}`.
 
 ## Before you hand it over
 

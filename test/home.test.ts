@@ -96,7 +96,7 @@ describe('handing work on', () => {
 
   it('agents show cards in their own scope; only agent sessions post', async () => {
     await d.client.call('home.send', { text: 'card: remember the MOT on Friday' });
-    await until(async () => ((await lastFrom('Drydock'))?.text?.includes('Card: shown / an agent shows core cards of kind text or findings; nonsense is not one') ? true : null), 30_000, 'the card');
+    await until(async () => ((await lastFrom('Drydock'))?.text?.includes('Card: shown / an agent shows core cards of kind text, findings or workspace; nonsense is not one') ? true : null), 30_000, 'the card');
     const c = (await feed()).find((p) => p.card?.kind === 'text')!;
     assert.deepEqual([c.scope, c.summary, (c.card!.data as { body: string }).body], ['home', 'A highlighted note', 'remember the MOT on Friday']);
     await assert.rejects(d.client.call('home.post', { text: 'x' }), /only an agent session/);

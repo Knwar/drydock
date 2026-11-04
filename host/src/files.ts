@@ -14,7 +14,8 @@ export const hashOf = (bytes: Buffer | string) => createHash('sha256').update(by
 
 /** Which entity a library-relative path holds, or null when it holds none. Notes may sit in folders; hidden ones (.obsidian, .trash) are skipped. */
 export function locate(rel: string): { collection: string; id: string } | null {
-  const parts = rel.split('/');
+  // a workspace's records: @<workspace>/collections/… inside its folder's .drydock/
+  const parts = rel.replace(/^@[^/]+\//, '').split('/');
   const stem = (file: string, ext: string) => (file.endsWith(ext) && !file.startsWith('.') ? file.slice(0, -ext.length) : null);
   let found: { collection: string; id: string | null } | null = null;
   if (parts.length >= 2 && parts[0] === 'notes') {

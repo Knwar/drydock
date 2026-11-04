@@ -23,7 +23,7 @@ const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { 
 const feed = async (scope: string) => (await d.client.call('home.feed', { scope, limit: 200 })) as Post[];
 const idle = () => until(async () => ((await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).every((s) => ['closed', 'failed', 'ready'].includes(String(s.props.status))) ? true : null), 30_000, 'agents idle');
 const setOf = async (card: string) => (await d.client.call('entities.query', { collection: 'changesets', where: { scope: `cards/${card}` } })).at(-1);
-const cardIn = async (title: string, phase?: string) => (await d.client.call('entities.save', { collection: 'cards', props: { title, project, lane: 'queued', ...(phase ? { phase } : {}) } })).id;
+const cardIn = async (title: string, phase?: string) => (await d.client.call('entities.save', { collection: 'cards', props: { title, workspace: project, lane: 'queued', ...(phase ? { phase } : {}) } })).id;
 const reviewCard = (title: string) => until(async () => (await feed('home')).find((p) => p.card?.kind === 'review' && (p.card.data as { title: string }).title === title) ?? null, 30_000, `the review of ${title}`);
 
 before(async () => {
@@ -39,8 +39,8 @@ before(async () => {
   d = await box.start();
   await d.client.call('providers.scan');
   await d.client.call('providers.save', { name: 'openai', kind: 'openai', key: 'sk-test-0000000000' });
-  for (const source of ['bundled:projects', 'bundled:board']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
-  project = ((await d.client.call('tools.call', { tool: 'projects.create', args: { props: { name: 'Punjab Garage', repo } } })).result as { id: string }).id;
+  for (const source of ['bundled:board']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
+  project = (await d.client.call('workspaces.create', { name: 'Punjab Garage', folder: { mode: 'existing', path: repo } })).id;
   for (const name of ['Dev', 'Rev']) ids[name] = (await d.client.call('profiles.save', { name, soul: `${name} of the team.`, autonomy: 'ask' })).id;
 });
 after(async () => {
@@ -69,13 +69,13 @@ describe('code held on the card’s branch', () => {
     const posts = await feed(`cards/${card}`);
     assert.ok(posts.some((p) => p.authorName === 'Rev' && p.text?.startsWith('Changes requested on v1')));
     assert.ok(posts.some((p) => p.authorName === 'Rev' && p.text?.startsWith('Reviewed v2: good to go')));
-    assert.ok((await feed(`projects/${project}`)).some((p) => p.kind === 'line' && p.text === 'Wire the booking form: v2 ready for review'));
+    assert.ok((await feed(`workspaces/${project}`)).some((p) => p.kind === 'line' && p.text === 'Wire the booking form: v2 ready for review'));
     await idle();
   });
 
   it('a comment goes back to the same worker, the lead’s scope is told, and v3 shows only what changed since', async () => {
     await d.client.call('changes.comment', { id: cs, text: 'Call it write:form.txt=Final_form', anchor: 'form.txt' });
-    assert.ok((await feed(`projects/${project}`)).some((p) => p.text?.startsWith('Asked for changes on Wire the booking form v2')));
+    assert.ok((await feed(`workspaces/${project}`)).some((p) => p.text?.startsWith('Asked for changes on Wire the booking form v2')));
     await until(async () => ((await d.client.call('changes.get', { id: cs })).changeset.props.version === 3 && (await d.client.call('changes.get', { id: cs })).changeset.props.status === 'ready' ? true : null), 30_000, 'v3 ready');
     const since = (await d.client.call('changes.diff', { id: cs, path: 'form.txt', since: 'comment' })).diff!;
     assert.match(since, /-Booking form v2/);

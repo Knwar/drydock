@@ -1,18 +1,18 @@
 {
   "name": "cards",
   "title": "Cards",
-  "version": 2,
+  "version": 3,
   "fields": {
     "title": {
       "type": "text",
       "required": true,
       "description": "Title"
     },
-    "project": {
+    "workspace": {
       "type": "relation",
-      "collection": "projects",
+      "collection": "workspaces",
       "required": true,
-      "description": "Project"
+      "description": "Workspace"
     },
     "lane": {
       "type": "select",

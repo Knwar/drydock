@@ -1,4 +1,4 @@
-// Scopes and the hierarchy (H3): packages declare scopes (a project; a card
+// Scopes and the hierarchy (H3): a workspace is a scope; packages declare more (a card
 // inside it); agents are assigned with roles; reports go up one level and wake
 // the agent above (blocking issues straight to Home too); agents write only
 // inside their scope; a lead's budget caps runs. Against the fake agent.
@@ -29,10 +29,10 @@ before(async () => {
   d = await box.start();
   await d.client.call('providers.scan');
   await d.client.call('providers.save', { name: 'openai', kind: 'openai', key: 'sk-test-0000000000' });
-  for (const source of ['bundled:projects', 'bundled:board']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
-  project = ((await d.client.call('tools.call', { tool: 'projects.create', args: { props: { name: 'Punjab Garage' } } })).result as { id: string }).id;
-  other = ((await d.client.call('tools.call', { tool: 'projects.create', args: { props: { name: 'Packing list' } } })).result as { id: string }).id;
-  card = (await d.client.call('entities.save', { collection: 'cards', props: { title: 'Wire the booking form', project, lane: 'queued' } })).id;
+  for (const source of ['bundled:board']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
+  project = (await d.client.call('workspaces.create', { name: 'Punjab Garage' })).id;
+  other = (await d.client.call('workspaces.create', { name: 'Packing list' })).id;
+  card = (await d.client.call('entities.save', { collection: 'cards', props: { title: 'Wire the booking form', workspace: project, lane: 'queued' } })).id;
   for (const name of ['Lead', 'Senior', 'Dev']) ids[name] = (await d.client.call('profiles.save', { name, soul: `${name} of the team.`, autonomy: 'ask' })).id;
 });
 after(async () => {
@@ -41,26 +41,26 @@ after(async () => {
 });
 
 describe('scopes', () => {
-  it('a project is a scope; a card is one inside it', async () => {
+  it('a workspace is a scope; a card is one inside it', async () => {
     const c = await d.client.call('scopes.get', { scope: `cards/${card}` });
     assert.equal(c.title, 'Wire the booking form');
-    assert.deepEqual(c.chain, [{ scope: `projects/${project}`, title: 'Punjab Garage' }, { scope: 'home', title: 'Home' }]);
+    assert.deepEqual(c.chain, [{ scope: `workspaces/${project}`, title: 'Punjab Garage' }, { scope: 'home', title: 'Home' }]);
     await assert.rejects(d.client.call('scopes.get', { scope: 'notes/x' }), /is not a scope/);
   });
 
-  it('roles decide who reports to whom: worker → reviewer → the project’s lead → the main agent', async () => {
-    await d.client.call('scopes.assign', { scope: `projects/${project}`, profile: ids.Lead, role: 'lead', budget: 50 });
+  it('roles decide who reports to whom: worker → reviewer → the workspace’s lead → the main agent', async () => {
+    await d.client.call('scopes.assign', { scope: `workspaces/${project}`, profile: ids.Lead, role: 'lead', budget: 50 });
     await d.client.call('scopes.assign', { scope: `cards/${card}`, profile: ids.Senior, role: 'reviewer' });
-    const p = await d.client.call('scopes.get', { scope: `projects/${project}` });
+    const p = await d.client.call('scopes.get', { scope: `workspaces/${project}` });
     assert.deepEqual(p.assignments.map((a) => [a.name, a.role, a.reportsTo]), [['Lead', 'lead', 'Drydock (Home)']]);
-    assert.deepEqual(p.budget, { limit: 50, used: 0, scope: `projects/${project}` });
+    assert.deepEqual(p.budget, { limit: 50, used: 0, scope: `workspaces/${project}` });
     await assert.rejects(d.client.call('scopes.assign', { scope: 'home', profile: ids.Dev, role: 'worker' }), /Home is the main agent/);
   });
 });
 
 describe('the chain at work', () => {
   it('the lead puts a worker on a card; the worker’s report goes up one level at a time, waking each agent above', async () => {
-    await d.client.call('scopes.say', { scope: `projects/${project}`, text: `delegate-card: cards/${card} report: Form built and tested` });
+    await d.client.call('scopes.say', { scope: `workspaces/${project}`, text: `delegate-card: cards/${card} report: Form built and tested` });
     // the worker reported on its card, to the reviewer
     await until(async () => (await feed(`cards/${card}`)).find((p) => p.card?.kind === 'report' && p.authorName === 'Dev') ?? null, 30_000, 'the worker’s report');
     const c = await d.client.call('scopes.get', { scope: `cards/${card}` });
@@ -68,7 +68,7 @@ describe('the chain at work', () => {
     // the reviewer was woken and rolled it up to the lead, who rolled it up to Home
     const line = await until(async () => (await feed('home')).find((p) => p.kind === 'line' && p.text === 'Punjab Garage: Rolled up: Rolled up: Form built and tested') ?? null, 30_000, 'the roll-up on Home');
     assert.equal(line.authorName, 'Lead');
-    assert.ok((await feed(`projects/${project}`)).some((p) => p.kind === 'line' && p.text === 'Senior (Wire the booking form): Rolled up: Form built and tested'));
+    assert.ok((await feed(`workspaces/${project}`)).some((p) => p.kind === 'line' && p.text === 'Senior (Wire the booking form): Rolled up: Form built and tested'));
     assert.equal((await d.client.call('scopes.get', { scope: `cards/${card}` })).assignments.find((a) => a.name === 'Dev')!.headline, 'Form built and tested');
     assert.ok(!(await feed('home')).some((p) => p.text?.includes('Form built and tested') && p.authorName === 'Dev'), 'the worker’s own report does not skip to Home');
     await idle();
@@ -85,14 +85,14 @@ describe('the chain at work', () => {
     await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: `touch-other: ${other}` });
     await until(async () => (await feed(`cards/${card}`)).find((p) => p.authorName === 'Dev' && p.text?.includes('may not change cards outside it')) ?? null, 30_000, 'refused outside');
     await idle();
-    await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: `touch-own: ${card} project=${project}` });
+    await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: `touch-own: ${card} workspace=${project}` });
     await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.lane === 'in_review' ? true : null), 30_000, 'its own card changed');
     await idle();
   });
 
   it('a lead’s budget caps the runs under it, and Home says so', async () => {
-    const used = (await d.client.call('scopes.get', { scope: `projects/${project}` })).budget!.used;
-    await d.client.call('scopes.assign', { scope: `projects/${project}`, profile: ids.Lead, role: 'lead', budget: used });
+    const used = (await d.client.call('scopes.get', { scope: `workspaces/${project}` })).budget!.used;
+    await d.client.call('scopes.assign', { scope: `workspaces/${project}`, profile: ids.Lead, role: 'lead', budget: used });
     await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: 'report: one more' });
     await until(async () => (await feed('home')).find((p) => p.kind === 'line' && p.text?.includes(`Punjab Garage has used its ${used} agent runs for today`)) ?? null, 30_000, 'the budget line');
   });

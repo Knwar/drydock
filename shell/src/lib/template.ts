@@ -1,4 +1,4 @@
-// {{templates}} in catalog views: {{params.0}}, {{project.props.name}}, {{item.id}}.
+// {{templates}} in catalog views: {{params.0}}, {{workspace.props.name}}, {{item.id}}.
 
 const ONE = /^\{\{\s*([^}]+?)\s*\}\}$/;
 const ANY = /\{\{\s*([^}]+?)\s*\}\}/g;

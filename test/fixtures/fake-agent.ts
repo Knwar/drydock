@@ -117,8 +117,8 @@ agent({ name: 'fake' })
       const other = said.includes('touch-other:');
       const arg = said.slice(said.lastIndexOf(other ? 'touch-other:' : 'touch-own:') + (other ? 12 : 10)).trim().split(/\s/)[0];
       const r = other
-        ? await drydock('entities.save', { collection: 'cards', props: { title: 'Sneaky', project: arg, lane: 'backlog' } })
-        : await drydock('entities.save', { collection: 'cards', id: arg, props: { title: 'Wire the booking form', project: said.match(/project=(\S+)/)?.[1], lane: 'in_review' } });
+        ? await drydock('entities.save', { collection: 'cards', props: { title: 'Sneaky', workspace: arg, lane: 'backlog' } })
+        : await drydock('entities.save', { collection: 'cards', id: arg, props: { title: 'Wire the booking form', workspace: said.match(/workspace=(\S+)/)?.[1], lane: 'in_review' } });
       await say(`\nTouch: ${r.error ?? 'saved'}`);
     }
     if (said.includes('delegate:')) {

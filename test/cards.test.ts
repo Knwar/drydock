@@ -24,7 +24,7 @@ before(async () => {
   Object.assign(box.env, { DRYDOCK_ACP_AGENT: JSON.stringify({ command: process.execPath, args: ['--import', TSX, join(import.meta.dirname, 'fixtures', 'fake-agent.ts')] }) });
   d = await box.start();
   await d.client.call('providers.scan');
-  for (const source of ['bundled:projects', 'bundled:board', CARDKIT]) {
+  for (const source of ['bundled:board', CARDKIT]) {
     const p = await d.client.call('packages.install', { source });
     await d.client.call('packages.enable', { name: p.name });
   }
@@ -37,7 +37,7 @@ after(async () => {
 describe('cards from packages', () => {
   it('are declared in package.yaml and listed for the shell', async () => {
     const { cards } = await d.client.call('ui.contributions');
-    assert.deepEqual(cards.map((c) => `${c.package}/${c.kind}`).sort(), ['board/card', 'cardkit/score', 'projects/project']);
+    assert.deepEqual(cards.map((c) => `${c.package}/${c.kind}`).sort(), ['board/card', 'cardkit/score']);
     assert.ok(await d.client.call('ui.catalog', { package: 'board', source: 'ui/card-compact.json' }), 'its catalog views are served');
     assert.ok((await d.client.call('home.catalog')).packages.find((p) => p.name === 'board')!.cards.some((c) => c.kind === 'card'), 'the main agent sees them');
   });

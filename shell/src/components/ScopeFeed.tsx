@@ -1,4 +1,4 @@
-// A scope's feed (a project, a card): its posts, its team with whom each
+// A scope's feed (a workspace, a card): its posts, its team with whom each
 // reports to and their last report, the budget over it, assigning agents, and
 // a message box. Packages place it in their pages with the catalog's `feed` node.
 import type { Role } from '@drydock/sdk';

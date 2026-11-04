@@ -3,7 +3,7 @@
   "required": ["card", "from", "to"],
   "properties": {
     "card": { "type": "string" },
-    "project": { "type": "string" },
+    "workspace": { "type": "string" },
     "from": { "enum": ["backlog", "queued", "in_progress", "in_review", "done"] },
     "to": { "enum": ["backlog", "queued", "in_progress", "in_review", "done"] }
   }

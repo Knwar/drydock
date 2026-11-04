@@ -32,20 +32,22 @@ Projects become **workspaces**, built into Drydock. A workspace is a folder on t
 
 Each milestone is usable on its own and ends with its own check.
 
-### W1. Workspaces built in, as folders
-- [ ] Rename the library: `workspace.yaml` → `library.yaml`, `--workspace` → `--library`, the code's names. Your current library is migrated on start
-- [ ] Workspaces in the core:
-  - the `workspaces` collection (from `projects`); tools `workspace.create` and `workspace.archive`;
+### W1. Workspaces built in, as folders: done
+- [x] Rename the library: `workspace.yaml` → `library.yaml`, `--workspace` → `--library`, the code's names (`LibraryPaths`, `library.changed`). An old config and `workspace.yaml` are migrated when read
+- [x] Workspaces in the core:
+  - the `workspaces` collection (written by Drydock only); methods `workspaces.create`, `.update`, `.archive`, `.folder`, `.setFolder`, `.setRemote`;
   - hooks `workspace.create.before/after` and `workspace.archive.before/after`; slots `workspace.tabs` and `workspace.overview.cards`;
-  - the scope `workspaces`, the card kind `workspace`, the sidebar section, and its pages
-- [ ] Mounting folders:
-  - a workspace's records are read from and written to `<folder>/.drydock/`; the watcher covers each folder;
-  - a missing folder shows as "folder not found" and can be pointed somewhere else
-- [ ] A folder browser served by the daemon (owner only): list folders, make a folder. Folder choice when creating a workspace: existing, new, or clone from a git link into a chosen folder. `git init` by default; add a remote later in the workspace's settings
-- [ ] Board moves onto workspaces (`card.workspace`, the new slot names). Projects as a package is removed. Your projects and their cards migrate into workspaces with no folder
-- **Check:**
-  - Tests: create a workspace in a new folder (git initialised, records in its `.drydock/`), in an existing folder, and from a cloned local repository; a package hooked into `workspace.create.before` can veto; Board cards land in the workspace's folder; a moved folder shows as missing and can be re-pointed.
-  - In the browser: create one of each kind.
+  - the scope `workspaces`, the card kind `workspace` (agents may show it), the sidebar section, its pages, ⌘K entries
+- [x] Mounting folders (`host/src/store.ts`, `host/src/workspaces.ts`):
+  - a workspace's records are read from and written to `<folder>/.drydock/collections/`; the watcher covers each folder; the folder is stamped (`.drydock/workspace.json`) so opening it again finds the same workspace;
+  - a missing folder shows as "not found", its records stay known, and it can be pointed somewhere else
+- [x] A folder browser served by the daemon (owner only), with a path you can type or paste. Choosing the folder when creating a workspace: existing, new, or cloned from a git link into a chosen folder (no prompts; a private repository uses the machine's own git sign-in). `git init` by default, `.drydock/` in `.git/info/exclude`; a remote can be added later on the workspace's Overview
+- [x] Board 0.5 is on workspaces (`card.workspace`, a migration for its cards, the core's slots and archive hook). The Projects package is removed. On start, projects become workspaces with the same ids (a project's `repo` becomes its folder), scopes that named a project name its workspace, bundled Board is upgraded (it asks for approval again: it now reads workspaces), and the Projects package is uninstalled with its collection archived
+- [x] Held changes (H4) use the workspace's folder as the repository; agents on a workspace work in its folder
+- **Check: passed.**
+  - Tests (`test/workspaces.test.ts`): a new folder (git set up, `.drydock/` excluded, cards and posts kept in the folder, the repository's status clean); an edit made in the folder is picked up; a remote added; a moved folder shows as missing and is pointed at again; a package hooked into `workspace.create.before` changes and vetoes; a non-empty, relative, or in-library folder refused; an existing folder without git; a clone (and a failed one); a workspace given a folder later moves its records in; the folder browser; projects from before become workspaces. Board, scopes, held changes, cards and MCP tests moved to workspaces.
+  - On a copy of the user's library: Punjab Garage became a workspace, Board upgraded 0.1.0 → 0.5.0 (waiting for approval), Projects removed with its data archived. In the browser: a workspace cloned from a git repository into a chosen folder; its Board; a card written into the folder.
+  - Not built: agents cannot create or archive workspaces yet (the Projects tools did that); W2 gives the PM what it needs
 
 ### W2. The workspace's home and its PM
 - [ ] The workspace page: the feed and chat (Home's layout) with the PM; Board and other modules as tabs

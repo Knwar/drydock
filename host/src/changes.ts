@@ -1,5 +1,5 @@
 // Changes held for review. An agent working on a card changes nothing live:
-//   - code: the card's project names a git repository; the card gets its own
+//   - code: the card's workspace folder is a git repository; the card gets its own
 //     branch in its own worktree (<library>/.drydock/worktrees/card-<id>),
 //     merged into the repository only when the user approves;
 //   - notes and records: by the collection's review rule (the package's, else
@@ -91,33 +91,40 @@ export class Changes {
     return i > 0 ? (this.d.store.index.get(scope.slice(0, i), scope.slice(i + 1)) ?? null) : null;
   }
 
-  /** The repository code for a scope lives in: the nearest record up its chain with a `repo` that is a git repository. */
+  /** A scope's workspace folder, when it has one and it is there. */
+  private folderOf(scope: string): string | null {
+    const ws = this.d.scopes().workspaceOf(scope);
+    const folder = ws ? this.d.store.index.get('workspaces', ws)?.props.folder : null;
+    return typeof folder === 'string' && existsSync(folder) ? folder : null;
+  }
+
+  /** The repository code for a scope lives in: its workspace's folder, when that is a git repository. */
   private repoOf(scope: string): string | null {
-    for (const s of [scope, ...this.d.scopes().chain(scope)]) {
-      const repo = this.record(s)?.props.repo;
-      if (typeof repo === 'string' && existsSync(join(repo, '.git'))) return repo;
-    }
-    return null;
+    const folder = this.folderOf(scope);
+    return folder && existsSync(join(folder, '.git')) ? folder : null;
   }
 
   /** The scope's change set: the open one, else a new one. */
   private open(scope: string, worker: string | null): Entity {
     const live = this.d.store.index.query('changesets', { scope }, 50).find((c) => !['applied', 'rejected', 'reverted'].includes(String(c.props.status)));
     if (live) return live;
-    const chain = this.d.scopes().chain(scope);
+    const ws = this.d.scopes().workspaceOf(scope);
     const id = newId();
-    return this.d.store.write('changesets', id, { scope, ...(chain[0] && chain[0] !== 'home' ? { project: chain[0] } : {}), status: 'open', version: 0, ...(worker ? { worker } : {}), held: [], items: [], versions: [], comments: [] }, null, { kind: 'daemon' });
+    return this.d.store.write('changesets', id, { scope, ...(ws ? { workspace: `workspaces/${ws}` } : {}), status: 'open', version: 0, ...(worker ? { worker } : {}), held: [], items: [], versions: [], comments: [] }, null, { kind: 'daemon' });
   }
 
   private save(cs: Entity, patch: Record<string, unknown>): Entity {
     return this.d.store.write('changesets', cs.id, { ...cs.props, ...patch }, null, { kind: 'daemon' });
   }
 
-  /** Where an agent on a scope works: the card's worktree on its own branch when its project has a repository, else nothing to set. */
+  /**
+   * Where an agent on a scope works: in its workspace's folder; on a card in a
+   * git workspace, the card's own worktree and branch. Null outside workspaces.
+   */
   workdir(scope: string, worker: string): string | null {
+    const folder = this.folderOf(scope);
     const repo = this.repoOf(scope);
-    // the record that names the repository (a project) is not worked on in a branch: the cards below it are
-    if (!repo || this.record(scope)?.props.repo) return null;
+    if (!folder || !repo || scope.startsWith('workspaces/')) return folder;
     const cs = this.open(scope, worker);
     const slug = scope.replace(/[^\w-]+/g, '-');
     const dir = join(this.d.store.lib.data, 'worktrees', slug);
@@ -233,8 +240,8 @@ export class Changes {
     const rec = this.record(scope);
     const phaseField = rec ? this.phaseField(rec.collection) : null;
     const phase = phaseField && typeof rec!.props[phaseField] === 'string' ? String(rec!.props[phaseField]) : null;
-    const project = cs.props.project as string | undefined;
-    if (project && project !== 'home') this.d.home().post(project, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${scopes.title(scope)}: v${cs.props.version} ready for review${phase ? ` (phase ${phase})` : ''}` });
+    const workspace = cs.props.workspace as string | undefined;
+    if (workspace) this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${scopes.title(scope)}: v${cs.props.version} ready for review${phase ? ` (phase ${phase})` : ''}` });
     let ids = [cs.id];
     let title = scopes.title(scope);
     if (phase && rec) {
@@ -250,8 +257,8 @@ export class Changes {
     const add = code.reduce((n, i) => n + (i.additions ?? 0), 0);
     const del = code.reduce((n, i) => n + (i.deletions ?? 0), 0);
     const counts = [code.length ? `${code.length} code file${code.length > 1 ? 's' : ''} +${add} −${del}` : '', items.filter((i) => i.kind === 'note').length ? `${items.filter((i) => i.kind === 'note').length} note(s)` : '', items.filter((i) => i.kind === 'record').length ? `${items.filter((i) => i.kind === 'record').length} record(s)` : '', items.filter((i) => i.kind === 'media').length ? `${items.filter((i) => i.kind === 'media').length} image(s)` : ''].filter(Boolean).join(' · ');
-    const where = project && project !== 'home' ? scopes.title(project) : '';
-    this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Ready for review: ${title}${where ? ` · ${where}` : ''} (${counts})`, card: { package: null, kind: 'review', data: { ids, title, project: project ?? null, phase, counts } } });
+    const where = workspace ? scopes.title(workspace) : '';
+    this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Ready for review: ${title}${where ? ` · ${where}` : ''} (${counts})`, card: { package: null, kind: 'review', data: { ids, title, workspace: workspace ?? null, phase, counts } } });
   }
 
   private phaseField(collection: string): string | null {
@@ -324,9 +331,9 @@ export class Changes {
     const home = this.d.home();
     const scopes = this.d.scopes();
     home.post(scope, { author: 'user', authorName: 'You', kind: 'text', text: `${anchor ? `On ${anchor}: ` : ''}${text}` });
-    const project = cs.props.project as string | undefined;
+    const workspace = cs.props.workspace as string | undefined;
     // the order stays: the lead is told, the same worker does it
-    if (project && project !== 'home') home.post(project, { author: 'user', authorName: 'You', kind: 'line', text: `Asked for changes on ${scopes.title(scope)} v${version}: ${text.slice(0, 160)}` });
+    if (workspace) home.post(workspace, { author: 'user', authorName: 'You', kind: 'line', text: `Asked for changes on ${scopes.title(scope)} v${version}: ${text.slice(0, 160)}` });
     if (cs.props.worker) scopes.wake(String(cs.props.worker), scope, `The user commented on v${version}${anchor ? ` (on ${anchor})` : ''}: ${text}. Make the change, then \`submit\` again.`, true);
   }
 

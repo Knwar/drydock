@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "The posts of a scope (home, or projects/<id>…), oldest first: the last `limit`. Needs read access to posts.",
+  "description": "The posts of a scope (home, or workspaces/<id>…), oldest first: the last `limit`. Needs read access to posts.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
