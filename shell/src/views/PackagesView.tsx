@@ -16,6 +16,8 @@ function Capabilities({ caps }: { caps: any }) {
       {caps.network !== 'none' && <li>Network: {caps.network}</li>}
       {caps.spawnAgents && <li>May start agents</li>}
       {caps.secrets?.length > 0 && <li>Secrets it may read: {list(caps.secrets)}</li>}
+      {caps.post && <li>May post in workspaces’ and cards’ threads, and wake whoever leads there</li>}
+      {caps.unasked?.length > 0 && <li>Tools agents use without asking you each time (they only read, or only propose what you then approve): {list(caps.unasked)}</li>}
     </ul>
   );
 }

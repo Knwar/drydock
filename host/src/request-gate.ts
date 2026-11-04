@@ -25,6 +25,10 @@ export interface GateRequest {
   hasBody: boolean;
   /** a WebSocket handshake */
   upgrade?: boolean;
+  /** the URL's path, e.g. /pkg/plan/ui/common.js */
+  path?: string;
+  /** Sec-Fetch-Dest: what the page wants it for (script, style, image, font…) */
+  secFetchDest?: string;
 }
 
 export interface GatePolicy {
@@ -58,6 +62,8 @@ export function checkRequest(r: GateRequest, policy: GatePolicy): string | null 
   if (!browser) return null;
   // opening the app from a link elsewhere is a plain page load: it changes nothing and reads nothing back to the other site
   if (r.secFetchSite === 'cross-site' && r.method === 'GET' && r.secFetchMode === 'navigate' && !r.upgrade) return null;
+  // a package's sandboxed page has an opaque origin, so what it loads from its own ui/ folder (its script, styles, images, fonts) arrives cross-site; those are static files and read nothing back
+  if (r.secFetchSite === 'cross-site' && r.method === 'GET' && !r.upgrade && /^\/pkg\/[a-z][a-z0-9-]*\/ui\//.test(r.path ?? '') && ['script', 'style', 'image', 'font'].includes(r.secFetchDest ?? '')) return null;
   if (r.secFetchSite === 'cross-site') return 'cross-site request';
   if (r.origin !== undefined && !policy.origins.has(r.origin.toLowerCase())) return 'request from another site';
   // same-origin page loads and navigations carry no Origin; anything that changes state needs one

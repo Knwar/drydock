@@ -7,6 +7,8 @@ export const Grant = z.object({
   spawnAgents: z.boolean().default(false),
   /** secrets it may read by name (never '*') */
   secrets: z.array(z.string()).default([]),
+  /** post in workspaces' and cards' threads (packages that ask for it) */
+  post: z.boolean().default(false),
 });
 export type Grant = z.infer<typeof Grant>;
 

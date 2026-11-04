@@ -1,0 +1,1 @@
+{ "type": "object", "required": ["phase"], "properties": { "phase": { "type": "string", "description": "A phase’s id" } } }

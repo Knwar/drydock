@@ -1,0 +1,17 @@
+{
+  "name": "phases",
+  "title": "Phases",
+  "version": 1,
+  "fields": {
+    "workspace": { "type": "relation", "collection": "workspaces", "required": true, "description": "Its workspace" },
+    "plan": { "type": "relation", "collection": "plans", "required": true, "description": "The plan it came from" },
+    "key": { "type": "text", "required": true, "description": "Its key in the plan (what other phases depend on)" },
+    "name": { "type": "text", "required": true, "description": "Its name" },
+    "goal": { "type": "text", "required": true, "description": "What is true when it is done" },
+    "order": { "type": "number", "required": true, "description": "Its place in the plan" },
+    "dependsOn": { "type": "text", "multiple": true, "description": "Keys of the phases it waits for" },
+    "vertical": { "type": "text", "description": "Its vertical, when it has one" },
+    "status": { "type": "select", "options": ["planned", "ready", "active", "review", "done"], "required": true, "description": "Planned, ready to start, active (its cards on the board), in review, done" },
+    "points": { "type": "number", "required": true, "description": "Its size in points" }
+  }
+}

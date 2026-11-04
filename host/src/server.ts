@@ -81,7 +81,7 @@ export class ApiServer {
   private gate(req: IncomingMessage, upgrade = false): string | null {
     const h = req.headers;
     return checkRequest(
-      { method: req.method ?? 'GET', host: h.host, origin: h.origin, secFetchSite: h['sec-fetch-site'] as string | undefined, secFetchMode: h['sec-fetch-mode'] as string | undefined, contentType: h['content-type'], hasBody: Number(h['content-length'] ?? 0) > 0 || Boolean(h['transfer-encoding']), upgrade },
+      { method: req.method ?? 'GET', host: h.host, origin: h.origin, secFetchSite: h['sec-fetch-site'] as string | undefined, secFetchMode: h['sec-fetch-mode'] as string | undefined, contentType: h['content-type'], hasBody: Number(h['content-length'] ?? 0) > 0 || Boolean(h['transfer-encoding']), upgrade, path: (req.url ?? '/').split('?')[0], secFetchDest: h['sec-fetch-dest'] as string | undefined },
       this.policy,
     );
   }
@@ -135,7 +135,7 @@ export class ApiServer {
     }
     if (req.method === 'GET' && path.startsWith('/app/')) return this.shell(path.slice('/app/'.length), res);
     const pkgFile = req.method === 'GET' ? /^\/pkg\/([a-z][a-z0-9-]*)\/ui\/(.+)$/.exec(path) : null;
-    if (pkgFile) return this.packageFile(pkgFile[1], pkgFile[2], res);
+    if (pkgFile) return this.packageFile(pkgFile[1], pkgFile[2], res, String(req.headers.host ?? ''));
 
     if (path !== '/rpc') return send(404, { error: 'not found' });
     if (req.method !== 'POST') return send(405, { error: 'POST only' });
@@ -180,7 +180,7 @@ export class ApiServer {
    * with a sandbox policy: the page gets an opaque origin, so it can reach
    * neither the API nor the shell except through the shell's message bridge.
    */
-  private packageFile(name: string, rel: string, res: ServerResponse): void {
+  private packageFile(name: string, rel: string, res: ServerResponse, host: string): void {
     const pkg = this.services.packages.active(name);
     const root = pkg ? join(pkg.dir, 'ui') : null;
     const file = root ? normalize(join(root, decodeURIComponent(rel))) : null;
@@ -188,10 +188,12 @@ export class ApiServer {
       res.writeHead(404, { 'content-type': 'text/plain' }).end('not found');
       return;
     }
+    const own = `http://${host}/pkg/${name}/ui/`;
     res.writeHead(200, {
       'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
       'cache-control': 'no-cache',
-      'content-security-policy': "sandbox allow-scripts allow-forms; default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-ancestors 'self'",
+      // a sandboxed page has an opaque origin, so 'self' names nothing for it in Chrome: its own ui/ folder is named outright (the gate checked the host)
+      'content-security-policy': `sandbox allow-scripts allow-forms; default-src 'self'; script-src 'self' 'unsafe-inline' ${own}; style-src 'self' 'unsafe-inline' ${own}; img-src 'self' ${own} data:; connect-src 'none'; frame-ancestors 'self'`,
       'x-content-type-options': 'nosniff',
     });
     res.end(readFileSync(file));

@@ -4,7 +4,7 @@
 // result, so nothing the schemas do not allow leaves the daemon.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest } from '@drydock/sdk';
+import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest, type ToolCaller } from '@drydock/sdk';
 import { allowed, canCallTool, canRead, canReadSecret, canSpawnAgents, canWrite, type Auth, type Principal } from './auth.js';
 import type { Dispatcher } from './dispatcher.js';
 import type { ExtensionHost } from './ext-host.js';
@@ -129,6 +129,17 @@ function workspaceCall<T>(fn: () => T): T {
   } catch (e) {
     throw fault(e);
   }
+}
+
+/** Who called a package's tool, as the tool sees it: an agent with what it is where it works. */
+function toolCaller(p: Principal, s: Services): ToolCaller {
+  const c = callerOf(p);
+  if (c.kind !== 'agent') return { kind: c.kind };
+  const session = s.store.index.get('sessions', c.id.replace(/^session:/, ''));
+  const prof = session?.props.profile ? s.store.index.get('agent_profiles', String(session.props.profile)) : null;
+  const scope = typeof session?.props.scope === 'string' ? session.props.scope : null;
+  const workspace = scope ? s.scopes.workspaceOf(scope) : null;
+  return { kind: 'agent', ...(prof ? { profile: prof.id, name: String(prof.props.name) } : {}), ...(scope ? { scope } : {}), role: typeof session?.props.role === 'string' ? session.props.role : null, workspace, pm: Boolean(workspace && prof?.props.pm === workspace) };
 }
 
 /** Run a PM call; its errors are the caller's to see. */
@@ -384,7 +395,7 @@ const HANDLERS: Handlers = {
     const out = await s.bus.filter('tool.call.before', { tool, args, caller });
     if ('veto' in out) throw new Fault(ErrorCode.Vetoed, out.veto.message, out.veto);
     try {
-      const result = await s.ext.tool(owner.name, tool, out.value.args);
+      const result = await s.ext.tool(owner.name, tool, out.value.args, toolCaller(p, s));
       s.store.index.appendEvent('tool.call.after', { tool, args: out.value.args, ok: true, caller });
       s.kick();
       return { result };
@@ -445,7 +456,7 @@ const HANDLERS: Handlers = {
 
   'connections.create': ({ name, readOnly }, _p, s) => {
     // an outside agent may read and write the library and call package tools, never manage packages or connections
-    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [] };
+    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], post: false };
     try {
       return { name, token: s.auth.addConnection(name, grant), grant };
     } catch (e) {
@@ -589,6 +600,10 @@ Answer with one JSON object and nothing else:
   'home.send': ({ text, to, attachments }, _p, s) => homeCall(() => agentCall(() => s.home.send(text, to, attachments))),
   'home.attach': ({ name, data }, _p, s) => ({ path: s.home.attach(name, data) }),
   'home.digest': (_params, _p, s) => ({ text: s.home.digest() }),
+  'packages.post': (input, p, s) => {
+    if (p.kind !== 'package' || !p.grant.post) throw new Fault(ErrorCode.Forbidden, 'only a package with the post capability posts in threads');
+    return homeCall(() => ({ post: s.home.packagePost(p.id, input) }));
+  },
   'home.post': ({ text, line }, p, s) => ({ post: homeCall(() => s.home.agentPost(callerOf(p), text, line)) }),
   'home.showCard': (c, p, s) => ({ post: homeCall(() => s.home.showCard(callerOf(p), c)) }),
   'home.catalog': (_params, _p, s) => s.home.catalog(),

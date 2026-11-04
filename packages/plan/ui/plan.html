@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Plan</title>
+<link rel="stylesheet" href="common.css" />
+<style>
+  .waves { display: flex; gap: 12px; align-items: flex-start; overflow-x: auto; padding-bottom: 4px; }
+  .wave { display: flex; flex-direction: column; gap: 10px; min-width: 240px; flex: 1; }
+  .wave > .muted { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  .phase.ready { border-color: var(--a-fg); }
+  .phase.done { opacity: .8; }
+  table { border-collapse: collapse; font-size: 13px; }
+  td, th { padding: 4px 12px 4px 0; text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  section { margin-bottom: 18px; }
+  h3 { margin: 0 0 8px; font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="root" aria-live="polite"></div>
+<script src="common.js"></script>
+<script>
+// A workspace's plan: its phases in waves (a wave runs together once what it
+// waits for is done), each with its progress and cards; the sizing in force,
+// which the workspace can override; and how sizes compared with what cards took.
+let workspace = null;
+
+async function load() {
+  if (!workspace) return;
+  try {
+    const [s, phases, proposed, cards] = await Promise.all([
+      tool('settings', { workspace }),
+      call('entities.query', { collection: 'phases', where: { workspace }, limit: 1000 }),
+      call('entities.query', { collection: 'plans', where: { workspace, status: 'proposed' }, limit: 20 }),
+      call('entities.query', { collection: 'cards', where: { workspace }, limit: 1000 }),
+    ]);
+    render(s, phases, proposed, cards);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function waves(phases) {
+  const by = Object.fromEntries(phases.map((p) => [p.props.key, p]));
+  const depth = {};
+  const d = (p, seen = new Set()) => {
+    if (depth[p.props.key] !== undefined) return depth[p.props.key];
+    if (seen.has(p.props.key)) return 0;
+    seen.add(p.props.key);
+    const deps = (p.props.dependsOn || []).map((k) => by[k]).filter(Boolean);
+    return (depth[p.props.key] = deps.length ? Math.max(...deps.map((x) => d(x, seen))) + 1 : 0);
+  };
+  const out = [];
+  for (const p of [...phases].sort((a, b) => a.props.order - b.props.order)) (out[d(p)] ||= []).push(p);
+  return out.filter(Boolean);
+}
+
+async function actuals(s, cards) {
+  const done = cards.filter((c) => c.props.lane === 'done' && c.props.size).slice(0, 200);
+  const rows = {};
+  for (const c of done) {
+    const sessions = await call('entities.query', { collection: 'sessions', where: { scope: `cards/${c.id}` }, limit: 100 });
+    const r = (rows[c.props.size] ||= { n: 0, runs: 0, turns: 0 });
+    r.n++;
+    r.runs += sessions.length;
+    r.turns += sessions.reduce((n, x) => n + Number(x.props.turns || 0), 0);
+  }
+  return ['XS', 'S', 'M', 'L', 'XL'].filter((k) => rows[k]).map((k) => ({ size: k, points: s.scale[k], ...rows[k] }));
+}
+
+function render(s, phases, proposed, cards) {
+  const root = document.getElementById('root');
+  const parts = [];
+  if (proposed.length) parts.push(el('section', {}, el('div', { class: 'row' }, el('span', { class: 'pill a' }, 'Waiting for you'), el('span', {}, `${proposed.map((p) => p.props.title).join(', ')}: approve it in Chat.`))));
+  if (!phases.length) {
+    parts.push(el('section', { class: 'muted' }, 'No plan yet. Ask the PM in Chat to plan a piece of work: it splits it into phases, each into cards sized as T-shirts, and you approve the outline.'));
+  } else {
+    const cardsOf = (id) => cards.filter((c) => c.props.phase === id);
+    const total = phases.reduce((n, p) => n + p.props.points, 0);
+    const doneP = phases.filter((p) => p.props.status === 'done').reduce((n, p) => n + p.props.points, 0);
+    parts.push(el('section', {},
+      el('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:8px' }, el('h3', {}, 'Phases'), el('span', { class: 'muted' }, `${doneP} of ${total} points done`)),
+      el('div', { class: 'waves' }, ...waves(phases).map((w, i) => el('div', { class: 'wave' },
+        el('div', { class: 'muted' }, i === 0 ? 'First' : w.length > 1 ? `Then, in parallel` : 'Then'),
+        ...w.map((p) => {
+          const mine = cardsOf(p.id);
+          const fin = mine.filter((c) => c.props.lane === 'done').length;
+          const st = p.props.status;
+          return el('div', { class: `phase ${st}` },
+            el('div', { class: 'row', style: 'justify-content:space-between' }, el('h4', {}, p.props.name), el('span', { class: `pill ${st === 'done' ? 'g' : st === 'ready' || st === 'review' ? 'a' : ''}` }, STATUS[st])),
+            el('div', { class: 'muted', style: 'font-size:12.5px;margin:3px 0 6px' }, p.props.goal),
+            mine.length ? el('div', { class: 'bar', title: `${fin} of ${mine.length} cards done` }, el('div', { style: `width:${Math.round((fin / mine.length) * 100)}%` })) : null,
+            el('div', { class: 'row', style: 'justify-content:space-between;margin-top:6px;font-size:12.5px' }, el('span', { class: 'muted' }, `${mine.length ? `${fin}/${mine.length} cards` : `${(p.props.draft || []).length} cards`} · ${p.props.points} pts`), p.props.vertical ? el('span', { class: 'pill' }, p.props.vertical) : null),
+            el('details', {}, el('summary', { class: 'muted', style: 'font-size:12.5px' }, 'Cards'),
+              el('ul', { class: 'cards' }, ...(mine.length ? mine.map((c) => el('li', {}, el('span', { class: 'size' }, c.props.size || '–'), el('span', { class: 't' }, c.props.parent ? `↳ ${c.props.title}` : c.props.title), el('span', { class: 'muted', style: 'font-size:12px' }, c.props.lane.replace('_', ' ')))) : (p.props.draft || []).map((c) => el('li', {}, el('span', { class: 'size' }, c.size), el('span', { class: 't' }, c.title)))))),
+            st === 'ready' ? el('div', { class: 'row', style: 'justify-content:flex-end;margin-top:6px' }, el('button', { class: 'btn primary', onclick: async (e) => { e.target.disabled = true; try { await tool('start_phase', { phase: p.id }); } catch (err) { toast(err.message); e.target.disabled = false; } } }, 'Start')) : null);
+        }))))));
+  }
+  const sizing = el('section', {}, el('details', { open: s.overridden ? true : undefined },
+    el('summary', {}, el('b', {}, 'Sizing'), el('span', { class: 'muted' }, ` · largest card ${s.maxCard} · a phase at most ${s.phaseCap} points · ${s.parallel ? 'independent phases in parallel' : 'one phase at a time'} · ${s.overridden ? 'this workspace’s own' : 'the defaults (Settings › Planning)'}`)),
+    el('div', { style: 'margin-top:10px' }, sizingForm(s, (v) => tool('save_settings', { ...v, workspace }))),
+    s.overridden ? el('button', { class: 'btn', style: 'margin-top:8px', onclick: async () => { try { await tool('save_settings', { workspace, clear: true }); load(); } catch (e) { toast(e.message); } } }, 'Use the defaults again') : null));
+  parts.push(sizing);
+  const table = el('section', {}, el('h3', {}, 'Sizes against what cards took'), el('div', { class: 'muted', id: 'act' }, 'Counting…'));
+  parts.push(table);
+  root.replaceChildren(...parts);
+  actuals(s, cards).then((rows) => {
+    const at = document.getElementById('act');
+    if (!at) return;
+    if (!rows.length) return (at.textContent = 'No sized card is done yet.');
+    at.replaceWith(el('table', {}, el('tr', {}, el('th', {}, 'Size'), el('th', {}, 'Points'), el('th', {}, 'Cards done'), el('th', {}, 'Agent runs each'), el('th', {}, 'Prompts each')),
+      ...rows.map((r) => el('tr', {}, el('td', {}, el('span', { class: 'size' }, r.size)), el('td', {}, String(r.points)), el('td', {}, String(r.n)), el('td', {}, (r.runs / r.n).toFixed(1)), el('td', {}, (r.turns / r.n).toFixed(1))))));
+  });
+}
+
+window.onInit = (_params, context) => { workspace = context.workspace; load(); };
+window.onChanged = (c) => { if (['phases', 'plans', 'cards', 'plan_settings', '*'].includes(c.collection)) load(); };
+</script>
+</body>
+</html>

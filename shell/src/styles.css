@@ -347,3 +347,8 @@ kbd{font-family:ui-monospace,monospace;font-size:11px;border:1px solid var(--bor
 .ws-head{padding:0 0 4px}
 .ws-chat-head{padding:18px 28px 0;max-width:860px;width:100%;box-sizing:border-box;margin:0 auto}
 .ws-member{border:1px solid var(--border);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}
+
+.md-table{overflow-x:auto;margin:6px 0}
+.md-table table{border-collapse:collapse;font-size:13px}
+.md-table th,.md-table td{border:1px solid var(--border);padding:4px 8px;text-align:left;vertical-align:top}
+.md-table th{background:var(--hover);font-weight:600}

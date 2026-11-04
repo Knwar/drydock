@@ -1,0 +1,14 @@
+{
+  "name": "plans",
+  "title": "Plans",
+  "version": 1,
+  "fields": {
+    "workspace": { "type": "relation", "collection": "workspaces", "required": true, "description": "The workspace it plans" },
+    "title": { "type": "text", "required": true, "description": "What it is a plan for" },
+    "status": { "type": "select", "options": ["proposed", "approved", "sent_back", "superseded"], "required": true, "description": "Proposed, approved, sent back to the PM, or replaced by a later one" },
+    "revision": { "type": "boolean", "description": "Changes to an approved plan" },
+    "points": { "type": "number", "description": "Its size in points" },
+    "by": { "type": "text", "description": "Who proposed it" },
+    "comments": { "type": "text", "description": "Why the user sent it back" }
+  }
+}

@@ -555,6 +555,10 @@
           },
           "schema": {
             "type": "string"
+          },
+          "ask": {
+            "default": true,
+            "type": "boolean"
           }
         },
         "required": [
@@ -571,7 +575,8 @@
         "network": "none",
         "connectors": [],
         "spawnAgents": false,
-        "secrets": []
+        "secrets": [],
+        "post": false
       },
       "type": "object",
       "properties": {
@@ -642,6 +647,10 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
           }
+        },
+        "post": {
+          "default": false,
+          "type": "boolean"
         }
       }
     },

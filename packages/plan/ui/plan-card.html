@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Plan</title>
+<link rel="stylesheet" href="common.css" />
+</head>
+<body>
+<div id="root" class="stack" aria-live="polite"></div>
+<script src="common.js"></script>
+<script>
+// A proposed plan (or changes to one): its phases in order, what each waits
+// for, its cards and sizes; the user approves it or sends it back.
+let planId = null;
+let sending = false;
+
+async function load() {
+  if (!planId) return;
+  try {
+    const plan = await call('entities.get', { collection: 'plans', id: planId });
+    if (!plan) return render(null);
+    const s = await tool('settings', { workspace: plan.props.workspace });
+    render(plan, s);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function render(plan, s) {
+  const root = document.getElementById('root');
+  if (!plan) return root.replaceChildren(el('div', { class: 'muted' }, 'This plan is gone.'));
+  const phases = plan.props.draft || [];
+  const st = plan.props.status;
+  const head = el('div', { class: 'row' },
+    el('span', { class: `pill ${st === 'approved' ? 'g' : st === 'proposed' ? 'a' : ''}` }, plan.props.revision ? (st === 'proposed' ? 'Changes to the plan' : `Changes ${st.replace('_', ' ')}`) : st === 'proposed' ? 'Plan' : `Plan ${st.replace('_', ' ')}`),
+    el('b', {}, plan.props.title),
+    el('span', { class: 'muted' }, `${phases.length} phase${phases.length === 1 ? '' : 's'} · ${plan.props.points} points · by ${plan.props.by}`));
+  const names = Object.fromEntries(phases.map((p) => [p.key, p.name]));
+  const list = phases.map((p, i) => {
+    const pts = p.cards.reduce((n, c) => n + (s.scale[c.size] || 0), 0);
+    const deps = (p.dependsOn || []).map((d) => names[d] || d);
+    return el('details', { class: 'phase', open: phases.length <= 3 ? true : undefined },
+      el('summary', {}, el('span', { class: 'row', style: 'display:inline-flex' },
+        el('h4', {}, `${i + 1}. ${p.name}`),
+        el('span', { class: 'muted' }, `${p.cards.length} cards · ${pts} pts`),
+        p.vertical ? el('span', { class: 'pill' }, p.vertical) : null,
+        deps.length ? el('span', { class: 'muted', style: 'font-size:12px' }, `after ${deps.join(', ')}`) : el('span', { class: 'muted', style: 'font-size:12px' }, 'starts first'))),
+      el('div', { class: 'muted', style: 'font-size:13px;margin-top:4px' }, `Goal: ${p.goal}`),
+      el('ul', { class: 'cards' }, ...p.cards.map((c) => el('li', {},
+        el('span', { class: 'size', title: `${s.scale[c.size]} points` }, c.size),
+        el('span', { class: 't' }, c.title, c.done ? el('span', { class: 'muted' }, ` · done when ${c.done}`) : null),
+        c.agent ? el('span', { class: 'muted', style: 'font-size:12px' }, c.agent) : null))));
+  });
+  const parts = [head];
+  if (plan.props.why) parts.push(el('div', { class: 'muted' }, plan.props.why));
+  if ((plan.props.dropping || []).length) parts.push(el('div', { class: 'muted' }, `Drops: ${plan.props.dropping.join(', ')}`));
+  parts.push(...list);
+  if (st === 'sent_back' && plan.props.comments) parts.push(el('div', { class: 'muted' }, `Sent back: ${plan.props.comments}`));
+  if (st === 'proposed') {
+    if (sending) {
+      const box = el('textarea', { class: 'input', rows: '2', placeholder: 'What should change?', 'aria-label': 'What should change' });
+      parts.push(box, el('div', { class: 'row', style: 'justify-content:flex-end' },
+        el('button', { class: 'btn', onclick: () => { sending = false; load(); } }, 'Cancel'),
+        el('button', { class: 'btn primary', onclick: async () => { try { await tool('send_back', { plan: plan.id, comments: box.value }); sending = false; load(); } catch (e) { toast(e.message); } } }, 'Send back')));
+    } else {
+      parts.push(el('div', { class: 'row', style: 'justify-content:flex-end' },
+        el('span', { class: 'muted', style: 'font-size:12px;margin-right:auto' }, `Largest card ${s.maxCard} · a phase at most ${s.phaseCap} points`),
+        el('button', { class: 'btn', onclick: () => { sending = true; load(); } }, 'Send back'),
+        el('button', { class: 'btn primary', onclick: async (e) => { e.target.disabled = true; try { await tool('approve', { plan: plan.id }); load(); } catch (err) { toast(err.message); e.target.disabled = false; } } }, plan.props.revision ? 'Approve the changes' : 'Approve the plan')));
+    }
+  }
+  root.replaceChildren(...parts);
+}
+
+window.onInit = (_params, context) => { planId = context.data && context.data.plan; load(); };
+window.onChanged = (c) => { if (['plans', 'phases', 'plan_settings', '*'].includes(c.collection)) load(); };
+</script>
+</body>
+</html>

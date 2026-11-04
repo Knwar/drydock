@@ -1,0 +1,39 @@
+{
+  "type": "object",
+  "required": ["title", "phases"],
+  "properties": {
+    "title": { "type": "string", "description": "What the plan is for" },
+    "why": { "type": "string", "description": "For a revision: why it changes" },
+    "phases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["key", "name", "goal", "cards"],
+        "properties": {
+          "key": { "type": "string", "description": "A short id other phases name in dependsOn, e.g. foundations" },
+          "name": { "type": "string" },
+          "goal": { "type": "string", "description": "What is true when it is done" },
+          "dependsOn": { "type": "array", "items": { "type": "string" }, "description": "Keys of the phases it waits for; empty: it can start at once" },
+          "vertical": { "type": "string" },
+          "cards": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["title", "size"],
+              "properties": {
+                "title": { "type": "string" },
+                "what": { "type": "string", "description": "What to do" },
+                "done": { "type": "string", "description": "Done when (acceptance)" },
+                "size": { "type": "string", "enum": ["XS", "S", "M", "L", "XL"] },
+                "vertical": { "type": "string" },
+                "agent": { "type": "string", "description": "Who should do it, by what they are good at" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

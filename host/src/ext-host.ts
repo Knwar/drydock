@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import type { Auth } from './auth.js';
 import type { Invoker } from './hook-bus.js';
 import { grantOf, type LoadedPackage } from './packages.js';
-import type { FilterResult, HookEvent, Manifest } from '@drydock/sdk';
+import type { FilterResult, HookEvent, Manifest, ToolCaller } from '@drydock/sdk';
 
 const MAIN = join(import.meta.dirname, '..', '..', 'ext-host', 'src', 'main.ts');
 const TSX = createRequire(import.meta.url).resolve('tsx');
@@ -168,9 +168,9 @@ export class ExtensionHost implements Invoker {
   }
 
   /** Run one of a package's tools. */
-  async tool(pkg: string, tool: string, args: unknown): Promise<unknown> {
+  async tool(pkg: string, tool: string, args: unknown, caller?: ToolCaller): Promise<unknown> {
     await this.ready(pkg);
-    return this.request('tool', { package: pkg, tool, args });
+    return this.request('tool', { package: pkg, tool, args, ...(caller ? { caller } : {}) });
   }
 
   /** What a migration file declares ({ collection, version }). */

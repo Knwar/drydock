@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "required": ["card", "into"],
+  "properties": {
+    "card": { "type": "string", "description": "The card's id" },
+    "into": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "type": "object", "required": ["title", "size"], "properties": { "title": { "type": "string" }, "what": { "type": "string" }, "done": { "type": "string" }, "size": { "type": "string", "enum": ["XS", "S", "M", "L", "XL"] } } }
+    }
+  }
+}

@@ -25,7 +25,7 @@ const pkg = (dir: string, yaml: string, files: Record<string, string> = {}) => {
 describe('package manifests', () => {
   it('accepts a good manifest and derives the grant from its capabilities', () => {
     const { manifest } = readManifest(pkg(join(tmp, 'ok'), 'name: ok\nversion: 0.1.0\nhostApi: ">=0.1 <1"\ntools: [{ name: ok.do }]\ncapabilities: { collections: { read: [projects], write: [tasks] } }\n'));
-    assert.deepEqual(grantOf(manifest), { collections: { read: ['projects'], write: ['tasks'] }, tools: ['ok.do'], spawnAgents: false, secrets: [] });
+    assert.deepEqual(grantOf(manifest), { collections: { read: ['projects'], write: ['tasks'] }, tools: ['ok.do'], spawnAgents: false, secrets: [], post: false });
   });
 
   it('refuses what the host cannot honor', () => {

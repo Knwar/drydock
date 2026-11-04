@@ -15,7 +15,7 @@
 | `provides.slots` | **New UI slots** others can fill. Named `<package>.<name>` | `<package>.tabs` |
 | `ui` | **UI contributions**: items placed into a slot (the core's or a required package's) | a "Board" tab on each workspace (`workspace.tabs`) |
 | `tools` | Functions its code exposes, callable by the UI and by agents | `board.move` |
-| `capabilities` | What it may read and write, and the secrets it may read by name (`secrets: [github-token]`). The user approves this when enabling it | — |
+| `capabilities` | What it may read and write, the secrets it may read by name (`secrets: [github-token]`), and `post` (it posts in workspaces' and cards' threads and wakes whoever leads there). The user approves this when enabling it, with the list of tools agents use without asking (`ask: false` on a tool) | Plan: `post: true`; `plan.propose` with `ask: false` |
 
 ## Hooks
 

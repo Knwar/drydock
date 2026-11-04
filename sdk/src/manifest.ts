@@ -125,7 +125,18 @@ export const Manifest = z.object({
     .default({ hooks: [], slots: [], scopes: [], review: [], cards: [] }),
   /** what it places into slots: the core's or a required package's */
   ui: z.array(Contribution).default([]),
-  tools: z.array(z.object({ name: ToolName, description: z.string().optional(), schema: z.string().optional() })).default([]),
+  tools: z
+    .array(
+      z.object({
+        name: ToolName,
+        description: z.string().optional(),
+        /** a JSON Schema file for its arguments, shown to agents */
+        schema: z.string().optional(),
+        /** false: agents use it without asking the user each time. Only for a tool that reads, or that only proposes what the user then approves; the user approves this list with the package. */
+        ask: z.boolean().default(true),
+      }),
+    )
+    .default([]),
   capabilities: z
     .object({
       collections: z.object({ read: z.array(CollectionName.or(z.literal('*'))).default([]), write: z.array(CollectionName.or(z.literal('*'))).default([]) }).default({ read: [], write: [] }),
@@ -134,8 +145,10 @@ export const Manifest = z.object({
       spawnAgents: z.boolean().default(false),
       /** secrets its code may read, by name (the user sets their values in Settings) */
       secrets: z.array(SecretName).default([]),
+      /** post in the threads of workspaces and cards (its own card kinds, or text), and wake whoever leads there */
+      post: z.boolean().default(false),
     })
-    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [] }),
+    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false }),
   activation: z.array(Activation).default([]),
 });
 export type Manifest = z.infer<typeof Manifest>;

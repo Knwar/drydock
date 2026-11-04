@@ -1,0 +1,55 @@
+{
+  "access": "granted",
+  "description": "For a package with the post capability: post in a workspace’s, team’s or card’s thread (text, or a card of its own kinds); `wake` also wakes whoever leads there.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "minLength": 1
+      },
+      "text": {
+        "type": "string",
+        "maxLength": 20000
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 2000
+      },
+      "card": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "data": {}
+        },
+        "required": [
+          "kind",
+          "data"
+        ]
+      },
+      "wake": {
+        "type": "string",
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "scope"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post"
+    ],
+    "additionalProperties": false
+  }
+}

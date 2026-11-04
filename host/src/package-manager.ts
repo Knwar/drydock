@@ -36,6 +36,9 @@ export const caps = (m: Manifest) => ({
   spawnAgents: m.capabilities.spawnAgents,
   secrets: [...m.capabilities.secrets].sort(),
   tools: m.tools.map((t) => t.name).sort(),
+  ...(m.capabilities.post ? { post: true } : {}),
+  // tools agents may use without asking each time
+  ...(m.tools.some((t) => !t.ask) ? { unasked: m.tools.filter((t) => !t.ask).map((t) => t.name).sort() } : {}),
 });
 
 /** Does `next` ask for anything `approved` did not grant? */
@@ -48,8 +51,10 @@ export function asksForMore(approved: unknown, next: ReturnType<typeof caps>): b
     missing(next.collections.write, a.collections?.write) ||
     missing(next.connectors, a.connectors) ||
     missing(next.tools, a.tools) ||
+    missing(next.unasked ?? [], a.unasked) ||
     next.secrets.some((x) => !(a.secrets ?? []).includes(x)) ||
     (next.spawnAgents && !a.spawnAgents) ||
+    (Boolean(next.post) && !a.post) ||
     (next.network !== 'none' && a.network !== next.network)
   );
 }

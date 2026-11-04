@@ -157,7 +157,10 @@ function cardView(card, laneIndex) {
   return el('div', { class: 'card', draggable: 'true', ondragstart: () => (drag = card.id) },
     el('div', { class: 't', role: 'button', tabindex: '0', title: 'Edit', onclick: () => { editing = card.id; render(); }, onkeydown: (e) => e.key === 'Enter' && (editing = card.id, render()) }, card.props.title),
     card.props.blocked ? el('div', { class: 'blocked' }, 'Blocked') : null,
-    card.props.vertical && !grouped ? el('span', { class: 'chip' }, card.props.vertical) : null,
+    el('div', {},
+      card.props.size ? el('span', { class: 'chip', title: 'Size' }, card.props.size) : null, ' ',
+      card.props.vertical && !grouped ? el('span', { class: 'chip' }, card.props.vertical) : null, ' ',
+      card.props.parent ? el('span', { class: 'chip', title: 'Split from another card' }, '↳ part') : null),
     el('div', { class: 'moves' },
       laneIndex > 0 ? el('button', { title: `Move to ${LANES[laneIndex - 1][1]}`, 'aria-label': `Move to ${LANES[laneIndex - 1][1]}`, onclick: () => move(card.id, LANES[laneIndex - 1][0]) }, '←') : null,
       laneIndex < LANES.length - 1 ? el('button', { title: `Move to ${LANES[laneIndex + 1][1]}`, 'aria-label': `Move to ${LANES[laneIndex + 1][1]}`, onclick: () => move(card.id, LANES[laneIndex + 1][0]) }, '→') : null));

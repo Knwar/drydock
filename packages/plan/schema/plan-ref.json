@@ -1,0 +1,1 @@
+{ "type": "object", "required": ["plan"], "properties": { "plan": { "type": "string", "description": "A plan’s id" } } }

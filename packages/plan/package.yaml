@@ -1,0 +1,77 @@
+# Plan: a workspace's work in phases, and each phase in cards. The PM plans a
+# piece of work as phases (with what each depends on) and their cards, sized
+# as T-shirts; the user approves the outline; phases with nothing between
+# them run in parallel; each later phase's cards are confirmed when it starts;
+# a team breaks a card into smaller ones. Sizes, not days: a card may not be
+# bigger than the largest size allowed, nor a phase than its cap (Settings ›
+# Planning, or per workspace on its Plan tab).
+name: plan
+version: 0.1.0
+description: Phases and their cards, planned by the PM and sized in points.
+hostApi: ">=0.1 <1"
+
+requires:
+  board: ">=0.7 <1"
+
+collections:
+  - schema/plans.json
+  - schema/phases.json
+  - schema/plan_settings.json
+
+capabilities:
+  collections:
+    read: [plans, phases, plan_settings, cards, workspaces, teams, sessions]
+    write: [plans, phases, plan_settings, cards]
+  post: true
+
+tools:
+  # only proposes: nothing changes until the user approves the plan's card
+  - name: plan.propose
+    ask: false
+    schema: schema/tools/phases.json
+    description: "As a workspace's PM: propose a plan for a piece of work, as phases (each with a goal, what it waits for, and its cards sized XS to XL). No card above the largest size allowed and no phase above the size cap (see plan.settings); a refusal says what to split. Phases that wait for nothing between them run in parallel. The user approves it from the card it posts in the workspace's thread."
+  - name: plan.revise
+    ask: false
+    schema: schema/tools/phases.json
+    description: "As a workspace's PM: propose changes to the approved plan: the phases not started yet, as a whole new list (same form as plan.propose; dependsOn may name started or finished phases' keys). Started and finished phases stay as they are."
+  - name: plan.split_card
+    schema: schema/tools/split.json
+    description: "As the PM, or a team lead or senior over the card: break a card into smaller ones. card (id), into [{ title, what, done, size }]. Each no bigger than the largest size allowed; the card is done when its parts are."
+  - name: plan.settings
+    ask: false
+    schema: schema/tools/settings.json
+    description: "The sizing in force for a workspace: the points of each size, the largest card size, the phase size cap, whether independent phases run in parallel. workspace: its id (yours when left out, for a PM)."
+  - name: plan.approve
+    description: The user approves a proposed plan (or revision) from its card.
+  - name: plan.send_back
+    description: The user sends a proposed plan back to the PM, with comments.
+  - name: plan.start_phase
+    description: The user starts a phase that is ready, creating its cards on the board.
+  - name: plan.save_settings
+    description: The user changes the sizing, for every workspace (no workspace) or for one.
+
+hooks:
+  # a phase's progress follows its cards; a card split into parts is done when they are
+  - point: entity.save.after
+
+provides:
+  cards:
+    - kind: plan
+      description: "A plan (or a revision of one): its phases, what they depend on, their cards and sizes; approved or sent back from here. data { plan }"
+      schema: schema/plan-ref.json
+      compact: { kind: iframe, source: ui/plan-card.html }
+    - kind: phase
+      description: "A phase that is ready to start, with its cards; started from here. data { phase }"
+      schema: schema/phase-ref.json
+      compact: { kind: iframe, source: ui/phase-card.html }
+
+ui:
+  - slot: workspace.tabs
+    id: plan
+    label: Plan
+    order: 10
+    view: { kind: iframe, source: ui/plan.html }
+  - slot: shell.settings
+    id: planning
+    label: Planning
+    view: { kind: iframe, source: ui/settings.html }

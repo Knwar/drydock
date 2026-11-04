@@ -63,6 +63,8 @@ describe('code held on the card’s branch', () => {
     assert.equal(info.changeset.props.status, 'ready');
     assert.equal(info.changeset.props.version, 2);
     assert.deepEqual(info.items.map((i) => [i.kind, i.path, i.op, i.additions]), [['code', 'form.txt', 'add', 1]]);
+    // Board moves the card as its changes go: ready for the user is in review
+    await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.lane === 'in_review' ? true : null), 10_000, 'the card in review');
     // nothing is live yet: the repository's main branch is as it was
     assert.ok(!existsSync(join(repo, 'form.txt')));
     assert.match((await d.client.call('changes.diff', { id: cs, path: 'form.txt', since: 'base' })).diff!, /\+Booking form v2/);
@@ -86,6 +88,7 @@ describe('code held on the card’s branch', () => {
   it('approving merges into the repository; undo reverts it', async () => {
     assert.deepEqual(await d.client.call('changes.approve', { ids: [cs] }), { applied: [cs] });
     assert.equal(readFileSync(join(repo, 'form.txt'), 'utf8'), 'Final form\n');
+    await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.lane === 'done' ? true : null), 10_000, 'the card done once approved');
     assert.ok((await feed('home')).some((p) => p.card?.kind === 'applied' && (p.card.data as { changeset: string }).changeset === cs));
     await d.client.call('changes.undo', { id: cs });
     assert.ok(!existsSync(join(repo, 'form.txt')));

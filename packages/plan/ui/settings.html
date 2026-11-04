@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Planning</title>
+<link rel="stylesheet" href="common.css" />
+</head>
+<body>
+<div class="stack" style="max-width:640px">
+  <div class="muted">How the PM sizes work. Agents work in effort, not days: a card is a T-shirt size worth points, and a phase holds at most so many points. These are the defaults; a workspace can set its own on its Plan tab.</div>
+  <div id="root"></div>
+</div>
+<script src="common.js"></script>
+<script>
+async function load() {
+  try {
+    const s = await tool('settings', {});
+    document.getElementById('root').replaceChildren(sizingForm(s, (v) => tool('save_settings', v)));
+  } catch (e) {
+    toast(e.message);
+  }
+}
+window.onInit = () => load();
+</script>
+</body>
+</html>

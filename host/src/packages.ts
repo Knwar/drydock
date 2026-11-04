@@ -77,6 +77,7 @@ export function grantOf(m: Manifest): Grant {
     tools: m.tools.map((t) => t.name),
     spawnAgents: m.capabilities.spawnAgents,
     secrets: [...m.capabilities.secrets],
+    post: m.capabilities.post,
   };
 }
 

@@ -75,13 +75,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "post": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "required": [
           "collections",
           "tools",
           "spawnAgents",
-          "secrets"
+          "secrets",
+          "post"
         ],
         "additionalProperties": false
       }

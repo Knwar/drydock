@@ -1,0 +1,10 @@
+{
+  "name": "plan_settings",
+  "title": "Planning settings",
+  "version": 1,
+  "fields": {
+    "maxCard": { "type": "select", "options": ["XS", "S", "M", "L", "XL"], "description": "The largest card allowed" },
+    "phaseCap": { "type": "number", "description": "The most points a phase may hold" },
+    "parallel": { "type": "boolean", "description": "Phases with nothing between them run in parallel" }
+  }
+}

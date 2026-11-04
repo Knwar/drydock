@@ -19,6 +19,8 @@ export interface HostApi extends ReadApi {
   delete(collection: string, id: string): Promise<boolean>;
   /** A secret's value, by a name its capabilities list (capabilities.secrets). */
   secret(name: string): Promise<string>;
+  /** Post in a workspace's or a card's thread (capability post): text, or a card of this package's kinds. `wake` also tells whoever leads that scope (its PM, team lead…) and wakes them. */
+  post(input: { scope: string; text?: string; summary?: string; card?: { kind: string; data: unknown }; wake?: string }): Promise<{ post: string }>;
   /** Fire the hook points this package provides (provides.hooks). */
   hooks: {
     /** Run the filters: the filtered payload, or the veto that stopped it. */
@@ -35,6 +37,19 @@ export interface Context<A extends ReadApi = ReadApi> {
   /** this package's name */
   package: string;
   log(message: string, data?: object): void;
+  /** For a tool: who called it. An agent comes with what it is where it works (its scope, role, and the workspace it is in, and whether it is that workspace's PM). */
+  caller?: ToolCaller;
+}
+
+export interface ToolCaller {
+  kind: 'user' | 'local' | 'package' | 'agent' | 'daemon';
+  /** an agent: its profile, name, scope and role there */
+  profile?: string;
+  name?: string;
+  scope?: string;
+  role?: string | null;
+  workspace?: string | null;
+  pm?: boolean;
 }
 
 type FilterPoint = { [P in HookPoint]: P extends `${string}.before` | 'agent.select' ? P : never }[HookPoint];

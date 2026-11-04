@@ -104,7 +104,36 @@ agent({ name: 'fake' })
       return { stopReason: 'end_turn' };
     }
     // a workspace's PM: the Brief, the team, verticals (words_with_underscores become spaces)
-    if (said.includes('The user says:') && /(brief:|submit-brief|propose-team|propose-vertical:|propose-workspace:|vertical-team:|lead-member)/.test(said)) {
+    if (said.includes('The user says:') && /(brief:|submit-brief|propose-team|propose-vertical:|propose-workspace:|vertical-team:|lead-member|plan-it|plan-too-big|plan-revise|split:|approve-own-plan)/.test(said)) {
+      const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
+      const card = (title: string, size: string, vertical?: string) => ({ title, size, what: `Build ${title.toLowerCase()}.`, done: 'it works', ...(vertical ? { vertical } : {}) });
+      if (said.includes('plan-it') || said.includes('plan-too-big')) {
+        const big = said.includes('plan-too-big');
+        const r = await tool('plan.propose', {
+          title: 'Garage bookings',
+          phases: [
+            { key: 'foundations', name: 'Foundations', goal: 'An empty site runs online.', cards: [card('Stack and hosting', 'S'), card('Booking data model', big ? 'XL' : 'M')] },
+            { key: 'booking', name: 'Customer booking', goal: 'A customer can book an MOT.', dependsOn: ['foundations'], cards: [card('Slot rules', 'M'), card('Booking page', 'M')] },
+            { key: 'admin', name: 'Staff admin', goal: 'Staff manage bookings.', dependsOn: ['booking'], cards: [card('Bookings list', 'S', 'Admin')] },
+            { key: 'reminders', name: 'Reminders', goal: 'Customers get a reminder.', dependsOn: ['booking'], cards: [card('Send the SMS', 'S')] },
+          ],
+        });
+        await say(`\nPlanned: ${r.error ?? JSON.stringify(r.result)}`);
+      }
+      if (said.includes('plan-revise')) {
+        const r = await tool('plan.revise', { title: 'Reminders first', why: 'The garage wants reminders sooner.', phases: [{ key: 'reminders2', name: 'Reminders', goal: 'Customers get a reminder.', dependsOn: ['foundations'], cards: [card('Send the SMS', 'S')] }] });
+        await say(`\nRevised: ${r.error ?? JSON.stringify(r.result)}`);
+      }
+      const sp = /split:(\S+)/.exec(said);
+      if (sp) {
+        const r = await tool('plan.split_card', { card: sp[1], into: [card('Part one', 'S'), card('Part two', 'XS')] });
+        await say(`\nSplit: ${r.error ?? JSON.stringify(r.result)}`);
+      }
+      if (said.includes('approve-own-plan')) {
+        const plans = await drydock('entities.query', { collection: 'plans', where: { status: 'proposed' } });
+        const r = await tool('plan.approve', { plan: plans[0]?.id ?? 'none' });
+        await say(`\nApproved my own plan: ${r.error ?? 'yes'}`);
+      }
       if (said.includes('lead-member')) {
         const r = await drydock('pm.proposeMembers', { members: [{ name: 'Boss', role: 'lead', soul: 'Leads.' }] });
         await say(`\nProposed a lead: ${r.error ?? 'asked'}`);

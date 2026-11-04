@@ -18,6 +18,14 @@ describe('request gate', () => {
     ok({ upgrade: true, origin: 'http://localhost:5190', host: 'localhost:5190' });
   });
 
+  it('lets a package’s sandboxed page load its own static files (they arrive cross-site), and nothing else', () => {
+    ok({ method: 'GET', secFetchSite: 'cross-site', secFetchMode: 'no-cors', secFetchDest: 'script', path: '/pkg/plan/ui/common.js' });
+    ok({ method: 'GET', secFetchSite: 'cross-site', secFetchMode: 'no-cors', secFetchDest: 'style', path: '/pkg/plan/ui/common.css' });
+    refused({ method: 'GET', secFetchSite: 'cross-site', secFetchMode: 'cors', secFetchDest: 'empty', path: '/pkg/plan/ui/common.js' }, /cross-site/); // fetch() reads it back
+    refused({ method: 'GET', secFetchSite: 'cross-site', secFetchDest: 'script', path: '/rpc' }, /cross-site/);
+    refused({ method: 'GET', secFetchSite: 'cross-site', secFetchDest: 'script', path: '/pkg/plan/package.yaml' }, /cross-site/);
+  });
+
   it('lets local processes through (the CLI, agents and the extension host send no Origin)', () => {
     ok({ method: 'POST', contentType: undefined, hasBody: true });
     ok({ method: 'POST', host: '127.0.0.1:7900', contentType: 'application/json', hasBody: true });

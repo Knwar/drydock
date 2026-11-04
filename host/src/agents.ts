@@ -169,15 +169,26 @@ export function headlineOf(text: string): string | null {
 }
 
 /** A tool call's input in a line or two: a command as it is, else its fields. */
+/** What a permission asks about, for people: a command as it is; other arguments one per line, lists and objects summed up rather than dumped. */
 function detailOf(input: unknown): string | null {
   if (input === undefined || input === null) return null;
   if (typeof input === 'string') return input.slice(0, 600);
   if (typeof input !== 'object') return String(input);
   const o = input as Record<string, unknown>;
   if (typeof o.command === 'string') return o.command.slice(0, 600);
+  const label = (x: unknown) => (x && typeof x === 'object' ? ['name', 'title', 'key'].map((k) => (x as Record<string, unknown>)[k]).find((v) => typeof v === 'string') : typeof x === 'string' ? x : undefined) as string | undefined;
+  const show = (v: unknown): string => {
+    if (typeof v === 'string') return v.length > 200 ? `${v.slice(0, 200)}…` : v;
+    if (Array.isArray(v)) {
+      const names = v.map(label).filter(Boolean);
+      return `${v.length} item${v.length === 1 ? '' : 's'}${names.length ? `: ${names.slice(0, 8).join(', ')}${names.length > 8 ? '…' : ''}` : ''}`;
+    }
+    if (v && typeof v === 'object') return label(v) ?? `{ ${Object.keys(v).slice(0, 8).join(', ')} }`;
+    return String(v);
+  };
   return Object.entries(o)
     .filter(([, v]) => v !== undefined && v !== null && v !== '')
-    .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
+    .map(([k, v]) => `${k}: ${show(v)}`)
     .join('\n')
     .slice(0, 600);
 }
@@ -222,9 +233,18 @@ export interface AgentDeps {
   log: (msg: string, data?: object) => void;
   /** an agent profile by id, ready to run */
   profile: (id: string) => RunProfile | null;
+  /** the started packages' tools that agents use without asking (ask: false in their manifests, approved with them) */
+  unaskedTools?: () => string[];
 }
 
 export class Agents {
+  /** Is this permission for a package tool that agents use without asking? As Claude Code (mcp__drydock__plan_propose) and Codex (mcp.drydock.plan.propose) name it. */
+  private unasked(title: string): boolean {
+    const m = /^(?:mcp__drydock__|mcp\.drydock\.|drydock[.:/])(\S+)/.exec(title);
+    if (!m) return false;
+    return (this.d.unaskedTools?.() ?? []).some((t) => t === m[1] || t.replace(/\./g, '_') === m[1]);
+  }
+
   private live = new Map<string, Live>();
   private listeners = new Set<(session: string) => void>();
   private turnListeners = new Set<(session: string, end: TurnEnd) => void>();
@@ -445,7 +465,7 @@ export class Agents {
     });
 
     // the session's own token: it may read and write the library and call package tools, nothing more
-    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates || opts.delegates), secrets: [] } }, { ttlMs: TOKEN_TTL_MS });
+    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates || opts.delegates), secrets: [], post: false } }, { ttlMs: TOKEN_TTL_MS });
     const env: NodeJS.ProcessEnv = { ...this.d.env };
     for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
     delete env.DRYDOCK_TOKEN;
@@ -463,7 +483,7 @@ export class Agents {
             return resolve({ outcome: { outcome: 'cancelled' } });
           }
           // an agent's autonomy answers some requests by itself; keeping its memory is only ever a proposal to the user, so it is always allowed
-          const auto = profile && SAFE_DRYDOCK_TOOL.test(params.toolCall.title ?? '') ? 'allow' : profile ? decide(profile.autonomy, params.toolCall.kind) : 'ask';
+          const auto = profile && (SAFE_DRYDOCK_TOOL.test(params.toolCall.title ?? '') || this.unasked(params.toolCall.title ?? '')) ? 'allow' : profile ? decide(profile.autonomy, params.toolCall.kind) : 'ask';
           if (auto !== 'ask') {
             const pickOpt = params.options.find((o) => o.kind === (auto === 'allow' ? 'allow_once' : 'reject_once')) ?? params.options.find((o) => o.kind.startsWith(auto === 'allow' ? 'allow' : 'reject'));
             this.add(l, { kind: 'permission', text: `${params.toolCall.title ?? 'permission'}: ${auto === 'allow' ? 'allowed' : 'refused'} (${profile!.autonomy})` });

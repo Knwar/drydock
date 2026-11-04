@@ -121,6 +121,16 @@ export class Scopes {
     return out.length ? out : scope === 'home' ? [] : ['home'];
   }
 
+  /** Whoever leads a scope: its lead, else the nearest lead above (Home's main agent is not one). */
+  leadOf(scope: string): string | null {
+    for (const s of [scope, ...this.chain(scope)]) {
+      if (s === 'home') return null;
+      const lead = this.assignmentsOf(s).find((a) => a.props.role === 'lead');
+      if (lead) return String(lead.props.profile);
+    }
+    return null;
+  }
+
   /** The workspace a scope is in (workspaces/<id> itself, or the nearest above it), if any. */
   workspaceOf(scope: string): string | null {
     const s = [scope, ...this.chain(scope)].find((x) => x.startsWith('workspaces/'));

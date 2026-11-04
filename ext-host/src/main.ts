@@ -8,7 +8,7 @@
 // the daemon restarts it; nothing a package does here can take the daemon down.
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createClient, type Client, type Context, type HostApi, type PackageDefinition, type ReadApi } from '@drydock/sdk';
+import { createClient, type Client, type Context, type HostApi, type PackageDefinition, type ReadApi, type ToolCaller } from '@drydock/sdk';
 
 interface Loaded {
   def: PackageDefinition;
@@ -31,6 +31,7 @@ function apis(client: Client): { read: ReadApi; full: HostApi } {
     save: (input) => client.call('entities.save', input),
     delete: async (collection, id) => (await client.call('entities.delete', { collection, id })).deleted,
     secret: async (name) => (await client.call('secrets.get', { name })).value,
+    post: (input) => client.call('packages.post', input),
     hooks: {
       filter: (point, payload) => client.call('hooks.filter', { point, payload }) as never,
       emit: async (point, payload) => void (await client.call('hooks.emit', { point, payload })),
@@ -40,10 +41,11 @@ function apis(client: Client): { read: ReadApi; full: HostApi } {
   return { read: Object.freeze(read), full: Object.freeze(full) };
 }
 
-const ctx = <A extends ReadApi>(pkg: string, host: A): Context<A> => ({
+const ctx = <A extends ReadApi>(pkg: string, host: A, caller?: ToolCaller): Context<A> => ({
   host,
   package: pkg,
   log: (message, data) => process.send?.({ log: { package: pkg, message, data } }),
+  ...(caller ? { caller } : {}),
 });
 
 function need(pkg: string): Loaded {
@@ -84,11 +86,11 @@ const handlers: Record<string, (p: any) => Promise<unknown>> = {
     return null;
   },
 
-  async tool(p: { package: string; tool: string; args: unknown }) {
+  async tool(p: { package: string; tool: string; args: unknown; caller?: ToolCaller }) {
     const l = need(p.package);
     const fn = l.def.tools?.[p.tool.slice(p.package.length + 1)] ?? l.def.tools?.[p.tool];
     if (!fn) throw new Error(`${p.package} has no code for ${p.tool}`);
-    return (await fn(p.args, ctx(p.package, l.full))) ?? null;
+    return (await fn(p.args, ctx(p.package, l.full, p.caller))) ?? null;
   },
 
   async migrationInfo(p: { dir: string; file: string }) {

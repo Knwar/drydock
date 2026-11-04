@@ -1,7 +1,7 @@
 {
   "name": "cards",
   "title": "Cards",
-  "version": 4,
+  "version": 5,
   "fields": {
     "title": {
       "type": "text",
@@ -45,6 +45,22 @@
     "phase": {
       "type": "text",
       "description": "A phase: its cards are approved together"
+    },
+    "size": {
+      "type": "select",
+      "options": [
+        "XS",
+        "S",
+        "M",
+        "L",
+        "XL"
+      ],
+      "description": "Size: effort and risk, as T-shirt sizes (Plan turns them into points)"
+    },
+    "parent": {
+      "type": "relation",
+      "collection": "cards",
+      "description": "The card it was split from"
     }
   }
 }

@@ -118,6 +118,7 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `workspaces.setBrief` / `.approveBrief` | owner | change the Brief; approve it (the first phase ends, the PM proposes the team) |
 | `workspaces.decideMember` / `.decideVertical` / `.setVerticals` | owner | add or turn down a proposed member (without `index`: all still proposed); a proposed vertical; set the verticals |
 | `pm.writeBrief` / `.submitBrief` / `.proposeMembers` / `.proposeVertical` / `.proposeTeam` | agent | a workspace's PM only: its MCP tools `write_brief`, `submit_brief`, `propose_members`, `propose_vertical`, `propose_team` (a vertical's team with a team lead) |
+| `packages.post` | package | a package with the `post` capability posts in a workspace's, team's or card's thread (text or its own card kind); `wake` wakes whoever leads there |
 | `home.proposeWorkspace` | agent | the main agent only (MCP `propose_workspace`): a "New workspace" card in its conversation |
 | `workspaces.startProposed` / `.declineProposed` | owner | start a proposed workspace as filled in on its card (its context goes to the PM), or turn it down |
 | `fs.list` / `fs.mkdir` | owner | the folder browser: folders in a folder (marked git and workspace), and making one |

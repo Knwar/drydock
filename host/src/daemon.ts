@@ -98,6 +98,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     kick,
     log,
     profile: (id) => profiles.forRun(id),
+    unaskedTools: () => packages.list().flatMap((p) => packages.active(p.name)?.manifest.tools.filter((t) => !t.ask).map((t) => t.name) ?? []),
   });
   const profiles: Profiles = new Profiles({ store, agents: () => agents, log, onProposed: (id) => home.proposed(id) });
   const automated = () => policyOf(providers.list(), clis.list().clis).automated;

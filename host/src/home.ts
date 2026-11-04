@@ -190,6 +190,31 @@ When the conversation turns to something that should be a workspace of its own, 
     return this.post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile}`, authorName: this.nameOf(s), kind: 'card', summary: c.summary, card: { package: c.package, kind: c.kind, data: c.data }, ...(c.follows ? { follows: c.follows } : {}), session: s.id });
   }
 
+  /** A package posts in a thread (capability post): text, or a card of its own kinds; `wake` tells whoever leads there. */
+  packagePost(pkg: string, c: { scope: string; text?: string; summary?: string; card?: { kind: string; data: unknown }; wake?: string }): string {
+    const scopes = this.d.scopes();
+    if (c.scope === 'home') throw new HomeError('Home is the main agent’s: a package posts in a workspace’s, team’s or card’s thread');
+    try {
+      scopes.check(c.scope);
+    } catch (e) {
+      throw new HomeError((e as Error).message, 'not-found');
+    }
+    if (!c.text && !c.card) throw new HomeError('a post needs text or a card');
+    if (c.card) {
+      const problem = this.d.packages.checkCard(pkg, c.card.kind, c.card.data);
+      if (problem) throw new HomeError(problem);
+    }
+    const name = pkg.charAt(0).toUpperCase() + pkg.slice(1);
+    const id = c.card
+      ? this.post(c.scope, { author: `package:${pkg}`, authorName: name, kind: 'card', summary: c.summary ?? c.text ?? c.card.kind, card: { package: pkg, kind: c.card.kind, data: c.card.data } })
+      : this.post(c.scope, { author: `package:${pkg}`, authorName: name, kind: 'text', text: c.text! });
+    if (c.wake) {
+      const lead = scopes.leadOf(c.scope);
+      if (lead) scopes.wake(lead, c.scope, `${name}: ${c.wake}`, true);
+    }
+    return id;
+  }
+
   /** The main agent suggests a new workspace: a card in its conversation; the user fills it in and starts it, or not. */
   proposeWorkspace(caller: Caller, w: { name: string; description: string; folder?: { mode: string; path?: string; url?: string }; context: string }): string {
     const s = this.sessionOf(caller);

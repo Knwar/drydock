@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Phase</title>
+<link rel="stylesheet" href="common.css" />
+</head>
+<body>
+<div id="root" class="stack" aria-live="polite"></div>
+<script src="common.js"></script>
+<script>
+// A phase that is ready to start: its goal and cards; the user starts it, and its cards go on the board.
+let phaseId = null;
+
+async function load() {
+  if (!phaseId) return;
+  try {
+    const p = await call('entities.get', { collection: 'phases', id: phaseId });
+    const root = document.getElementById('root');
+    if (!p) return root.replaceChildren(el('div', { class: 'muted' }, 'This phase is gone (the plan changed).'));
+    const st = p.props.status;
+    const cards = p.props.draft || [];
+    root.replaceChildren(
+      el('div', { class: 'row' }, el('span', { class: `pill ${st === 'ready' ? 'a' : st === 'done' ? 'g' : ''}` }, `Phase ${STATUS[st]}`), el('b', {}, p.props.name), el('span', { class: 'muted' }, `${cards.length} cards · ${p.props.points} points`)),
+      el('div', { class: 'muted', style: 'font-size:13px' }, `Goal: ${p.props.goal}`),
+      el('ul', { class: 'cards' }, ...cards.map((c) => el('li', {}, el('span', { class: 'size' }, c.size), el('span', { class: 't' }, c.title), c.agent ? el('span', { class: 'muted', style: 'font-size:12px' }, c.agent) : null))),
+      st === 'ready' ? el('div', { class: 'row', style: 'justify-content:flex-end' }, el('button', { class: 'btn primary', onclick: async (e) => { e.target.disabled = true; try { await tool('start_phase', { phase: p.id }); load(); } catch (err) { toast(err.message); e.target.disabled = false; } } }, 'Start the phase')) : null);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+window.onInit = (_params, context) => { phaseId = context.data && context.data.phase; load(); };
+window.onChanged = (c) => { if (['phases', '*'].includes(c.collection)) load(); };
+</script>
+</body>
+</html>
