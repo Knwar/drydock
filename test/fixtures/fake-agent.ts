@@ -51,6 +51,8 @@ agent({ name: 'fake' })
     const say = (text: string) => client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } });
     const texts = params.prompt.map((b) => (b.type === 'text' ? b.text : ''));
     const prompt = texts.at(-1)!;
+    // cues come from what the user said, not from a digest of earlier posts around it
+    const said = prompt.includes('The user says:') ? prompt.slice(prompt.lastIndexOf('The user says:')) : prompt;
     // compacting an agent's memory: one merged lesson, the first fact
     if (prompt.includes('BEGIN LEARNINGS')) {
       const facts = prompt.slice(prompt.indexOf('BEGIN MEMORY'), prompt.indexOf('END MEMORY')).split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2));
@@ -74,16 +76,25 @@ agent({ name: 'fake' })
     await say(prompt);
     await say(`\ncontext blocks=${texts.length - 1} cwd=${cwd} key=${process.env.ANTHROPIC_API_KEY ? 'set' : 'unset'} mcp=${mcp ? 'drydock' : 'none'}`);
     await say(`\nsystem=${system ? system.slice(0, 60).replace(/\n/g, ' ') : 'none'} preamble=${texts.slice(0, -1).some((t) => t.includes('You are ')) ? 'yes' : 'no'} model=${model} mode=${mode}`);
-    if (prompt.includes('remember:')) {
-      const r = await drydock('profiles.propose', { kind: 'memory', text: prompt.slice(prompt.indexOf('remember:') + 9).trim() });
+    if (said.includes('delegate:')) {
+      const r = await drydock('home.delegate', { agent: 'Helper', task: prompt.slice(prompt.lastIndexOf('delegate:') + 9).trim() });
+      await say(`\nDelegated: ${r.error ?? r.session}`);
+    }
+    if (said.includes('card:')) {
+      const r = await drydock('home.showCard', { kind: 'text', data: { title: 'Note', body: prompt.slice(prompt.lastIndexOf('card:') + 5).trim() }, summary: 'A highlighted note' });
+      const bad = await drydock('home.showCard', { kind: 'nonsense', data: {}, summary: 'x' });
+      await say(`\nCard: ${r.error ?? 'shown'} / ${bad.error ?? 'shown'}`);
+    }
+    if (said.includes('remember:')) {
+      const r = await drydock('profiles.propose', { kind: 'memory', text: prompt.slice(prompt.lastIndexOf('remember:') + 9).trim() });
       await say(`\nRemembered: ${r.error ?? r.status}`);
     }
-    if (prompt.includes('break')) {
+    if (said.includes('break')) {
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'b1', title: 'npm run build', kind: 'execute', status: 'in_progress' } });
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'b1', status: 'failed' } });
     }
     await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: 1234, size: 200000, cost: { amount: 0.42, currency: 'USD' } } });
-    if (prompt.includes('ask')) {
+    if (/\bask (first|to edit|before)\b/.test(said)) {
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit plan.md', kind: 'edit', status: 'pending' } });
       const r = await client.request(methods.client.session.requestPermission, {
         sessionId: params.sessionId,
@@ -93,7 +104,7 @@ agent({ name: 'fake' })
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: r.outcome.outcome === 'selected' && r.outcome.optionId === 'allow' ? 'completed' : 'failed' } });
       await say(`\nPermission: ${r.outcome.outcome === 'selected' ? r.outcome.optionId : 'cancelled'}`);
     }
-    if (prompt.includes('note')) {
+    if (said.includes('note')) {
       const token = mcp!.env.find((e) => e.name === 'DRYDOCK_MCP_TOKEN')!.value;
       const home = mcp!.env.find((e) => e.name === 'DRYDOCK_HOME')!.value;
       const { url } = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8'));
@@ -101,7 +112,7 @@ agent({ name: 'fake' })
       const out = await res.json();
       await say(`\nWrote: ${out.error ? out.error.message : out.result.id}`);
     }
-    if (prompt.includes('slow')) {
+    if (said.includes('slow')) {
       await new Promise<void>((r) => (cancelled = r));
       return { stopReason: 'cancelled' };
     }

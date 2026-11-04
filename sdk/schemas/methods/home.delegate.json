@@ -1,0 +1,39 @@
+{
+  "access": "granted",
+  "description": "For an agent that may start others: give an agent a task. It runs, its progress shows as a task card in the delegator’s scope, and it reports back when done.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "agent": {
+        "type": "string"
+      },
+      "task": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20000
+      }
+    },
+    "required": [
+      "agent",
+      "task"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "string"
+      },
+      "post": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "session",
+      "post"
+    ],
+    "additionalProperties": false
+  }
+}

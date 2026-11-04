@@ -145,12 +145,30 @@ const MEMORY_TOOLS: Tool[] = [
   },
 ];
 
+/** For a session that runs as an agent: posting in its scope, cards, what exists, reports; handing work on when it may. */
+const HOME_TOOLS: Tool[] = [
+  { name: 'post', description: 'Post in your own scope (the main agent: Home). Your final answer is posted for you; use this for progress worth telling now. line: a one-line update.', inputSchema: object({ text: str('Markdown'), line: { type: 'boolean', description: 'a one-line update' } }, ['text']) },
+  {
+    name: 'show_card',
+    description: 'Show a card in your scope: a widget with a plain-text summary. kind "text" with data {title, body} for a highlighted note; a package’s kind (see catalog) with its data.',
+    inputSchema: object({ kind: str('the card kind'), package: str('the package that draws it; leave out for the core’s kinds'), data: anyObject('the card’s data'), summary: str('what it says in plain words'), follows: str('a record it follows live, as collection/id') }, ['kind', 'summary']),
+  },
+  { name: 'catalog', description: 'What exists: the packages (their tools and card kinds) and the agents (their roles, engines and skills).', inputSchema: object({}) },
+  { name: 'report_of', description: 'A session’s report: headline (one line), summary (its last answer and what it did) or full (the transcript). Ask for more only when you need it.', inputSchema: object({ session: str('the session id'), depth: str('headline, summary or full') }, ['session']) },
+];
+const DELEGATE_TOOL: Tool = {
+  name: 'delegate',
+  description: 'Give an agent a task (by name or id; see catalog). It runs on its own; its progress shows as a task card, and its result reaches you through report_of and the digest.',
+  inputSchema: object({ agent: str('the agent'), task: str('what to do, with what it needs to know') }, ['agent', 'task']),
+};
+
 /** Serve MCP on stdio until the client goes away. */
 export async function runMcp({ url, token }: { url: string; token: string }): Promise<void> {
   const api = createClient(url, token);
   // a session that runs as an agent gets the tools to keep its memory
   const me = await api.call('profiles.me').catch(() => ({ profile: null }));
   const memoryTools = me.profile ? MEMORY_TOOLS : [];
+  const homeTools = me.profile ? [...HOME_TOOLS, ...(me.profile.delegates ? [DELEGATE_TOOL] : [])] : [];
   let packageTools: Result<'tools.list'> = [];
   const loadTools = async () => {
     try {
@@ -167,6 +185,7 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
     tools: [
       ...CORE,
       ...memoryTools,
+      ...homeTools,
       ...packageTools.map((t) => ({ name: t.name, description: `${t.description ?? t.name} (from the ${t.package} package)`, inputSchema: { type: 'object' as const, ...t.inputSchema } })),
     ],
   }));
@@ -175,6 +194,20 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
     const { name, arguments: args = {} } = req.params;
     try {
       if (CORE.some((t) => t.name === name)) return ok(await core(api, name, args));
+      if (homeTools.some((t) => t.name === name)) {
+        switch (name) {
+          case 'post':
+            return ok(await api.call('home.post', { text: String(args.text ?? ''), line: Boolean(args.line) }));
+          case 'show_card':
+            return ok(await api.call('home.showCard', { kind: String(args.kind), package: args.package ? String(args.package) : null, data: args.data ?? {}, summary: String(args.summary ?? ''), ...(args.follows ? { follows: String(args.follows) } : {}) }));
+          case 'catalog':
+            return ok(await api.call('home.catalog'));
+          case 'report_of':
+            return ok(await api.call('home.reportOf', { session: String(args.session), depth: (['headline', 'summary', 'full'].includes(String(args.depth)) ? args.depth : 'summary') as 'summary' }));
+          case 'delegate':
+            return ok(await api.call('home.delegate', { agent: String(args.agent), task: String(args.task) }));
+        }
+      }
       if (memoryTools.some((t) => t.name === name)) {
         const r = await api.call('profiles.propose', { kind: name === 'remember' ? 'memory' : 'learning', text: String(args.text ?? ''), ...(args.why ? { why: String(args.why) } : {}) });
         return ok(r.status === 'approved' ? 'Kept.' : 'Proposed: the user will approve it before it is kept.');

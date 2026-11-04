@@ -21,13 +21,13 @@ The home page is where the user talks to one **main agent**, which runs an organ
 
 Each milestone is usable on its own; each ends with its own check.
 
-### H1. Home feed and the main agent
-- [ ] `posts`: the core collection behind every feed (scope, author, kind: text, line or card; summary; card data or a record it follows)
-- [ ] The main agent: a built-in agent profile ("Drydock", editable like any agent; engine default: Claude Code on the user's plan). Each message is a fresh run with its soul, learnings, the open-work digest and what is new
-- [ ] Its tools: `post`, `show_card`, `catalog` (packages, their tools and card kinds; agents and their roles), `delegate` (a task to an agent), `report_of` (a scope, at headline, summary or full depth)
-- [ ] The home page: the feed, the Pulse sidebar, the message box with "Talk to", engine and model, plan usage and attachments
-- [ ] The sheet: a card expanded over the chat, sidebar hidden, linkable; "pop out" to a page
-- **Check:** ask the main agent about a project; it answers from the digest, delegates one task to an agent, and the task's card updates live in the feed
+### H1. Home feed and the main agent: done
+- [x] `posts`: the core collection behind every feed (scope, author, kind: text, line or card; summary; card data or a record it follows)
+- [x] The main agent: a built-in agent profile ("Drydock", editable like any agent; engine default: Claude Code on the user's plan). Each message is a fresh run with its soul, learnings, the open-work digest and what is new
+- [x] Its tools: `post`, `show_card`, `catalog` (packages, their tools and card kinds; agents and their roles), `delegate` (a task to an agent), `report_of` (a scope, at headline, summary or full depth)
+- [x] The home page: the feed, the Pulse sidebar, the message box with "Talk to", engine and model, plan usage and attachments
+- [x] The sheet: a card expanded over the chat, sidebar hidden, linkable; "pop out" to a page
+- **Check: passed** with real Claude Code (throwaway workspace): asked who it is and what exists, it answered from its catalog; asked to have Quill write a release note, it asked to delegate (approved from the feed's card), Quill ran, its task card showed the result, the sheet showed its session. Also: Drydock's own read and post tools need no permission; handing work on asks. Tests: `test/home.test.ts`
 
 ### H2. Cards from packages
 - [ ] `provides.cards` in package.yaml: a kind, its data schema, a compact and an expanded view

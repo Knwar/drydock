@@ -1,0 +1,35 @@
+{
+  "access": "granted",
+  "description": "For an agent session: post a message or a one-line update in the session’s own scope.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20000
+      },
+      "line": {
+        "default": false,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "text"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post"
+    ],
+    "additionalProperties": false
+  }
+}

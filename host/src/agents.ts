@@ -135,6 +135,8 @@ interface Live {
   /** what went wrong this turn (errors, refusals, corrections): a profile reflects on them after */
   signals: Set<string>;
   reflecting: boolean;
+  /** where in the transcript the current user turn began */
+  turnStart: number;
 }
 
 /** What a session needs of an agent profile. */
@@ -147,13 +149,49 @@ export interface RunProfile {
   folder: string | null;
   /** soul, skill, memory, learnings and how to keep them, as one text */
   instructions: string;
+  /** it may start other agents (the main agent, leads) */
+  delegates: boolean;
+}
+
+/** A turn's outcome, for whoever started it: what the agent said, and a one-line headline of it. */
+export interface TurnEnd {
+  text: string;
+  headline: string | null;
+  ok: boolean;
+}
+
+/** The first sentence of an answer, at most 160 characters: what goes up as a headline. */
+export function headlineOf(text: string): string | null {
+  const t = text.replace(/[#*_`>]/g, '').replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  const first = /^(.{12,}?[.!?])(\s|$)/.exec(t)?.[1] ?? t;
+  return first.length > 160 ? `${first.slice(0, 157)}…` : first;
+}
+
+/** A tool call's input in a line or two: a command as it is, else its fields. */
+function detailOf(input: unknown): string | null {
+  if (input === undefined || input === null) return null;
+  if (typeof input === 'string') return input.slice(0, 600);
+  if (typeof input !== 'object') return String(input);
+  const o = input as Record<string, unknown>;
+  if (typeof o.command === 'string') return o.command.slice(0, 600);
+  return Object.entries(o)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
+    .join('\n')
+    .slice(0, 600);
 }
 
 /** Asked at the end of a turn on which something went wrong, of an agent with a profile. */
 export const REFLECT = 'Before you finish: something in this task went wrong (an error, a refusal, or a correction). If it taught you a lesson that will help next time, record it with the `learn` tool: one sentence each ("When X, do Y, because Z"), at most two. If there is nothing worth keeping, reply only: Nothing to learn.';
 
-/** Drydock's memory tools, as Claude Code (mcp__drydock__learn) and Codex (mcp.drydock.learn) name them. */
-const MEMORY_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember)\b/;
+/**
+ * Drydock's own tools an agent may use without asking: reading the workspace,
+ * posting in its own scope, and proposing memories (the user approves those).
+ * As Claude Code (mcp__drydock__read_note) and Codex (mcp.drydock.read_note) name them.
+ * Writing, and handing work to other agents, still asks.
+ */
+const SAFE_DRYDOCK_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember|post|show_card|catalog|report_of|search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|hook_points|package_guide)\b/;
 
 /** A user's prompt that corrects the agent. */
 const CORRECTION = /^(no\b|nope\b|wrong\b|that'?s (not|wrong)|not (what|like)|you (forgot|missed|broke)|don'?t\b|stop\b|undo\b|actually\b|instead\b)|\b(that'?s incorrect|that is wrong|you were wrong|i said|i told you)\b/i;
@@ -189,6 +227,20 @@ export interface AgentDeps {
 export class Agents {
   private live = new Map<string, Live>();
   private listeners = new Set<(session: string) => void>();
+  private turnListeners = new Set<(session: string, end: TurnEnd) => void>();
+  private waitListeners = new Set<(session: string, pending: PendingPermission) => void>();
+
+  /** After every turn (and its reflection): what the agent said. */
+  onTurnEnd(fn: (session: string, end: TurnEnd) => void): () => void {
+    this.turnListeners.add(fn);
+    return () => this.turnListeners.delete(fn);
+  }
+
+  /** When a session starts waiting for the user on a permission. */
+  onWaiting(fn: (session: string, pending: PendingPermission) => void): () => void {
+    this.waitListeners.add(fn);
+    return () => this.waitListeners.delete(fn);
+  }
   private plans = new Map<string, { at: number; value: PlanUsage | { error: string } }>();
 
   constructor(private d: AgentDeps) {
@@ -338,7 +390,13 @@ export class Agents {
    * permission it asks for: for reading untrusted text (a skill under review)
    * without letting it act on anything.
    */
-  async run(input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean }, caller: Caller, owner: boolean, automatedAllowed: boolean, opts: { tools?: boolean; title?: string } = {}): Promise<{ session: string; option: string }> {
+  async run(
+    input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean },
+    caller: Caller,
+    owner: boolean,
+    automatedAllowed: boolean,
+    opts: { tools?: boolean; title?: string; props?: Record<string, unknown> } = {},
+  ): Promise<{ session: string; option: string }> {
     const tools = opts.tools ?? true;
     if (!owner && !automatedAllowed) throw new AgentError('automated runs need two separate providers (Settings › Providers and secrets); with one, Drydock is interactive only', 'forbidden');
     const profile = input.profile ? this.d.profile(input.profile) : null;
@@ -383,10 +441,11 @@ export class Agents {
       startedBy: who(caller),
       turns: 0,
       contextChars: 0,
+      ...(opts.props ?? {}),
     });
 
     // the session's own token: it may read and write the workspace and call package tools, nothing more
-    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: false, secrets: [] } }, { ttlMs: TOKEN_TTL_MS });
+    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates), secrets: [] } }, { ttlMs: TOKEN_TTL_MS });
     const env: NodeJS.ProcessEnv = { ...this.d.env };
     for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
     delete env.DRYDOCK_TOKEN;
@@ -394,7 +453,7 @@ export class Agents {
     let stderr = '';
     proc.stderr!.on('data', (b) => (stderr = (stderr + b).slice(-4000)));
 
-    const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {}, profile, preamble: null, signals: new Set(), reflecting: false } as unknown as Live;
+    const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {}, profile, preamble: null, signals: new Set(), reflecting: false, turnStart: 0 } as unknown as Live;
     const app = client({ name: 'drydock' })
       .onNotification(methods.client.session.update, ({ params }) => this.onUpdate_(l, params.update))
       .onRequest(methods.client.session.requestPermission, ({ params }) =>
@@ -404,7 +463,7 @@ export class Agents {
             return resolve({ outcome: { outcome: 'cancelled' } });
           }
           // an agent's autonomy answers some requests by itself; keeping its memory is only ever a proposal to the user, so it is always allowed
-          const auto = profile && MEMORY_TOOL.test(params.toolCall.title ?? '') ? 'allow' : profile ? decide(profile.autonomy, params.toolCall.kind) : 'ask';
+          const auto = profile && SAFE_DRYDOCK_TOOL.test(params.toolCall.title ?? '') ? 'allow' : profile ? decide(profile.autonomy, params.toolCall.kind) : 'ask';
           if (auto !== 'ask') {
             const pickOpt = params.options.find((o) => o.kind === (auto === 'allow' ? 'allow_once' : 'reject_once')) ?? params.options.find((o) => o.kind.startsWith(auto === 'allow' ? 'allow' : 'reject'));
             this.add(l, { kind: 'permission', text: `${params.toolCall.title ?? 'permission'}: ${auto === 'allow' ? 'allowed' : 'refused'} (${profile!.autonomy})` });
@@ -415,6 +474,7 @@ export class Agents {
           l.pending.set(pid, {
             id: pid,
             title: params.toolCall.title ?? 'The agent asks to go on',
+            detail: detailOf(params.toolCall.rawInput),
             options: params.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })),
             answer: (optionId) => {
               l.pending.delete(pid);
@@ -426,6 +486,8 @@ export class Agents {
           });
           this.record(id, { status: 'waiting' });
           this.updated(id);
+          const waiting = l.pending.get(pid)!;
+          for (const fn of this.waitListeners) fn(id, { id: waiting.id, title: waiting.title, detail: waiting.detail, options: waiting.options });
         }),
       );
     l.conn = app.connect(ndJsonStream(Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(proc.stdout!) as ReadableStream<Uint8Array>));
@@ -539,6 +601,7 @@ export class Agents {
       l.preamble = null;
     }
     const chars = context.reduce((n, c) => n + c.text.length, 0);
+    if (!l.reflecting) l.turnStart = l.entries.length;
     this.add(l, { kind: 'user', text: before.value.prompt });
     for (const c of context) this.add(l, { kind: 'context', text: c.text, data: { source: c.source } });
     const sources = [...new Set([...((rec.props.contextSources as string[]) ?? []), ...context.map((c) => c.source)])];
@@ -572,6 +635,13 @@ export class Agents {
       return;
     }
     l.signals.clear();
+    // what the agent said this turn, up to any reflection
+    const turn = l.entries.slice(l.turnStart);
+    const reflect = turn.findIndex((e, i) => i > 0 && e.kind === 'user');
+    const said = (reflect < 0 ? turn : turn.slice(0, reflect)).filter((e) => e.kind === 'text').map((e) => e.text).join('').trim();
+    const end = { text: said, headline: headlineOf(said), ok };
+    if (end.headline) this.record(l.id, { headline: end.headline });
+    for (const fn of this.turnListeners) fn(l.id, end);
     this.turnEnded.get(l.id)?.();
   }
 
@@ -648,6 +718,9 @@ export class Agents {
     const l = this.get(id, caller, owner);
     if (l.busy) throw new AgentError('the agent is still on the last prompt: wait, or stop it');
     if (CORRECTION.test(prompt.trim())) l.signals.add('corrected');
+    // running from now: a client waiting for "ready" must not see the last turn's
+    l.busy = true;
+    this.record(l.id, { status: 'running' });
     void this.turn(l, prompt);
   }
 
@@ -664,6 +737,12 @@ export class Agents {
     l.signals.add('stopped');
     for (const p of [...l.pending.values()]) p.answer(null);
     void l.conn.agent.notify(methods.agent.session.cancel, { sessionId: l.acpSession });
+  }
+
+  /** End a session if it is still open: for runs that are done once their turn is. */
+  closeQuietly(id: string): void {
+    const l = this.live.get(id);
+    if (l && !l.busy) this.end(l, 'closed');
   }
 
   close(id: string, caller: Caller, owner: boolean): void {

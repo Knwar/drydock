@@ -14,6 +14,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Ajv } from 'ajv';
 import { CatalogView, CollectionSchema, HOST_API_VERSION, Manifest, type Contribution, type Grant } from '@drydock/sdk';
 import semver from 'semver';
 import { parse } from 'yaml';
@@ -58,7 +59,13 @@ export function readManifest(dir: string): { manifest: Manifest; hash: string } 
       if (!existsSync(join(dir, c.view.source))) throw new PackageError(`ui ${c.id}: ${c.view.source} does not exist`);
     }
   }
-  const files = [m.main, ...m.collections, ...m.provides.hooks.flatMap((h) => (h.payload ? [h.payload] : [])), ...m.ui.flatMap((c) => (c.view && c.view.kind !== 'collection' ? [c.view.source] : []))];
+  for (const c of m.provides.cards)
+    for (const v of [c.compact, c.expanded]) {
+      if (!v || v.kind === 'collection') continue;
+      if (!v.source.startsWith('ui/')) throw new PackageError(`card ${c.kind}: a view's source must be in the package's ui/ folder`);
+      if (!existsSync(join(dir, v.source))) throw new PackageError(`card ${c.kind}: ${v.source} does not exist`);
+    }
+  const files = [m.main, ...m.collections, ...m.provides.cards.flatMap((c) => [c.schema, c.compact.kind !== 'collection' ? c.compact.source : undefined, c.expanded && c.expanded.kind !== 'collection' ? c.expanded.source : undefined].filter((x): x is string => !!x)), ...m.provides.hooks.flatMap((h) => (h.payload ? [h.payload] : [])), ...m.ui.flatMap((c) => (c.view && c.view.kind !== 'collection' ? [c.view.source] : []))];
   for (const rel of files) if (!isInside(dir, join(dir, rel))) throw new PackageError(`${rel} points outside the package`);
   return { manifest: m, hash: createHash('sha256').update(text).digest('hex') };
 }
@@ -250,6 +257,23 @@ export class Packages {
     return { manifest: m, problems };
   }
 
+  private cardChecks = new Map<string, ((data: unknown) => string | null) | null>();
+
+  /** Can a started package's card kind be shown with this data? null when it can, else why not. */
+  checkCard(pkg: string, kind: string, data: unknown): string | null {
+    const a = this.active(pkg);
+    if (!a) return `no started package ${pkg}`;
+    const card = a.manifest.provides.cards.find((c) => c.kind === kind);
+    if (!card) return `${pkg} has no card kind ${kind}`;
+    const key = `${pkg}/${kind}/${a.manifest.version}`;
+    if (!this.cardChecks.has(key)) {
+      const ajv = new Ajv({ allErrors: true, strict: false });
+      const validate = card.schema ? ajv.compile(JSON.parse(readFileSync(join(a.dir, card.schema), 'utf8'))) : null;
+      this.cardChecks.set(key, validate ? (v) => (validate(v) ? null : ajv.errorsText(validate.errors, { dataVar: 'data' })) : null);
+    }
+    return this.cardChecks.get(key)?.(data) ?? null;
+  }
+
   /** What a package may hook or fill: the core's, its own, and those of packages it requires (directly). */
   private reachable(m: Manifest, provider: string | null): boolean {
     return provider === null || provider === m.name || provider in m.requires;
@@ -329,10 +353,15 @@ export class Packages {
   }
 
   /** Every slot that exists now, and what the started packages placed in them, in order. */
-  ui(): { slots: Slot[]; items: PlacedContribution[] } {
+  ui(): { slots: Slot[]; items: PlacedContribution[]; cards: (Manifest['provides']['cards'][number] & { package: string })[] } {
     const items: PlacedContribution[] = [];
-    for (const p of this.loaded.values()) if (this.active(p.name)) for (const c of p.manifest!.ui) items.push({ ...c, package: p.name });
+    const cards: (Manifest['provides']['cards'][number] & { package: string })[] = [];
+    for (const p of this.loaded.values())
+      if (this.active(p.name)) {
+        for (const c of p.manifest!.ui) items.push({ ...c, package: p.name });
+        for (const c of p.manifest!.provides.cards) cards.push({ ...c, package: p.name });
+      }
     items.sort((a, b) => a.order - b.order || a.package.localeCompare(b.package) || a.id.localeCompare(b.id));
-    return { slots: [...this.slots.values()], items };
+    return { slots: [...this.slots.values()], items, cards };
   }
 }

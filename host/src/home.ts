@@ -1,0 +1,226 @@
+// Home: the user talks to one main agent, which runs the others. Every message
+// is a fresh run of the main agent with a digest Drydock keeps of what is going
+// on (who is working, what waits on the user, what finished, the last few
+// posts), so its context stays small however much happens. Its answer, the
+// tasks it delegates, and the permissions agents wait on all arrive as posts
+// in the feed. Agents post only in their own scope (the main agent: home).
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { basename, extname, join } from 'node:path';
+import { POSTS_SCHEMA, type Caller, type Catalog, type Entity, type Post, type PostCard } from '@drydock/sdk';
+import type { Agents } from './agents.js';
+import { newId } from './files.js';
+import type { Packages } from './packages.js';
+import { MAIN, type Profiles } from './profiles.js';
+import type { Store } from './store.js';
+
+export class HomeError extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'invalid' | 'not-found' | 'forbidden' = 'invalid',
+  ) {
+    super(message);
+  }
+}
+
+export interface HomeDeps {
+  store: Store;
+  agents: Agents;
+  profiles: Profiles;
+  packages: Packages;
+  /** may automated runs start (the two-provider rule) */
+  automated: () => boolean;
+  log: (msg: string, data?: object) => void;
+}
+
+const ago = (iso: unknown) => {
+  const m = Math.round((Date.now() - new Date(String(iso)).getTime()) / 60_000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+};
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+export class Home {
+  constructor(private d: HomeDeps) {
+    if ((d.store.schema('posts')?.version ?? 0) < POSTS_SCHEMA.version) d.store.defineCollection(POSTS_SCHEMA);
+    d.profiles.ensureMain();
+    d.agents.onTurnEnd((session, end) => this.turnEnded(session, end));
+    d.agents.onWaiting((session, pending) => {
+      const s = this.d.store.index.get('sessions', session);
+      if (!s) return;
+      // what waits on the user is posted on Home, whatever scope the agent works in
+      this.post('home', { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)} asks: ${pending.title}`, card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options } }, follows: `sessions/${session}`, session });
+    });
+  }
+
+  private nameOf(s: Entity): string {
+    const p = s.props.profile ? this.d.store.index.get('agent_profiles', String(s.props.profile)) : null;
+    return p ? String(p.props.name) : String(s.props.label ?? 'An agent').split(' · ')[0];
+  }
+
+  private toPost(e: Entity): Post {
+    const p = e.props;
+    return {
+      id: e.id,
+      scope: String(p.scope),
+      author: String(p.author),
+      authorName: String(p.authorName),
+      kind: p.kind as Post['kind'],
+      text: (p.text as string) ?? null,
+      summary: (p.summary as string) ?? null,
+      card: (p.card as PostCard) ?? null,
+      follows: (p.follows as string) ?? null,
+      session: (p.session as string) ?? null,
+      at: String(p.at),
+    };
+  }
+
+  post(scope: string, p: { author: string; authorName: string; kind: Post['kind']; text?: string; summary?: string; card?: PostCard; follows?: string; session?: string }): string {
+    const id = newId();
+    const props: Record<string, unknown> = { scope, author: p.author, authorName: p.authorName, kind: p.kind, at: new Date().toISOString() };
+    for (const k of ['text', 'summary', 'card', 'follows', 'session'] as const) if (p[k] !== undefined) props[k] = p[k];
+    this.d.store.write('posts', id, props, null, { kind: 'daemon' });
+    return id;
+  }
+
+  feed(scope: string, limit: number): Post[] {
+    const all = this.d.store.index.query('posts', { scope }, 5000).map((e) => this.toPost(e));
+    return all.sort((a, b) => a.at.localeCompare(b.at)).slice(-limit);
+  }
+
+  /** What the main agent is told is going on. Kept by Drydock, small, fresh each time. */
+  digest(): string {
+    const sessions = this.d.store.index.list('sessions', 300, 0);
+    const working = sessions.filter((s) => s.props.status === 'running' || s.props.status === 'starting');
+    const waiting = sessions.filter((s) => s.props.status === 'waiting');
+    const finished = sessions.filter((s) => s.props.origin === 'delegate' && s.props.headline && Date.now() - s.updatedAt < 86_400_000).slice(0, 8);
+    const proposals = this.d.store.index.query('agent_proposals', { status: 'proposed' }, 200);
+    const recent = this.feed('home', 8);
+    const lines = (xs: string[], none: string) => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : `- ${none}`);
+    return `## What is going on (kept by Drydock; look deeper with your tools)
+Working now:
+${lines(working.map((s) => `${this.nameOf(s)}: ${s.props.title} (session ${s.id})`), 'nobody')}
+Waiting on the user:
+${lines([...waiting.map((s) => `${this.nameOf(s)} waits for a permission (session ${s.id})`), ...(proposals.length ? [`${proposals.length} memory proposal${proposals.length > 1 ? 's' : ''} to approve`] : [])], 'nothing')}
+Finished in the last day:
+${lines(finished.map((s) => `${this.nameOf(s)}: ${s.props.headline} (session ${s.id}, ${ago(new Date(s.updatedAt).toISOString())})`), 'nothing')}
+The last posts on Home:
+${lines(recent.map((p) => `${p.authorName}: ${cut((p.text ?? p.summary ?? '').replace(/\s+/g, ' '), 200)}`), 'none')}`;
+  }
+
+  /** A message on Home: posted, and answered by a fresh run of the agent it is for. */
+  async send(text: string, to: string | undefined, attachments: string[]): Promise<{ post: string; session: string }> {
+    const profile = this.d.store.index.get('agent_profiles', to ?? MAIN);
+    if (!profile) throw new HomeError(`no agent ${to}`, 'not-found');
+    for (const a of attachments) if (!existsSync(a)) throw new HomeError(`${a} is not there`, 'not-found');
+    // the digest first: it tells what was going on before this message, not the message again
+    const digest = profile.props.main ? `${this.digest()}\n\n` : '';
+    const post = this.post('home', { author: 'user', authorName: 'You', kind: 'text', text: attachments.length ? `${text}\n\n${attachments.map((a) => `📎 ${basename(a)}`).join('\n')}` : text });
+    const prompt = `${digest}The user says:\n${text}${attachments.length ? `\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}` : ''}`;
+    const { session } = await this.d.agents.run({ prompt, profile: profile.id, worktree: false }, { kind: 'user' }, true, true, { title: cut(text.replace(/\s+/g, ' '), 80), props: { scope: 'home', origin: 'home' } });
+    this.d.store.write('posts', post, { ...this.d.store.index.get('posts', post)!.props, session }, null, { kind: 'daemon' });
+    return { post, session };
+  }
+
+  /** When a turn ends: a Home message gets its answer posted; a delegated task's card already follows it. */
+  private turnEnded(session: string, end: { text: string; headline: string | null; ok: boolean }): void {
+    const s = this.d.store.index.get('sessions', session);
+    if (!s) return;
+    if (s.props.origin === 'home') {
+      this.post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'text', text: end.text || '(No answer.)', session });
+      // fresh each time: the next message starts a new run
+      setImmediate(() => this.d.agents.closeQuietly(session));
+    } else if (s.props.origin === 'delegate') {
+      setImmediate(() => this.d.agents.closeQuietly(session));
+    }
+  }
+
+  /** The session behind an agent's token, checked to be one that runs as an agent. */
+  private sessionOf(caller: Caller): Entity {
+    const m = caller.kind === 'agent' ? /^session:(.+)$/.exec(caller.id) : null;
+    const s = m ? this.d.store.index.get('sessions', m[1]) : null;
+    if (!s?.props.profile) throw new HomeError('only an agent session posts here', 'forbidden');
+    return s;
+  }
+
+  agentPost(caller: Caller, text: string, line: boolean): string {
+    const s = this.sessionOf(caller);
+    return this.post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile}`, authorName: this.nameOf(s), kind: line ? 'line' : 'text', text, session: s.id });
+  }
+
+  showCard(caller: Caller, c: { kind: string; package: string | null; data: unknown; summary: string; follows?: string }): string {
+    const s = this.sessionOf(caller);
+    if (c.package === null && !['task', 'approval', 'learning', 'text'].includes(c.kind)) throw new HomeError(`no core card kind ${c.kind}; name the package that draws it`);
+    if (c.package !== null) {
+      const problem = this.d.packages.checkCard(c.package, c.kind, c.data);
+      if (problem) throw new HomeError(problem);
+    }
+    return this.post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile}`, authorName: this.nameOf(s), kind: 'card', summary: c.summary, card: { package: c.package, kind: c.kind, data: c.data }, ...(c.follows ? { follows: c.follows } : {}), session: s.id });
+  }
+
+  catalog(): Catalog {
+    const packages = this.d.packages
+      .list()
+      .filter((x) => this.d.packages.active(x.name))
+      .map((x) => ({
+        name: x.name,
+        description: x.manifest?.description ?? null,
+        tools: (x.manifest?.tools ?? []).map((t) => ({ name: t.name, description: t.description ?? null })),
+        cards: (x.manifest?.provides.cards ?? []).map((c) => ({ kind: c.kind, description: c.description ?? null })),
+      }));
+    const skills = new Map(this.d.store.index.list('skills', 2000, 0).map((s) => [s.id, String(s.props.name)]));
+    const agents = this.d.store.index.list('agent_profiles', 500, 0).map((p) => {
+      const soul = (this.d.store.index.get('notes', `${p.props.notes}/SOUL`)?.body ?? '').trim();
+      return {
+        id: p.id,
+        name: String(p.props.name),
+        role: cut(soul.split('\n').find((l) => l.trim()) ?? '', 200),
+        engine: (p.props.engine as string) ?? null,
+        autonomy: String(p.props.autonomy),
+        skill: p.props.skill ? (skills.get(String(p.props.skill)) ?? null) : null,
+        main: Boolean(p.props.main),
+      };
+    });
+    return { packages, agents };
+  }
+
+  /** Give an agent a task. Its card, in the delegator's scope, follows the run. */
+  async delegate(caller: Caller, agent: string, task: string): Promise<{ session: string; post: string }> {
+    const from = this.sessionOf(caller);
+    const all = this.d.store.index.list('agent_profiles', 500, 0);
+    const target = all.find((p) => p.id === agent) ?? all.find((p) => String(p.props.name).toLowerCase() === agent.toLowerCase());
+    if (!target) throw new HomeError(`no agent ${agent}: the catalog lists them`, 'not-found');
+    if (target.props.main) throw new HomeError('the main agent does not delegate to itself');
+    if (!this.d.automated()) throw new HomeError('automated runs need two separate providers (Settings › Providers and secrets)', 'forbidden');
+    const fromName = this.nameOf(from);
+    const prompt = `${fromName} gives you this task:\n${task}\n\nWhen you are done, end with a short paragraph: what you did, what you found, and anything that needs a decision.`;
+    const { session } = await this.d.agents.run({ prompt, profile: target.id, worktree: false }, caller, false, true, { title: cut(task.replace(/\s+/g, ' '), 80), props: { scope: String(from.props.scope ?? 'home'), origin: 'delegate', delegatedBy: from.id } });
+    const post = this.post(String(from.props.scope ?? 'home'), { author: `agent:${from.props.profile}`, authorName: fromName, kind: 'card', summary: `${fromName} gave ${target.props.name} a task: ${cut(task, 200)}`, card: { package: null, kind: 'task', data: { agent: String(target.props.name), task: cut(task, 500) } }, follows: `sessions/${session}`, session });
+    return { session, post };
+  }
+
+  /** A session's report: a headline, a summary (its last answer and what it did), or its transcript. */
+  reportOf(sessionId: string, depth: 'headline' | 'summary' | 'full'): { status: string; headline: string | null; text: string } {
+    const s = this.d.store.index.get('sessions', sessionId);
+    if (!s) throw new HomeError(`no session ${sessionId}`, 'not-found');
+    const status = String(s.props.status);
+    const headline = (s.props.headline as string) ?? null;
+    if (depth === 'headline') return { status, headline, text: headline ?? `${s.props.title} (${status})` };
+    const entries = this.d.agents.transcript(sessionId, 0).entries;
+    if (depth === 'full') return { status, headline, text: cut(entries.map((e) => `[${e.kind}] ${e.text ?? JSON.stringify(e.data ?? '')}`).join('\n'), 40_000) };
+    const lastUser = entries.map((e) => e.kind).lastIndexOf('user');
+    const answer = entries.slice(lastUser + 1).filter((e) => e.kind === 'text').map((e) => e.text).join('').trim();
+    const tools = entries.filter((e) => e.kind === 'tool').map((e) => e.text);
+    return { status, headline, text: `${cut(answer, 3000)}${tools.length ? `\n\nWhat it did: ${cut(tools.join('; '), 1000)}` : ''}` };
+  }
+
+  /** Keep an attached file in <workspace>/attachments/<day>/; returns its path. */
+  attach(name: string, data: string): string {
+    const day = new Date().toISOString().slice(0, 10);
+    const dir = join(this.d.store.ws.root, 'attachments', day);
+    mkdirSync(dir, { recursive: true });
+    const safe = basename(name).replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'file';
+    let path = join(dir, safe);
+    for (let n = 2; existsSync(path); n++) path = join(dir, `${basename(safe, extname(safe))} ${n}${extname(safe)}`);
+    writeFileSync(path, Buffer.from(data, 'base64'));
+    return path;
+  }
+}

@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "For an agent session: the agent profile it runs as, if any.",
+  "description": "For an agent session: the agent profile it runs as, if any, and whether it may hand work to others.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "default": {},
@@ -21,11 +21,15 @@
               },
               "name": {
                 "type": "string"
+              },
+              "delegates": {
+                "type": "boolean"
               }
             },
             "required": [
               "id",
-              "name"
+              "name",
+              "delegates"
             ],
             "additionalProperties": false
           },

@@ -1,0 +1,314 @@
+// Home: the user talks to the main agent (or any agent) in one feed. Answers,
+// delegated tasks and what agents wait on arrive as posts: messages, one-line
+// updates and cards. A card opens in a sheet over the feed (the sidebar steps
+// aside). The Pulse sidebar shows what needs the user, who is working, what is
+// next, and how much of each plan is used.
+import type { AgentUsage, Entity, PendingPermission, Post } from '@drydock/sdk';
+import { useEffect, useRef, useState } from 'react';
+import { View } from '../components/Catalog';
+import { Markdown } from '../components/Markdown';
+import { api, message, onAgentUpdate, useQuery } from '../lib/api';
+import { go, href } from '../lib/router';
+import { useUi } from '../lib/ui';
+import { SessionView } from './AgentsView';
+
+const when = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const STATUS: Record<string, [string, string]> = { starting: ['run', 'starting'], running: ['run', 'working'], waiting: ['wait', 'needs you'], ready: ['ok', 'ready'], closed: ['ok', 'done'], failed: ['bad', 'failed'] };
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+};
+
+function Avatar({ name, dark }: { name: string; dark?: boolean }) {
+  return <span className="hm-av" style={{ background: dark ? 'var(--text)' : 'var(--accent)' }} aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>;
+}
+
+// ── cards ──
+
+function useSession(follows: string | null) {
+  const id = follows?.startsWith('sessions/') ? follows.slice(9) : null;
+  return useQuery(() => (id ? api.call('entities.get', { collection: 'sessions', id }) : Promise.resolve(null)), [id], ['sessions']);
+}
+
+function TaskCard({ post, open }: { post: Post; open: () => void }) {
+  const s = useSession(post.follows).data;
+  const data = (post.card?.data ?? {}) as { agent?: string; task?: string };
+  const st = STATUS[String(s?.props.status ?? 'starting')] ?? ['', String(s?.props.status)];
+  return (
+    <article className="card hm-card" aria-label={`Task for ${data.agent}`}>
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <div className="row"><span className="pill">Task</span><b>{data.agent}</b><span className={`pill ${st[0] === 'run' ? '' : st[0] === 'wait' ? 'a' : st[0] === 'bad' ? 'r' : 'g'}`}>{st[1]}</span></div>
+        <span className="muted" style={{ fontSize: 12 }}>{s ? String(s.props.label ?? '').split(' · ').slice(1).join(' · ') : ''}</span>
+      </div>
+      <div style={{ margin: '6px 0' }}>{data.task}</div>
+      {s?.props.headline ? <div className="hm-result">{String(s.props.headline)}</div> : null}
+      <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={open}>Open</button></div>
+    </article>
+  );
+}
+
+function ApprovalCard({ post }: { post: Post }) {
+  const session = post.follows?.slice(9) ?? '';
+  const data = (post.card?.data ?? {}) as { request: string; title: string; detail?: string | null; options: PendingPermission['options'] };
+  // Drydock's own tools read as what they do: "delegate", not "mcp__drydock__delegate"
+  const tool = /^(mcp__drydock__|mcp\.drydock\.)(.+)$/.exec(data.title);
+  const what = tool ? (tool[2] === 'delegate' ? 'hand work to another agent' : `use Drydock’s ${tool[2].replace(/_/g, ' ')}`) : 'go on';
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const load = () => api.call('agents.transcript', { session, after: 0 }).then((t) => setPending(t.pending.some((p) => p.id === data.request)), () => setPending(false));
+    load();
+    return onAgentUpdate((s) => s === session && load());
+  }, [session, data.request]);
+  return (
+    <article className={`card hm-card${pending ? ' hm-wait' : ''}`} aria-label="Permission">
+      <div className="row"><span className={`pill ${pending ? 'a' : ''}`}>{pending ? 'Needs you' : 'Answered'}</span><b>{post.authorName}</b><span>asks to {what}</span></div>
+      <div className="mono hm-cmd" style={{ whiteSpace: 'pre-wrap' }}>{data.detail ?? data.title}</div>
+      {pending && (
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          {[...data.options].reverse().map((o) => (
+            <button key={o.optionId} className={`btn ${o.kind === 'allow_once' ? 'primary' : ''}`} onClick={() => api.call('agents.permit', { session, request: data.request, optionId: o.optionId }).catch((e) => setError(message(e)))}>{o.name}</button>
+          ))}
+        </div>
+      )}
+      {error && <div className="error">{error}</div>}
+    </article>
+  );
+}
+
+function TextCard({ post }: { post: Post }) {
+  const data = (post.card?.data ?? {}) as { title?: string; body?: string };
+  return (
+    <article className="card hm-card" aria-label={data.title ?? 'Card'}>
+      {data.title && <b>{data.title}</b>}
+      <div style={{ whiteSpace: 'pre-wrap', marginTop: data.title ? 4 : 0 }}>{data.body ?? post.summary}</div>
+    </article>
+  );
+}
+
+/** A package's card: its compact view, or its summary when the package is off. */
+function PackageCard({ post, open, expanded }: { post: Post; open?: () => void; expanded?: boolean }) {
+  const ui = useUi();
+  const spec = ui.data?.cards?.find((c) => c.package === post.card!.package && c.kind === post.card!.kind);
+  if (!spec) return <article className="card hm-card"><span className="pill">{post.card!.package}</span> {post.summary}</article>;
+  const view = expanded ? (spec.expanded ?? spec.compact) : spec.compact;
+  return (
+    <article className="card hm-card" aria-label={post.summary ?? 'Card'}>
+      <View pkg={spec.package} view={view} context={{ data: post.card!.data, post: post.id, follows: post.follows }} />
+      {!expanded && open && <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn quiet" onClick={open}>Open</button></div>}
+    </article>
+  );
+}
+
+function PostView({ post, open, working }: { post: Post; open: () => void; working: boolean }) {
+  if (post.author === 'user') {
+    return (
+      <div className="hm-you-wrap">
+        <div className="hm-you">{post.text}</div>
+        {working && <div className="muted hm-typing">Working on it…</div>}
+      </div>
+    );
+  }
+  if (post.kind === 'line') return <div className="row muted hm-line"><Avatar name={post.authorName} /> {post.text} <span style={{ fontSize: 12 }}>· {when(post.at)}</span></div>;
+  if (post.kind === 'text') {
+    return (
+      <div>
+        <div className="hm-who"><Avatar name={post.authorName} dark={post.author === 'agent:main'} /><b>{post.authorName}</b><span>{when(post.at)}</span></div>
+        <Markdown text={post.text ?? ''} />
+      </div>
+    );
+  }
+  const c = post.card!;
+  if (c.package) return <PackageCard post={post} open={open} />;
+  if (c.kind === 'task') return <TaskCard post={post} open={open} />;
+  if (c.kind === 'approval') return <ApprovalCard post={post} />;
+  if (c.kind === 'text') return <TextCard post={post} />;
+  return <article className="card hm-card">{post.summary}</article>;
+}
+
+// ── the sheet ──
+
+function Sheet({ post, close }: { post: Post; close: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [close]);
+  const session = post.follows?.startsWith('sessions/') ? post.follows.slice(9) : null;
+  return (
+    <section className="hm-sheet" role="dialog" aria-label={post.summary ?? 'Card'}>
+      <div className="row hm-sheet-head">
+        <b style={{ flex: 1 }}>{post.summary ?? post.authorName}</b>
+        {session && <a className="btn quiet" href={href('agents', session)}>Pop out</a>}
+        <button className="btn quiet" aria-label="Close" onClick={close}>✕</button>
+      </div>
+      <div className="hm-sheet-body">
+        {post.card?.package ? <PackageCard post={post} expanded /> : session ? <SessionView id={session} /> : <div className="page"><TextCard post={post} /></div>}
+      </div>
+    </section>
+  );
+}
+
+// ── the message box ──
+
+function Composer() {
+  const profiles = useQuery(() => api.call('entities.list', { collection: 'agent_profiles', limit: 200 }), [], ['agent_profiles']);
+  const [to, setTo] = useState('main');
+  const [text, setText] = useState('');
+  const [files, setFiles] = useState<{ name: string; path: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const agent = profiles.data?.find((p) => p.id === to);
+  const usage = useQuery(() => api.call('agents.usage', agent?.props.engine ? { option: String(agent.props.engine) } : {}), [agent?.props.engine]);
+  const all = (profiles.data ?? []).sort((a, b) => Number(Boolean(b.props.main)) - Number(Boolean(a.props.main)) || String(a.props.name).localeCompare(String(b.props.name)));
+
+  const attach = async (list: FileList | null) => {
+    for (const f of Array.from(list ?? [])) {
+      const data = await new Promise<string>((ok) => {
+        const r = new FileReader();
+        r.onload = () => ok(String(r.result).split(',')[1] ?? '');
+        r.readAsDataURL(f);
+      });
+      try {
+        const { path } = await api.call('home.attach', { name: f.name, data });
+        setFiles((x) => [...x, { name: f.name, path }]);
+      } catch (e) {
+        setError(message(e));
+      }
+    }
+  };
+  const send = async () => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.call('home.send', { text: text.trim(), to, attachments: files.map((f) => f.path) });
+      setText('');
+      setFiles([]);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const u = usage.data as AgentUsage | undefined;
+  const week = u?.windows.find((w) => w.label === 'Weekly, all models') ?? u?.windows[0];
+
+  return (
+    <form className="card hm-composer" aria-label="Message" onSubmit={(e) => (e.preventDefault(), send())}>
+      <label htmlFor="hm-text" className="sr-only">Message</label>
+      <textarea id="hm-text" rows={2} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())} placeholder={to === 'main' ? 'Ask anything, or hand Drydock a task…' : `Message ${agent?.props.name ?? 'the agent'}…`} />
+      {files.length > 0 && <div className="row" style={{ marginTop: 4 }}>{files.map((f) => <span key={f.path} className="pill">📎 {f.name} <button type="button" className="hm-x" aria-label={`Remove ${f.name}`} onClick={() => setFiles((x) => x.filter((y) => y.path !== f.path))}>✕</button></span>)}</div>}
+      <div className="row" style={{ justifyContent: 'space-between', marginTop: 6 }}>
+        <div className="row">
+          <button type="button" className="btn quiet" aria-label="Attach files" onClick={() => fileInput.current?.click()}>📎</button>
+          <input ref={fileInput} type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ''))} />
+          <label htmlFor="hm-to" className="sr-only">Talk to</label>
+          <select id="hm-to" className="input" value={to} onChange={(e) => setTo(e.target.value)}>
+            {all.map((p) => <option key={p.id} value={p.id}>{String(p.props.name)}{p.props.main ? ' · main agent' : ''}</option>)}
+          </select>
+          {u?.label && <span className="muted" style={{ fontSize: 12 }}>{u.model ?? u.label.split(' · ')[0]}{u.plan ? ` · ${u.plan} plan` : ''}{week?.usedPercent != null ? ` · ${Math.round(week.usedPercent)}% of the week used` : ''}</span>}
+        </div>
+        <button className="btn primary" type="submit" disabled={busy || !text.trim()}>{busy ? 'Sending…' : 'Send'}</button>
+      </div>
+      {error && <div className="error">{error}</div>}
+    </form>
+  );
+}
+
+// ── Pulse ──
+
+function Pulse() {
+  const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 100 }), [], ['sessions']);
+  const proposals = useQuery(() => api.call('entities.query', { collection: 'agent_proposals', where: { status: 'proposed' }, limit: 100 }), [], ['agent_proposals']);
+  const queued = useQuery(() => api.call('entities.query', { collection: 'cards', where: { lane: 'queued' }, limit: 6 }).catch(() => [] as Entity[]), [], ['cards']);
+  const options = useQuery(() => api.call('agents.options'), []);
+  const plans = (options.data?.options ?? []).filter((o) => o.available && o.via === 'subscription');
+  const waiting = (sessions.data ?? []).filter((s) => s.props.status === 'waiting');
+  const working = (sessions.data ?? []).filter((s) => s.props.status === 'running' || s.props.status === 'starting');
+  const props = proposals.data?.length ?? 0;
+  return (
+    <aside className="hm-rail" aria-label="Pulse">
+      <section>
+        <div className="row hm-rail-h"><b>Needs you</b><span className={`pill ${waiting.length + props ? 'a' : ''}`}>{waiting.length + props}</span></div>
+        <div className="card hm-rail-card">
+          {waiting.map((s) => <a key={s.id} className="hm-rail-item" href={href('agents', s.id)}><span className="pill a">permission</span>{String(s.props.label).split(' · ')[0]}: {String(s.props.title)}</a>)}
+          {props > 0 && <a className="hm-rail-item" href={href('settings', 'agents')}><span className="pill">learning</span>{props} memor{props === 1 ? 'y' : 'ies'} to approve</a>}
+          {!waiting.length && !props && <div className="muted">Nothing.</div>}
+        </div>
+      </section>
+      <section>
+        <div className="row hm-rail-h"><b>Working</b><span className="muted">{working.length}</span></div>
+        <div className="card hm-rail-card">
+          {working.map((s) => <a key={s.id} className="hm-rail-item" href={href('agents', s.id)}><span className="pill">{String(s.props.label).split(' · ')[0]}</span>{String(s.props.title)}</a>)}
+          {!working.length && <div className="muted">Nobody right now.</div>}
+        </div>
+      </section>
+      {(queued.data?.length ?? 0) > 0 && (
+        <section>
+          <div className="row hm-rail-h"><b>Up next</b></div>
+          <div className="card hm-rail-card">{queued.data!.map((c) => <div key={c.id} className="hm-rail-item"><span className="pill">queued</span>{String(c.props.title)}</div>)}</div>
+        </section>
+      )}
+      {plans.length > 0 && (
+        <section>
+          <b>Plans this week</b>
+          <div className="card hm-rail-card" style={{ marginTop: 6 }}>{plans.map((o) => <PlanMeter key={o.id} option={o.id} label={o.label} />)}</div>
+        </section>
+      )}
+    </aside>
+  );
+}
+
+function PlanMeter({ option, label }: { option: string; label: string }) {
+  const u = useQuery(() => api.call('agents.usage', { option }), [option]);
+  const w = u.data?.windows.find((x) => x.label === 'Weekly, all models') ?? u.data?.windows[0];
+  if (!w) return null;
+  const pct = Math.round(w.usedPercent ?? 0);
+  return (
+    <div style={{ margin: '4px 0 8px' }}>
+      <div className="row" style={{ justifyContent: 'space-between', fontSize: 13 }}><span>{label.split(' · ')[0]}{u.data?.plan ? ` · ${u.data.plan}` : ''}</span><span className="muted">{pct}% used</span></div>
+      <div className="aw-bar" style={{ marginTop: 4 }}><div className={`aw-fill ${pct >= 80 ? 'r' : pct >= 50 ? 'a' : 'g'}`} style={{ width: `${pct}%` }} /></div>
+    </div>
+  );
+}
+
+// ── the page ──
+
+export function HomeView({ open }: { open?: string }) {
+  const feed = useQuery(() => api.call('home.feed', { scope: 'home', limit: 150 }), [], ['posts']);
+  const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 100 }), [], ['sessions']);
+  const end = useRef<HTMLDivElement>(null);
+  const posts = feed.data ?? [];
+  const sheet = open ? posts.find((p) => p.id === open) : undefined;
+  const busy = new Set((sessions.data ?? []).filter((s) => ['starting', 'running', 'waiting'].includes(String(s.props.status))).map((s) => s.id));
+  const answered = new Set(posts.filter((p) => p.author !== 'user' && p.kind === 'text' && p.session).map((p) => p.session));
+  const working = (sessions.data ?? []).filter((s) => ['running', 'starting'].includes(String(s.props.status))).length;
+  const waiting = (sessions.data ?? []).filter((s) => s.props.status === 'waiting').length;
+
+  // braces: scrollIntoView may return a promise, and an effect must return nothing or a cleanup
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' });
+  }, [posts.length]);
+
+  return (
+    <div className="hm">
+      <div className="hm-main">
+        <header className="hm-head">
+          <div style={{ fontSize: 20, fontWeight: 600 }}>{greeting()}</div>
+          <div className="muted">{working} agent{working === 1 ? '' : 's'} working · {waiting} waiting on you</div>
+        </header>
+        <section className="hm-feed" aria-label="Conversation" aria-live="polite">
+          {feed.data && posts.length === 0 && (
+            <div className="muted hm-empty">Ask Drydock anything, or hand it a task. It knows your projects and agents, gives work to the right agent, and tells you what changed and what needs you.</div>
+          )}
+          {posts.map((p) => <PostView key={p.id} post={p} open={() => go('home', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
+          <div ref={end} />
+        </section>
+        <Composer />
+      </div>
+      {sheet ? <Sheet post={sheet} close={() => go('')} /> : <Pulse />}
+    </div>
+  );
+}

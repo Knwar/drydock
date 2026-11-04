@@ -101,8 +101,21 @@ export const Manifest = z.object({
     .object({
       hooks: z.array(z.object({ point: PackagePoint, kind: z.enum(['filter', 'event', 'stream']), description: z.string(), payload: z.string().optional() })).default([]),
       slots: z.array(z.object({ id: PackagePoint, description: z.string(), accepts: SlotAccepts })).default([]),
+      /** card kinds it draws in feeds: a compact view inline, an expanded one in the sheet; their data checked against the schema */
+      cards: z
+        .array(
+          z.object({
+            kind: z.string().regex(/^[a-z][a-z0-9-]*$/),
+            description: z.string().optional(),
+            /** JSON Schema of the card's data */
+            schema: z.string().optional(),
+            compact: ViewSpec,
+            expanded: ViewSpec.optional(),
+          }),
+        )
+        .default([]),
     })
-    .default({ hooks: [], slots: [] }),
+    .default({ hooks: [], slots: [], cards: [] }),
   /** what it places into slots: the core's or a required package's */
   ui: z.array(Contribution).default([]),
   tools: z.array(z.object({ name: ToolName, description: z.string().optional(), schema: z.string().optional() })).default([]),

@@ -35,7 +35,7 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
   name: 'sessions',
   title: 'Agent sessions',
   owner: 'core',
-  version: 3,
+  version: 4,
   views: [],
   fields: {
     title: { type: 'text', required: true, multiple: false, description: 'The first prompt, shortened' },
@@ -44,6 +44,10 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
     label: { type: 'text', required: true, multiple: false, description: 'Agent and sign-in' },
     model: { type: 'text', required: false, multiple: false, description: 'The model, as the agent named it' },
     profile: { type: 'text', required: false, multiple: false, description: 'The agent profile it runs as (an agent_profiles id)' },
+    scope: { type: 'text', required: false, multiple: false, description: 'Where it posts: home, or a scope such as cards/<id>' },
+    origin: { type: 'select', required: false, options: ['home', 'delegate', 'wake', 'agents'], multiple: false, description: 'What started it: a message on Home, a delegation, an event, or the Agents page' },
+    delegatedBy: { type: 'text', required: false, multiple: false, description: 'The session that delegated it' },
+    headline: { type: 'text', required: false, multiple: false, description: 'One line on what it did last, from its own answer' },
     status: { type: 'select', required: true, options: [...SessionStatus.options], multiple: false, description: 'starting, running, waiting (for a permission), ready (for the next prompt), failed, closed' },
     cwd: { type: 'text', required: true, multiple: false, description: 'The folder it works in' },
     worktree: { type: 'text', required: false, multiple: false, description: 'Its git worktree branch, when it has one' },
@@ -71,6 +75,8 @@ export type TranscriptEntry = z.infer<typeof TranscriptEntry>;
 export const PendingPermission = z.object({
   id: z.string(),
   title: z.string(),
+  /** what it wants to do, in a line or two, from the tool's input */
+  detail: z.string().nullable().default(null),
   options: z.array(z.object({ optionId: z.string(), name: z.string(), kind: z.string() })),
 });
 export type PendingPermission = z.infer<typeof PendingPermission>;

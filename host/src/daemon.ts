@@ -18,6 +18,8 @@ import { Providers } from './providers.js';
 import { Secrets } from './secrets.js';
 import { Skills } from './skills.js';
 import { Profiles } from './profiles.js';
+import { Home } from './home.js';
+import { policyOf } from './providers.js';
 import { ApiServer } from './server.js';
 import { Store } from './store.js';
 import { Watcher } from './watcher.js';
@@ -94,9 +96,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     profile: (id) => profiles.forRun(id),
   });
   const profiles: Profiles = new Profiles({ store, agents: () => agents, log });
+  const home = new Home({ store, agents, profiles, packages, automated: () => policyOf(providers.list(), clis.list().clis).automated, log });
   const skills = new Skills({ store, paths: { home: env.HOME ?? homedir(), drydock: drydockHome(env) }, env, kick, log });
   const manager = new PackageManager(ws, store, packages, bus, ext, kick);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();

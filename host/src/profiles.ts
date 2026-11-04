@@ -14,6 +14,14 @@ import { newId } from './files.js';
 import { riskOf, riskText } from './skill-checks.js';
 import type { Store } from './store.js';
 
+/** The main agent's record id. */
+export const MAIN = 'main';
+
+const MAIN_SOUL = `You are the user's chief of staff in Drydock. You know what is going on across their projects and agents, and you run the work so they don't have to talk to every agent.
+Style: brief and plain; lead with what matters; say what you did and what needs them.
+How you work: answer from what you know; look things up with your tools when you need to; hand work to the agent whose role fits it, and keep track of it; never do yourself what an agent with the right skill should do.
+Avoid: long reports, repeating what a card already shows, inventing progress.`;
+
 export class ProfileError extends Error {
   constructor(
     message: string,
@@ -67,14 +75,24 @@ export class Profiles {
     this.d.store.write('notes', id, before?.props ?? {}, body, { kind: 'daemon' });
   }
 
+  /** The main agent: made the first time it is needed, then the user's to change. */
+  ensureMain(): Entity {
+    const found = this.d.store.index.get('agent_profiles', MAIN);
+    if (found) return found;
+    this.save({ id: MAIN, name: 'Drydock', soul: MAIN_SOUL, engine: null, model: null, autonomy: 'ask', skill: null, folder: null, budget: 2000, approval: 'approve' } as ProfileInput);
+    const p = this.get(MAIN);
+    return this.d.store.write('agent_profiles', MAIN, { ...p.props, main: true }, null, { kind: 'daemon' });
+  }
+
   save(raw: ProfileInput): Entity {
     const input = ProfileInput.parse(raw);
-    const before = input.id ? this.get(input.id) : null;
+    const before = input.id ? (this.d.store.index.get('agent_profiles', input.id) ?? null) : null;
+    if (input.id && !before && input.id !== MAIN) throw new ProfileError(`no agent ${input.id}`, 'not-found');
     const others = this.d.store.index.list('agent_profiles', 1000, 0).filter((p) => p.id !== input.id);
     if (others.some((p) => String(p.props.name).toLowerCase() === input.name.toLowerCase())) throw new ProfileError(`there is an agent named ${input.name} already`, 'conflict');
     if (input.folder && !existsSync(input.folder)) throw new ProfileError(`${input.folder} does not exist`);
     if (input.skill && !this.d.store.index.get('skills', input.skill)) throw new ProfileError('that skill is not on this machine any more', 'not-found');
-    const id = before?.id ?? newId();
+    const id = before?.id ?? input.id ?? newId();
     // the notes folder keeps its first name: renaming an agent does not move its notes
     const notes = before ? String(before.props.notes) : `Agents/${input.name}`;
     const props = {
@@ -88,6 +106,7 @@ export class Profiles {
       budget: input.budget,
       approval: input.approval,
       ...(before?.props.lastCompacted ? { lastCompacted: before.props.lastCompacted } : {}),
+      ...(before?.props.main ? { main: true } : {}),
     };
     const saved = this.d.store.write('agent_profiles', id, props, null, { kind: 'daemon' });
     this.write(`${notes}/SOUL`, input.soul.trim() + '\n');
@@ -99,6 +118,7 @@ export class Profiles {
   delete(id: string): boolean {
     const p = this.d.store.index.get('agent_profiles', id);
     if (!p) return false;
+    if (p.props.main) throw new ProfileError('the main agent cannot be removed; change it instead');
     this.d.store.delete(p, { kind: 'daemon' });
     return true;
   }
@@ -143,6 +163,7 @@ export class Profiles {
       autonomy: p.props.autonomy as RunProfile['autonomy'],
       folder: (p.props.folder as string) ?? null,
       instructions: this.context(id).text,
+      delegates: Boolean(p.props.main),
     };
   }
 

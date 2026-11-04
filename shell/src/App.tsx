@@ -8,12 +8,12 @@ import { useTheme } from './lib/theme';
 import { useThemeTokens } from './lib/theme-tokens';
 import { CollectionView } from './views/CollectionView';
 import { GraphView } from './views/GraphView';
-import { Home } from './views/Home';
 import { NoteView } from './views/NoteView';
 import { PackagePage } from './views/PackagePage';
 import { RecordView } from './views/RecordView';
 import { SettingsView } from './views/SettingsView';
 import { AgentsView, SessionView } from './views/AgentsView';
+import { HomeView } from './views/HomeView';
 import { TagView } from './views/TagView';
 
 export function App() {
@@ -48,7 +48,8 @@ export function App() {
   // old addresses
   else if (section === 'packages') view = <SettingsView section="packages" />;
   else if (section === 'inspector') view = <SettingsView section="inspector" />;
-  else view = <Home />;
+  else if (section === 'home') view = <HomeView open={a} />;
+  else view = <HomeView />;
 
   return (
     <div className="app">

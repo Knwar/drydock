@@ -1,6 +1,7 @@
 export * from './agents.js';
 export * from './entities.js';
 export * from './grants.js';
+export * from './home.js';
 export * from './hooks.js';
 export * from './manifest.js';
 export * from './profiles.js';

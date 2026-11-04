@@ -16,6 +16,7 @@ import { AgentError, type Agents } from './agents.js';
 import type { CliScanner } from './clis.js';
 import { SkillError, type Skills } from './skills.js';
 import { ProfileError, type Profiles } from './profiles.js';
+import { HomeError, type Home } from './home.js';
 import { policyOf, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
@@ -35,6 +36,7 @@ export interface Services {
   agents: Agents;
   skills: Skills;
   profiles: Profiles;
+  home: Home;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -89,6 +91,18 @@ function secretsCall<T>(fn: () => T): T {
 function skillCall<T>(fn: () => T): T {
   const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict };
   const fault = (e: unknown) => (e instanceof SkillError ? new Fault(code[e.kind], e.message) : e);
+  try {
+    const out = fn();
+    return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
+  } catch (e) {
+    throw fault(e);
+  }
+}
+
+/** Run a home call; its errors are the caller's to see. */
+function homeCall<T>(fn: () => T): T {
+  const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, forbidden: ErrorCode.Forbidden };
+  const fault = (e: unknown) => (e instanceof HomeError ? new Fault(code[e.kind], e.message) : e);
   try {
     const out = fn();
     return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
@@ -318,7 +332,8 @@ const HANDLERS: Handlers = {
 
   'ui.catalog': ({ package: name, source }, _p, s) => {
     const pkg = s.packages.active(name);
-    if (!pkg?.manifest.ui.some((c) => c.view?.kind === 'catalog' && c.view.source === source)) throw new Fault(ErrorCode.NotFound, `${name} has no catalog view ${source}`);
+    const views = [...(pkg?.manifest.ui.map((c) => c.view) ?? []), ...(pkg?.manifest.provides.cards.flatMap((c) => [c.compact, c.expanded]) ?? [])];
+    if (!pkg || !views.some((v) => v?.kind === 'catalog' && v.source === source)) throw new Fault(ErrorCode.NotFound, `${name} has no catalog view ${source}`);
     const parsed = CatalogView.safeParse(JSON.parse(readFileSync(join(pkg.dir, source), 'utf8')));
     if (!parsed.success) throw new Fault(ErrorCode.SchemaViolation, `${name}/${source} is not a valid catalog view`, { errors: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) });
     return parsed.data;
@@ -485,7 +500,7 @@ Answer with one JSON object and nothing else:
 
   'profiles.save': (input, _p, s) => profileCall(() => s.profiles.save(input)),
   'profiles.get': ({ id }, _p, s) => profileCall(() => s.profiles.full(id)),
-  'profiles.delete': ({ id }, _p, s) => ({ deleted: s.profiles.delete(id) }),
+  'profiles.delete': ({ id }, _p, s) => ({ deleted: profileCall(() => s.profiles.delete(id)) }),
   'profiles.models': ({ engine }, _p, s) => agentCall(() => s.agents.models(engine)),
   'profiles.decide': ({ proposal, approve, text }, _p, s) => ({ status: profileCall(() => s.profiles.decide(proposal, approve, text)) }),
   'profiles.pin': ({ id, text, pinned }, _p, s) => (profileCall(() => s.profiles.pin(id, text, pinned)), { ok: true as const }),
@@ -493,12 +508,25 @@ Answer with one JSON object and nothing else:
   'profiles.undoCompact': ({ id }, _p, s) => ({ restored: profileCall(() => s.profiles.undoCompact(id)) }),
   'profiles.me': (_params, p, s) => {
     const prof = p.kind === 'agent' ? s.profiles.ofSession(p.id) : null;
-    return { profile: prof ? { id: prof.id, name: String(prof.props.name) } : null };
+    return { profile: prof ? { id: prof.id, name: String(prof.props.name), delegates: Boolean(prof.props.main) } : null };
   },
   'profiles.propose': ({ kind, text, why }, p, s) => {
     if (p.kind !== 'agent') throw new Fault(ErrorCode.Forbidden, 'only an agent session proposes memories');
     return profileCall(() => s.profiles.propose(p.id, kind, text, why));
   },
+
+  'home.feed': ({ scope, limit }, p, s) => (readable(p, 'posts'), s.home.feed(scope, limit)),
+  'home.send': ({ text, to, attachments }, _p, s) => homeCall(() => agentCall(() => s.home.send(text, to, attachments))),
+  'home.attach': ({ name, data }, _p, s) => ({ path: s.home.attach(name, data) }),
+  'home.digest': (_params, _p, s) => ({ text: s.home.digest() }),
+  'home.post': ({ text, line }, p, s) => ({ post: homeCall(() => s.home.agentPost(callerOf(p), text, line)) }),
+  'home.showCard': (c, p, s) => ({ post: homeCall(() => s.home.showCard(callerOf(p), c)) }),
+  'home.catalog': (_params, _p, s) => s.home.catalog(),
+  'home.delegate': ({ agent, task }, p, s) => {
+    if (!canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not hand work to other agents');
+    return homeCall(() => agentCall(() => s.home.delegate(callerOf(p), agent, task)));
+  },
+  'home.reportOf': ({ session, depth }, p, s) => (readable(p, 'sessions'), homeCall(() => agentCall(() => s.home.reportOf(session, depth)))),
 
   'themes.list': (_params, _p, s) => {
     const themes = s.packages

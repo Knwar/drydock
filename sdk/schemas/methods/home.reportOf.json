@@ -1,0 +1,49 @@
+{
+  "access": "granted",
+  "description": "A session’s report at a depth: headline (one line), summary (what it said at the end, and what it did), or full (the transcript, capped).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "string"
+      },
+      "depth": {
+        "default": "summary",
+        "type": "string",
+        "enum": [
+          "headline",
+          "summary",
+          "full"
+        ]
+      }
+    },
+    "required": [
+      "session"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "status": {
+        "type": "string"
+      },
+      "headline": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "status",
+      "headline",
+      "text"
+    ],
+    "additionalProperties": false
+  }
+}

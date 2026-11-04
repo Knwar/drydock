@@ -1,0 +1,118 @@
+{
+  "access": "granted",
+  "description": "The posts of a scope (home, or projects/<id>…), oldest first: the last `limit`. Needs read access to posts.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "scope": {
+        "default": "home",
+        "type": "string"
+      },
+      "limit": {
+        "default": 100,
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 500
+      }
+    }
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string"
+        },
+        "authorName": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "text",
+            "line",
+            "card"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "card": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "package": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "data": {}
+              },
+              "required": [
+                "package",
+                "kind",
+                "data"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "follows": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "author",
+        "authorName",
+        "kind",
+        "text",
+        "summary",
+        "card",
+        "follows",
+        "session",
+        "at"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

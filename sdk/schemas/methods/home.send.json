@@ -1,0 +1,46 @@
+{
+  "access": "owner",
+  "description": "Send a message on Home, to the main agent or the agent named. It runs fresh on it, with a digest of what is going on, and its answer is posted back.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20000
+      },
+      "to": {
+        "type": "string"
+      },
+      "attachments": {
+        "default": [],
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "text"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      },
+      "session": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post",
+      "session"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -73,6 +73,13 @@
             "title": {
               "type": "string"
             },
+            "detail": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "options": {
               "type": "array",
               "items": {
@@ -100,6 +107,7 @@
           "required": [
             "id",
             "title",
+            "detail",
             "options"
           ],
           "additionalProperties": false

@@ -4,10 +4,11 @@ import { z } from 'zod';
 import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from './entities.js';
 import { HookKind } from './hooks.js';
 import { Grant } from './grants.js';
-import { Contribution } from './manifest.js';
+import { Contribution, ViewSpec } from './manifest.js';
 import { AgentOption, AgentUsage, PendingPermission, TranscriptEntry } from './agents.js';
 import { AiReview, StagedSkill } from './skills.js';
 import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
+import { Catalog, Post } from './home.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -154,6 +155,8 @@ export const METHODS = {
     z.object({
       slots: z.array(z.object({ id: z.string(), accepts: z.enum(['link', 'view', 'command']), description: z.string(), provider: z.string().nullable() })),
       items: z.array(Contribution.extend({ package: z.string() })),
+      /** card kinds started packages draw in feeds */
+      cards: z.array(z.object({ package: z.string(), kind: z.string(), description: z.string().optional(), schema: z.string().optional(), compact: ViewSpec, expanded: ViewSpec.optional() })),
     }),
   ),
   'ui.catalog': m('granted', 'The JSON of a started package’s catalog view.', z.object({ package: z.string(), source: z.string() }), z.unknown()),
@@ -242,12 +245,32 @@ export const METHODS = {
   'profiles.pin': m('owner', 'Pin a learning (it survives compaction) or unpin it.', z.object({ id: z.string(), text: z.string(), pinned: z.boolean() }), z.object({ ok: z.literal(true) })),
   'profiles.compact': m('owner', 'Compact an agent’s memory and learnings now (it also happens when they go over budget). The previous version is kept.', z.object({ id: z.string() }), z.object({ before: z.number().int(), after: z.number().int() })),
   'profiles.undoCompact': m('owner', 'Put back the memory and learnings from before the last compaction.', z.object({ id: z.string() }), z.object({ restored: z.boolean() })),
-  'profiles.me': m('granted', 'For an agent session: the agent profile it runs as, if any.', z.object({}).default({}), z.object({ profile: z.object({ id: z.string(), name: z.string() }).nullable() })),
+  'profiles.me': m('granted', 'For an agent session: the agent profile it runs as, if any, and whether it may hand work to others.', z.object({}).default({}), z.object({ profile: z.object({ id: z.string(), name: z.string(), delegates: z.boolean() }).nullable() })),
   'profiles.propose': m(
     'granted',
     'For an agent session with a profile: propose a fact to remember or a lesson learned. It waits for the user unless the profile approves at once.',
     z.object({ kind: z.enum(['memory', 'learning']), text: z.string().min(3).max(500), why: z.string().max(1000).optional() }),
     z.object({ id: z.string(), status: z.enum(['proposed', 'approved']) }),
+  ),
+
+  'home.feed': m('granted', 'The posts of a scope (home, or projects/<id>…), oldest first: the last `limit`. Needs read access to posts.', z.object({ scope: z.string().default('home'), limit: z.number().int().positive().max(500).default(100) }), z.array(Post)),
+  'home.send': m(
+    'owner',
+    'Send a message on Home, to the main agent or the agent named. It runs fresh on it, with a digest of what is going on, and its answer is posted back.',
+    z.object({ text: z.string().min(1).max(20_000), to: z.string().optional(), attachments: z.array(z.string()).max(20).default([]) }),
+    z.object({ post: z.string(), session: z.string() }),
+  ),
+  'home.attach': m('owner', 'Keep a file attached to a message (in the workspace’s attachments folder); returns its path.', z.object({ name: z.string().min(1).max(200), data: z.string().max(28_000_000) }), z.object({ path: z.string() })),
+  'home.digest': m('owner', 'What the main agent is told is going on, as it is told it.', z.object({}).default({}), z.object({ text: z.string() })),
+  'home.post': m('granted', 'For an agent session: post a message or a one-line update in the session’s own scope.', z.object({ text: z.string().min(1).max(20_000), line: z.boolean().default(false) }), z.object({ post: z.string() })),
+  'home.showCard': m('granted', 'For an agent session: show a card in the session’s scope. A core kind (text…) or a package’s kind; the summary is what it says in plain words.', z.object({ kind: z.string(), package: z.string().nullable().default(null), data: z.unknown().default({}), summary: z.string().min(1).max(2000), follows: z.string().optional() }), z.object({ post: z.string() })),
+  'home.catalog': m('granted', 'What exists: packages with their tools and card kinds, and the agents with their roles.', z.object({}).default({}), Catalog),
+  'home.delegate': m('granted', 'For an agent that may start others: give an agent a task. It runs, its progress shows as a task card in the delegator’s scope, and it reports back when done.', z.object({ agent: z.string(), task: z.string().min(1).max(20_000) }), z.object({ session: z.string(), post: z.string() })),
+  'home.reportOf': m(
+    'granted',
+    'A session’s report at a depth: headline (one line), summary (what it said at the end, and what it did), or full (the transcript, capped).',
+    z.object({ session: z.string(), depth: z.enum(['headline', 'summary', 'full']).default('summary') }),
+    z.object({ status: z.string(), headline: z.string().nullable(), text: z.string() }),
   ),
 
   'themes.list': m('granted', 'Enabled packages that carry a theme, and which one is in use.', z.object({}).default({}), z.object({ active: z.string().nullable(), themes: z.array(z.object({ package: z.string(), tokens: ThemeTokens.nullable(), error: z.string().nullable() })) })),

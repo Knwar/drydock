@@ -1,0 +1,48 @@
+{
+  "access": "granted",
+  "description": "For an agent session: show a card in the session’s scope. A core kind (text…) or a package’s kind; the summary is what it says in plain words.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string"
+      },
+      "package": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "data": {
+        "default": {}
+      },
+      "summary": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000
+      },
+      "follows": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "kind",
+      "summary"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post"
+    ],
+    "additionalProperties": false
+  }
+}
