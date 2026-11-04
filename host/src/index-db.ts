@@ -1,4 +1,4 @@
-// The SQLite index: a disposable copy of what the workspace files say, for
+// The SQLite index: a disposable copy of what the library files say, for
 // fast reads, relations and full-text search. Delete it and the daemon
 // rebuilds it from the files. The outbox (queued hook events) lives here too,
 // so an event is committed in the same transaction as the change that caused
@@ -43,7 +43,7 @@ CREATE TABLE collections (
 );
 CREATE TABLE quarantine (              -- files edited outside Drydock that failed to parse or validate
   path  TEXT PRIMARY KEY,              -- where it was found
-  moved TEXT NOT NULL,                 -- where it is now, relative to the workspace
+  moved TEXT NOT NULL,                 -- where it is now, relative to the library
   error TEXT NOT NULL,
   at    INTEGER NOT NULL
 );

@@ -12,7 +12,7 @@ import { parse, stringify } from 'yaml';
 
 export const hashOf = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 
-/** Which entity a workspace-relative path holds, or null when it holds none. Notes may sit in folders; hidden ones (.obsidian, .trash) are skipped. */
+/** Which entity a library-relative path holds, or null when it holds none. Notes may sit in folders; hidden ones (.obsidian, .trash) are skipped. */
 export function locate(rel: string): { collection: string; id: string } | null {
   const parts = rel.split('/');
   const stem = (file: string, ext: string) => (file.endsWith(ext) && !file.startsWith('.') ? file.slice(0, -ext.length) : null);

@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "Keep a file attached to a message (in the workspace’s attachments folder); returns its path.",
+  "description": "Keep a file attached to a message (in the library’s attachments folder); returns its path.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",

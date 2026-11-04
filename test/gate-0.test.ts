@@ -12,7 +12,7 @@ const box = new Sandbox();
 let d: Proc;
 
 before(async () => {
-  d = await box.start(); // creates the workspace
+  d = await box.start(); // creates the library
   await d.stop();
   box.install('guard');
   d = await box.start();
@@ -30,13 +30,13 @@ describe('Phase 0 gate', () => {
       d.client.call('entities.save', { collection: 'tasks', id: 'no-estimate', props: { title: 'Plan the launch' } }),
       (e: RpcFault) => e.code === ErrorCode.Vetoed && e.message === 'every task needs an estimate' && (e.data as any).package === 'guard',
     );
-    assert.ok(!existsSync(join(box.workspace, 'collections/tasks/no-estimate.json')));
+    assert.ok(!existsSync(join(box.library, 'collections/tasks/no-estimate.json')));
   });
 
   it('a good record passes, changed by the filter, and its event reaches the package', async () => {
     const t = await d.client.call('entities.save', { collection: 'tasks', id: 'ok', props: { title: '  Ship it  ', estimate: 3 } });
     assert.equal(t.props.title, 'Ship it', 'the filter trimmed the title');
-    assert.equal(JSON.parse(readFileSync(join(box.workspace, 'collections/tasks/ok.json'), 'utf8')).title, 'Ship it');
+    assert.equal(JSON.parse(readFileSync(join(box.library, 'collections/tasks/ok.json'), 'utf8')).title, 'Ship it');
     const r = await until(async () => (await receipts()).find((x) => x.task === 'ok'), 10_000, 'receipt');
     assert.equal(r.attempt, 1);
   });
@@ -50,8 +50,8 @@ describe('Phase 0 gate', () => {
     await d.kill(); // no clean shutdown
 
     // while the daemon is down: a task added by hand, and the switch turned off by hand
-    writeFileSync(join(box.workspace, 'collections/tasks/queued-2.json'), JSON.stringify({ title: 'Two', estimate: 2 }));
-    writeFileSync(join(box.workspace, 'collections/switches/guard.json'), JSON.stringify({ offline: false }));
+    writeFileSync(join(box.library, 'collections/tasks/queued-2.json'), JSON.stringify({ title: 'Two', estimate: 2 }));
+    writeFileSync(join(box.library, 'collections/switches/guard.json'), JSON.stringify({ offline: false }));
 
     d = await box.start();
     const got = await until(
@@ -108,8 +108,8 @@ describe('Phase 0 guarantees', () => {
     const res = await fetch(`${d.url}/rpc`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'entities.list', params: { collection: 'tasks' } }) });
     assert.equal((await res.json()).error.code, ErrorCode.Unauthorized);
 
-    writeFileSync(join(box.workspace, 'collections/tasks/broken.json'), JSON.stringify({ estimate: 5 }));
-    await until(() => existsSync(join(box.workspace, '.drydock/quarantine/collections/tasks/broken.json')), 10_000, 'quarantine');
+    writeFileSync(join(box.library, 'collections/tasks/broken.json'), JSON.stringify({ estimate: 5 }));
+    await until(() => existsSync(join(box.library, '.drydock/quarantine/collections/tasks/broken.json')), 10_000, 'quarantine');
     assert.equal(await d.client.call('entities.get', { collection: 'tasks', id: 'broken' }), null);
   });
 });

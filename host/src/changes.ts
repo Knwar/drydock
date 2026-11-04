@@ -1,6 +1,6 @@
 // Changes held for review. An agent working on a card changes nothing live:
 //   - code: the card's project names a git repository; the card gets its own
-//     branch in its own worktree (<workspace>/.drydock/worktrees/card-<id>),
+//     branch in its own worktree (<library>/.drydock/worktrees/card-<id>),
 //     merged into the repository only when the user approves;
 //   - notes and records: by the collection's review rule (the package's, else
 //     the core's: a new note is made at once, with undo; edits and deletions are
@@ -120,10 +120,10 @@ export class Changes {
     if (!repo || this.record(scope)?.props.repo) return null;
     const cs = this.open(scope, worker);
     const slug = scope.replace(/[^\w-]+/g, '-');
-    const dir = join(this.d.store.ws.data, 'worktrees', slug);
+    const dir = join(this.d.store.lib.data, 'worktrees', slug);
     const branch = `drydock/${slug}`;
     if (!existsSync(dir)) {
-      mkdirSync(join(this.d.store.ws.data, 'worktrees'), { recursive: true });
+      mkdirSync(join(this.d.store.lib.data, 'worktrees'), { recursive: true });
       const base = String(cs.props.base ?? git(repo, ['rev-parse', 'HEAD']));
       const exists = git(repo, ['branch', '--list', branch]);
       git(repo, exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, base]);
@@ -158,7 +158,7 @@ export class Changes {
   // ── the worker submits, the reviewer looks ──
 
   private worktree(cs: Entity): string | null {
-    const dir = join(this.d.store.ws.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-'));
+    const dir = join(this.d.store.lib.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-'));
     return cs.props.repo && existsSync(dir) ? dir : null;
   }
 

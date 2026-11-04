@@ -1,22 +1,22 @@
-// The workspace: the one folder the user picks. Everything Drydock keeps lives
+// The library: the one folder the user picks. Everything Drydock keeps lives
 // inside it, as files; the only things outside it are in the daemon's home
-// (~/.drydock): the pointer to the workspace, the local token, logs.
+// (~/.drydock): the pointer to the library, the local token, logs.
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { HOST_API_VERSION, WorkspaceFile } from '@drydock/sdk';
+import { HOST_API_VERSION, LibraryFile } from '@drydock/sdk';
 import { commitAll, git, hasGit, isRepo } from './git.js';
 import { parse, stringify } from 'yaml';
 
 export interface HomeConfig {
-  workspace?: string;
+  library?: string;
   port?: number;
   /** the agent option runs use unless told otherwise */
   defaultAgent?: string | null;
 }
 
-export interface WorkspacePaths {
+export interface LibraryPaths {
   root: string;
   notes: string;
   collections: string;
@@ -28,7 +28,7 @@ export interface WorkspacePaths {
   file: string;
 }
 
-/** Folders created inside a new workspace. */
+/** Folders created inside a new library. */
 const LAYOUT = ['notes', 'collections', 'packages', '.drydock/log', '.drydock/quarantine'];
 
 /** The daemon's home: config pointer, local token, logs. DRYDOCK_HOME overrides it (tests). */
@@ -39,7 +39,11 @@ const configFile = (env: NodeJS.ProcessEnv) => join(drydockHome(env), 'config.js
 export function readConfig(env: NodeJS.ProcessEnv = process.env): HomeConfig {
   try {
     const parsed = JSON.parse(readFileSync(configFile(env), 'utf8'));
-    return typeof parsed === 'object' && parsed ? parsed : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    // before 5 Nov 2026 the library was called the workspace
+    if (!parsed.library && typeof parsed.workspace === 'string') parsed.library = parsed.workspace;
+    delete parsed.workspace;
+    return parsed;
   } catch {
     return {};
   }
@@ -52,8 +56,10 @@ export function writeConfig(patch: HomeConfig, env: NodeJS.ProcessEnv = process.
   return next;
 }
 
-export function workspacePaths(root: string): WorkspacePaths {
+export function libraryPaths(root: string): LibraryPaths {
   const data = join(root, '.drydock');
+  // before 5 Nov 2026 the library's file was workspace.yaml
+  if (!existsSync(join(root, 'library.yaml')) && existsSync(join(root, 'workspace.yaml'))) renameSync(join(root, 'workspace.yaml'), join(root, 'library.yaml'));
   return {
     root,
     notes: join(root, 'notes'),
@@ -62,14 +68,14 @@ export function workspacePaths(root: string): WorkspacePaths {
     data,
     index: join(data, 'index.sqlite'),
     quarantine: join(data, 'quarantine'),
-    file: join(root, 'workspace.yaml'),
+    file: join(root, 'library.yaml'),
   };
 }
 
-/** The configured workspace, if its folder still exists. */
-export function currentWorkspace(env: NodeJS.ProcessEnv = process.env): WorkspacePaths | null {
-  const root = readConfig(env).workspace;
-  return root && existsSync(root) ? workspacePaths(root) : null;
+/** The configured library, if its folder still exists. */
+export function currentLibrary(env: NodeJS.ProcessEnv = process.env): LibraryPaths | null {
+  const root = readConfig(env).library;
+  return root && existsSync(root) ? libraryPaths(root) : null;
 }
 
 /** True when `target` is `root` or inside it, after resolving symlinks on both. */
@@ -98,36 +104,36 @@ function realish(p: string): string {
   return join(head, ...tail);
 }
 
-export function readWorkspaceFile(ws: WorkspacePaths): WorkspaceFile {
-  return WorkspaceFile.parse(parse(readFileSync(ws.file, 'utf8')) ?? {});
+export function readLibraryFile(lib: LibraryPaths): LibraryFile {
+  return LibraryFile.parse(parse(readFileSync(lib.file, 'utf8')) ?? {});
 }
 
-export function writeWorkspaceFile(ws: WorkspacePaths, data: WorkspaceFile): void {
-  writeFileSync(ws.file, stringify(WorkspaceFile.parse(data)));
+export function writeLibraryFile(lib: LibraryPaths, data: LibraryFile): void {
+  writeFileSync(lib.file, stringify(LibraryFile.parse(data)));
 }
 
 /**
- * Create (or adopt) a workspace folder, lay out its structure and point the
+ * Create (or adopt) a library folder, lay out its structure and point the
  * config at it. Idempotent: existing files are never overwritten.
  */
-export function setupWorkspace(folder: string, env: NodeJS.ProcessEnv = process.env): WorkspacePaths {
-  if (!folder || !isAbsolute(folder)) throw new Error('workspace path must be absolute');
+export function setupLibrary(folder: string, env: NodeJS.ProcessEnv = process.env): LibraryPaths {
+  if (!folder || !isAbsolute(folder)) throw new Error('library path must be absolute');
   const home = resolve(homedir());
   const target = resolve(folder);
   if (target === '/' || target === home) throw new Error('pick a dedicated folder, not / or your home folder');
   mkdirSync(target, { recursive: true });
   const root = realpathSync(target);
   for (const dir of LAYOUT) mkdirSync(join(root, dir), { recursive: true });
-  const ws = workspacePaths(root);
+  const lib = libraryPaths(root);
 
-  if (!existsSync(ws.file)) writeWorkspaceFile(ws, { id: randomUUID(), name: basename(root), hostApi: HOST_API_VERSION, packages: {}, theme: null, schemaVersions: {} });
+  if (!existsSync(lib.file)) writeLibraryFile(lib, { id: randomUUID(), name: basename(root), hostApi: HOST_API_VERSION, packages: {}, theme: null, schemaVersions: {} });
   const gitignore = join(root, '.gitignore');
   if (!existsSync(gitignore)) writeFileSync(gitignore, '# derived data and logs; rebuilt from the files\n.drydock/\n');
   if (!isRepo(root) && hasGit()) {
     git(root, ['init', '-q', '-b', 'main']);
-    commitAll(root, 'New Drydock workspace');
+    commitAll(root, 'New Drydock library');
   }
 
-  writeConfig({ workspace: root }, env);
-  return ws;
+  writeConfig({ library: root }, env);
+  return lib;
 }

@@ -7,7 +7,7 @@ import { HookBus } from './hook-bus.js';
 import { Index } from './index-db.js';
 import { grantOf, Packages, readManifest } from './packages.js';
 import { Store } from './store.js';
-import { readWorkspaceFile, setupWorkspace, writeWorkspaceFile } from './workspace.js';
+import { readLibraryFile, setupLibrary, writeLibraryFile } from './library.js';
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'drydock-pkg-')));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -45,22 +45,22 @@ describe('package manifests', () => {
 
 describe('dependencies, provided hooks and slots', () => {
   it('starts packages in dependency order; a package can hook and fill what the packages it requires provide', () => {
-    const ws = setupWorkspace(join(tmp, 'deps'), { DRYDOCK_HOME: join(tmp, 'home2') });
-    const store = new Store(ws, new Index(':memory:'));
+    const lib = setupLibrary(join(tmp, 'deps'), { DRYDOCK_HOME: join(tmp, 'home2') });
+    const store = new Store(lib, new Index(':memory:'));
     const bus = new HookBus({ filter: async () => undefined, event: async () => {}, stream: async () => {} });
     const yaml = (name: string, rest: string) => `name: ${name}\nversion: 0.2.0\nhostApi: ">=0.1"\n${rest}`;
-    pkg(join(ws.packages, 'base'), yaml('base', 'provides:\n  hooks: [{ point: base.thing.before, kind: filter, description: d, payload: hooks/thing.json }]\n  slots: [{ id: base.tabs, accepts: view, description: tabs }]\nui: [{ slot: shell.sidebar, id: home, label: Base, page: main }, { slot: shell.pages, id: main, view: { kind: catalog, source: ui/main.json } }]\n'), {
+    pkg(join(lib.packages, 'base'), yaml('base', 'provides:\n  hooks: [{ point: base.thing.before, kind: filter, description: d, payload: hooks/thing.json }]\n  slots: [{ id: base.tabs, accepts: view, description: tabs }]\nui: [{ slot: shell.sidebar, id: home, label: Base, page: main }, { slot: shell.pages, id: main, view: { kind: catalog, source: ui/main.json } }]\n'), {
       'hooks/thing.json': JSON.stringify({ type: 'object', required: ['n'], properties: { n: { type: 'number' } } }),
       'ui/main.json': '{}',
     });
-    pkg(join(ws.packages, 'addon'), yaml('addon', 'requires: { base: ">=0.2 <1" }\nhooks: [{ point: base.thing.before }]\nui: [{ slot: base.tabs, id: extra, label: Extra, view: { kind: catalog, source: ui/tab.json } }]\n'), { 'ui/tab.json': '{}' });
-    pkg(join(ws.packages, 'stranger'), yaml('stranger', 'hooks: [{ point: base.thing.before }]\n'));
-    pkg(join(ws.packages, 'old'), yaml('old', 'requires: { base: ">=1" }\n'));
-    pkg(join(ws.packages, 'wrongslot'), yaml('wrongslot', 'ui: [{ slot: shell.sidebar, id: x, label: X }]\n'));
-    const enable = (names: string[], off: string[] = []) => writeWorkspaceFile(ws, { ...readWorkspaceFile(ws), packages: Object.fromEntries([...names.map((n) => [n, { enabled: true }]), ...off.map((n) => [n, { enabled: false }])]) });
+    pkg(join(lib.packages, 'addon'), yaml('addon', 'requires: { base: ">=0.2 <1" }\nhooks: [{ point: base.thing.before }]\nui: [{ slot: base.tabs, id: extra, label: Extra, view: { kind: catalog, source: ui/tab.json } }]\n'), { 'ui/tab.json': '{}' });
+    pkg(join(lib.packages, 'stranger'), yaml('stranger', 'hooks: [{ point: base.thing.before }]\n'));
+    pkg(join(lib.packages, 'old'), yaml('old', 'requires: { base: ">=1" }\n'));
+    pkg(join(lib.packages, 'wrongslot'), yaml('wrongslot', 'ui: [{ slot: shell.sidebar, id: x, label: X }]\n'));
+    const enable = (names: string[], off: string[] = []) => writeLibraryFile(lib, { ...readLibraryFile(lib), packages: Object.fromEntries([...names.map((n) => [n, { enabled: true }]), ...off.map((n) => [n, { enabled: false }])]) });
     enable(['addon', 'base', 'stranger', 'old', 'wrongslot']);
 
-    const packages = new Packages(ws, bus, store);
+    const packages = new Packages(lib, bus, store);
     packages.load();
     assert.ok(packages.active('base') && packages.active('addon'), 'addon is listed first but starts after base');
     assert.equal(bus.point('base.thing.before')?.provider, 'base');
@@ -85,17 +85,17 @@ describe('dependencies, provided hooks and slots', () => {
 
 describe('loading packages', () => {
   it('registers enabled packages’ hooks and collections, and reports broken ones', () => {
-    const ws = setupWorkspace(join(tmp, 'ws'), { DRYDOCK_HOME: join(tmp, 'home') });
-    const store = new Store(ws, new Index(':memory:'));
+    const lib = setupLibrary(join(tmp, 'lib'), { DRYDOCK_HOME: join(tmp, 'home') });
+    const store = new Store(lib, new Index(':memory:'));
     const bus = new HookBus({ filter: async () => undefined, event: async () => {}, stream: async () => {} });
-    pkg(join(ws.packages, 'guard'), 'name: guard\nversion: 0.1.0\nhostApi: ">=0.1"\ncollections: [schema/tasks.json]\nhooks: [{ point: entity.save.before, priority: 5 }]\n', {
+    pkg(join(lib.packages, 'guard'), 'name: guard\nversion: 0.1.0\nhostApi: ">=0.1"\ncollections: [schema/tasks.json]\nhooks: [{ point: entity.save.before, priority: 5 }]\n', {
       'schema/tasks.json': JSON.stringify({ name: 'tasks', fields: { title: { type: 'text', required: true } } }),
     });
-    pkg(join(ws.packages, 'off'), 'name: off\nversion: 0.1.0\nhostApi: ">=0.1"\nhooks: [{ point: entity.save.after }]\n');
-    pkg(join(ws.packages, 'misnamed'), 'name: other\nversion: 0.1.0\nhostApi: ">=0.1"\n');
-    writeWorkspaceFile(ws, { ...readWorkspaceFile(ws), packages: { guard: { enabled: true }, off: { enabled: false }, misnamed: { enabled: true } } });
+    pkg(join(lib.packages, 'off'), 'name: off\nversion: 0.1.0\nhostApi: ">=0.1"\nhooks: [{ point: entity.save.after }]\n');
+    pkg(join(lib.packages, 'misnamed'), 'name: other\nversion: 0.1.0\nhostApi: ">=0.1"\n');
+    writeLibraryFile(lib, { ...readLibraryFile(lib), packages: { guard: { enabled: true }, off: { enabled: false }, misnamed: { enabled: true } } });
 
-    const packages = new Packages(ws, bus, store);
+    const packages = new Packages(lib, bus, store);
     packages.load();
     assert.deepEqual(bus.handlers('entity.save.before').map((r) => r.package), ['guard']);
     assert.deepEqual(bus.subscribers('entity.save.after'), [], 'a disabled package hooks nothing');

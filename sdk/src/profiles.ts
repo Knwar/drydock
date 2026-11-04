@@ -30,7 +30,7 @@ export const ProfileInput = z.object({
   autonomy: Autonomy.default('ask'),
   /** a skill record id; null: none */
   skill: z.string().nullable().default(null),
-  /** the folder it works in (absolute); null: the workspace */
+  /** the folder it works in (absolute); null: the library */
   folder: z.string().nullable().default(null),
   /** tokens memory and learnings may take in every session before they are compacted */
   budget: z.number().int().min(200).max(20000).default(1500),
@@ -53,7 +53,7 @@ export const PROFILES_SCHEMA: CollectionSchema = {
     model: { type: 'text', required: false, multiple: false, description: 'The model; empty for the engine’s default' },
     autonomy: { type: 'select', required: true, options: [...Autonomy.options], multiple: false, description: 'How much it may do without asking' },
     skill: { type: 'text', required: false, multiple: false, description: 'Its skill (a skills record id)' },
-    folder: { type: 'text', required: false, multiple: false, description: 'The folder it works in; empty for the workspace' },
+    folder: { type: 'text', required: false, multiple: false, description: 'The folder it works in; empty for the library' },
     budget: { type: 'number', required: true, multiple: false, description: 'Tokens memory and learnings may take before compaction' },
     approval: { type: 'select', required: true, options: ['approve', 'auto'], multiple: false, description: 'Whether memories and learnings wait for the user' },
     lastCompacted: { type: 'text', required: false, multiple: false, description: 'When memory and learnings were last compacted' },

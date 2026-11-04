@@ -5,14 +5,14 @@ description: "Build a Drydock package (a module the user can switch on and off):
 
 # Building a Drydock package
 
-Drydock is local workspace software. Everything beyond notes is a **package**: a folder with a `package.yaml` that declares what it owns, which hooks it handles, what it adds to the UI, and what it may touch. The user installs it, approves what it asks for, and can switch it off at any time. You write the folder; **you cannot install it.** The user does that in Settings › Packages.
+Drydock is local library software. Everything beyond notes is a **package**: a folder with a `package.yaml` that declares what it owns, which hooks it handles, what it adds to the UI, and what it may touch. The user installs it, approves what it asks for, and can switch it off at any time. You write the folder; **you cannot install it.** The user does that in Settings › Packages.
 
 `example/reading-list/` next to this file is a complete, working package. Copy its shape.
 
 ## How to work
 
 1. **Look before you design.** Call the `hook_points` tool for every hook point there is (the core's and those packages provide). Call `list_collections` for the collections that exist. Do not reuse another package's collection names.
-2. **Write the package in its own folder.** Use the folder the user named. If they named none, use `drafts/<name>/` in the folder you work in. Never write into the workspace's `packages/` folder: Drydock keeps installed copies there.
+2. **Write the package in its own folder.** Use the folder the user named. If they named none, use `drafts/<name>/` in the folder you work in. Never write into the library's `packages/` folder: Drydock keeps installed copies there.
 3. **Check it** with `check_package` (the absolute path of the folder). Fix every problem it lists, then check again until it says `ok: true`. It checks everything except running your code.
 4. **Hand it over:** tell the user the folder's path, and that they install it in Settings › Packages (paste the path, Install, then Approve and turn on). Say what it will ask permission for.
 

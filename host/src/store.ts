@@ -1,4 +1,4 @@
-// The workspace store: keeps the index in step with the files, and is the
+// The library store: keeps the index in step with the files, and is the
 // only code that writes entity files. Every change, whether the daemon made
 // it or found it on disk, is indexed and queued as an event (entity.save.after
 // or entity.delete.after) in one transaction, then announced to live
@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { CollectionSchema, entityPath, type Caller, type Entity, type EntityChanged } from '@drydock/sdk';
 import { hashOf, locate, parseEntity, ParseError, serialize, tagLinks, validate, wikiLinks, writeAtomic } from './files.js';
 import type { Index } from './index-db.js';
-import type { WorkspacePaths } from './workspace.js';
+import type { LibraryPaths } from './library.js';
 
 const DAEMON: Caller = { kind: 'daemon' };
 
@@ -28,7 +28,7 @@ export class Store {
   private collectionListeners = new Set<() => void>();
 
   constructor(
-    readonly ws: WorkspacePaths,
+    readonly lib: LibraryPaths,
     readonly index: Index,
   ) {
     this.loadSchemas();
@@ -41,12 +41,12 @@ export class Store {
   }
 
   /** Live notice that packages, collections, schemas, UI contributions or the theme may have changed. */
-  onWorkspace(fn: () => void): () => void {
+  onLibrary(fn: () => void): () => void {
     this.collectionListeners.add(fn);
     return () => this.collectionListeners.delete(fn);
   }
 
-  workspaceChanged(): void {
+  libraryChanged(): void {
     for (const fn of this.collectionListeners) fn();
   }
 
@@ -62,16 +62,16 @@ export class Store {
 
   /** Read every collections/<name>/schema.json into the index, and the archived ones under collections/_archived/<package>/<name>/. */
   loadSchemas(): void {
-    if (!existsSync(this.ws.collections)) return;
+    if (!existsSync(this.lib.collections)) return;
     const dirs = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((n) => !n.startsWith('_') && !n.startsWith('.') && statSync(join(dir, n)).isDirectory()) : []);
-    const live = new Set(dirs(this.ws.collections));
+    const live = new Set(dirs(this.lib.collections));
     const archived = new Map<string, string>();
-    const archive = join(this.ws.collections, '_archived');
+    const archive = join(this.lib.collections, '_archived');
     for (const pkg of dirs(archive)) for (const name of dirs(join(archive, pkg))) if (!live.has(name)) archived.set(name, join(archive, pkg, name));
-    for (const name of live) this.index.setCollection(name, this.readSchema(join(this.ws.collections, name), name));
+    for (const name of live) this.index.setCollection(name, this.readSchema(join(this.lib.collections, name), name));
     for (const [name, dir] of archived) this.index.setCollection(name, this.readSchema(dir, name), true);
     for (const c of this.index.collections()) if (!live.has(c.name) && !archived.has(c.name)) this.index.removeCollection(c.name);
-    this.workspaceChanged();
+    this.libraryChanged();
   }
 
   private readSchema(dir: string, name: string): CollectionSchema | null {
@@ -87,15 +87,15 @@ export class Store {
   /** Create or replace a collection's schema file. */
   defineCollection(schema: CollectionSchema): CollectionSchema {
     const s = CollectionSchema.parse(schema);
-    writeAtomic(join(this.ws.collections, s.name, 'schema.json'), JSON.stringify(s, null, 2) + '\n');
+    writeAtomic(join(this.lib.collections, s.name, 'schema.json'), JSON.stringify(s, null, 2) + '\n');
     this.index.setCollection(s.name, s);
-    this.workspaceChanged();
+    this.libraryChanged();
     return s;
   }
 
   // ── reconciling the index with the disk ──────────────────────────
 
-  /** Every entity file on disk, workspace-relative. */
+  /** Every entity file on disk, library-relative. */
   private walk(): string[] {
     const out: string[] = [];
     const files = (dir: string, rel: string) => (existsSync(dir) ? readdirSync(dir).map((f) => `${rel}/${f}`) : []);
@@ -104,10 +104,10 @@ export class Store {
       existsSync(dir)
         ? readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.name.startsWith('.') ? [] : d.isDirectory() ? notes(join(dir, d.name), `${rel}/${d.name}`) : [`${rel}/${d.name}`]))
         : [];
-    out.push(...notes(this.ws.notes, 'notes'));
-    if (existsSync(this.ws.collections))
-      for (const c of readdirSync(this.ws.collections)) {
-        const dir = join(this.ws.collections, c);
+    out.push(...notes(this.lib.notes, 'notes'));
+    if (existsSync(this.lib.collections))
+      for (const c of readdirSync(this.lib.collections)) {
+        const dir = join(this.lib.collections, c);
         if (!c.startsWith('_') && statSync(dir).isDirectory()) out.push(...files(dir, `collections/${c}`));
       }
     return out.filter((rel) => locate(rel));
@@ -134,7 +134,7 @@ export class Store {
     }
     const at = locate(rel);
     if (!at) return false;
-    const abs = join(this.ws.root, rel);
+    const abs = join(this.lib.root, rel);
     const previous = this.index.get(at.collection, at.id);
     let bytes: Buffer;
     let mtime: number;
@@ -170,9 +170,9 @@ export class Store {
 
   private quarantine(rel: string, error: string, previous: Entity | null): void {
     const movedRel = `.drydock/quarantine/${rel}`;
-    const moved = join(this.ws.root, movedRel);
+    const moved = join(this.lib.root, movedRel);
     mkdirSync(dirname(moved), { recursive: true });
-    renameSync(join(this.ws.root, rel), moved);
+    renameSync(join(this.lib.root, rel), moved);
     writeFileSync(`${moved}.error.txt`, `${error}\n`);
     this.index.tx(() => {
       this.index.quarantine(rel, movedRel, error);
@@ -198,7 +198,7 @@ export class Store {
         walk(join(dir, d.name), path);
       }
     };
-    walk(this.ws.notes, '');
+    walk(this.lib.notes, '');
     return out.sort((a, b) => a.localeCompare(b));
   }
 
@@ -212,10 +212,10 @@ export class Store {
     if (!note) throw new Error(`there is no note ${from}`);
     if (from === to) return 0;
     const toRel = entityPath('notes', to);
-    if (this.index.get('notes', to) || existsSync(join(this.ws.root, toRel))) throw new Error(`there is already a note ${to}`);
+    if (this.index.get('notes', to) || existsSync(join(this.lib.root, toRel))) throw new Error(`there is already a note ${to}`);
     const linking = this.index.backlinks('notes', from).filter((b) => b.kind === 'wiki' && b.src.startsWith('notes/'));
-    mkdirSync(dirname(join(this.ws.root, toRel)), { recursive: true });
-    renameSync(join(this.ws.root, note.path), join(this.ws.root, toRel));
+    mkdirSync(dirname(join(this.lib.root, toRel)), { recursive: true });
+    renameSync(join(this.lib.root, note.path), join(this.lib.root, toRel));
     this.reconcile(note.path);
     this.reconcile(toRel);
     const oldName = from.slice(from.lastIndexOf('/') + 1);
@@ -225,10 +225,10 @@ export class Store {
     for (const b of linking) {
       const id = b.src === `notes/${from}` ? to : b.src.slice('notes/'.length);
       const rel = entityPath('notes', id);
-      const text = readFileSync(join(this.ws.root, rel), 'utf8');
+      const text = readFileSync(join(this.lib.root, rel), 'utf8');
       const next = text.replace(new RegExp(`\\[\\[(${escape(from)}|${escape(oldName)})(?=[\\]|#])`, 'gi'), (_m, written: string) => `[[${written.includes('/') ? to : newName}`);
       if (next === text) continue;
-      writeAtomic(join(this.ws.root, rel), next);
+      writeAtomic(join(this.lib.root, rel), next);
       this.reconcile(rel);
       updated++;
     }
@@ -250,15 +250,15 @@ export class Store {
     const rel = entityPath(collection, id);
     const bytes = Buffer.from(serialize(collection, props, collection === 'notes' ? (body ?? '') : null));
     const previous = this.index.get(collection, id);
-    writeAtomic(join(this.ws.root, rel), bytes);
-    const entity = parseEntity(rel, bytes, statSync(join(this.ws.root, rel)).mtimeMs, schema);
+    writeAtomic(join(this.lib.root, rel), bytes);
+    const entity = parseEntity(rel, bytes, statSync(join(this.lib.root, rel)).mtimeMs, schema);
     this.commitSave(entity, previous, caller);
     return this.index.get(collection, id)!;
   }
 
   /** Delete an entity's file and drop it from the index, queuing entity.delete.after. */
   delete(entity: Entity, caller: Caller): void {
-    rmSync(join(this.ws.root, entity.path), { force: true });
+    rmSync(join(this.lib.root, entity.path), { force: true });
     this.commitDelete(entity, caller);
   }
 

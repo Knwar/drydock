@@ -93,7 +93,7 @@ describe('modules as packages', () => {
     assert.deepEqual((await d.client.call('ui.contributions')).items, []);
     assert.equal((await fetch(`${d.url}/pkg/board/ui/board.html`)).status, 404);
     assert.ok(!(await d.client.call('hooks.list')).some((h) => h.provider), 'their points are gone');
-    assert.ok(existsSync(join(box.workspace, `collections/projects/${project}.json`)), 'the data is still there');
+    assert.ok(existsSync(join(box.library, `collections/projects/${project}.json`)), 'the data is still there');
     await assert.rejects(d.client.call('packages.uninstall', { name: 'projects' }), fault(ErrorCode.Conflict, /board needs projects/));
 
     await d.client.call('packages.enable', { name: 'projects' });

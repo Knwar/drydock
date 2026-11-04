@@ -17,8 +17,8 @@
 - [x] zod definitions: entity model, JSON-RPC envelope, error codes, token grants, package manifest, hook payloads
 - [x] `npm run schemas` exports them to `sdk/schemas/*.json`
 
-## T2. Workspace setup
-- [x] `~/.drydock/config.json` pointer; layout (`notes/`, `collections/`, `boards/`, `packages/`, `.drydock/`) and `workspace.yaml`
+## T2. Library setup
+- [x] `~/.drydock/config.json` pointer; layout (`notes/`, `collections/`, `boards/`, `packages/`, `.drydock/`) and `library.yaml`
 - [x] Path containment
 
 ## T3. Entity store
@@ -52,7 +52,7 @@
 
 ## T8. Package loading (minimal)
 - [x] `package.yaml` validation: `hostApi` range, trust, capabilities, activation
-- [x] Load from `packages/`, enabled via `workspace.yaml`
+- [x] Load from `packages/`, enabled via `library.yaml`
 
 ## T9. Extension host
 - [x] Child process, JSON-RPC over a pipe, a token per package

@@ -8,7 +8,7 @@ const arg = (name: string) => {
 
 try {
   const port = arg('port');
-  const daemon = await startDaemon({ workspace: arg('workspace'), port: port === undefined ? undefined : Number(port) });
+  const daemon = await startDaemon({ library: arg('library'), port: port === undefined ? undefined : Number(port) });
   const stop = async () => {
     await daemon.stop();
     process.exit(0);

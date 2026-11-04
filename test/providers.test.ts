@@ -76,15 +76,15 @@ describe('providers and secrets over the API', () => {
     await assert.rejects(agent.call('secrets.list'), /owner only/);
   });
 
-  it('no key or secret is in the workspace, the audit log or the daemon log; the store is encrypted', () => {
-    const ws = everything(box.workspace);
+  it('no key or secret is in the library, the audit log or the daemon log; the store is encrypted', () => {
+    const lib = everything(box.library);
     const logs = d.logs.join('\n');
     for (const v of [KEY, 'tok-12345']) {
-      assert.ok(!ws.includes(v), `${v} in the workspace`);
+      assert.ok(!lib.includes(v), `${v} in the library`);
       assert.ok(!logs.includes(v), `${v} in the daemon log`);
       assert.ok(!readFileSync(join(box.home, 'secrets.sqlite'), 'latin1').includes(v), `${v} in clear in the store`);
     }
-    assert.ok(ws.includes('"method":"secrets.set"'), 'the audit log records that a secret was set');
+    assert.ok(lib.includes('"method":"secrets.set"'), 'the audit log records that a secret was set');
     assert.equal(statSync(join(box.home, 'secrets.sqlite')).mode & 0o777, 0o600);
   });
 });

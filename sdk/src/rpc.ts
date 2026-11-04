@@ -80,7 +80,7 @@ export const PackageInfo = z.object({
 export type PackageInfo = z.infer<typeof PackageInfo>;
 
 export const METHODS = {
-  'daemon.status': m('granted', 'The daemon’s version, workspace and uptime.', z.object({}).default({}), z.object({ version: z.string(), hostApi: z.string(), workspace: z.string(), pid: z.number(), uptimeMs: z.number() })),
+  'daemon.status': m('granted', 'The daemon’s version, library and uptime.', z.object({}).default({}), z.object({ version: z.string(), hostApi: z.string(), library: z.string(), pid: z.number(), uptimeMs: z.number() })),
 
   'entities.get': m('granted', 'One entity, or null.', Ref, Entity.nullable()),
   'entities.list': m('granted', 'Entities of a collection, newest first.', z.object({ collection: CollectionName, limit: z.number().int().positive().max(1000).default(100), offset: z.number().int().nonnegative().default(0) }), z.array(Entity)),
@@ -262,7 +262,7 @@ export const METHODS = {
     z.object({ text: z.string().min(1).max(20_000), to: z.string().optional(), attachments: z.array(z.string()).max(20).default([]) }),
     z.object({ post: z.string(), session: z.string() }),
   ),
-  'home.attach': m('owner', 'Keep a file attached to a message (in the workspace’s attachments folder); returns its path.', z.object({ name: z.string().min(1).max(200), data: z.string().max(28_000_000) }), z.object({ path: z.string() })),
+  'home.attach': m('owner', 'Keep a file attached to a message (in the library’s attachments folder); returns its path.', z.object({ name: z.string().min(1).max(200), data: z.string().max(28_000_000) }), z.object({ path: z.string() })),
   'home.digest': m('owner', 'What the main agent is told is going on, as it is told it.', z.object({}).default({}), z.object({ text: z.string() })),
   'home.post': m('granted', 'For an agent session: post a message or a one-line update in the session’s own scope.', z.object({ text: z.string().min(1).max(20_000), line: z.boolean().default(false) }), z.object({ post: z.string() })),
   'home.showCard': m('granted', 'For an agent session: show a card in the session’s scope. A core kind (text…) or a package’s kind; the summary is what it says in plain words.', z.object({ kind: z.string(), package: z.string().nullable().default(null), data: z.unknown().default({}), summary: z.string().min(1).max(2000), follows: z.string().optional() }), z.object({ post: z.string() })),

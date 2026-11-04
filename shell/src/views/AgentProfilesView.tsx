@@ -113,7 +113,7 @@ function ProfileForm({ initial, soul, done, cancel }: { initial?: Profile; soul?
           {activeSkills.map((s) => <option key={s.id} value={s.id}>{String(s.props.name)} ({String(s.props.agent)})</option>)}
         </select>
         <label htmlFor="pf-folder">Works in</label>
-        <input id="pf-folder" className="input mono" value={f.folder} onChange={set('folder')} placeholder="The workspace (or a folder, e.g. /Users/you/code/app)" />
+        <input id="pf-folder" className="input mono" value={f.folder} onChange={set('folder')} placeholder="The library (or a folder, e.g. /Users/you/code/app)" />
         <label htmlFor="pf-budget">Memory budget</label>
         <div className="row"><input id="pf-budget" className="input" type="number" min={200} max={20000} step={100} value={f.budget} onChange={set('budget')} style={{ width: 110 }} /><span className="muted">tokens; over it, memory and learnings are compacted</span></div>
         <span>What it learns</span>

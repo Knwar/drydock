@@ -1,5 +1,5 @@
 // Secrets and model providers. Values live encrypted in ~/.drydock/secrets.sqlite
-// (key in the OS keychain), never in the workspace. Nothing returns a value
+// (key in the OS keychain), never in the library. Nothing returns a value
 // except secrets.get, to a package or agent whose grant names that secret.
 import { z } from 'zod';
 

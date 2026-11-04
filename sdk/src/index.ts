@@ -9,7 +9,7 @@ export * from './providers.js';
 export * from './scopes.js';
 export * from './skills.js';
 export * from './rpc.js';
-export * from './workspace.js';
+export * from './library.js';
 export * from './client.js';
 export * from './package-api.js';
 export * from './catalog.js';

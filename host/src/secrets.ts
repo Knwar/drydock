@@ -2,7 +2,7 @@
 // AES-256-GCM (its name bound in as associated data, so a value cannot be moved
 // to another name). The key is 32 random bytes held in the OS keychain (macOS
 // Keychain, or the Secret Service on Linux), made the first time a secret is
-// set, and read only when one is used. Never in the workspace, never logged.
+// set, and read only when one is used. Never in the library, never logged.
 // DRYDOCK_SECRETS_KEY (64 hex digits) replaces the keychain, for tests and
 // machines without one.
 import Database from 'better-sqlite3';

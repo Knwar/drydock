@@ -1,4 +1,4 @@
-// The daemon: one process that owns the workspace. It opens the index, catches
+// The daemon: one process that owns the library. It opens the index, catches
 // up with whatever changed on disk while it was down, loads packages, watches
 // the folder, serves the API on loopback and delivers queued events.
 import { rmSync, writeFileSync } from 'node:fs';
@@ -25,15 +25,15 @@ import { policyOf } from './providers.js';
 import { ApiServer } from './server.js';
 import { Store } from './store.js';
 import { Watcher } from './watcher.js';
-import { currentWorkspace, drydockHome, readConfig, setupWorkspace } from './workspace.js';
+import { currentLibrary, drydockHome, readConfig, setupLibrary } from './library.js';
 
 export const DEFAULT_PORT = 7800;
 const TICK_MS = 250;
 const CLI_SCAN_MS = 15 * 60_000;
 
 export interface DaemonOptions {
-  /** a workspace folder to use (created if needed); else the configured one */
-  workspace?: string;
+  /** a library folder to use (created if needed); else the configured one */
+  library?: string;
   /** 0 picks a free port */
   port?: number;
   /** the dev UI's port, whose origin the gate also lets in */
@@ -45,7 +45,7 @@ export interface DaemonOptions {
 export interface RunningDaemon {
   url: string;
   port: number;
-  workspace: string;
+  library: string;
   auth: Auth;
   ext: ExtensionHost;
   dispatcher: Dispatcher;
@@ -58,20 +58,20 @@ export const runFile = (env: NodeJS.ProcessEnv = process.env) => join(drydockHom
 export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaemon> {
   const env = opts.env ?? process.env;
   const log = opts.log ?? ((msg, data) => process.stderr.write(JSON.stringify({ at: new Date().toISOString(), msg, ...data }) + '\n'));
-  const ws = opts.workspace ? setupWorkspace(opts.workspace, env) : currentWorkspace(env);
-  if (!ws) throw new Error('no workspace yet: run `drydock init <folder>` first');
+  const lib = opts.library ? setupLibrary(opts.library, env) : currentLibrary(env);
+  if (!lib) throw new Error('no library yet: run `drydock init <folder>` first');
 
   const auth = new Auth(drydockHome(env), env);
   const secrets = new Secrets(drydockHome(env), env);
   const providers = new Providers(drydockHome(env), secrets);
   const clis = new CliScanner(drydockHome(env), env);
-  const index = new Index(ws.index);
-  const store = new Store(ws, index);
+  const index = new Index(lib.index);
+  const store = new Store(lib, index);
   let url = '';
   let packages: Packages;
   const ext = new ExtensionHost((p) => packages.active(p), auth, () => url, log);
   const bus = new HookBus(ext, log);
-  packages = new Packages(ws, bus, store, log);
+  packages = new Packages(lib, bus, store, log);
   const dispatcher = new Dispatcher(index.db, bus, ext, log);
 
   let kicked = false;
@@ -103,7 +103,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const scopes: Scopes = new Scopes({ store, packages, agents, home: () => home, automated, env, log, changes: () => changes });
   const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log });
   const skills = new Skills({ store, paths: { home: env.HOME ?? homedir(), drydock: drydockHome(env) }, env, kick, log });
-  const manager = new PackageManager(ws, store, packages, bus, ext, kick);
+  const manager = new PackageManager(lib, store, packages, bus, ext, kick);
   const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, startedAt: Date.now(), kick };
 
   packages.load();
@@ -112,10 +112,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const watcher = new Watcher(store, 75, (e) => log('watcher error', { error: String(e) }));
   watcher.start();
 
-  const server = new ApiServer(auth, services, join(ws.data, 'log'), log, opts.webPort);
+  const server = new ApiServer(auth, services, join(lib.data, 'log'), log, opts.webPort);
   const port = await server.listen(opts.port ?? readConfig(env).port ?? DEFAULT_PORT);
   url = `http://127.0.0.1:${port}`;
-  writeFileSync(runFile(env), JSON.stringify({ pid: process.pid, port, url, workspace: ws.root, startedAt: new Date().toISOString() }, null, 2) + '\n');
+  writeFileSync(runFile(env), JSON.stringify({ pid: process.pid, port, url, library: lib.root, startedAt: new Date().toISOString() }, null, 2) + '\n');
 
   const tick = setInterval(() => dispatcher.runOnce().catch((e) => log('dispatcher failed', { error: String(e) })), TICK_MS);
   kick();
@@ -126,13 +126,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   };
   scanClis();
   const rescan = setInterval(scanClis, CLI_SCAN_MS);
-  log('daemon started', { url, workspace: ws.root, caughtUp, packages: packages.list().length });
+  log('daemon started', { url, library: lib.root, caughtUp, packages: packages.list().length });
 
   let stopping: Promise<void> | null = null;
   return {
     url,
     port,
-    workspace: ws.root,
+    library: lib.root,
     auth,
     ext,
     dispatcher,

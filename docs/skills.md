@@ -2,7 +2,7 @@
 
 **What it is:** a Settings tab listing every agent skill on this machine: where each came from, whether it follows the Agent Skills spec, what in it looks dangerous, and controls to approve, turn off, install and review skills.
 
-**How it is built:** a built-in feature, like Providers and secrets, not a package: it cannot be turned off. The daemon finds and checks the skills (it reads and moves folders outside the workspace, which packages may not), the `skills.*` methods are for the owner only, and the shell's Settings › Skills tab (`shell/src/views/SkillsView.tsx`) draws it. Packages can still read the `skills` collection when granted, and react to it (`entity.save.after` on `skills`), e.g. to notify when a risky or changed skill appears.
+**How it is built:** a built-in feature, like Providers and secrets, not a package: it cannot be turned off. The daemon finds and checks the skills (it reads and moves folders outside the library, which packages may not), the `skills.*` methods are for the owner only, and the shell's Settings › Skills tab (`shell/src/views/SkillsView.tsx`) draws it. Packages can still read the `skills` collection when granted, and react to it (`entity.save.after` on `skills`), e.g. to notify when a risky or changed skill appears.
 
 ## Done
 

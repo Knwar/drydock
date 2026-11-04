@@ -54,13 +54,13 @@ A package's own slots (`provides.slots`) are rendered wherever its views place a
 
 - **Enable** checks that every required package is enabled first; the UI offers to enable them as well.
 - **Disable** lists the enabled packages that depend on it; the UI asks before turning those off too.
-- **Live update:** either change takes effect immediately in every open window (a `workspace.changed` notification).
+- **Live update:** either change takes effect immediately in every open window (a `library.changed` notification).
 - **Remove** is refused while other installed packages require it.
 - **Data stays put:** turning a package off never touches its data.
 
 ## Bundled packages
 
-The repo's `packages/` folder holds the first-party packages. `drydock init` installs and enables them, so a new workspace starts with Projects and Board.
+The repo's `packages/` folder holds the first-party packages. `drydock init` installs and enables them, so a new library starts with Projects and Board.
 
 ## The iframe bridge
 
@@ -84,7 +84,7 @@ Done: all seven steps below; `test/modules.test.ts` covers them over the wire.
 
 1. Manifest: `requires`, `provides.hooks`, `provides.slots`, `ui`. Dependency checks on load, enable, disable and remove.
 2. Package-provided hook points: registered, schema-checked, and fireable only by their provider; `tools.call`.
-3. UI registry (`ui.contributions`) and the `workspace.changed` notification.
+3. UI registry (`ui.contributions`) and the `library.changed` notification.
 4. Shell: render the core slots; page routes; the catalog renderer; the iframe bridge.
 5. The Projects package (catalog views, the `projects.project.tabs` slot, its own hooks, a `projects.create` tool).
 6. The Board package (requires Projects; an iframe board inside the project tab; lanes from the old Drydock).

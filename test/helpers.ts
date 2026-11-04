@@ -26,22 +26,22 @@ export interface Proc {
 export class Sandbox {
   readonly dir = realpathSync(mkdtempSync(join(tmpdir(), 'drydock-it-')));
   readonly home = join(this.dir, 'home');
-  readonly workspace = join(this.dir, 'ws');
+  readonly library = join(this.dir, 'lib');
   readonly env = { ...process.env, DRYDOCK_HOME: this.home, DRYDOCK_TOKEN: TOKEN, DRYDOCK_SECRETS_KEY: 'ab'.repeat(32), DRYDOCK_CLI_PATH: join(this.dir, 'bin'), HOME: join(this.dir, 'user') };
 
-  /** Copy a package from test-packages/ into the workspace and enable it. */
+  /** Copy a package from test-packages/ into the library and enable it. */
   install(name: string): void {
-    cpSync(join(ROOT, 'test-packages', name), join(this.workspace, 'packages', name), { recursive: true });
-    const file = join(this.workspace, 'workspace.yaml');
-    const ws = parse(readFileSync(file, 'utf8'));
-    ws.packages = { ...ws.packages, [name]: { enabled: true, source: `test-packages/${name}` } };
-    writeFileSync(file, stringify(ws));
+    cpSync(join(ROOT, 'test-packages', name), join(this.library, 'packages', name), { recursive: true });
+    const file = join(this.library, 'library.yaml');
+    const lib = parse(readFileSync(file, 'utf8'));
+    lib.packages = { ...lib.packages, [name]: { enabled: true, source: `test-packages/${name}` } };
+    writeFileSync(file, stringify(lib));
   }
 
   async start(): Promise<Proc> {
     const runFile = join(this.home, 'daemon.json');
     rmSync(runFile, { force: true });
-    const child = spawn(process.execPath, ['--import', TSX, join(ROOT, 'host', 'src', 'main.ts'), '--workspace', this.workspace, '--port', '0'], { env: this.env, stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(process.execPath, ['--import', TSX, join(ROOT, 'host', 'src', 'main.ts'), '--library', this.library, '--port', '0'], { env: this.env, stdio: ['ignore', 'ignore', 'pipe'] });
     const logs: string[] = [];
     child.stderr!.on('data', (d) => logs.push(...d.toString().trim().split('\n')));
     const exited = new Promise<void>((r) => child.once('exit', () => r()));

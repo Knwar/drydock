@@ -1,4 +1,4 @@
-// Phase 1 gate, over the wire: a fresh workspace, notes, a
+// Phase 1 gate, over the wire: a fresh library, notes, a
 // schema-only package installed from a git URL, and its collection usable with
 // no package code, with live notifications reaching a connected client.
 // (Signed builds are the part of the gate this cannot cover.)
@@ -49,12 +49,12 @@ describe('Phase 1 gate', () => {
     // a schema-only package from a git URL
     await d.client.call('packages.install', { source: `file://${repo}` });
     await d.client.call('packages.enable', { name: 'reading-list' });
-    await until(() => got.some((m) => m.method === 'workspace.changed'), 5000, 'collections notification');
+    await until(() => got.some((m) => m.method === 'library.changed'), 5000, 'collections notification');
     const books = (await d.client.call('collections.list')).find((c) => c.name === 'books');
     assert.equal(books?.schema?.title, 'Books');
     assert.equal(books?.schema?.owner, 'reading-list');
     const b = await d.client.call('entities.save', { collection: 'books', props: { title: 'Dune', status: 'to read' } });
-    assert.ok(existsSync(join(box.workspace, `collections/books/${b.id}.json`)));
+    assert.ok(existsSync(join(box.library, `collections/books/${b.id}.json`)));
     assert.equal((await d.client.call('packages.list'))[0].active, false, 'no package code ran: there is none');
     ws.close();
   });
@@ -66,7 +66,7 @@ describe('Phase 1 gate', () => {
     assert.match(res.headers.get('content-security-policy') ?? '', /default-src 'self'/);
     assert.match(await res.text(), /<div id="root">/);
     assert.equal((await fetch(`${d.url}/app/notes/anything`)).status, 200, 'client-side routes get the app');
-    assert.doesNotMatch(await (await fetch(`${d.url}/app/%2e%2e/%2e%2e/package.json`)).text(), /"workspaces"/);
+    assert.doesNotMatch(await (await fetch(`${d.url}/app/%2e%2e/%2e%2e/package.json`)).text(), /"libraries"/);
   });
 });
 
@@ -80,7 +80,7 @@ describe('themes', () => {
     assert.deepEqual(await d.client.call('themes.use', { package: 'sepia' }), { active: 'sepia' });
     assert.equal((await d.client.call('themes.list')).active, 'sepia');
 
-    writeFileSync(join(box.workspace, 'packages/sepia/theme/tokens.json'), JSON.stringify({ all: { bg: 'red; } body { display: none' } }));
+    writeFileSync(join(box.library, 'packages/sepia/theme/tokens.json'), JSON.stringify({ all: { bg: 'red; } body { display: none' } }));
     const broken = await d.client.call('themes.list');
     assert.equal(broken.active, null, 'a broken theme is not used');
     assert.match(broken.themes[0].error!, /all\.bg/);

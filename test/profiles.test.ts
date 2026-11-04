@@ -126,8 +126,8 @@ describe('learning from mistakes', () => {
 describe('compaction', () => {
   it('over budget, memory and learnings are compacted (pinned ones kept), and it can be undone', async () => {
     const lines = Array.from({ length: 12 }, (_, i) => `- When test suite ${i} fails, read the error message in full before changing any code at all.`);
-    writeFileSync(join(box.workspace, 'notes', 'Agents', 'Reviewer', 'Learnings.md'), `# Learnings\n\n${lines.join('\n')}\n- Never push to main without asking. #pinned\n`);
-    writeFileSync(join(box.workspace, 'notes', 'Agents', 'Reviewer', 'Memory.md'), '# Memory\n\n- The user prefers tabs.\n- The repo uses pnpm.\n');
+    writeFileSync(join(box.library, 'notes', 'Agents', 'Reviewer', 'Learnings.md'), `# Learnings\n\n${lines.join('\n')}\n- Never push to main without asking. #pinned\n`);
+    writeFileSync(join(box.library, 'notes', 'Agents', 'Reviewer', 'Memory.md'), '# Memory\n\n- The user prefers tabs.\n- The repo uses pnpm.\n');
     await until(async () => (await d.client.call('profiles.get', { id: reviewer })).learnings.length === 13 || null, 10_000, 'the edit indexed');
     const before = (await d.client.call('profiles.get', { id: reviewer })).context;
     assert.ok(before.remembered > before.budget, `over budget: ${before.remembered} > ${before.budget}`);

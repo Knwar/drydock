@@ -60,12 +60,12 @@ describe('agent options and the default', () => {
 describe('a session', () => {
   let s: string;
 
-  it('runs a prompt in the workspace with the CLI sign-in, the MCP server, and the packages’ context capped', async () => {
+  it('runs a prompt in the library with the CLI sign-in, the MCP server, and the packages’ context capped', async () => {
     ({ session: s } = await d.client.call('agents.run', { prompt: 'hello there' }));
     await settled(s);
     const text = await said(s);
     assert.match(text, /^Heard: hello there/);
-    assert.match(text, new RegExp(`cwd=${box.workspace} `));
+    assert.match(text, new RegExp(`cwd=${box.library} `));
     assert.match(text, /key=unset/, 'a subscription run does not get the daemon’s API key');
     assert.match(text, /mcp=drydock/);
     assert.match(text, /context blocks=1/);

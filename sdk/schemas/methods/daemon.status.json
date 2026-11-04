@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "The daemon’s version, workspace and uptime.",
+  "description": "The daemon’s version, library and uptime.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "default": {},
@@ -17,7 +17,7 @@
       "hostApi": {
         "type": "string"
       },
-      "workspace": {
+      "library": {
         "type": "string"
       },
       "pid": {
@@ -30,7 +30,7 @@
     "required": [
       "version",
       "hostApi",
-      "workspace",
+      "library",
       "pid",
       "uptimeMs"
     ],

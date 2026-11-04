@@ -248,10 +248,10 @@ You work on ${scopes.title(scope)}: post there with \`post\`. When you are done,
     return { status, headline, text: `${cut(answer, 3000)}${tools.length ? `\n\nWhat it did: ${cut(tools.join('; '), 1000)}` : ''}` };
   }
 
-  /** Keep an attached file in <workspace>/attachments/<day>/; returns its path. */
+  /** Keep an attached file in <library>/attachments/<day>/; returns its path. */
   attach(name: string, data: string): string {
     const day = new Date().toISOString().slice(0, 10);
-    const dir = join(this.d.store.ws.root, 'attachments', day);
+    const dir = join(this.d.store.lib.root, 'attachments', day);
     mkdirSync(dir, { recursive: true });
     const safe = basename(name).replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'file';
     let path = join(dir, safe);

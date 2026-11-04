@@ -7,7 +7,7 @@
 //   for more leaves the package disabled until it is enabled again.
 // - upgrade: the package.upgrade.before filter may veto; migrations transform
 //   the package's records in memory and must all pass the new schema before
-//   anything is written; the workspace is committed before and after, and a
+//   anything is written; the library is committed before and after, and a
 //   failure part-way resets the files to the commit before.
 // - uninstall: the package's collections move to collections/_archived/<name>/.
 //   Nothing a package owns is ever deleted by removing it.
@@ -24,7 +24,7 @@ const BUNDLED_DIR = join(import.meta.dirname, '..', '..', 'packages');
 import type { HookBus } from './hook-bus.js';
 import { readManifest, type Packages } from './packages.js';
 import type { Store } from './store.js';
-import { readWorkspaceFile, writeWorkspaceFile, type WorkspacePaths } from './workspace.js';
+import { readLibraryFile, writeLibraryFile, type LibraryPaths } from './library.js';
 
 const SKIP = new Set(['.git', 'node_modules', '.DS_Store']);
 
@@ -62,7 +62,7 @@ interface Migration {
 
 export class PackageManager {
   constructor(
-    private ws: WorkspacePaths,
+    private lib: LibraryPaths,
     private store: Store,
     private packages: Packages,
     private bus: HookBus,
@@ -73,7 +73,7 @@ export class PackageManager {
   info(name: string): PackageInfo {
     const p = this.packages.get(name);
     if (!p) throw new Fault(ErrorCode.NotFound, `no package ${name}`);
-    const entry = readWorkspaceFile(this.ws).packages[name];
+    const entry = readLibraryFile(this.lib).packages[name];
     return {
       name,
       version: p.manifest?.version ?? '?',
@@ -94,9 +94,9 @@ export class PackageManager {
     return this.packages.list().map((p) => this.info(p.name));
   }
 
-  /** Fetch a source into a temp folder inside the workspace's private data. */
+  /** Fetch a source into a temp folder inside the library's private data. */
   private fetch(source: string): { dir: string; commit: string | null; cleanup: () => void } {
-    const tmpRoot = join(this.ws.data, 'tmp');
+    const tmpRoot = join(this.lib.data, 'tmp');
     mkdirSync(tmpRoot, { recursive: true });
     const dir = join(mkdtempSync(join(tmpRoot, 'pkg-')), 'pkg');
     const cleanup = () => rmSync(join(dir, '..'), { recursive: true, force: true });
@@ -130,17 +130,17 @@ export class PackageManager {
     const got = this.fetch(source);
     try {
       const { manifest, hash } = this.checked(got.dir);
-      const target = join(this.ws.packages, manifest.name);
+      const target = join(this.lib.packages, manifest.name);
       if (existsSync(target)) throw new Fault(ErrorCode.Conflict, `${manifest.name} is already installed; upgrade it instead`);
       renameSync(got.dir, target);
-      const file = readWorkspaceFile(this.ws);
+      const file = readLibraryFile(this.lib);
       file.packages[manifest.name] = { enabled: false, source, ...(got.commit ? { commit: got.commit } : {}), manifestHash: hash };
-      writeWorkspaceFile(this.ws, file);
+      writeLibraryFile(this.lib, file);
       this.packages.load();
       this.store.index.appendEvent('package.install.after', { package: manifest.name, version: manifest.version, source });
       this.kick();
-      commitAll(this.ws.root, `Install ${manifest.name} ${manifest.version}`);
-      this.store.workspaceChanged();
+      commitAll(this.lib.root, `Install ${manifest.name} ${manifest.version}`);
+      this.store.libraryChanged();
       return this.info(manifest.name);
     } finally {
       got.cleanup();
@@ -157,18 +157,18 @@ export class PackageManager {
       const missing = needs.filter((dep) => !this.packages.get(dep));
       throw new Fault(ErrorCode.Conflict, missing.length ? `${name} needs ${missing.join(', ')}, which ${missing.length > 1 ? 'are' : 'is'} not installed` : `${name} needs ${needs.join(', ')} turned on first`, { needs, missing });
     }
-    const file = readWorkspaceFile(this.ws);
+    const file = readLibraryFile(this.lib);
     file.packages[name] = { ...file.packages[name], enabled: true, approved: caps(p.manifest) };
-    writeWorkspaceFile(this.ws, file);
+    writeLibraryFile(this.lib, file);
     this.packages.load();
-    this.store.workspaceChanged();
+    this.store.libraryChanged();
     return this.info(name);
   }
 
   /** Turn a package off. While enabled packages need it, refuse unless `cascade` turns those off too. */
   async disable(name: string, cascade = false): Promise<{ disabled: string[] }> {
     if (!this.packages.get(name)) throw new Fault(ErrorCode.NotFound, `no package ${name}`);
-    const file = readWorkspaceFile(this.ws);
+    const file = readLibraryFile(this.lib);
     const dependents = this.packages.dependents(name).filter((d) => file.packages[d]?.enabled);
     if (dependents.length && !cascade) throw new Fault(ErrorCode.Conflict, `${dependents.join(', ')} ${dependents.length > 1 ? 'need' : 'needs'} ${name}; turn ${dependents.length > 1 ? 'them' : 'it'} off too?`, { dependents });
     const disabled = [...dependents, name];
@@ -176,15 +176,15 @@ export class PackageManager {
       file.packages[n] = { ...file.packages[n], enabled: false };
       await this.ext.deactivate(n);
     }
-    writeWorkspaceFile(this.ws, file);
+    writeLibraryFile(this.lib, file);
     this.packages.load();
-    this.store.workspaceChanged();
+    this.store.libraryChanged();
     return { disabled };
   }
 
   async upgrade(name: string, source?: string): Promise<PackageInfo> {
     const current = this.packages.get(name);
-    const entry = readWorkspaceFile(this.ws).packages[name];
+    const entry = readLibraryFile(this.lib).packages[name];
     if (!current?.manifest || !entry) throw new Fault(ErrorCode.NotFound, `no package ${name}`);
     const from = source ?? entry.source;
     if (!from) throw new Fault(ErrorCode.InvalidParams, `${name} has no recorded source; give one`);
@@ -197,21 +197,21 @@ export class PackageManager {
 
       // work out every change before writing any of it
       const plan = await this.planMigrations(name, got.dir, manifest);
-      const before = commitAll(this.ws.root, `Before upgrading ${name}`);
+      const before = commitAll(this.lib.root, `Before upgrading ${name}`);
       await this.ext.deactivate(name);
       try {
-        rmSync(join(this.ws.packages, name), { recursive: true, force: true });
-        renameSync(got.dir, join(this.ws.packages, name));
+        rmSync(join(this.lib.packages, name), { recursive: true, force: true });
+        renameSync(got.dir, join(this.lib.packages, name));
         for (const s of plan.schemas) this.store.defineCollection(s);
         for (const r of plan.records) this.store.write(r.collection, r.id, r.props, null, { kind: 'daemon' });
-        const file = readWorkspaceFile(this.ws);
+        const file = readLibraryFile(this.lib);
         const stillApproved = !asksForMore(file.packages[name].approved, caps(manifest));
         file.packages[name] = { ...file.packages[name], enabled: file.packages[name].enabled && stillApproved, source: from, manifestHash: hash, ...(got.commit ? { commit: got.commit } : {}) };
         for (const s of plan.schemas) file.schemaVersions[s.name] = s.version;
-        writeWorkspaceFile(this.ws, file);
+        writeLibraryFile(this.lib, file);
       } catch (e) {
         if (before) {
-          resetTo(this.ws.root, before);
+          resetTo(this.lib.root, before);
           this.store.reconcileAll();
         }
         this.packages.load();
@@ -219,7 +219,7 @@ export class PackageManager {
       }
       this.packages.load();
       this.kick();
-      commitAll(this.ws.root, `Upgrade ${name} ${current.manifest.version} → ${manifest.version}`);
+      commitAll(this.lib.root, `Upgrade ${name} ${current.manifest.version} → ${manifest.version}`);
       return this.info(name);
     } finally {
       got.cleanup();
@@ -228,7 +228,7 @@ export class PackageManager {
 
   /** The new schemas, and every record its migrations change, validated against the new schemas. Writes nothing. */
   private async planMigrations(name: string, dir: string, manifest: Manifest) {
-    const versions = readWorkspaceFile(this.ws).schemaVersions;
+    const versions = readLibraryFile(this.lib).schemaVersions;
     const schemas: CollectionSchema[] = [];
     const records: { collection: string; id: string; props: Record<string, unknown> }[] = [];
     const migrations = await this.migrations(dir);
@@ -277,19 +277,19 @@ export class PackageManager {
     const archived: string[] = [];
     for (const c of this.store.index.collections()) {
       if (c.archived || c.schema?.owner !== name) continue;
-      const to = join(this.ws.collections, '_archived', name, c.name);
+      const to = join(this.lib.collections, '_archived', name, c.name);
       mkdirSync(join(to, '..'), { recursive: true });
-      renameSync(join(this.ws.collections, c.name), to);
+      renameSync(join(this.lib.collections, c.name), to);
       this.store.index.forgetCollection(c.name);
       archived.push(c.name);
     }
     rmSync(p.dir, { recursive: true, force: true });
-    const file = readWorkspaceFile(this.ws);
+    const file = readLibraryFile(this.lib);
     delete file.packages[name];
-    writeWorkspaceFile(this.ws, file);
+    writeLibraryFile(this.lib, file);
     this.packages.load();
     this.store.loadSchemas();
-    if (isRepo(this.ws.root)) commitAll(this.ws.root, `Uninstall ${name}${archived.length ? ` (archived ${archived.join(', ')})` : ''}`);
+    if (isRepo(this.lib.root)) commitAll(this.lib.root, `Uninstall ${name}${archived.length ? ` (archived ${archived.join(', ')})` : ''}`);
     return { archived };
   }
 }

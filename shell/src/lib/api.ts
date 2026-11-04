@@ -26,7 +26,7 @@ export async function connect(): Promise<void> {
       if (msg.method === 'entity.changed') for (const fn of listeners) fn(msg.params);
       if (msg.method === 'agent.update') for (const fn of agentListeners) fn(msg.params.session);
       // packages or schemas changed: everything may look different
-      if (msg.method === 'workspace.changed') for (const fn of listeners) fn({ op: 'save', collection: '*', id: '*', hash: null });
+      if (msg.method === 'library.changed') for (const fn of listeners) fn({ op: 'save', collection: '*', id: '*', hash: null });
     };
     socket.onclose = () => {
       setTimeout(open, delay);

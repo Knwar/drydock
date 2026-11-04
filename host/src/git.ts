@@ -1,4 +1,4 @@
-// The workspace's history. Git gives undo for everything on disk; the daemon
+// The library's history. Git gives undo for everything on disk; the daemon
 // commits around the operations that must be able to roll back (package
 // upgrades) and records what each package was installed from.
 import { execFileSync } from 'node:child_process';

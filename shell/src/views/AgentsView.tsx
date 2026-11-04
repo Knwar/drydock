@@ -65,7 +65,7 @@ function NewSession({ profile: preset }: { profile?: string }) {
       )}
       <textarea className="input" style={{ width: '100%', minHeight: 90, resize: 'vertical' }} placeholder="What should the agent do?" value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && prompt.trim() && start()} aria-label="Prompt" />
       <div className="row" style={{ marginTop: 8 }}>
-        <input className="input mono" style={{ flex: 1 }} placeholder="Folder (default: the workspace), e.g. /Users/you/code/app" value={cwd} onChange={(e) => setCwd(e.target.value)} aria-label="Folder" />
+        <input className="input mono" style={{ flex: 1 }} placeholder="Folder (default: the library), e.g. /Users/you/code/app" value={cwd} onChange={(e) => setCwd(e.target.value)} aria-label="Folder" />
         <label className="row" style={{ gap: 4 }}><input type="checkbox" checked={worktree} onChange={(e) => setWorktree(e.target.checked)} /> its own git worktree</label>
         <button className="btn primary" disabled={busy || !prompt.trim()} onClick={start}>{busy ? 'Starting…' : 'Start'}</button>
       </div>

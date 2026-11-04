@@ -20,7 +20,7 @@ import semver from 'semver';
 import { parse } from 'yaml';
 import type { HookBus } from './hook-bus.js';
 import type { Store } from './store.js';
-import { isInside, readWorkspaceFile, type WorkspacePaths } from './workspace.js';
+import { isInside, readLibraryFile, type LibraryPaths } from './library.js';
 
 export interface LoadedPackage {
   name: string;
@@ -105,13 +105,13 @@ export class Packages {
   private slots = new Map<string, Slot>();
 
   constructor(
-    private ws: WorkspacePaths,
+    private lib: LibraryPaths,
     private bus: HookBus,
     private store: Store,
     private log: (msg: string, data?: object) => void = () => {},
   ) {}
 
-  /** (Re)load every package workspace.yaml lists, and switch on the enabled ones whose requirements are met. */
+  /** (Re)load every package library.yaml lists, and switch on the enabled ones whose requirements are met. */
   load(): void {
     for (const name of this.loaded.keys()) {
       this.bus.unregister(name);
@@ -119,9 +119,9 @@ export class Packages {
     }
     this.loaded.clear();
     this.slots = new Map(CORE_SLOTS.map((sl) => [sl.id, sl]));
-    const listed = readWorkspaceFile(this.ws).packages;
+    const listed = readLibraryFile(this.lib).packages;
     for (const [name, entry] of Object.entries(listed)) {
-      const dir = join(this.ws.packages, name);
+      const dir = join(this.lib.packages, name);
       const pkg: LoadedPackage = { name, dir, manifest: null, manifestHash: null, enabled: entry.enabled, error: null };
       this.loaded.set(name, pkg);
       try {

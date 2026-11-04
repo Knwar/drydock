@@ -27,8 +27,8 @@
 - [x] `packages.uninstall`: archive its collections to `collections/_archived/<package>/`; never delete user data
 - [x] `package.install.after` event
 
-## P1-T2. Workspace history and migrations
-- [x] The workspace is a git repo (made at `init`); upgrades commit
+## P1-T2. Library history and migrations
+- [x] The library is a git repo (made at `init`); upgrades commit
 - [x] Migrations: ordered scripts in the package, run on upgrade; a failure rolls back the files and the index
 
 ## P1-T3. Shell chrome

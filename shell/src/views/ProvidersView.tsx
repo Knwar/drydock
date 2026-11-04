@@ -1,5 +1,5 @@
 // Model providers and secrets: the agent runs use, agent CLIs found signed in here, add an API key (it is stored encrypted, outside
-// the workspace, and never shown again), check that it works, and see whether
+// the library, and never shown again), check that it works, and see whether
 // the two-provider rule allows automated runs.
 import type { CliAgent, ProviderKind, ProviderProfile } from '@drydock/sdk';
 import { useState } from 'react';
@@ -96,7 +96,7 @@ function AddProvider({ taken, reload }: { taken: string[]; reload: () => void })
         <input id="pkey" className="input" type="password" autoComplete="off" placeholder={KINDS.find((k) => k.kind === kind)!.hint} value={key} onChange={(e) => setKey(e.target.value)} />
       </div>
       <div className="row" style={{ marginTop: 8 }}>
-        <span className="muted">The key is stored encrypted on this machine, never in the workspace, and is not shown again.</span>
+        <span className="muted">The key is stored encrypted on this machine, never in the library, and is not shown again.</span>
         <span className="spacer" />
         <button className="btn primary" disabled={busy || !ready} onClick={save}>Add</button>
       </div>

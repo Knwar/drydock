@@ -7,11 +7,11 @@ import type { EntityChanged } from '@drydock/sdk';
 import { Index } from './index-db.js';
 import { Store } from './store.js';
 import { Watcher } from './watcher.js';
-import { setupWorkspace } from './workspace.js';
+import { setupLibrary } from './library.js';
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'drydock-watch-')));
-const ws = setupWorkspace(join(tmp, 'ws'), { DRYDOCK_HOME: join(tmp, 'home') });
-const store = new Store(ws, new Index(ws.index));
+const lib = setupLibrary(join(tmp, 'lib'), { DRYDOCK_HOME: join(tmp, 'home') });
+const store = new Store(lib, new Index(lib.index));
 const watcher = new Watcher(store, 30);
 const seen: EntityChanged[] = [];
 store.onChange((c) => seen.push(c));
@@ -37,7 +37,7 @@ after(() => {
 
 describe('change feed', () => {
   it('turns an outside edit into one change, and a burst of writes into one too', async () => {
-    const file = join(ws.root, 'notes', 'outside.md');
+    const file = join(lib.root, 'notes', 'outside.md');
     for (let i = 0; i < 5; i++) writeFileSync(file, `draft ${i}`);
     await until(() => seen.some((c) => c.id === 'outside'));
     await new Promise((r) => setTimeout(r, 150));
@@ -46,16 +46,16 @@ describe('change feed', () => {
   });
 
   it('sees deletions and new collections', async () => {
-    rmSync(join(ws.root, 'notes', 'outside.md'));
+    rmSync(join(lib.root, 'notes', 'outside.md'));
     await until(() => seen.some((c) => c.id === 'outside' && c.op === 'delete'));
-    mkdirSync(join(ws.root, 'collections', 'books'));
-    writeFileSync(join(ws.root, 'collections', 'books', 'dune.json'), '{"title": "Dune"}');
+    mkdirSync(join(lib.root, 'collections', 'books'));
+    writeFileSync(join(lib.root, 'collections', 'books', 'dune.json'), '{"title": "Dune"}');
     await until(() => store.index.get('books', 'dune') !== null);
   });
 
   it('ignores the daemon’s own folders and its own writes', async () => {
     const before = seen.length;
-    writeFileSync(join(ws.root, '.drydock', 'log', 'x.log'), 'x');
+    writeFileSync(join(lib.root, '.drydock', 'log', 'x.log'), 'x');
     store.write('notes', 'mine', {}, 'by the daemon', { kind: 'local' });
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(seen.length, before + 1, 'only the write itself was announced');

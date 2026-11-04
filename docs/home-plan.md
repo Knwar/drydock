@@ -27,7 +27,7 @@ Each milestone is usable on its own; each ends with its own check.
 - [x] Its tools: `post`, `show_card`, `catalog` (packages, their tools and card kinds; agents and their roles), `delegate` (a task to an agent), `report_of` (a scope, at headline, summary or full depth)
 - [x] The home page: the feed, the Pulse sidebar, the message box with "Talk to", engine and model, plan usage and attachments
 - [x] The sheet: a card expanded over the chat, sidebar hidden, linkable; "pop out" to a page
-- **Check: passed** with real Claude Code (throwaway workspace): asked who it is and what exists, it answered from its catalog; asked to have Quill write a release note, it asked to delegate (approved from the feed's card), Quill ran, its task card showed the result, the sheet showed its session. Also: Drydock's own read and post tools need no permission; handing work on asks. Tests: `test/home.test.ts`
+- **Check: passed** with real Claude Code (throwaway library): asked who it is and what exists, it answered from its catalog; asked to have Quill write a release note, it asked to delegate (approved from the feed's card), Quill ran, its task card showed the result, the sheet showed its session. Also: Drydock's own read and post tools need no permission; handing work on asks. Tests: `test/home.test.ts`
 
 ### H2. Cards from packages: done
 - [x] `provides.cards` in package.yaml: a kind, its data schema, a compact and an expanded view

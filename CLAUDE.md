@@ -5,7 +5,7 @@ Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifac
 ## Layout
 
 - `sdk/`: the protocol. zod definitions for the API, entities, manifests and hook payloads, exported as JSON Schema. This is the product; the daemon is one implementation of it.
-- `host/`: the daemon. Workspace store, SQLite index, hook bus, outbox, package registry, JSON-RPC server.
+- `host/`: the daemon. Library store, SQLite index, hook bus, outbox, package registry, JSON-RPC server.
 - `ext-host/`: the extension host, a child process of the daemon that runs package code.
 - `shell/`: the web shell (React + Vite, Tiptap editor), served by the daemon at `/app/`. Holds no state; calls the API only.
 - `desktop/`: the Electron app, a window onto the shell. Attaches to the daemon or starts it; never runs logic.
@@ -18,7 +18,7 @@ Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifac
 - Every module is a package (in `packages/`), switchable on and off. The core only provides the store, hooks, slots and the shell frame.
 - Headless first: all business logic lives in the daemon. Clients (Electron, browser, mobile) only call the API.
 - Gate and integration tests talk to the daemon over its socket, never by importing its code.
-- Files in the workspace are the source of truth; SQLite is a disposable index.
+- Files in the library are the source of truth; SQLite is a disposable index.
 - Code ported from the old Drydock codebase (`~/Documents/projects/ai-brain`) is copied file by file, old names removed, and logged in `PORTING.md`. Never import the old system wholesale.
 - Git is local only until the user creates the new GitHub repo. Do not push.
 

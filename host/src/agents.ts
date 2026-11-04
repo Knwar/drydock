@@ -186,7 +186,7 @@ function detailOf(input: unknown): string | null {
 export const REFLECT = 'Before you finish: something in this task went wrong (an error, a refusal, or a correction). If it taught you a lesson that will help next time, record it with the `learn` tool: one sentence each ("When X, do Y, because Z"), at most two. If there is nothing worth keeping, reply only: Nothing to learn.';
 
 /**
- * Drydock's own tools an agent may use without asking: reading the workspace,
+ * Drydock's own tools an agent may use without asking: reading the library,
  * posting in its own scope, and proposing memories (the user approves those).
  * As Claude Code (mcp__drydock__read_note) and Codex (mcp.drydock.read_note) name them.
  * Writing, and handing work to other agents, still asks.
@@ -363,7 +363,7 @@ export class Agents {
   }
 
   private transcriptFile(id: string): string {
-    return join(this.d.store.ws.data, 'sessions', `${id}.jsonl`);
+    return join(this.d.store.lib.data, 'sessions', `${id}.jsonl`);
   }
 
   private add(l: Live, entry: Omit<TranscriptEntry, 'at'>): void {
@@ -412,7 +412,7 @@ export class Agents {
     const option = options.find((o) => o.id === sel.value.chosen && o.available) ?? wanted;
 
     const id = newId();
-    let cwd = input.cwd ?? profile?.folder ?? this.d.store.ws.root;
+    let cwd = input.cwd ?? profile?.folder ?? this.d.store.lib.root;
     if (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) throw new AgentError(`${cwd} is not a folder (give an absolute path)`);
     let branch: string | null = null;
     if (input.worktree) {
@@ -423,7 +423,7 @@ export class Agents {
         throw new AgentError(`${cwd} is not in a git repository, so it cannot have a worktree`);
       }
       branch = `drydock/${id}`;
-      const path = join(this.d.store.ws.data, 'worktrees', id);
+      const path = join(this.d.store.lib.data, 'worktrees', id);
       execFileSync('git', ['-C', top, 'worktree', 'add', '-b', branch, path], { stdio: 'ignore' });
       cwd = path;
     }
@@ -444,7 +444,7 @@ export class Agents {
       ...(opts.props ?? {}),
     });
 
-    // the session's own token: it may read and write the workspace and call package tools, nothing more
+    // the session's own token: it may read and write the library and call package tools, nothing more
     const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates || opts.delegates), secrets: [] } }, { ttlMs: TOKEN_TTL_MS });
     const env: NodeJS.ProcessEnv = { ...this.d.env };
     for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
@@ -687,7 +687,7 @@ export class Agents {
     const env: NodeJS.ProcessEnv = { ...this.d.env };
     for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
     delete env.DRYDOCK_TOKEN;
-    const cwd = join(this.d.store.ws.data, 'probe');
+    const cwd = join(this.d.store.lib.data, 'probe');
     mkdirSync(cwd, { recursive: true });
     const proc = spawn(launch.command, launch.args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] });
     const conn = client({ name: 'drydock' }).connect(ndJsonStream(Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(proc.stdout!) as ReadableStream<Uint8Array>));

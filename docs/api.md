@@ -24,10 +24,10 @@ Every request passes the request gate first: the `Host` header must name this ma
 | user | session cookie (web app) | everything |
 | local | `Authorization: Bearer <~/.drydock/token>` (CLI, your scripts) | everything |
 | package | a token minted when the package activates | what its `capabilities` grant |
-| agent | a token minted per session (Phase 2), or an MCP connection's lasting token (`drydock mcp add`) | what its grant names: read and write the workspace and call package tools (read-only connections: read) |
+| agent | a token minted per session (Phase 2), or an MCP connection's lasting token (`drydock mcp add`) | what its grant names: read and write the library and call package tools (read-only connections: read) |
 | a package's view | the user's session plus `x-drydock-package: <name>` (the shell sends it for catalog and iframe views) | that package's grant: it only ever lowers what the call may do |
 
-Each method's access level is `public`, `granted` (any caller with a token; the method checks the grant) or `owner` (user or local only). Every call is appended to `<workspace>/.drydock/log/audit-YYYY-MM-DD.jsonl` with the caller, method, target and outcome.
+Each method's access level is `public`, `granted` (any caller with a token; the method checks the grant) or `owner` (user or local only). Every call is appended to `<library>/.drydock/log/audit-YYYY-MM-DD.jsonl` with the caller, method, target and outcome.
 
 ## Methods
 
@@ -37,7 +37,7 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 
 | Method | Access | What it does |
 | --- | --- | --- |
-| `daemon.status` | granted | version, host API, workspace, pid, uptime |
+| `daemon.status` | granted | version, host API, library, pid, uptime |
 | `entities.get` | granted | one entity or null |
 | `entities.list` | granted | a collection's entities, newest first |
 | `entities.query` | granted | entities whose props equal every given value |
@@ -119,7 +119,7 @@ After `subscribe` (optionally `{ "collections": ["tasks"] }`):
 
 - `entity.changed` `{ op, collection, id, hash }`: an entity was saved or deleted, by anyone, including edits made on disk. Only for collections you may read.
 - `agent.update` `{ session }`: a session's transcript grew or what it waits on changed; read it with `agents.transcript`. Only if you may read `sessions`.
-- `workspace.changed` (no params): packages, collections, schemas, UI contributions or the theme may have changed. Reload what you show.
+- `library.changed` (no params): packages, collections, schemas, UI contributions or the theme may have changed. Reload what you show.
 
 ## Errors
 

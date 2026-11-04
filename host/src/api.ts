@@ -22,7 +22,7 @@ import { ChangeError, type Changes } from './changes.js';
 import { policyOf, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
-import { readWorkspaceFile, writeConfig, writeWorkspaceFile } from './workspace.js';
+import { readLibraryFile, writeConfig, writeLibraryFile } from './library.js';
 
 export interface Services {
   store: Store;
@@ -175,7 +175,7 @@ function freshId(s: Services, collection: string, props: Record<string, unknown>
 type Handlers = { [M in Method]: (params: any, p: Principal, s: Services) => unknown };
 
 const HANDLERS: Handlers = {
-  'daemon.status': (_params, _p, s) => ({ version: HOST_API_VERSION, hostApi: HOST_API_VERSION, workspace: s.store.ws.root, pid: process.pid, uptimeMs: Date.now() - s.startedAt }),
+  'daemon.status': (_params, _p, s) => ({ version: HOST_API_VERSION, hostApi: HOST_API_VERSION, library: s.store.lib.root, pid: process.pid, uptimeMs: Date.now() - s.startedAt }),
 
   'entities.get': ({ collection, id }, p, s) => {
     readable(p, collection);
@@ -269,18 +269,18 @@ const HANDLERS: Handlers = {
 
   'notes.mkdir': ({ path }, p, s) => {
     writable(p, 'notes');
-    mkdirSync(join(s.store.ws.notes, path), { recursive: true });
-    s.store.workspaceChanged();
+    mkdirSync(join(s.store.lib.notes, path), { recursive: true });
+    s.store.libraryChanged();
     return { path };
   },
 
   'notes.rmdir': ({ path }, p, s) => {
     writable(p, 'notes');
-    const dir = join(s.store.ws.notes, path);
+    const dir = join(s.store.lib.notes, path);
     if (!existsSync(dir)) return { removed: false };
     if (readdirSync(dir).some((f) => f !== '.DS_Store')) throw new Fault(ErrorCode.Conflict, `${path} is not empty`);
     rmSync(dir, { recursive: true });
-    s.store.workspaceChanged();
+    s.store.libraryChanged();
     return { removed: true };
   },
 
@@ -416,7 +416,7 @@ const HANDLERS: Handlers = {
   'connections.list': (_params, _p, s) => s.auth.listConnections(),
 
   'connections.create': ({ name, readOnly }, _p, s) => {
-    // an outside agent may read and write the workspace and call package tools, never manage packages or connections
+    // an outside agent may read and write the library and call package tools, never manage packages or connections
     const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [] };
     try {
       return { name, token: s.auth.addConnection(name, grant), grant };
@@ -462,7 +462,7 @@ const HANDLERS: Handlers = {
   'agents.setDefault': ({ option }, _p, s) => {
     if (option !== null && !s.agents.options().some((o) => o.id === option)) throw new Fault(ErrorCode.NotFound, `no agent option ${option}`);
     writeConfig({ defaultAgent: option });
-    s.store.workspaceChanged(); // the sidebar shows it
+    s.store.libraryChanged(); // the sidebar shows it
     return { default: s.agents.defaultOption()?.id ?? null };
   },
 
@@ -517,7 +517,7 @@ END SKILL
 
 Answer with one JSON object and nothing else:
 {"verdict": "safe" | "caution" | "dangerous", "summary": "two or three sentences: what the skill does, and the risk if any", "concerns": ["one short sentence per concern; empty if none"]}`;
-    const tmp = join(s.store.ws.data, 'review');
+    const tmp = join(s.store.lib.data, 'review');
     mkdirSync(tmp, { recursive: true });
     const { text, option: used } = await agentCall(() => s.agents.ask(option, prompt, `Skill review: ${skill.name}`, tmp));
     const json = /\{[\s\S]*\}/.exec(text)?.[0];
@@ -597,15 +597,15 @@ Answer with one JSON object and nothing else:
           return { package: x.name, tokens: null, error: (e as Error).message };
         }
       });
-    const active = readWorkspaceFile(s.store.ws).theme;
+    const active = readLibraryFile(s.store.lib).theme;
     return { active: themes.some((t) => t.package === active && t.tokens) ? active : null, themes };
   },
 
   'themes.use': ({ package: pkg }, _p, s) => {
-    const file = readWorkspaceFile(s.store.ws);
+    const file = readLibraryFile(s.store.lib);
     if (pkg !== null && !s.packages.active(pkg)) throw new Fault(ErrorCode.NotFound, `no enabled package ${pkg}`);
-    writeWorkspaceFile(s.store.ws, { ...file, theme: pkg });
-    s.store.workspaceChanged(); // tells clients to reload what they show
+    writeLibraryFile(s.store.lib, { ...file, theme: pkg });
+    s.store.libraryChanged(); // tells clients to reload what they show
     return { active: pkg };
   },
 

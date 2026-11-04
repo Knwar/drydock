@@ -1,4 +1,4 @@
-// The change feed's eyes: watches the workspace folder and hands each changed
+// The change feed's eyes: watches the library folder and hands each changed
 // path to the store, which diffs it against the index. Bursts of events for
 // one path (editors write in several steps) settle into one reconcile. The
 // daemon's own writes come back here too and are no-ops, because the index
@@ -20,7 +20,7 @@ export class Watcher {
   ) {}
 
   start(): void {
-    this.fsw = watch(this.store.ws.root, { recursive: true }, (_type, filename) => {
+    this.fsw = watch(this.store.lib.root, { recursive: true }, (_type, filename) => {
       if (!filename) return this.later('*');
       const rel = filename.toString().split(sep).join('/');
       if (!IGNORED.test(rel)) this.later(rel);

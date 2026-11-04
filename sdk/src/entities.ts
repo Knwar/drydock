@@ -1,4 +1,4 @@
-// The entity model. Every file in a workspace maps to one entity. Notes live
+// The entity model. Every file in a library maps to one entity. Notes live
 // in the reserved collection "notes"; every other collection holds records. An entity's id is its file name without the
 // extension, unique within its collection: a rename is a new entity. A note's
 // id is its path inside notes/ ("Projects/Plan" is notes/Projects/Plan.md),
@@ -40,7 +40,7 @@ export const Entity = z.object({
   id: EntityId,
   type: EntityType,
   collection: CollectionName,
-  /** relative to the workspace root, with forward slashes */
+  /** relative to the library root, with forward slashes */
   path: z.string(),
   /** frontmatter for notes; the JSON fields for records */
   props: z.record(z.string(), z.unknown()),
@@ -69,7 +69,7 @@ export const entityKey = (e: { collection: string; id: string }) => `${e.collect
 
 export const typeOf = (collection: string): EntityType => (collection === 'notes' ? 'note' : 'record');
 
-/** Where an entity's file lives, relative to the workspace root. */
+/** Where an entity's file lives, relative to the library root. */
 export function entityPath(collection: string, id: string): string {
   if (collection === 'notes') return `notes/${id}.md`;
   return `collections/${collection}/${id}.json`;

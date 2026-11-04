@@ -57,8 +57,8 @@ export class ApiServer {
     services.agents.onUpdate((session) => {
       for (const [ws, sub] of this.subs) if (canRead(sub.p, 'sessions')) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'agent.update', params: { session } }));
     });
-    services.store.onWorkspace(() => {
-      for (const ws of this.subs.keys()) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'workspace.changed', params: {} }));
+    services.store.onLibrary(() => {
+      for (const ws of this.subs.keys()) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'library.changed', params: {} }));
     });
   }
 

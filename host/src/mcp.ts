@@ -18,7 +18,7 @@ import { WebSocket } from 'ws';
 
 const GUIDE = join(import.meta.dirname, '..', '..', 'skills', 'drydock-package', 'SKILL.md');
 
-export const INSTRUCTIONS = `This is the user's Drydock workspace: Markdown notes (an Obsidian-style vault: folders, [[links]], #tags) and records in collections that packages own (projects, cards, …). Use these tools to read and change it; your changes go through the same checks and hooks as the user's own, and some may be refused (vetoed) by a package, with a reason.
+export const INSTRUCTIONS = `This is the user's Drydock library: Markdown notes (an Obsidian-style vault: folders, [[links]], #tags) and records in collections that packages own (projects, cards, …). Use these tools to read and change it; your changes go through the same checks and hooks as the user's own, and some may be refused (vetoed) by a package, with a reason.
 
 Notes are named by path ("Projects/Plan"); a [[Name]] link means the note with that name. Prefer read_note and write_note for notes, and the package tools (like projects.create or board.move) over writing their records directly: the tools run the package's own rules.
 
@@ -32,7 +32,7 @@ const anyObject = (description: string) => ({ type: 'object', description, addit
 /** The core's tools: what every connection gets (the daemon still checks each call against its grant). */
 const CORE: Tool[] = [
   { name: 'search', description: 'Full-text search across notes and records. Returns collection, id and a snippet per hit.', inputSchema: object({ q: str('words to find'), limit: num('at most this many (default 20)') }, ['q']) },
-  { name: 'list_collections', description: 'The collections in the workspace, with their schemas (fields, types, which are required).', inputSchema: object({}) },
+  { name: 'list_collections', description: 'The collections in the library, with their schemas (fields, types, which are required).', inputSchema: object({}) },
   { name: 'list_records', description: 'Records of a collection, newest first.', inputSchema: object({ collection: str('e.g. projects'), limit: num('default 100'), offset: num('default 0') }, ['collection']) },
   { name: 'query_records', description: 'Records of a collection whose fields equal every given value, e.g. { "project": "p1", "lane": "in_progress" }.', inputSchema: object({ collection: str('the collection'), where: anyObject('field → value'), limit: num('default 100') }, ['collection', 'where']) },
   { name: 'get_record', description: 'One record, or null.', inputSchema: object({ collection: str('the collection'), id: str('its id') }, ['collection', 'id']) },
@@ -263,7 +263,7 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
     ws.on('open', () => ws.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'subscribe', params: { collections: [] } })));
     ws.on('message', async (data) => {
       const msg = JSON.parse(data.toString());
-      if (msg.method !== 'workspace.changed') return;
+      if (msg.method !== 'library.changed') return;
       const before = JSON.stringify(packageTools.map((t) => t.name));
       await loadTools();
       if (JSON.stringify(packageTools.map((t) => t.name)) !== before) await server.sendToolListChanged().catch(() => {});

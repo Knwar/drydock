@@ -1,7 +1,7 @@
 // Model providers: Anthropic, OpenAI, Google, OpenRouter, or any
 // OpenAI-compatible URL (Ollama, LM Studio, a gateway). A profile is kept in
 // ~/.drydock/providers.json; its key is the secret provider:<name>. The
-// workspace may name a profile, never hold a key.
+// library may name a profile, never hold a key.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile } from '@drydock/sdk';

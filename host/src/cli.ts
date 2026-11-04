@@ -1,5 +1,5 @@
 // drydock: set up, start, stop and find the daemon on this computer.
-//   drydock init <folder>            make (or adopt) a workspace folder
+//   drydock init <folder>            make (or adopt) a library folder
 //   drydock start [--port N]         start the daemon in the background
 //   drydock status                   is it running, and where
 //   drydock stop | restart           stop or restart it
@@ -19,7 +19,7 @@ import { DEFAULT_PORT, runFile } from './daemon.js';
 import { installService, serviceInstalled, uninstallService } from './service.js';
 import { runMcp } from './mcp.js';
 import { install as installBridge, status as bridgeStatus, uninstall as uninstallBridge, VENDORS, type Vendor } from './bridge.js';
-import { drydockHome, readConfig, setupWorkspace, writeConfig } from './workspace.js';
+import { drydockHome, readConfig, setupLibrary, writeConfig } from './library.js';
 
 const MAIN = join(import.meta.dirname, 'main.ts');
 const TSX = createRequire(import.meta.url).resolve('tsx');
@@ -56,7 +56,7 @@ interface Run {
   pid: number;
   port: number;
   url: string;
-  workspace: string;
+  library: string;
 }
 
 const running = (): Run | null => {
@@ -110,7 +110,7 @@ async function banner(r: Run): Promise<void> {
 
   ${dim('API')}         ${bold(r.url)}
   ${dim('Health')}      ${health}
-  ${dim('Workspace')}   ${short(r.workspace)}
+  ${dim('Library')}   ${short(r.library)}
   ${dim('Log')}         ${short(LOG_FILE)}
 
   ${dim('Stop it with')} drydock stop
@@ -120,7 +120,7 @@ async function banner(r: Run): Promise<void> {
 async function start(args: string[]): Promise<void> {
   const already = running();
   if (already) return banner(already);
-  if (!readConfig().workspace) fail('No workspace yet. Make one first: drydock init ~/Documents/Drydock');
+  if (!readConfig().library) fail('No library yet. Make one first: drydock init ~/Documents/Drydock');
   const p = port(args);
   const other = holder(p);
   if (other) fail(`Port ${p} is used by another program: ${other}.\nStart Drydock on a different port (it is remembered): drydock start --port ${p + 50}`);
@@ -262,9 +262,9 @@ async function main(): Promise<void> {
   const [cmd = 'help', ...args] = process.argv.slice(2);
   if (cmd === 'init') {
     if (!args[0]) fail('Which folder? drydock init ~/Documents/Drydock');
-    const ws = setupWorkspace(resolve(args[0].replace(/^~(?=$|\/)/, homedir())));
-    const added = installBundled(ws);
-    console.log(`\n  ${green('●')} Workspace ready: ${bold(short(ws.root))}${added.length ? `\n  ${dim('Packages')}    ${added.join(', ')} (turn any off in Settings)` : ''}\n\n  Start Drydock with: ${bold('drydock start')}\n`);
+    const lib = setupLibrary(resolve(args[0].replace(/^~(?=$|\/)/, homedir())));
+    const added = installBundled(lib);
+    console.log(`\n  ${green('●')} Library ready: ${bold(short(lib.root))}${added.length ? `\n  ${dim('Packages')}    ${added.join(', ')} (turn any off in Settings)` : ''}\n\n  Start Drydock with: ${bold('drydock start')}\n`);
     return;
   }
   if (cmd === 'start') return start(args);
@@ -292,7 +292,7 @@ async function main(): Promise<void> {
   if (cmd === 'hooks') return hooks(args);
   if (cmd === 'service') {
     if (args[0] === 'install') {
-      if (!readConfig().workspace) fail('No workspace yet. Make one first: drydock init ~/Documents/Drydock');
+      if (!readConfig().library) fail('No library yet. Make one first: drydock init ~/Documents/Drydock');
       await stop(); // the service takes over from a daemon started by hand
       const file = installService({ node: process.execPath, tsx: TSX, main: MAIN, port: port(args.slice(1)), home: HOME, log: LOG_FILE });
       console.log(`\n  ${green('●')} Drydock now starts with your computer and restarts if it stops.\n  ${dim('Service file')} ${short(file)}\n  ${dim('Undo with')} drydock service uninstall\n`);
@@ -307,7 +307,7 @@ async function main(): Promise<void> {
     process.exit(r.status ?? 1);
   }
   console.log(`
-  ${bold('drydock')} init <folder>          make (or adopt) a workspace folder
+  ${bold('drydock')} init <folder>          make (or adopt) a library folder
   ${bold('drydock')} start [--port N]       start Drydock in the background
   ${bold('drydock')} status                 is it running, and where
   ${bold('drydock')} stop | restart         stop or restart it

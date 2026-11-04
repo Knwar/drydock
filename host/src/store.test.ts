@@ -6,23 +6,23 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import type { EntityChanged } from '@drydock/sdk';
 import { Index } from './index-db.js';
 import { SchemaError, Store } from './store.js';
-import { setupWorkspace, type WorkspacePaths } from './workspace.js';
+import { setupLibrary, type LibraryPaths } from './library.js';
 
 let tmp: string;
-let ws: WorkspacePaths;
+let lib: LibraryPaths;
 let store: Store;
 const put = (rel: string, text: string) => {
-  mkdirSync(join(ws.root, rel, '..'), { recursive: true });
-  writeFileSync(join(ws.root, rel), text);
+  mkdirSync(join(lib.root, rel, '..'), { recursive: true });
+  writeFileSync(join(lib.root, rel), text);
 };
 const events = () => (store.index.db.prepare('SELECT point, payload FROM outbox ORDER BY id').all() as { point: string; payload: string }[]).map((r) => ({ point: r.point, ...JSON.parse(r.payload) }));
 const snapshot = (s: Store) => ['notes', 'tasks', 'projects'].flatMap((c) => s.index.list(c, 1000)).sort((a, b) => a.path.localeCompare(b.path));
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'drydock-store-')));
-  ws = setupWorkspace(join(tmp, 'ws'), { DRYDOCK_HOME: join(tmp, 'home') });
+  lib = setupLibrary(join(tmp, 'lib'), { DRYDOCK_HOME: join(tmp, 'home') });
   put('collections/tasks/schema.json', JSON.stringify({ name: 'tasks', fields: { title: { type: 'text', required: true }, project: { type: 'relation', collection: 'projects' } } }));
-  store = new Store(ws, new Index(ws.index));
+  store = new Store(lib, new Index(lib.index));
 });
 afterEach(() => {
   store.index.close();
@@ -55,10 +55,10 @@ describe('notes as a vault', () => {
     put('notes/Deep/B.md', 'Also [[Ideas]]. Not [[Ideas2]].');
     store.reconcileAll();
     assert.equal(store.moveNote('Ideas', 'Thinking/Ideas 2026'), 2);
-    assert.ok(!existsSync(join(ws.root, 'notes/Ideas.md')));
-    assert.equal(readFileSync(join(ws.root, 'notes/Thinking/Ideas 2026.md'), 'utf8'), 'Start here.');
-    assert.equal(readFileSync(join(ws.root, 'notes/A.md'), 'utf8'), 'See [[Ideas 2026]], [[Ideas 2026|my ideas]] and [[Ideas 2026#Top]].');
-    assert.equal(readFileSync(join(ws.root, 'notes/Deep/B.md'), 'utf8'), 'Also [[Ideas 2026]]. Not [[Ideas2]].');
+    assert.ok(!existsSync(join(lib.root, 'notes/Ideas.md')));
+    assert.equal(readFileSync(join(lib.root, 'notes/Thinking/Ideas 2026.md'), 'utf8'), 'Start here.');
+    assert.equal(readFileSync(join(lib.root, 'notes/A.md'), 'utf8'), 'See [[Ideas 2026]], [[Ideas 2026|my ideas]] and [[Ideas 2026#Top]].');
+    assert.equal(readFileSync(join(lib.root, 'notes/Deep/B.md'), 'utf8'), 'Also [[Ideas 2026]]. Not [[Ideas2]].');
     assert.deepEqual(store.index.backlinks('notes', 'Thinking/Ideas 2026').map((b) => b.src).sort(), ['notes/A', 'notes/Deep/B']);
     assert.throws(() => store.moveNote('A', 'Deep/B'), /already/);
   });
@@ -87,8 +87,8 @@ describe('store', () => {
 
     const before = snapshot(store);
     store.index.close();
-    rmSync(ws.index);
-    store = new Store(ws, new Index(ws.index));
+    rmSync(lib.index);
+    store = new Store(lib, new Index(lib.index));
     store.reconcileAll();
     assert.deepEqual(snapshot(store), before);
   });
@@ -99,7 +99,7 @@ describe('store', () => {
     put('collections/tasks/t1.json', '{"title": "Two"}');
     assert.equal(store.reconcile('collections/tasks/t1.json'), true);
     assert.equal(store.index.get('tasks', 't1')!.props.title, 'Two');
-    rmSync(join(ws.root, 'collections/tasks/t1.json'));
+    rmSync(join(lib.root, 'collections/tasks/t1.json'));
     assert.equal(store.reconcile('collections/tasks/t1.json'), true);
     assert.equal(store.index.get('tasks', 't1'), null);
     assert.deepEqual(events().map((e) => e.point), ['entity.save.after', 'entity.save.after', 'entity.delete.after']);
@@ -110,8 +110,8 @@ describe('store', () => {
     store.reconcileAll();
     put('collections/tasks/t1.json', '{"project": "p1"}');
     store.reconcile('collections/tasks/t1.json');
-    assert.ok(!existsSync(join(ws.root, 'collections/tasks/t1.json')));
-    assert.equal(readFileSync(join(ws.root, '.drydock/quarantine/collections/tasks/t1.json.error.txt'), 'utf8'), 'title is required\n');
+    assert.ok(!existsSync(join(lib.root, 'collections/tasks/t1.json')));
+    assert.equal(readFileSync(join(lib.root, '.drydock/quarantine/collections/tasks/t1.json.error.txt'), 'utf8'), 'title is required\n');
     assert.equal(store.index.get('tasks', 't1'), null);
     assert.equal(store.index.quarantined()[0].path, 'collections/tasks/t1.json');
 
@@ -133,22 +133,22 @@ describe('store', () => {
     const seen: EntityChanged[] = [];
     store.onChange((c) => seen.push(c));
     const e = store.write('tasks', 't9', { title: 'Write' }, null, { kind: 'local' });
-    assert.equal(readFileSync(join(ws.root, 'collections/tasks/t9.json'), 'utf8'), '{\n  "title": "Write"\n}\n');
+    assert.equal(readFileSync(join(lib.root, 'collections/tasks/t9.json'), 'utf8'), '{\n  "title": "Write"\n}\n');
     assert.equal(e.props.title, 'Write');
     assert.equal(store.reconcile('collections/tasks/t9.json'), false, 'the watcher seeing our own write is a no-op');
     assert.deepEqual(events().at(-1)!.caller, { kind: 'local' });
     assert.deepEqual(seen, [{ op: 'save', collection: 'tasks', id: 't9', hash: e.hash }]);
 
     assert.throws(() => store.write('tasks', 't10', {}, null, { kind: 'local' }), SchemaError);
-    assert.ok(!existsSync(join(ws.root, 'collections/tasks/t10.json')), 'an invalid write never reaches the disk');
+    assert.ok(!existsSync(join(lib.root, 'collections/tasks/t10.json')), 'an invalid write never reaches the disk');
 
     store.write('notes', 'hello', { tags: ['a'] }, 'Hi', { kind: 'local' });
-    assert.equal(readFileSync(join(ws.root, 'notes/hello.md'), 'utf8'), '---\ntags:\n  - a\n---\nHi');
+    assert.equal(readFileSync(join(lib.root, 'notes/hello.md'), 'utf8'), '---\ntags:\n  - a\n---\nHi');
     store.write('scratch', 'x', { any: 1 }, null, { kind: 'local' });
     assert.ok(store.index.collections().some((c) => c.name === 'scratch' && c.schema === null), 'a new collection without a schema');
 
     store.delete(store.index.get('tasks', 't9')!, { kind: 'local' });
-    assert.ok(!existsSync(join(ws.root, 'collections/tasks/t9.json')));
+    assert.ok(!existsSync(join(lib.root, 'collections/tasks/t9.json')));
     assert.equal(seen.at(-1)!.op, 'delete');
   });
 });

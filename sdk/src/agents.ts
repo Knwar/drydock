@@ -61,7 +61,7 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
   },
 };
 
-/** One line of a session's transcript (<workspace>/.drydock/sessions/<id>.jsonl). */
+/** One line of a session's transcript (<library>/.drydock/sessions/<id>.jsonl). */
 export const TranscriptEntry = z.object({
   at: z.string(),
   kind: z.enum(['user', 'context', 'text', 'thought', 'tool', 'plan', 'permission', 'status', 'error']),

@@ -42,15 +42,15 @@ async function running() {
 
 const cli = (...args) => spawnSync(NODE, [CLI, ...args], { env: { ...process.env, DRYDOCK_HOME: HOME }, encoding: 'utf8' });
 
-/** Find the daemon, or set up a workspace and start one. */
+/** Find the daemon, or set up a library and start one. */
 async function daemon() {
   const url = await running();
   if (url) return url;
-  if (!readJson(join(HOME, 'config.json'))?.workspace) {
-    const pick = await dialog.showOpenDialog({ title: 'Choose a folder for your Drydock workspace', buttonLabel: 'Use this folder', properties: ['openDirectory', 'createDirectory'] });
+  if (!readJson(join(HOME, 'config.json'))?.library && !readJson(join(HOME, 'config.json'))?.workspace) {
+    const pick = await dialog.showOpenDialog({ title: 'Choose a folder for your Drydock library', buttonLabel: 'Use this folder', properties: ['openDirectory', 'createDirectory'] });
     if (pick.canceled || !pick.filePaths[0]) return null;
     const init = cli('init', pick.filePaths[0]);
-    if (init.status !== 0) throw new Error(init.stderr || init.stdout || 'could not set up the workspace');
+    if (init.status !== 0) throw new Error(init.stderr || init.stdout || 'could not set up the library');
   }
   const start = cli('start');
   if (start.error) throw new Error(`Drydock needs Node.js to run its daemon (${start.error.message}). Install Node 22 or newer.`);

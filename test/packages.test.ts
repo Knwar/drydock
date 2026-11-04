@@ -43,7 +43,7 @@ after(async () => {
   box.cleanup();
 });
 
-const wsGitLog = () => execFileSync('git', ['log', '--format=%s'], { cwd: box.workspace }).toString().trim().split('\n');
+const wsGitLog = () => execFileSync('git', ['log', '--format=%s'], { cwd: box.library }).toString().trim().split('\n');
 
 describe('package manager', () => {
   it('installs a schema-only package from a git URL, disabled until its capabilities are approved', async () => {
@@ -52,7 +52,7 @@ describe('package manager', () => {
     assert.equal(info.enabled, false);
     assert.equal(info.needsApproval, true);
     assert.deepEqual((info.capabilities as any).collections, { read: ['books'], write: ['books'] });
-    assert.ok(!existsSync(join(box.workspace, 'packages/books/.git')), 'no nested repo');
+    assert.ok(!existsSync(join(box.library, 'packages/books/.git')), 'no nested repo');
     assert.ok(!(await d.client.call('collections.list')).some((c) => c.name === 'books'), 'nothing of it is live yet');
 
     const on = await d.client.call('packages.enable', { name: 'books' });
@@ -75,7 +75,7 @@ describe('package manager', () => {
     assert.equal(info.version, '1.1.0');
     assert.equal(info.enabled, true, 'same capabilities: stays enabled');
     assert.equal((await d.client.call('entities.get', { collection: 'books', id: 'dune' }))!.props.read, false);
-    assert.match(readFileSync(join(box.workspace, 'workspace.yaml'), 'utf8'), /books: 2/);
+    assert.match(readFileSync(join(box.library, 'library.yaml'), 'utf8'), /books: 2/);
     assert.equal(wsGitLog()[0], 'Upgrade books 1.0.0 → 1.1.0');
   });
 
@@ -101,8 +101,8 @@ describe('package manager', () => {
   it('uninstalling archives its collections and keeps every record on disk', async () => {
     const out = await d.client.call('packages.uninstall', { name: 'books' });
     assert.deepEqual(out.archived, ['books']);
-    assert.ok(existsSync(join(box.workspace, 'collections/_archived/books/books/dune.json')));
-    assert.ok(!existsSync(join(box.workspace, 'packages/books')));
+    assert.ok(existsSync(join(box.library, 'collections/_archived/books/books/dune.json')));
+    assert.ok(!existsSync(join(box.library, 'packages/books')));
     assert.equal(await d.client.call('entities.get', { collection: 'books', id: 'dune' }), null);
     assert.equal((await d.client.call('collections.list')).find((c) => c.name === 'books')?.archived, true);
     assert.deepEqual(await d.client.call('packages.list'), []);

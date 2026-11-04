@@ -1,7 +1,7 @@
-// workspace.yaml, at the workspace root.
+// library.yaml, at the library root.
 import { z } from 'zod';
 
-export const WorkspaceFile = z.object({
+export const LibraryFile = z.object({
   id: z.string(),
   name: z.string(),
   /** the host API version that last opened it */
@@ -27,4 +27,4 @@ export const WorkspaceFile = z.object({
   /** schema version per collection, after migrations */
   schemaVersions: z.record(z.string(), z.number().int()).default({}),
 });
-export type WorkspaceFile = z.infer<typeof WorkspaceFile>;
+export type LibraryFile = z.infer<typeof LibraryFile>;
