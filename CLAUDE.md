@@ -1,6 +1,6 @@
 # Drydock
 
-Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifact/5BFa2S3SNe5KpsTRPq67P8). Phase task lists: `docs/phase-0.md` (done), `docs/phase-1.md` (done but the desktop installer), `docs/phase-2.md` (current). How modules are packages (manifest, hooks, slots, views, bridge): `docs/base-system.md`. Nothing from a later phase starts before the current phase's gate passes.
+Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifact/5BFa2S3SNe5KpsTRPq67P8). Phase task lists: `docs/phase-0.md` (done), `docs/phase-1.md` (done but the desktop installer), `docs/phase-2.md` (done). How modules are packages (manifest, hooks, slots, views, bridge): `docs/base-system.md`. Nothing from a later phase starts before the current phase's gate passes.
 
 ## Layout
 

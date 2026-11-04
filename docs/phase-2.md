@@ -1,4 +1,4 @@
-# Phase 2: Agents
+# Phase 2: Agents (done)
 
 **Gate (from the plan):** from the shell, a Codex session is asked to "add a packing-list package" and produces a valid package the manager installs, with every hook and tool it registered visible in the inspector.
 
@@ -48,9 +48,9 @@
 - [x] Verified with real Claude Code (`claude -p --settings` with the hook, against a throwaway Drydock with a package that blocks one harmless command): the call was blocked and Claude reported the package's reason. Codex and Gemini CLI are not installed here: their entries follow their documented formats (Codex's from third-party guides) and are untested
 - **Not covered:** a filter that changes a tool's arguments: the bridge only allows or blocks
 
-## P2-T5. Package-maker skill and the gate
+## P2-T5. Package-maker skill and the gate: done
 - [x] `skills/drydock-package/SKILL.md`: how to work (look up hook points and collections, write the package in its own folder, check it, hand it over), the folder, `package.yaml`, collections, the code and `ctx.host`, hook points, slots, catalog views, a checklist. `example/reading-list/` is a complete package (a collection, a filter on the core, a tool running its own hook points, sidebar, pages and a command)
 - [x] `packages.check` (`check_package` over MCP): everything that would stop a folder installing or starting, without installing it or running its code (manifest, files, collection schemas and owners, hook points and slots reachable, a link's page, catalog views). `package_guide` over MCP returns the guide
 - [x] The hook inspector also lists the hook points packages provide, and every package tool
 - [x] `test/package-guide.test.ts`: the example passes the check, installs, starts and works; broken copies fail with problems an agent can act on
-- [ ] **The gate.** Run 3 Nov 2026 from the shell: a Codex session (ChatGPT plan) was asked to "Add a packing-list package to Drydock. Put it in drafts/packing-list in this folder." It read the guide, the hook points and the collections, wrote the package, and ran `check_package` (clean). The package manager installed it from the shell. Left: the user approves and turns it on, then its hook shows in the inspector. (It registered one hook, `entity.save.before`, and no tools.)
+- [x] **The gate: passed** (3 Nov 2026, from the shell). A Codex session (ChatGPT plan) was asked to "Add a packing-list package to Drydock. Put it in drafts/packing-list in this folder." It read the guide, the hook points and the collections, wrote the package (a `packing_items` collection, an `entity.save.before` filter, a sidebar link, two pages and a command), and ran `check_package` until clean. The package manager installed it from Settings › Packages; the user approved it; its hook shows in the inspector under Registered handlers, its sidebar link and pages work. It registered no tools
