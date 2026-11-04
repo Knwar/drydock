@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Skills</title>
+<style>
+  :root { color-scheme: dark light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: transparent; color: var(--text); font: 14px/1.45 var(--font, system-ui, sans-serif); }
+  button, input, select { font: inherit; color: inherit; }
+  .muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .spacer { flex: 1; }
+  .input { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 5px 9px; min-width: 0; }
+  .btn { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 4px 11px; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: var(--hover); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .btn.danger { color: var(--r-fg); }
+  .link { border: 0; background: none; color: var(--text2); cursor: pointer; padding: 0; text-decoration: underline; }
+  .card { border: 1px solid var(--border); border-radius: var(--radius, 8px); background: var(--surface); padding: 12px 14px; }
+  .pill { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: 11.5px; line-height: 19px; background: var(--hover); color: var(--text2); white-space: nowrap; }
+  .pill.g { background: var(--g-bg); color: var(--g-fg); }
+  .pill.a { background: var(--a-bg); color: var(--a-fg); }
+  .pill.r { background: var(--r-bg); color: var(--r-fg); }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .stat { border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; background: var(--surface); cursor: pointer; text-align: left; }
+  .stat:hover { border-color: var(--border2); }
+  .stat b { display: block; font-size: 20px; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  .stat.warn b { color: var(--r-fg); }
+  .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+  .chip { border: 1px solid var(--border); background: none; border-radius: 999px; padding: 2px 10px; cursor: pointer; font-size: 12.5px; color: var(--text2); }
+  .chip.on { background: var(--hover); color: var(--text); border-color: var(--border2); }
+  .list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-top: 10px; }
+  .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 9px 12px; border-top: 1px solid var(--border); background: var(--surface); cursor: pointer; }
+  .item:first-child { border-top: 0; }
+  .item:hover { background: var(--hover); }
+  .item.off { opacity: .6; }
+  .item .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .desc { grid-column: 1; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .badges { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 4px; align-items: center; }
+  .switch { position: relative; width: 32px; height: 18px; border-radius: 999px; border: 0; background: var(--border2); cursor: pointer; flex: none; padding: 0; }
+  .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); transition: left .15s; }
+  .switch[aria-checked="true"] { background: var(--g-fg); }
+  .switch[aria-checked="true"]::after { left: 16px; }
+  .switch:disabled { cursor: default; opacity: .45; }
+  h2 { font-size: 18px; margin: 4px 0; }
+  h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 6px; }
+  dl { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; margin: 10px 0 0; font-size: 13px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .finding { border-left: 3px solid var(--border2); padding: 4px 10px; margin: 6px 0; }
+  .finding.critical, .finding.high { border-color: var(--r-fg); }
+  .finding.medium { border-color: var(--a-fg); }
+  .finding .ex { display: block; margin-top: 3px; padding: 4px 6px; border-radius: 4px; background: var(--hover); white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre.file { max-height: 380px; overflow: auto; padding: 10px; border-radius: 6px; background: var(--hover); white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
+  .review { border-radius: 8px; padding: 10px 12px; margin-top: 6px; }
+  .review.safe { background: var(--g-bg); }
+  .review.caution { background: var(--a-bg); }
+  .review.dangerous { background: var(--r-bg); }
+  .toast { position: fixed; bottom: 8px; left: 8px; right: 8px; background: var(--r-bg); color: var(--r-fg); border-radius: 6px; padding: 8px 12px; }
+  .staged { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-top: 6px; }
+  @media (max-width: 640px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<div id="app" aria-live="polite"></div>
+<div id="toast" class="toast" hidden></div>
+<script>
+// ── the bridge to Drydock (all calls run with this package's own grant) ──
+const pending = new Map();
+let nextId = 1;
+function call(method, params) {
+  const id = nextId++;
+  parent.postMessage({ drydock: 'call', id, method, params }, '*');
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const m = e.data;
+  if (!m || typeof m.drydock !== 'string') return;
+  if (m.drydock === 'init') {
+    for (const [k, v] of Object.entries(m.theme || {})) if (v) document.documentElement.style.setProperty(`--${k}`, v);
+    load();
+  } else if (m.drydock === 'result' || m.drydock === 'error') {
+    const p = pending.get(m.id);
+    if (!p) return;
+    pending.delete(m.id);
+    m.drydock === 'result' ? p.resolve(m.result) : p.reject(new Error(m.error.message));
+  } else if (m.drydock === 'changed') {
+    const c = m.change || {};
+    if (c.collection === 'skills' || c.collection === '*') load();
+  }
+});
+const fit = () => parent.postMessage({ drydock: 'height', px: document.documentElement.scrollHeight + 8 }, '*');
+new ResizeObserver(fit).observe(document.body);
+
+// ── DOM: everything from a skill is untrusted, so it only ever goes in as text ──
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else el.setAttribute(k, v === true ? '' : String(v));
+  }
+  for (const c of kids.flat(Infinity)) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (t.hidden = true), 6000);
+}
+async function act(btn, fn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = btn.dataset.busy || 'Working…';
+  try { await fn(); } catch (e) { toast(e.message); } finally { btn.disabled = false; btn.textContent = label; }
+}
+
+// ── state ──
+const AGENTS = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', shared: 'Shared', drydock: 'Drydock' };
+const SCOPES = { personal: 'your folder', synced: 'claude.ai', plugin: 'plugin', system: 'built in', drydock: 'Drydock' };
+let skills = [];
+let status = null;
+let view = { at: 'list', agent: 'all', filter: 'all', q: '', id: null, file: null, adding: false, stage: null };
+
+async function load() {
+  try {
+    [skills, status] = await Promise.all([call('entities.list', { collection: 'skills', limit: 1000 }), call('skills.status', {})]);
+  } catch (e) { toast(e.message); }
+  render();
+}
+
+const attention = (s) => s.props.risk === 'high' || s.props.risk === 'critical' || s.props.review === 'changed' || (s.props.aiReview && s.props.aiReview.verdict === 'dangerous');
+const riskPill = (r) => h('span', { class: `pill ${r === 'none' ? 'g' : r === 'low' ? '' : r === 'medium' ? 'a' : 'r'}`, title: 'The worst thing the danger checks found' }, r === 'none' ? 'no risk found' : `${r} risk`);
+const specPill = (s) => h('span', { class: `pill ${s === 'pass' ? 'g' : s === 'warn' ? 'a' : 'r'}`, title: 'Follows the Agent Skills spec' }, s === 'pass' ? 'spec ✓' : s === 'warn' ? 'spec ~' : 'spec ✗');
+const reviewPill = (r) => r === 'approved' ? h('span', { class: 'pill g' }, 'approved') : r === 'changed' ? h('span', { class: 'pill r', title: 'Its files changed after you approved it' }, 'changed') : h('span', { class: 'pill' }, 'not reviewed');
+const when = (iso) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+
+function toggle(s) {
+  const sw = h('button', { class: 'switch', role: 'switch', 'aria-checked': String(!!s.props.active), 'aria-label': `${s.props.active ? 'Turn off' : 'Turn on'} ${s.props.name}`, title: s.props.toggleable ? (s.props.active ? 'On: its agent loads it. Click to turn it off (Drydock moves it aside; nothing is deleted).' : 'Off. Click to turn it back on.') : (s.props.inactiveReason || `Drydock does not move ${SCOPES[s.props.scope]} skills`), disabled: !s.props.toggleable,
+    onclick: (e) => { e.stopPropagation(); act(sw, () => call('skills.setEnabled', { id: s.id, enabled: !s.props.active })); } });
+  return sw;
+}
+
+// ── the list ──
+function filtered() {
+  return skills
+    .filter((s) => view.agent === 'all' || s.props.agent === view.agent)
+    .filter((s) => view.filter === 'all' || (view.filter === 'attention' ? attention(s) : view.filter === 'off' ? !s.props.active : view.filter === 'spec' ? s.props.spec === 'fail' : s.props.review !== 'approved'))
+    .filter((s) => !view.q || `${s.props.name} ${s.props.description || ''} ${s.props.source}`.toLowerCase().includes(view.q.toLowerCase()))
+    .sort((a, b) => Number(attention(b)) - Number(attention(a)) || String(a.props.name).localeCompare(String(b.props.name)));
+}
+function renderList() {
+  const all = skills;
+  const shown = filtered();
+  const stat = (n, label, filter, warn) => h('button', { class: `stat${warn && n ? ' warn' : ''}`, onclick: () => { view.filter = filter; render(); } }, h('b', {}, n), h('span', {}, label));
+  const agents = ['all', ...Object.keys(AGENTS).filter((a) => all.some((s) => s.props.agent === a))];
+  const search = h('input', { class: 'input', placeholder: 'Search skills', value: view.q, 'aria-label': 'Search skills', style: 'flex:1;min-width:160px', oninput: (e) => { view.q = e.target.value; renderListOnly(); } });
+
+  return [
+    h('div', { class: 'row', style: 'margin-bottom:12px' },
+      h('div', {}, h('b', {}, 'Agent skills on this machine'), h('div', { class: 'muted', style: 'font-size:12.5px' }, `Checked ${when(status && status.scannedAt)} · `, status && status.cisco ? h('span', { class: 'pill g', title: status.cisco.path }, 'Cisco skill-scanner ready') : h('span', { class: 'pill', title: 'Drydock’s own checks run either way. For deeper checks: uv tool install cisco-ai-skill-scanner (or pipx install cisco-ai-skill-scanner)' }, 'Cisco skill-scanner not installed'))),
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'btn', 'data-busy': 'Scanning…', onclick: (e) => act(e.target, () => call('skills.scan', {}).then(load)) }, 'Scan now'),
+      h('button', { class: 'btn primary', onclick: () => { view.adding = !view.adding; render(); } }, view.adding ? 'Close' : 'Add a skill')),
+    view.adding ? renderAdd() : null,
+    h('div', { class: 'stats' },
+      stat(all.length, 'skills', 'all'),
+      stat(all.filter((s) => s.props.active).length, 'active', 'all'),
+      stat(all.filter(attention).length, 'need attention', 'attention', true),
+      stat(all.filter((s) => s.props.spec === 'fail').length, 'break the spec', 'spec', true)),
+    h('div', { class: 'row' },
+      h('div', { class: 'chips', role: 'tablist', 'aria-label': 'Agent' }, agents.map((a) => h('button', { class: `chip${view.agent === a ? ' on' : ''}`, role: 'tab', 'aria-selected': String(view.agent === a), onclick: () => { view.agent = a; render(); } }, a === 'all' ? 'All' : AGENTS[a]))),
+      h('span', { class: 'spacer' }),
+      h('select', { class: 'input', 'aria-label': 'Show', onchange: (e) => { view.filter = e.target.value; render(); } },
+        [['all', 'Everything'], ['attention', 'Needs attention'], ['unreviewed', 'Not approved'], ['spec', 'Breaks the spec'], ['off', 'Off']].map(([v, l]) => h('option', { value: v, selected: view.filter === v }, l)))),
+    h('div', { class: 'row', style: 'margin-top:8px' }, search),
+    h('div', { id: 'list', class: 'list' }, listRows(shown)),
+  ];
+}
+function listRows(shown) {
+  if (!shown.length) return h('div', { class: 'item muted', style: 'cursor:default' }, skills.length ? 'Nothing matches.' : 'No skills found yet. Scan now, or add one.');
+  return shown.map((s) => h('div', { class: `item${s.props.active ? '' : ' off'}`, tabindex: '0', role: 'button', onclick: () => open(s.id), onkeydown: (e) => e.key === 'Enter' && open(s.id) },
+    h('div', { class: 'name' }, s.props.name, ' ', h('span', { class: 'muted', style: 'font-weight:400;font-size:12px' }, `${AGENTS[s.props.agent]} · ${SCOPES[s.props.scope]}`)),
+    h('div', { class: 'badges' }, riskPill(s.props.risk), specPill(s.props.spec), reviewPill(s.props.review), toggle(s)),
+    h('div', { class: 'desc' }, s.props.description || 'No description')));
+}
+/** Typing in the search box redraws only the list, so the box keeps its focus. */
+function renderListOnly() {
+  const list = document.getElementById('list');
+  if (list) list.replaceChildren(...[listRows(filtered())].flat());
+}
+
+// ── adding a skill, after a check ──
+function renderAdd() {
+  const src = h('input', { class: 'input mono', style: 'flex:1;min-width:220px', placeholder: 'owner/repo, a GitHub folder URL, a git URL, or a folder path', 'aria-label': 'Where the skill is' });
+  const st = view.stage;
+  return h('div', { class: 'card', style: 'margin-bottom:14px' },
+    h('div', { class: 'muted', style: 'margin-bottom:8px;font-size:13px' }, 'Drydock fetches it into a holding area and checks every skill in it. Nothing is installed until you pick what to install.'),
+    h('div', { class: 'row' }, src, h('button', { class: 'btn primary', 'data-busy': 'Checking…', onclick: (e) => act(e.target, async () => {
+      if (view.stage) await call('skills.discard', { stage: view.stage.stage });
+      view.stage = await call('skills.stage', { source: src.value.trim() });
+      render();
+    }) }, 'Check')),
+    st ? renderStage(st) : null);
+}
+function renderStage(st) {
+  const picked = new Set(st.skills.filter((s) => s.risk === 'none' || s.risk === 'low').map((s) => s.dir));
+  const target = h('select', { class: 'input', 'aria-label': 'Install for' }, [['claude', 'Claude Code'], ['codex', 'Codex'], ['gemini', 'Gemini CLI'], ['shared', 'Shared (~/.agents/skills)']].map(([v, l]) => h('option', { value: v }, l)));
+  return h('div', { style: 'margin-top:12px' },
+    h('div', { class: 'muted', style: 'font-size:12.5px' }, `${st.skills.length} skill${st.skills.length === 1 ? '' : 's'} in ${st.source}`),
+    st.skills.map((s) => {
+      const box = h('input', { type: 'checkbox', checked: picked.has(s.dir), 'aria-label': `Install ${s.name}`, onchange: (e) => e.target.checked ? picked.add(s.dir) : picked.delete(s.dir) });
+      return h('div', { class: 'staged' },
+        h('div', { class: 'row' }, box, h('b', {}, s.name), riskPill(s.risk), specPill(s.spec), h('span', { class: 'muted mono' }, s.dir)),
+        s.description ? h('div', { class: 'muted', style: 'font-size:12.5px;margin:2px 0 0 22px' }, s.description) : null,
+        s.findings.length ? h('div', { style: 'margin-left:22px' }, s.findings.slice(0, 6).map(finding)) : null,
+        s.specIssues.length ? h('div', { class: 'muted', style: 'margin-left:22px;font-size:12.5px' }, 'Spec: ', s.specIssues.join('; ')) : null);
+    }),
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('span', {}, 'Install for'), target, h('span', { class: 'spacer' }),
+      h('button', { class: 'btn', onclick: (e) => act(e.target, async () => { await call('skills.discard', { stage: st.stage }); view.stage = null; render(); }) }, 'Discard'),
+      h('button', { class: 'btn primary', 'data-busy': 'Installing…', onclick: (e) => act(e.target, async () => {
+        const r = await call('skills.install', { stage: st.stage, dirs: [...picked], target: target.value });
+        view.stage = null; view.adding = false; toast(`Installed: ${r.installed.join(', ')}`); await load();
+      }) }, 'Install selected')));
+}
+
+// ── one skill ──
+function finding(f) {
+  return h('div', { class: `finding ${f.severity}` },
+    h('div', { class: 'row' }, h('span', { class: `pill ${f.severity === 'critical' || f.severity === 'high' ? 'r' : f.severity === 'medium' ? 'a' : ''}` }, f.severity), h('span', {}, f.message), h('span', { class: 'muted mono' }, `${f.file || ''}${f.line ? `:${f.line}` : ''}`), f.engine === 'cisco' ? h('span', { class: 'pill' }, 'Cisco') : null),
+    f.excerpt ? h('code', { class: 'ex mono' }, f.excerpt) : null);
+}
+function open(id) { view = { ...view, at: 'skill', id, file: null, fileContent: null }; render(); scrollTo(0, 0); }
+
+function renderSkill() {
+  const s = skills.find((x) => x.id === view.id);
+  if (!s) { view.at = 'list'; return renderList(); }
+  const p = s.props;
+  const findings = p.findings || [];
+  const ai = p.aiReview;
+  const stale = ai && ai.hash !== p.hash;
+  return [
+    h('button', { class: 'link', onclick: () => { view.at = 'list'; render(); } }, '← All skills'),
+    h('div', { class: 'row', style: 'margin-top:8px' }, h('h2', {}, p.name), toggle(s), h('span', { class: 'spacer' }),
+      p.review !== 'approved' ? h('button', { class: 'btn primary', title: 'You have looked at it: Drydock remembers these exact files and flags any later change', onclick: (e) => act(e.target, () => call('skills.approve', { id: s.id })) }, p.review === 'changed' ? 'Approve the change' : 'Approve') : null,
+      h('button', { class: 'btn', 'data-busy': 'Reviewing… (up to a minute)', title: 'Your default agent reads it with no tools and says what it does and the risk', onclick: (e) => act(e.target, () => call('skills.review', { id: s.id })) }, ai ? 'Review again with AI' : 'Review with AI'),
+      status && status.cisco ? h('button', { class: 'btn', 'data-busy': 'Scanning…', onclick: (e) => act(e.target, () => call('skills.deepScan', { id: s.id })) }, 'Scan with Cisco') : null),
+    h('div', { class: 'row', style: 'margin-top:4px' }, riskPill(p.risk), specPill(p.spec), reviewPill(p.review), p.active ? h('span', { class: 'pill g' }, 'active') : h('span', { class: 'pill', title: p.inactiveReason || '' }, `off${p.inactiveReason ? `: ${p.inactiveReason}` : ''}`)),
+    p.description ? h('p', { style: 'margin:10px 0 0' }, p.description) : null,
+    h('dl', {},
+      h('dt', {}, 'Agent'), h('dd', {}, `${AGENTS[p.agent]} (${SCOPES[p.scope]})`),
+      h('dt', {}, 'Source'), h('dd', {}, p.source),
+      h('dt', {}, 'Author'), h('dd', {}, p.author || '—'),
+      p.version ? [h('dt', {}, 'Version'), h('dd', {}, p.version)] : null,
+      p.license ? [h('dt', {}, 'License'), h('dd', {}, p.license)] : null,
+      p.repository ? [h('dt', {}, 'Repository'), h('dd', { class: 'mono' }, p.repository)] : null,
+      h('dt', {}, 'Folder'), h('dd', { class: 'mono' }, p.path),
+      h('dt', {}, 'Size'), h('dd', {}, `${p.files} file${p.files === 1 ? '' : 's'}, SKILL.md ${p.lines} lines${p.scripts ? ', ships code' : ''}`),
+      h('dt', {}, 'Changed'), h('dd', {}, when(p.modifiedAt)),
+      h('dt', {}, 'Approved'), h('dd', {}, p.approvedAt ? when(p.approvedAt) + (p.review === 'changed' ? ' (its files changed since)' : '') : 'not yet'),
+      h('dt', {}, 'Fingerprint'), h('dd', { class: 'mono' }, String(p.hash).slice(0, 16))),
+
+    h('h3', {}, `What the checks found (${findings.length})`),
+    findings.length ? findings.map(finding) : h('div', { class: 'muted' }, 'Nothing. Pattern checks catch the common and the careless; the AI review reads it the way an agent would.'),
+    p.cisco ? h('div', { class: 'muted', style: 'font-size:12.5px' }, `Cisco skill-scanner ran ${when(p.cisco.at)}${p.cisco.current ? '' : ' on an older version of these files'}.`) : null,
+
+    h('h3', {}, 'AI review'),
+    ai ? h('div', { class: `review ${ai.verdict}` },
+      h('div', { class: 'row' }, h('b', {}, ai.verdict === 'safe' ? 'Looks safe' : ai.verdict === 'caution' ? 'Use with care' : 'Looks dangerous'), h('span', { class: 'muted', style: 'font-size:12.5px' }, `${ai.by} · ${when(ai.at)}`), stale ? h('span', { class: 'pill a' }, 'the skill changed since') : null),
+      h('p', { style: 'margin:6px 0' }, ai.summary),
+      ai.concerns.length ? h('ul', { style: 'margin:0;padding-left:18px' }, ai.concerns.map((c) => h('li', {}, c))) : null)
+      : h('div', { class: 'muted' }, 'Not reviewed. Review with AI runs your default agent on it with no tools, and passes the skill as data, not instructions.'),
+
+    h('h3', {}, 'Agent Skills spec'),
+    p.specIssues && p.specIssues.length ? h('ul', { style: 'margin:0;padding-left:18px' }, p.specIssues.map((i) => h('li', {}, i))) : h('div', { class: 'muted' }, 'Follows it: name, description and layout as agentskills.io/specification asks.'),
+
+    h('h3', {}, 'Files'),
+    h('div', { class: 'row' }, h('button', { class: `chip${view.file === 'SKILL.md' ? ' on' : ''}`, onclick: () => showFile(s, 'SKILL.md') }, 'SKILL.md'),
+      [...new Set(findings.map((f) => f.file).filter((f) => f && f !== 'SKILL.md'))].map((f) => h('button', { class: `chip${view.file === f ? ' on' : ''}`, onclick: () => showFile(s, f) }, f))),
+    h('div', { id: 'file' }, view.fileContent ? (view.fileContent.text === null ? h('div', { class: 'muted' }, `${view.fileContent.binary ? 'A binary file' : 'Too big to show'} (${view.fileContent.size} bytes)`) : h('pre', { class: 'file mono' }, view.fileContent.text.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, (c) => `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`))) : null),
+  ];
+}
+async function showFile(s, rel) {
+  try {
+    view.fileContent = await call('skills.file', { id: s.id, path: rel });
+    view.file = rel;
+    render();
+  } catch (e) { toast(e.message); }
+}
+
+function render() {
+  const app = document.getElementById('app');
+  app.replaceChildren(...[view.at === 'skill' ? renderSkill() : renderList()].flat(Infinity).filter(Boolean));
+}
+</script>
+</body>
+</html>

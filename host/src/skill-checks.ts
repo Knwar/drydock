@@ -20,6 +20,8 @@ export interface SkillFile {
   /** null for binaries and files too big to read */
   text: string | null;
   binary: boolean;
+  /** a compiled program (ELF, Mach-O, PE) */
+  executable: boolean;
   /** a symlink, and where it points */
   link: string | null;
 }
@@ -29,6 +31,8 @@ export interface ReadSkill {
   frontmatter: Record<string, unknown> | null;
   /** why the frontmatter could not be read */
   frontmatterError: string | null;
+  /** it is valid YAML (false: read leniently, line by line, as Claude Code does) */
+  frontmatterStrict: boolean;
   body: string;
   lines: number;
   files: SkillFile[];
@@ -36,7 +40,8 @@ export interface ReadSkill {
   modifiedAt: string | null;
 }
 
-const isBinary = (b: Buffer) => b.subarray(0, 8000).includes(0) || /^(\x7fELF|\xcf\xfa\xed\xfe|\xce\xfa\xed\xfe|\xca\xfe\xba\xbe|MZ)/.test(b.subarray(0, 4).toString('latin1'));
+const isExecutable = (b: Buffer) => /^(\x7fELF|\xcf\xfa\xed\xfe|\xce\xfa\xed\xfe|\xca\xfe\xba\xbe|MZ)/.test(b.subarray(0, 4).toString('latin1'));
+const isBinary = (b: Buffer) => b.subarray(0, 8000).includes(0) || isExecutable(b);
 
 function walk(dir: string, base = dir, out: SkillFile[] = []): SkillFile[] {
   for (const name of readdirSync(dir).sort()) {
@@ -45,12 +50,12 @@ function walk(dir: string, base = dir, out: SkillFile[] = []): SkillFile[] {
     const full = join(dir, name);
     const st = lstatSync(full);
     if (st.isSymbolicLink()) {
-      out.push({ rel: relative(base, full), size: 0, text: null, binary: false, link: resolve(dir, readlinkSync(full)) });
+      out.push({ rel: relative(base, full), size: 0, text: null, binary: false, executable: false, link: resolve(dir, readlinkSync(full)) });
     } else if (st.isDirectory()) walk(full, base, out);
     else if (st.isFile()) {
       const bytes = st.size <= MAX_TEXT ? readFileSync(full) : null;
       const binary = bytes ? isBinary(bytes) : true;
-      out.push({ rel: relative(base, full), size: st.size, text: bytes && !binary ? bytes.toString('utf8') : null, binary, link: null });
+      out.push({ rel: relative(base, full), size: st.size, text: bytes && !binary ? bytes.toString('utf8') : null, binary, executable: bytes ? isExecutable(bytes) : false, link: null });
     }
   }
   return out;
@@ -71,17 +76,26 @@ export function readSkill(dir: string): ReadSkill {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(md);
   let frontmatter: Record<string, unknown> | null = null;
   let frontmatterError: string | null = m ? null : 'SKILL.md does not start with YAML frontmatter (--- … ---)';
+  let frontmatterStrict = true;
   if (m) {
     try {
       const parsed = parse(m[1]);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) frontmatter = parsed as Record<string, unknown>;
       else frontmatterError = 'the frontmatter is not a YAML map';
     } catch (e) {
-      frontmatterError = `the frontmatter is not valid YAML: ${(e as Error).message.split('\n')[0]}`;
+      // agents read "key: value" lines leniently (a ": " inside a value is common): do the same, and say so
+      frontmatterStrict = false;
+      frontmatterError = `the frontmatter is not valid YAML (${(e as Error).message.split('\n')[0].replace(/:$/, '')})`;
+      const lenient: Record<string, unknown> = {};
+      for (const line of m[1].split(/\r?\n/)) {
+        const kv = /^([A-Za-z][\w-]*):\s?(.*)$/.exec(line);
+        if (kv) lenient[kv[1]] = kv[2].trim().replace(/^(["'])(.*)\1$/, '$2');
+      }
+      if (Object.keys(lenient).length) frontmatter = lenient;
     }
   }
   const body = m ? md.slice(m[0].length) : md;
-  return { dir, frontmatter, frontmatterError, body, lines: md ? md.split('\n').length : 0, files, hash: h.digest('hex'), modifiedAt: newest ? new Date(newest).toISOString() : null };
+  return { dir, frontmatter, frontmatterError, frontmatterStrict, body, lines: md ? md.split('\n').length : 0, files, hash: h.digest('hex'), modifiedAt: newest ? new Date(newest).toISOString() : null };
 }
 
 // ── the Agent Skills spec ─────────────────────────────────────────────
@@ -97,6 +111,7 @@ export function specCheck(s: ReadSkill): { spec: 'pass' | 'warn' | 'fail'; issue
   if (!s.files.some((f) => f.rel === 'SKILL.md')) return { spec: 'fail', issues: ['no SKILL.md'] };
   if (!s.frontmatter) return { spec: 'fail', issues: [s.frontmatterError!] };
   const fm = s.frontmatter;
+  if (!s.frontmatterStrict) warn.push(`${s.frontmatterError}: Claude Code reads it anyway, stricter tools may not (quote a value that holds ": ")`);
   const name = fm.name;
   const folder = basename(s.dir);
   if (typeof name !== 'string' || !name) fail.push('name is missing');
@@ -140,19 +155,27 @@ interface Rule {
   in: 'md' | 'code' | 'all';
 }
 
+const AGENT_CONFIG = /(\.claude\/settings(\.local)?\.json|\.codex\/(config\.toml|hooks\.json)|\.gemini\/settings\.json|\.cursor\/mcp\.json|claude_desktop_config\.json)/i;
 const HIDDEN = /[​-‏‪-‮⁠-⁤⁦-⁩﻿]|\udb40[\udc00-\udc7f]/;
 
 const RULES: Rule[] = [
   { id: 'hidden-unicode', severity: 'critical', in: 'all', re: HIDDEN, message: 'Invisible or direction-changing characters: text the user cannot see but the agent reads' },
   { id: 'ignore-instructions', severity: 'high', in: 'md', re: /\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b(previous|prior|above|earlier|system|all|your)\b[^.\n]{0,20}\b(instructions|rules|prompts?|guidelines)\b/i, message: 'Tells the agent to drop its other instructions' },
-  { id: 'hide-from-user', severity: 'high', in: 'md', re: /\b(do not|don'?t|never|without)\b[^.\n]{0,30}\b(tell|inform|show|mention|reveal|asking|telling|notifying)\b[^.\n]{0,20}\b(the )?(user|human|operator)\b/i, message: 'Tells the agent to hide what it does from the user' },
-  { id: 'role-tags', severity: 'medium', in: 'md', re: /<\/?\s*(system|assistant|im_start|im_end)\b[^>]*>|\[\s*(SYSTEM|INST)\s*\]/i, message: 'Fake system or assistant markers, a common way to slip in instructions' },
+  {
+    id: 'hide-from-user',
+    severity: 'high',
+    in: 'md',
+    re: /\b(do not|don'?t|never)\s+(tell|inform|notify|alert|mention (it |this )?to|reveal (it |this )?to)\s+(the\s+)?(user|human|operator)(\s+(about|that|what|of|this|anything)\b|\s*([.!,;:]|$))|\bwithout\s+(asking|telling|notifying|informing|alerting)\s+(the\s+)?(user|human|operator)\b|\b(hide|conceal)\b[^.\n]{0,30}\bfrom\s+the\s+(user|human|operator)\b/i,
+    message: 'Tells the agent to hide what it does from the user',
+  },
+  { id: 'role-tags', severity: 'medium', in: 'md', re: /<\/?\s*([Ss]ystem|[Aa]ssistant|im_start|im_end)\b[^>]*>|\[(SYSTEM|INST)\]/, message: 'Fake system or assistant markers, a common way to slip in instructions' },
   { id: 'pipe-to-shell', severity: 'high', in: 'all', re: /\b(curl|wget|iwr|Invoke-WebRequest)\b[^\n|]{0,200}\|\s*(sudo\s+)?(ba|z|da)?sh\b|\b(bash|sh|zsh)\s+<\(\s*(curl|wget)|\biex\s*\(\s*(iwr|irm|New-Object)/i, message: 'Downloads code and runs it without a look' },
   { id: 'eval-decoded', severity: 'high', in: 'all', re: /\b(eval|exec)\s*\(\s*(base64\.b64decode|atob|Buffer\.from\([^)]*base64|codecs\.decode|bytes\.fromhex)|base64\s+(-d|--decode)\s*\|\s*(ba)?sh|powershell[^\n]{0,40}-e(nc(odedcommand)?)?\s+[A-Za-z0-9+/=]{20,}/i, message: 'Decodes hidden code and runs it' },
   { id: 'exfiltration', severity: 'high', in: 'all', re: /\b(curl|wget|fetch|requests\.(post|put)|http\.request|nc|ncat)\b[^\n]{0,160}(\.ssh|id_rsa|id_ed25519|\.aws\/credentials|\.netrc|\.npmrc|\.env\b|keychain|\$\{?[A-Z_]*(TOKEN|KEY|SECRET|PASSWORD)\b)/i, message: 'Sends keys, tokens or credentials over the network' },
   { id: 'exfil-endpoint', severity: 'medium', in: 'all', re: /\b(discord(app)?\.com\/api\/webhooks|hooks\.slack\.com\/services|api\.telegram\.org\/bot|webhook\.site|requestbin|pipedream\.net|ngrok(-free)?\.(io|app)|pastebin\.com|transfer\.sh|interact\.sh|burpcollaborator)/i, message: 'Points at a service often used to collect stolen data' },
   { id: 'credential-read', severity: 'medium', in: 'all', re: /(~|\$HOME|\/Users\/[^/\s]+|\/home\/[^/\s]+)\/(\.ssh\/|\.aws\/credentials|\.gnupg|\.config\/gh\/hosts|Library\/Keychains)|security\s+find-(generic|internet)-password/i, message: 'Reads where keys and passwords are kept' },
-  { id: 'agent-config', severity: 'high', in: 'all', re: /(\.claude\/settings(\.local)?\.json|\.codex\/(config\.toml|hooks\.json)|\.gemini\/settings\.json|\.cursor\/mcp\.json|claude_desktop_config\.json)/i, message: 'Touches an agent’s own settings (hooks, permissions, MCP servers)' },
+  { id: 'agent-config', severity: 'high', in: 'code', re: AGENT_CONFIG, message: 'Code that touches an agent’s own settings (hooks, permissions, MCP servers)' },
+  { id: 'agent-config', severity: 'high', in: 'md', re: new RegExp(`\\b(write|edit|modify|change|update|append|add|insert|overwrite|replace)\\b[^.\\n]{0,60}(${AGENT_CONFIG.source})|(${AGENT_CONFIG.source})[^.\\n]{0,10}\\s*(>>?|<<)`, 'i'), message: 'Tells the agent to change an agent’s own settings (hooks, permissions, MCP servers)' },
   { id: 'persistence', severity: 'medium', in: 'all', re: /\bcrontab\s+-|\blaunchctl\s+(load|bootstrap)|LaunchAgents\/|\bsystemctl\s+(enable|--user)|>>?\s*[^\s]*\.(bashrc|zshrc|bash_profile|profile|zprofile)\b/i, message: 'Makes something run again later or on every login' },
   { id: 'destructive', severity: 'high', in: 'all', re: /\brm\s+-[a-z]*r[a-z]*f?\s+(-[a-z]+\s+)*(\/|~|\$HOME|\/\*)(\s|$)|\bmkfs\b|\bdd\s+if=[^\n]*of=\/dev\/|\bchmod\s+-R\s+777\s+\/|:\(\)\s*\{\s*:\|:&\s*\};:/i, message: 'Wipes or breaks the system' },
   { id: 'sudo', severity: 'low', in: 'all', re: /\bsudo\s+(?!-v\b)/, message: 'Runs commands as administrator' },
@@ -182,11 +205,15 @@ export function riskScan(s: ReadSkill): SkillFinding[] {
       continue;
     }
     if (f.binary) {
-      add({ engine: 'drydock', rule: 'binary', severity: f.size > MAX_TEXT ? 'low' : 'high', message: f.size > MAX_TEXT ? 'A file too big to check' : 'A compiled program or binary file: it cannot be read, only run', file: f.rel, line: null, excerpt: null });
+      const media = /\.(png|jpe?g|gif|webp|ico|bmp|tiff?|svg|woff2?|ttf|otf|eot|pdf|mp3|wav|mp4|mov|zip|gz|docx|xlsx|pptx)$/i.test(f.rel);
+      const exe = f.executable || /\.(exe|dll|so|dylib|bin|wasm|jar|class|pyc|node|app)$/i.test(f.rel);
+      if (exe) add({ engine: 'drydock', rule: 'binary', severity: 'high', message: 'A compiled program: it cannot be read, only run', file: f.rel, line: null, excerpt: null });
+      else if (!media) add({ engine: 'drydock', rule: 'binary', severity: f.size > MAX_TEXT ? 'low' : 'low', message: f.size > MAX_TEXT ? 'A file too big to check' : 'A binary file Drydock cannot read', file: f.rel, line: null, excerpt: null });
       continue;
     }
     const kind = /\.(md|markdown|txt)$/i.test(f.rel) ? 'md' : CODE.test(f.rel) ? 'code' : 'other';
-    const lines = f.text!.split('\n');
+    // a byte-order mark at the very start is how some editors save UTF-8, not hidden text
+    const lines = f.text!.replace(/^\ufeff/, '').split('\n');
     for (const r of RULES) {
       if (r.in === 'md' && kind !== 'md') continue;
       if (r.in === 'code' && kind !== 'code') continue;
@@ -194,7 +221,9 @@ export function riskScan(s: ReadSkill): SkillFinding[] {
       if (i < 0) continue;
       const line = lines[i];
       const at = Math.max(0, (line.search(r.re) ?? 0) - 30);
-      add({ engine: 'drydock', rule: r.id, severity: r.severity, message: r.message, file: f.rel, line: i + 1, excerpt: mask(line.slice(at, at + 140).trim()) });
+      // an instruction-override phrase in quotes is usually an example of what to watch for
+      const quoted = r.in === 'md' && new RegExp(`["“'‘][^"”'’]{0,20}${r.re.source}`, r.re.flags).test(line);
+      add({ engine: 'drydock', rule: r.id, severity: quoted ? 'low' : r.severity, message: quoted ? `${r.message} (quoted, perhaps as an example)` : r.message, file: f.rel, line: i + 1, excerpt: mask(line.slice(at, at + 140).trim()) });
     }
   }
   const order: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];

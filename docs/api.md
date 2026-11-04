@@ -87,6 +87,10 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `packages.uninstall` | owner | remove it; its collections are archived. Refused while others need it |
 | `ui.contributions` | granted | every UI slot and what started packages placed in it |
 | `ui.catalog` | granted | a package's catalog view (validated JSON) |
+| `skills.status` / `.scan` | granted (manageSkills) | where skills are looked for, the last scan, Cisco's scanner; scan now. Records are in the `skills` collection |
+| `skills.approve` / `.setEnabled` / `.file` | granted (manageSkills) | approve a skill's current files; turn the user's own skills off and on; read one of its files |
+| `skills.stage` / `.install` / `.discard` | granted (manageSkills) | fetch and check skills before installing; install the ones picked |
+| `skills.deepScan` / `.review` | granted (manageSkills) | Cisco's skill-scanner on a skill; an AI review by an agent run without tools |
 | `themes.list` / `themes.use` | granted / owner | theme packages, and which one is in use |
 | `connections.list` / `.create` / `.revoke` | owner | outside agents connected over MCP; create returns the token once |
 | `providers.list` / `.save` / `.delete` | owner | model providers (anthropic, openai, google, openrouter, compatible URL) and the two-provider policy; `save` takes the key, nothing returns it |

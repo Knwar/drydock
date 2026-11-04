@@ -1,6 +1,6 @@
 ---
 name: drydock-package
-description: Build a Drydock package (a module the user can switch on and off): its package.yaml, collections, hook handlers, its own hook points, UI in the sidebar, pages and commands, and tools. Use when asked to add a feature, module or package to Drydock.
+description: "Build a Drydock package (a module the user can switch on and off): its package.yaml, collections, hook handlers, its own hook points, UI in the sidebar, pages and commands, and tools. Use when asked to add a feature, module or package to Drydock."
 ---
 
 # Building a Drydock package

@@ -1,0 +1,20 @@
+# Skills: the agent skills on this machine (Claude Code, Codex, Gemini CLI,
+# the shared ~/.agents folder, Drydock's own) in a Settings tab: where each
+# came from, whether it follows the Agent Skills spec, what in it looks
+# dangerous, and turning skills off, approving, installing and AI review.
+# The core finds and checks the skills; this package is how they are seen and managed.
+name: skills
+version: 0.1.0
+description: The agent skills on this machine, checked for the spec and for danger, in Settings.
+hostApi: ">=0.1 <1"
+
+capabilities:
+  collections: { read: [skills] }
+  manageSkills: true
+
+ui:
+  - slot: shell.settings
+    id: skills
+    label: Skills
+    order: 20
+    view: { kind: iframe, source: ui/skills.html }
