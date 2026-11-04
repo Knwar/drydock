@@ -218,3 +218,43 @@ span.wiki { text-decoration: none; border-bottom: 1px dashed var(--muted); curso
 .aw-skel.short { width: 60%; }
 @keyframes aw-pulse { 50% { opacity: 0.5; } }
 @media (prefers-reduced-motion: reduce) { .aw-fill { transition: none; } .aw-skel { animation: none; } }
+
+/* Settings › Skills */
+.sk-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+.sk-stat { border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; background: var(--surface); cursor: pointer; text-align: left; color: inherit; font: inherit; }
+.sk-stat:hover { border-color: var(--border2); }
+.sk-stat b { display: block; font-size: 20px; }
+.sk-stat span { font-size: 12px; color: var(--muted); }
+.sk-stat.warn b { color: var(--r-fg); }
+.sk-chip { border: 1px solid var(--border); background: none; border-radius: 999px; padding: 2px 10px; cursor: pointer; font-size: 12.5px; color: var(--text2); }
+.sk-chip.on { background: var(--hover); color: var(--text); border-color: var(--border2); }
+.sk-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-top: 10px; }
+.sk-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 9px 12px; border-top: 1px solid var(--border); background: var(--surface); cursor: pointer; }
+.sk-item:first-child { border-top: 0; }
+.sk-item:hover { background: var(--hover); }
+.sk-item.off { opacity: 0.6; }
+.sk-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-name .muted { font-weight: 400; font-size: 12px; }
+.sk-desc { grid-column: 1; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-badges { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 4px; align-items: center; }
+.sk-switch { position: relative; width: 32px; height: 18px; border-radius: 999px; border: 0; background: var(--border2); cursor: pointer; flex: none; padding: 0; }
+.sk-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); transition: left 0.15s; }
+.sk-switch[aria-checked='true'] { background: var(--g-fg); }
+.sk-switch[aria-checked='true']::after { left: 16px; }
+.sk-switch:disabled { cursor: default; opacity: 0.45; }
+.sk-link { border: 0; background: none; color: var(--text2); cursor: pointer; padding: 0; text-decoration: underline; font: inherit; }
+.sk-facts { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; margin: 10px 0 0; font-size: 13px; }
+.sk-facts dt { color: var(--muted); }
+.sk-facts dd { margin: 0; overflow-wrap: anywhere; }
+.sk-h { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 20px 0 6px; }
+.sk-finding { border-left: 3px solid var(--border2); padding: 4px 10px; margin: 6px 0; }
+.sk-finding.critical, .sk-finding.high { border-color: var(--r-fg); }
+.sk-finding.medium { border-color: var(--a-fg); }
+.sk-excerpt { display: block; margin-top: 3px; padding: 4px 6px; border-radius: 4px; background: var(--hover); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sk-review { border-radius: 8px; padding: 10px 12px; }
+.sk-review.safe { background: var(--g-bg); }
+.sk-review.caution { background: var(--a-bg); }
+.sk-review.dangerous { background: var(--r-bg); }
+.sk-file { max-height: 420px; overflow: auto; padding: 10px; border-radius: 6px; background: var(--hover); white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; }
+.sk-staged { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-top: 6px; }
+@media (max-width: 640px) { .sk-stats { grid-template-columns: repeat(2, 1fr); } }

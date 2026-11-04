@@ -2,7 +2,7 @@
 
 **What it is:** a Settings tab listing every agent skill on this machine: where each came from, whether it follows the Agent Skills spec, what in it looks dangerous, and controls to approve, turn off, install and review skills.
 
-**How it is built:** the core finds and checks the skills (it must read and move folders outside the workspace, which packages may not); the bundled `skills` package draws the tab through the iframe bridge, with a new `manageSkills` permission the user approves like any other. Other packages can react to the `skills` collection (`entity.save.after` on `skills`), e.g. to notify when a risky or changed skill appears.
+**How it is built:** a built-in feature, like Providers and secrets, not a package: it cannot be turned off. The daemon finds and checks the skills (it reads and moves folders outside the workspace, which packages may not), the `skills.*` methods are for the owner only, and the shell's Settings › Skills tab (`shell/src/views/SkillsView.tsx`) draws it. Packages can still read the `skills` collection when granted, and react to it (`entity.save.after` on `skills`), e.g. to notify when a risky or changed skill appears.
 
 ## Done
 
@@ -15,7 +15,7 @@
 - [x] **On and off:** the user's own skills (personal and shared folders) are moved aside into `~/.drydock/skills-off/` and back; never deleted. Plugin, synced, built-in and Drydock skills belong to their agent: the switch says how to turn them off there
 - [x] **Install with a check first:** a folder, `owner/repo`, a GitHub folder URL or a git URL is fetched into `~/.drydock/skills-staging/`, every skill in it is checked, and only the ones the user picks are copied into Claude Code's, Codex's, Gemini CLI's or the shared folder, approved as checked; a skill that changed after its check is refused
 - [x] **AI review:** the default agent (or one named) reads the skill and answers safe, caution or dangerous with a summary and concerns. It runs with no Drydock tools and every permission refused, the skill's text is passed as data between markers with hidden characters made visible, and Drydock's own findings are included. The review is kept with the fingerprint it read, and marked stale when the skill changes. Verified with real Claude Code on `import-memory`
-- [x] **The tab:** totals (skills, active, needing attention, breaking the spec), agent filter, needs-attention / not approved / breaks the spec / off, search, one row per skill with risk, spec, review state and a switch; a page per skill with its source, author, folder, fingerprint, findings with file, line and excerpt, the AI review, spec issues and its files. All skill text goes into the page as text, never as HTML
+- [x] **The tab** (built in, Settings › Skills): totals (skills, active, needing attention, breaking the spec), agent filter, needs-attention / not approved / breaks the spec / off, search, one row per skill with risk, spec, review state and a switch; a page per skill with its source, author, folder, fingerprint, findings with file, line and excerpt, the AI review, spec issues and its files. Skill text is shown as text, never as HTML
 - [x] Tests: `host/src/skill-checks.test.ts`, `test/skills.test.ts`
 
 ## Ideas for later

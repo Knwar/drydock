@@ -1,5 +1,5 @@
 {
-  "access": "granted",
+  "access": "owner",
   "description": "Install staged skills into an agent’s skills folder, approved as they were checked.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",

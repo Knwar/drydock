@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createClient, type Entity } from '@drydock/sdk';
-import { Sandbox, TOKEN, type Proc } from './helpers.js';
+import { Sandbox, type Proc } from './helpers.js';
 
 const box = new Sandbox();
 const H = join(box.dir, 'user');
@@ -138,27 +138,11 @@ describe('the AI review', () => {
   });
 });
 
-describe('the Skills package', () => {
-  it('passes the check, installs, and draws the Settings tab with its own grant', async () => {
-    const BUNDLED = join(import.meta.dirname, '..', 'packages', 'skills');
-    assert.deepEqual((await d.client.call('packages.check', { source: BUNDLED })).problems, []);
-    await d.client.call('packages.install', { source: 'bundled:skills' });
-    const info = (await d.client.call('packages.list')).find((p) => p.name === 'skills')!;
-    assert.equal((info.capabilities as { manageSkills: boolean }).manageSkills, true, 'the user sees it asks to manage skills');
-    await d.client.call('packages.enable', { name: 'skills' });
-    const ui = await d.client.call('ui.contributions');
-    assert.ok(ui.items.some((i) => i.package === 'skills' && i.slot === 'shell.settings' && i.label === 'Skills'));
-    const asSkills = createClient(d.url, TOKEN, { asPackage: 'skills' });
-    assert.ok((await asSkills.call('skills.status')).scannedAt);
-    assert.ok((await asSkills.call('entities.list', { collection: 'skills' })).length > 0);
-  });
-});
-
 describe('who may manage skills', () => {
-  it('the owner and packages granted manageSkills; not an MCP agent', async () => {
+  it('the owner only: not an MCP agent, not a package', async () => {
     const agent = createClient(d.url, (await d.client.call('connections.create', { name: 'outside' })).token);
-    await assert.rejects(agent.call('skills.status'), /may not manage skills/);
-    await assert.rejects(agent.call('skills.stage', { source: box.dir }), /may not manage skills/);
+    await assert.rejects(agent.call('skills.status'), /for the owner only/);
+    await assert.rejects(agent.call('skills.stage', { source: box.dir }), /for the owner only/);
     assert.ok((await d.client.call('skills.status')).scannedAt);
   });
 });

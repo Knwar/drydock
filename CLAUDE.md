@@ -1,6 +1,6 @@
 # Drydock
 
-Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifact/5BFa2S3SNe5KpsTRPq67P8). Phase task lists: `docs/phase-0.md` (done), `docs/phase-1.md` (done but the desktop installer), `docs/phase-2.md` (done). How modules are packages (manifest, hooks, slots, views, bridge): `docs/base-system.md`. The Skills module: `docs/skills.md`. Nothing from a later phase starts before the current phase's gate passes.
+Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifact/5BFa2S3SNe5KpsTRPq67P8). Phase task lists: `docs/phase-0.md` (done), `docs/phase-1.md` (done but the desktop installer), `docs/phase-2.md` (done). How modules are packages (manifest, hooks, slots, views, bridge): `docs/base-system.md`. Skills (built in, Settings › Skills): `docs/skills.md`. Nothing from a later phase starts before the current phase's gate passes.
 
 ## Layout
 
@@ -9,7 +9,7 @@ Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifac
 - `ext-host/`: the extension host, a child process of the daemon that runs package code.
 - `shell/`: the web shell (React + Vite, Tiptap editor), served by the daemon at `/app/`. Holds no state; calls the API only.
 - `desktop/`: the Electron app, a window onto the shell. Attaches to the daemon or starts it; never runs logic.
-- `packages/`: the first-party packages (Projects, Board, Skills) that `drydock init` installs. Built only on the public package format.
+- `packages/`: the first-party packages (Projects, Board) that `drydock init` installs. Built only on the public package format.
 - `test-packages/`: Drydock packages used by tests.
 - `skills/`: Drydock's own agent skills (`drydock-package`, the package-maker guide, served to agents as `package_guide`).
 

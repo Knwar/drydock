@@ -114,10 +114,8 @@ export const Manifest = z.object({
       spawnAgents: z.boolean().default(false),
       /** secrets its code may read, by name (the user sets their values in Settings) */
       secrets: z.array(SecretName).default([]),
-      /** may see and manage the agent skills on this machine (turn them on and off, install, review) */
-      manageSkills: z.boolean().default(false),
     })
-    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], manageSkills: false }),
+    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [] }),
   activation: z.array(Activation).default([]),
 });
 export type Manifest = z.infer<typeof Manifest>;

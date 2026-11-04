@@ -341,7 +341,7 @@ export class Agents {
     });
 
     // the session's own token: it may read and write the workspace and call package tools, nothing more
-    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: false, secrets: [], manageSkills: false } }, { ttlMs: TOKEN_TTL_MS });
+    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: false, secrets: [] } }, { ttlMs: TOKEN_TTL_MS });
     const env: NodeJS.ProcessEnv = { ...this.d.env };
     for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
     delete env.DRYDOCK_TOKEN;

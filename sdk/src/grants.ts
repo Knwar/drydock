@@ -7,8 +7,6 @@ export const Grant = z.object({
   spawnAgents: z.boolean().default(false),
   /** secrets it may read by name (never '*') */
   secrets: z.array(z.string()).default([]),
-  /** may see and manage the agent skills on this machine */
-  manageSkills: z.boolean().default(false),
 });
 export type Grant = z.infer<typeof Grant>;
 

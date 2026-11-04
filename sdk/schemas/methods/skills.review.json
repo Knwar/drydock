@@ -1,5 +1,5 @@
 {
-  "access": "granted",
+  "access": "owner",
   "description": "Ask an agent (the default, or the option named) to read the skill and say what it does and what risk it carries. Runs without tools; the skill’s content is passed as data.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",

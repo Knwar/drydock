@@ -1,5 +1,5 @@
 {
-  "access": "granted",
+  "access": "owner",
   "description": "Find and check every skill on this machine now (also on start and every 15 minutes). The records are in the skills collection.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -1,6 +1,6 @@
 {
-  "access": "granted",
-  "description": "Where skills are looked for, when they were last scanned, and whether Cisco’s skill-scanner is installed. Needs manageSkills.",
+  "access": "owner",
+  "description": "Where skills are looked for, when they were last scanned, and whether Cisco’s skill-scanner is installed.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "default": {},

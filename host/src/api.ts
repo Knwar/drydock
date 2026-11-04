@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest } from '@drydock/sdk';
-import { allowed, canCallTool, canManageSkills, canRead, canReadSecret, canSpawnAgents, canWrite, type Auth, type Principal } from './auth.js';
+import { allowed, canCallTool, canRead, canReadSecret, canSpawnAgents, canWrite, type Auth, type Principal } from './auth.js';
 import type { Dispatcher } from './dispatcher.js';
 import type { ExtensionHost } from './ext-host.js';
 import { newId, noteIdFromTitle } from './files.js';
@@ -82,10 +82,6 @@ function secretsCall<T>(fn: () => T): T {
     throw fault(e);
   }
 }
-
-const managesSkills = (p: Principal) => {
-  if (!canManageSkills(p)) throw new Fault(ErrorCode.Forbidden, 'may not manage skills (capabilities.manageSkills)');
-};
 
 /** Run a skills call; its errors are the caller's to see. */
 function skillCall<T>(fn: () => T): T {
@@ -352,7 +348,7 @@ const HANDLERS: Handlers = {
 
   'connections.create': ({ name, readOnly }, _p, s) => {
     // an outside agent may read and write the workspace and call package tools, never manage packages or connections
-    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], manageSkills: false };
+    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [] };
     try {
       return { name, token: s.auth.addConnection(name, grant), grant };
     } catch (e) {
@@ -420,21 +416,21 @@ const HANDLERS: Handlers = {
     return agentCall(() => s.agents.transcript(session, after));
   },
 
-  'skills.status': (_params, p, s) => (managesSkills(p), s.skills.status()),
-  'skills.scan': async (_params, p, s) => (managesSkills(p), { count: await s.skills.scan() }),
-  'skills.approve': ({ id }, p, s) => (managesSkills(p), skillCall(() => s.skills.approve(id)), { ok: true as const }),
-  'skills.setEnabled': ({ id, enabled }, p, s) => (managesSkills(p), skillCall(() => s.skills.setEnabled(id, enabled)), { ok: true as const }),
-  'skills.file': ({ id, path }, p, s) => (managesSkills(p), skillCall(() => s.skills.file(id, path))),
-  'skills.deepScan': ({ id }, p, s) => (managesSkills(p), skillCall(() => s.skills.deepScan(id))),
-  'skills.stage': ({ source }, p, s) => (managesSkills(p), skillCall(async () => {
-    const st = await s.skills.stage(source);
-    return { stage: st.id, source: st.source, skills: st.skills };
-  })),
-  'skills.install': ({ stage, dirs, target }, p, s) => (managesSkills(p), skillCall(() => s.skills.install(stage, dirs, target))),
-  'skills.discard': ({ stage }, p, s) => (managesSkills(p), s.skills.discard(stage), { ok: true as const }),
+  'skills.status': (_params, _p, s) => s.skills.status(),
+  'skills.scan': async (_params, _p, s) => ({ count: await s.skills.scan() }),
+  'skills.approve': ({ id }, _p, s) => (skillCall(() => s.skills.approve(id)), { ok: true as const }),
+  'skills.setEnabled': ({ id, enabled }, _p, s) => (skillCall(() => s.skills.setEnabled(id, enabled)), { ok: true as const }),
+  'skills.file': ({ id, path }, _p, s) => skillCall(() => s.skills.file(id, path)),
+  'skills.deepScan': ({ id }, _p, s) => skillCall(() => s.skills.deepScan(id)),
+  'skills.stage': ({ source }, _p, s) =>
+    skillCall(async () => {
+      const st = await s.skills.stage(source);
+      return { stage: st.id, source: st.source, skills: st.skills };
+    }),
+  'skills.install': ({ stage, dirs, target }, _p, s) => skillCall(() => s.skills.install(stage, dirs, target)),
+  'skills.discard': ({ stage }, _p, s) => (s.skills.discard(stage), { ok: true as const }),
 
-  'skills.review': async ({ id, option }, p, s) => {
-    managesSkills(p);
+  'skills.review': async ({ id, option }, _p, s) => {
     const skill = skillCall(() => s.skills.reviewText(id));
     const found = skill.findings.length ? skill.findings.map((f) => `- ${f.severity}: ${f.message} (${f.file ?? ''}${f.line ? `:${f.line}` : ''})`).join('\n') : '- none';
     const prompt = `You are reviewing an agent skill for safety, before a person decides whether to trust it. A skill is instructions (and sometimes scripts) that an AI coding agent loads and follows.

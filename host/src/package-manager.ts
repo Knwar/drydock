@@ -35,7 +35,6 @@ export const caps = (m: Manifest) => ({
   connectors: [...m.capabilities.connectors].sort(),
   spawnAgents: m.capabilities.spawnAgents,
   secrets: [...m.capabilities.secrets].sort(),
-  manageSkills: m.capabilities.manageSkills,
   tools: m.tools.map((t) => t.name).sort(),
 });
 
@@ -51,7 +50,6 @@ export function asksForMore(approved: unknown, next: ReturnType<typeof caps>): b
     missing(next.tools, a.tools) ||
     next.secrets.some((x) => !(a.secrets ?? []).includes(x)) ||
     (next.spawnAgents && !a.spawnAgents) ||
-    (next.manageSkills && !a.manageSkills) ||
     (next.network !== 'none' && a.network !== next.network)
   );
 }

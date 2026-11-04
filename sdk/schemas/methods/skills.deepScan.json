@@ -1,5 +1,5 @@
 {
-  "access": "granted",
+  "access": "owner",
   "description": "Run Cisco’s skill-scanner on a skill; its findings join Drydock’s until the skill changes.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",

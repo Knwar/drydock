@@ -1,5 +1,5 @@
 {
-  "access": "granted",
+  "access": "owner",
   "description": "Fetch a skill (a folder, a git URL, owner/repo, or a GitHub folder URL) into a staging area and check every skill in it. Nothing is installed.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
