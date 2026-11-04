@@ -1,0 +1,36 @@
+{
+  "access": "owner",
+  "description": "Change a workspace’s Brief (Markdown).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "text": {
+        "type": "string",
+        "maxLength": 100000
+      }
+    },
+    "required": [
+      "id",
+      "text"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean",
+        "const": true
+      }
+    },
+    "required": [
+      "ok"
+    ],
+    "additionalProperties": false
+  }
+}

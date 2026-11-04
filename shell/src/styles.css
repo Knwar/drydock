@@ -342,3 +342,8 @@ kbd{font-family:ui-monospace,monospace;font-size:11px;border:1px solid var(--bor
 .ws-mode{border:1px solid var(--border2);border-radius:6px;padding:5px 10px;cursor:pointer;display:flex;gap:6px;align-items:center}
 .ws-mode.on{border-color:var(--accent);background:var(--hover)}
 .ws-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}
+
+/* a workspace's page: header and tabs above its chat */
+.ws-head{padding:0 0 4px}
+.ws-chat-head{padding:18px 28px 0;max-width:860px;width:100%;box-sizing:border-box;margin:0 auto}
+.ws-member{border:1px solid var(--border);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}

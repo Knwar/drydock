@@ -1,0 +1,51 @@
+{
+  "access": "owner",
+  "description": "Say something in a workspace: to its PM unless `to` names another agent. A fresh run with what the workspace says about itself; the answer is posted in the workspace.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20000
+      },
+      "to": {
+        "type": "string"
+      },
+      "attachments": {
+        "default": [],
+        "maxItems": 10,
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "text"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      },
+      "session": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post",
+      "session"
+    ],
+    "additionalProperties": false
+  }
+}

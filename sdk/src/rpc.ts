@@ -11,7 +11,7 @@ import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
 import { ChangeItem } from './changes.js';
-import { DirEntry, FolderChoice, FolderInfo } from './workspaces.js';
+import { DirEntry, FolderChoice, FolderInfo, ProposedMember, WorkspaceState } from './workspaces.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -248,7 +248,7 @@ export const METHODS = {
   'profiles.pin': m('owner', 'Pin a learning (it survives compaction) or unpin it.', z.object({ id: z.string(), text: z.string(), pinned: z.boolean() }), z.object({ ok: z.literal(true) })),
   'profiles.compact': m('owner', 'Compact an agent’s memory and learnings now (it also happens when they go over budget). The previous version is kept.', z.object({ id: z.string() }), z.object({ before: z.number().int(), after: z.number().int() })),
   'profiles.undoCompact': m('owner', 'Put back the memory and learnings from before the last compaction.', z.object({ id: z.string() }), z.object({ restored: z.boolean() })),
-  'profiles.me': m('granted', 'For an agent session: the agent profile it runs as, if any, and whether it may hand work to others.', z.object({}).default({}), z.object({ profile: z.object({ id: z.string(), name: z.string(), delegates: z.boolean(), scope: z.string() }).nullable() })),
+  'profiles.me': m('granted', 'For an agent session: the agent profile it runs as, if any, and whether it may hand work to others.', z.object({}).default({}), z.object({ profile: z.object({ id: z.string(), name: z.string(), delegates: z.boolean(), scope: z.string(), pm: z.string().nullable().default(null).describe('the workspace it is the PM of') }).nullable() })),
   'profiles.propose': m(
     'granted',
     'For an agent session with a profile: propose a fact to remember or a lesson learned. It waits for the user unless the profile approves at once.',
@@ -294,7 +294,7 @@ export const METHODS = {
   'workspaces.create': m(
     'owner',
     'Start a workspace: its name, what it is, and its folder (an existing one, a new one, or a git repository cloned into one). Git is set up in the folder unless `git` is false. Runs workspace.create.before, then emits workspace.create.after.',
-    z.object({ name: z.string().min(1).max(200), description: z.string().max(4000).optional(), folder: FolderChoice.optional(), git: z.boolean().default(true) }),
+    z.object({ name: z.string().min(1).max(200), description: z.string().max(4000).optional(), folder: FolderChoice.optional(), git: z.boolean().default(true), pm: z.boolean().default(true).describe('give it a PM, who opens its first phase (Kickoff, or Discovery for a folder with things in it)') }),
     Entity,
   ),
   'workspaces.update': m('owner', 'Rename a workspace or change what it is.', z.object({ id: EntityId, name: z.string().min(1).max(200).optional(), description: z.string().max(4000).optional() }), Entity),
@@ -302,6 +302,17 @@ export const METHODS = {
   'workspaces.folder': m('owner', 'A workspace’s folder: whether it is there, and its git branch and remote.', z.object({ id: EntityId }), FolderInfo),
   'workspaces.setFolder': m('owner', 'Give a workspace a folder, or point it at where its folder moved. What it holds moves with it.', z.object({ id: EntityId, path: z.string().min(1), create: z.boolean().default(false) }), Entity),
   'workspaces.setRemote': m('owner', 'Set up git in a workspace’s folder if needed, and set its remote (origin). Drydock never pushes on its own.', z.object({ id: EntityId, url: z.string().min(1).max(2000) }), FolderInfo),
+  'workspaces.state': m('owner', 'A workspace’s phase, Brief, PM and verticals.', z.object({ id: EntityId }), WorkspaceState),
+  'workspaces.send': m('owner', 'Say something in a workspace: to its PM unless `to` names another agent. A fresh run with what the workspace says about itself; the answer is posted in the workspace.', z.object({ id: EntityId, text: z.string().min(1).max(20_000), to: z.string().optional(), attachments: z.array(z.string()).max(10).default([]) }), z.object({ post: z.string(), session: z.string() })),
+  'workspaces.setBrief': m('owner', 'Change a workspace’s Brief (Markdown).', z.object({ id: EntityId, text: z.string().max(100_000) }), z.object({ ok: z.literal(true) })),
+  'workspaces.approveBrief': m('owner', 'Approve the Brief: the first phase ends and the PM is told to propose the team.', z.object({ id: EntityId }), WorkspaceState),
+  'workspaces.decideMember': m('owner', 'Add a proposed member to the team (made as an agent, or the one it reuses, and assigned its role), or turn it down. Without `index`, every member still proposed on the card (Add all).', z.object({ post: EntityId, index: z.number().int().min(0).optional(), add: z.boolean() }), z.object({ members: z.array(z.object({ name: z.string(), status: z.string(), agent: z.string().optional() })) })),
+  'workspaces.decideVertical': m('owner', 'Add a proposed vertical to the workspace, or turn it down.', z.object({ post: EntityId, add: z.boolean() }), z.object({ verticals: z.array(z.string()) })),
+  'workspaces.setVerticals': m('owner', 'Set a workspace’s verticals.', z.object({ id: EntityId, verticals: z.array(z.string().min(1).max(60)).max(50) }), z.object({ verticals: z.array(z.string()) })),
+  'pm.writeBrief': m('granted', 'As a workspace’s PM: replace its Brief (Markdown) with this whole text.', z.object({ text: z.string().min(1).max(100_000) }), z.object({ ok: z.literal(true) })),
+  'pm.submitBrief': m('granted', 'As a workspace’s PM: ask the user to approve the Brief (ends Kickoff or Discovery).', z.object({ summary: z.string().max(2000).default('') }), z.object({ post: z.string() })),
+  'pm.proposeMembers': m('granted', 'As a workspace’s PM: propose members for its team, on one card the user decides from.', z.object({ members: z.array(ProposedMember).min(1).max(12), why: z.string().max(2000).default('') }), z.object({ post: z.string() })),
+  'pm.proposeVertical': m('granted', 'As a workspace’s PM: propose a new vertical (a line of work its cards belong to).', z.object({ name: z.string().min(1).max(60), why: z.string().max(1000).default('') }), z.object({ post: z.string() })),
   'fs.list': m('owner', 'The folders in a folder (the home folder when none is given), for picking a workspace’s folder. Hidden folders are left out.', z.object({ path: z.string().optional() }), z.object({ path: z.string(), parent: z.string().nullable(), home: z.string(), dirs: z.array(DirEntry) })),
   'fs.mkdir': m('owner', 'Make a folder (and the ones above it).', z.object({ path: z.string().min(1) }), z.object({ path: z.string() })),
 

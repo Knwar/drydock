@@ -1,0 +1,36 @@
+{
+  "access": "granted",
+  "description": "As a workspace’s PM: propose a new vertical (a line of work its cards belong to).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "why": {
+        "default": "",
+        "type": "string",
+        "maxLength": 1000
+      }
+    },
+    "required": [
+      "name"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -78,6 +78,11 @@
       "git": {
         "default": true,
         "type": "boolean"
+      },
+      "pm": {
+        "default": true,
+        "description": "give it a PM, who opens its first phase (Kickoff, or Discovery for a folder with things in it)",
+        "type": "boolean"
       }
     },
     "required": [

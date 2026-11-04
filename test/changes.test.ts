@@ -40,7 +40,7 @@ before(async () => {
   await d.client.call('providers.scan');
   await d.client.call('providers.save', { name: 'openai', kind: 'openai', key: 'sk-test-0000000000' });
   for (const source of ['bundled:board']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
-  project = (await d.client.call('workspaces.create', { name: 'Punjab Garage', folder: { mode: 'existing', path: repo } })).id;
+  project = (await d.client.call('workspaces.create', { name: 'Punjab Garage', folder: { mode: 'existing', path: repo }, pm: false })).id;
   for (const name of ['Dev', 'Rev']) ids[name] = (await d.client.call('profiles.save', { name, soul: `${name} of the team.`, autonomy: 'ask' })).id;
 });
 after(async () => {

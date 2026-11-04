@@ -20,6 +20,7 @@ import { HomeError, type Home } from './home.js';
 import { ScopeError, type Scopes } from './scopes.js';
 import { ChangeError, type Changes } from './changes.js';
 import { listDirs, makeDir, WorkspaceError, type Workspaces } from './workspaces.js';
+import { PmError, type Pm } from './pm.js';
 import { policyOf, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
@@ -43,6 +44,7 @@ export interface Services {
   scopes: Scopes;
   changes: Changes;
   workspaces: Workspaces;
+  pm: Pm;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -121,6 +123,18 @@ function changeCall<T>(fn: () => T): T {
 function workspaceCall<T>(fn: () => T): T {
   const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict, vetoed: ErrorCode.Vetoed };
   const fault = (e: unknown) => (e instanceof WorkspaceError ? new Fault(code[e.kind], e.message) : e);
+  try {
+    const out = fn();
+    return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
+  } catch (e) {
+    throw fault(e);
+  }
+}
+
+/** Run a PM call; its errors are the caller's to see. */
+function pmCall<T>(fn: () => T): T {
+  const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, forbidden: ErrorCode.Forbidden, conflict: ErrorCode.Conflict };
+  const fault = (e: unknown) => (e instanceof PmError ? new Fault(code[e.kind], e.message) : e instanceof ScopeError ? new Fault(ErrorCode.InvalidParams, e.message) : e);
   try {
     const out = fn();
     return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
@@ -564,7 +578,7 @@ Answer with one JSON object and nothing else:
     const prof = p.kind === 'agent' ? s.profiles.ofSession(p.id) : null;
     const session = prof && p.kind === 'agent' ? s.store.index.get('sessions', p.id.slice('session:'.length)) : null;
     const role = session?.props.role;
-    return { profile: prof ? { id: prof.id, name: String(prof.props.name), delegates: Boolean(prof.props.main) || role === 'lead' || role === 'senior', scope: String(session?.props.scope ?? 'home') } : null };
+    return { profile: prof ? { id: prof.id, name: String(prof.props.name), delegates: Boolean(prof.props.main) || role === 'lead' || role === 'senior', scope: String(session?.props.scope ?? 'home'), pm: typeof prof.props.pm === 'string' ? prof.props.pm : null } : null };
   },
   'profiles.propose': ({ kind, text, why }, p, s) => {
     if (p.kind !== 'agent') throw new Fault(ErrorCode.Forbidden, 'only an agent session proposes memories');
@@ -588,6 +602,17 @@ Answer with one JSON object and nothing else:
   'workspaces.folder': ({ id }, _p, s) => workspaceCall(() => s.workspaces.folderInfo(id)),
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
+  'workspaces.state': ({ id }, _p, s) => pmCall(() => s.pm.state(id)),
+  'workspaces.send': ({ id, text, to, attachments }, _p, s) => pmCall(() => s.pm.send(id, text, to, attachments)),
+  'workspaces.setBrief': ({ id, text }, _p, s) => pmCall(() => (s.pm.setBrief(id, text), { ok: true as const })),
+  'workspaces.approveBrief': ({ id }, _p, s) => pmCall(() => s.pm.approveBrief(id)),
+  'workspaces.decideMember': ({ post, index, add }, _p, s) => pmCall(() => s.pm.decideMember(post, index, add)),
+  'workspaces.decideVertical': ({ post, add }, _p, s) => pmCall(() => s.pm.decideVertical(post, add)),
+  'workspaces.setVerticals': ({ id, verticals }, _p, s) => pmCall(() => s.pm.setVerticals(id, verticals)),
+  'pm.writeBrief': ({ text }, p, s) => pmCall(() => (s.pm.writeBrief(callerOf(p), text), { ok: true as const })),
+  'pm.submitBrief': ({ summary }, p, s) => pmCall(() => ({ post: s.pm.submitBrief(callerOf(p), summary) })),
+  'pm.proposeMembers': ({ members, why }, p, s) => pmCall(() => ({ post: s.pm.proposeMembers(callerOf(p), members, why) })),
+  'pm.proposeVertical': ({ name, why }, p, s) => pmCall(() => ({ post: s.pm.proposeVertical(callerOf(p), name, why) })),
   'fs.list': ({ path }) => workspaceCall(() => listDirs(path)),
   'fs.mkdir': ({ path }) => workspaceCall(() => makeDir(path)),
   'changes.get': ({ id }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.info(id))),

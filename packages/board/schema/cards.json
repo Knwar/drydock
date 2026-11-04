@@ -1,7 +1,7 @@
 {
   "name": "cards",
   "title": "Cards",
-  "version": 3,
+  "version": 4,
   "fields": {
     "title": {
       "type": "text",
@@ -13,6 +13,10 @@
       "collection": "workspaces",
       "required": true,
       "description": "Workspace"
+    },
+    "vertical": {
+      "type": "text",
+      "description": "Vertical: the line of work it belongs to (one of its workspace's verticals)"
     },
     "lane": {
       "type": "select",

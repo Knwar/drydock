@@ -12,7 +12,7 @@ import { go, href } from '../lib/router';
 import { useUi } from '../lib/ui';
 import { SessionView } from './AgentsView';
 import { ReviewSheet } from './ReviewSheet';
-import { WorkspaceCard } from './WorkspacesView';
+import { BriefCard, TeamCard, VerticalCard, WorkspaceCard } from './WorkspacesView';
 
 const when = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const STATUS: Record<string, [string, string]> = { starting: ['run', 'starting'], running: ['run', 'working'], waiting: ['wait', 'needs you'], ready: ['ok', 'ready'], closed: ['ok', 'done'], failed: ['bad', 'failed'] };
@@ -234,6 +234,9 @@ export function PostView({ post, open, working }: { post: Post; open: () => void
   if (c.kind === 'findings') return <FindingsCard post={post} />;
   if (c.kind === 'report') return <ReportCard post={post} />;
   if (c.kind === 'workspace') return <WorkspaceCard id={String((c.data as { workspace?: unknown })?.workspace ?? '')} />;
+  if (c.kind === 'brief') return <BriefCard post={post} />;
+  if (c.kind === 'team') return <TeamCard post={post} />;
+  if (c.kind === 'vertical') return <VerticalCard post={post} />;
   if (c.kind === 'change') return <ChangeCard post={post} open={open} />;
   if (c.kind === 'review') return <ReviewCard post={post} open={open} />;
   if (c.kind === 'applied') return <AppliedCard post={post} />;
@@ -242,7 +245,7 @@ export function PostView({ post, open, working }: { post: Post; open: () => void
 
 // ── the sheet ──
 
-function Sheet({ post, close }: { post: Post; close: () => void }) {
+export function Sheet({ post, close }: { post: Post; close: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
     window.addEventListener('keydown', onKey);
@@ -275,9 +278,11 @@ function Sheet({ post, close }: { post: Post; close: () => void }) {
 
 // ── the message box ──
 
-function Composer() {
+/** The message box: to the main agent on Home; in a workspace, to its PM (its team listed first). */
+export function Composer({ workspace, pm, team = [] }: { workspace?: string; pm?: string | null; team?: string[] } = {}) {
   const profiles = useQuery(() => api.call('entities.list', { collection: 'agent_profiles', limit: 200 }), [], ['agent_profiles']);
-  const [to, setTo] = useState('main');
+  const [picked, setTo] = useState<string | null>(null);
+  const to = picked ?? (workspace ? (pm ?? '') : 'main');
   const [text, setText] = useState('');
   const [files, setFiles] = useState<{ name: string; path: string }[]>([]);
   const [busy, setBusy] = useState(false);
@@ -285,7 +290,8 @@ function Composer() {
   const fileInput = useRef<HTMLInputElement>(null);
   const agent = profiles.data?.find((p) => p.id === to);
   const usage = useQuery(() => api.call('agents.usage', agent?.props.engine ? { option: String(agent.props.engine) } : {}), [agent?.props.engine]);
-  const all = (profiles.data ?? []).sort((a, b) => Number(Boolean(b.props.main)) - Number(Boolean(a.props.main)) || String(a.props.name).localeCompare(String(b.props.name)));
+  const rank = (p: Entity) => (workspace ? (p.id === pm ? 0 : team.includes(p.id) ? 1 : 2) : p.props.main ? 0 : 1);
+  const all = (profiles.data ?? []).sort((a, b) => rank(a) - rank(b) || String(a.props.name).localeCompare(String(b.props.name)));
 
   const attach = async (list: FileList | null) => {
     for (const f of Array.from(list ?? [])) {
@@ -307,7 +313,8 @@ function Composer() {
     setBusy(true);
     setError(null);
     try {
-      await api.call('home.send', { text: text.trim(), to, attachments: files.map((f) => f.path) });
+      if (workspace) await api.call('workspaces.send', { id: workspace, text: text.trim(), ...(to && to !== pm ? { to } : {}), attachments: files.map((f) => f.path) });
+      else await api.call('home.send', { text: text.trim(), to, attachments: files.map((f) => f.path) });
       setText('');
       setFiles([]);
     } catch (e) {
@@ -322,7 +329,7 @@ function Composer() {
   return (
     <form className="card hm-composer" aria-label="Message" onSubmit={(e) => (e.preventDefault(), send())}>
       <label htmlFor="hm-text" className="sr-only">Message</label>
-      <textarea id="hm-text" rows={2} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())} placeholder={to === 'main' ? 'Ask anything, or hand Drydock a task…' : `Message ${agent?.props.name ?? 'the agent'}…`} />
+      <textarea id="hm-text" rows={2} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())} placeholder={to === 'main' ? 'Ask anything, or hand Drydock a task…' : workspace && to === pm ? `Talk to ${agent?.props.name ?? 'the PM'}: what you want, decisions, questions…` : `Message ${agent?.props.name ?? 'the agent'}…`} />
       {files.length > 0 && <div className="row" style={{ marginTop: 4 }}>{files.map((f) => <span key={f.path} className="pill">📎 {f.name} <button type="button" className="hm-x" aria-label={`Remove ${f.name}`} onClick={() => setFiles((x) => x.filter((y) => y.path !== f.path))}>✕</button></span>)}</div>}
       <div className="row" style={{ justifyContent: 'space-between', marginTop: 6 }}>
         <div className="row">
@@ -330,7 +337,7 @@ function Composer() {
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ''))} />
           <label htmlFor="hm-to" className="sr-only">Talk to</label>
           <select id="hm-to" className="input" value={to} onChange={(e) => setTo(e.target.value)}>
-            {all.map((p) => <option key={p.id} value={p.id}>{String(p.props.name)}{p.props.main ? ' · main agent' : ''}</option>)}
+            {all.map((p) => <option key={p.id} value={p.id}>{String(p.props.name)}{p.props.main ? ' · main agent' : p.id === pm ? ' · PM' : team.includes(p.id) ? ' · team' : ''}</option>)}
           </select>
           {u?.label && <span className="muted" style={{ fontSize: 12 }}>{u.model ?? u.label.split(' · ')[0]}{u.plan ? ` · ${u.plan} plan` : ''}{week?.usedPercent != null ? ` · ${Math.round(week.usedPercent)}% of the week used` : ''}</span>}
         </div>

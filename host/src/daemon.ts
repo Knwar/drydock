@@ -26,6 +26,7 @@ import { ApiServer } from './server.js';
 import { Store } from './store.js';
 import { Watcher } from './watcher.js';
 import { Workspaces } from './workspaces.js';
+import { Pm } from './pm.js';
 import { currentLibrary, drydockHome, readConfig, setupLibrary } from './library.js';
 
 export const DEFAULT_PORT = 7800;
@@ -106,8 +107,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const skills = new Skills({ store, paths: { home: env.HOME ?? homedir(), drydock: drydockHome(env) }, env, kick, log });
   const manager = new PackageManager(lib, store, packages, bus, ext, kick);
   let watcher: Watcher | null = null;
-  const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, kick, log });
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, startedAt: Date.now(), kick };
+  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, log });
+  const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log });
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, pm, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();
@@ -123,6 +125,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
 
   // before 5 Nov 2026: projects become workspaces
   await workspaces.migrateProjects().catch((e) => log('moving projects to workspaces failed', { error: String(e) }));
+  // every workspace has its PM
+  pm.ensureAll();
 
   const tick = setInterval(() => dispatcher.runOnce().catch((e) => log('dispatcher failed', { error: String(e) })), TICK_MS);
   kick();

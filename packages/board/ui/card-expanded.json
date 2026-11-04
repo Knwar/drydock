@@ -22,6 +22,11 @@
         "muted": true
       },
       {
+        "type": "text",
+        "text": "{{card.props.vertical}}",
+        "muted": true
+      },
+      {
         "type": "card",
         "title": "Requirements",
         "children": [

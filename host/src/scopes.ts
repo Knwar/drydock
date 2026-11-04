@@ -153,7 +153,8 @@ export class Scopes {
   reportsTo(scope: string, role: Role): { profile: string; scope: string } {
     const here = this.assignmentsOf(scope)
       .filter((a) => ROLE_RANK[a.props.role as Role] > ROLE_RANK[role])
-      .sort((a, b) => ROLE_RANK[a.props.role as Role] - ROLE_RANK[b.props.role as Role])[0];
+      // the nearest rank above; a senior before a reviewer (a worker's manager, not its checker)
+      .sort((a, b) => ROLE_RANK[a.props.role as Role] - ROLE_RANK[b.props.role as Role] || Number(b.props.role === 'senior') - Number(a.props.role === 'senior'))[0];
     if (here) return { profile: String(here.props.profile), scope };
     for (const s of this.chain(scope)) {
       if (s === 'home') break;

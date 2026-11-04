@@ -31,14 +31,22 @@
   .row { display: flex; gap: 6px; flex-wrap: wrap; }
   .toast { position: fixed; bottom: 8px; left: 8px; right: 8px; background: var(--r-bg); color: var(--r-fg); border-radius: 6px; padding: 8px 12px; }
   .muted { color: var(--muted); }
+  .bar select { max-width: 200px; }
+  .bar label { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); }
+  .chip { display: inline-block; font-size: 11px; border: 1px solid var(--border2); border-radius: 99px; padding: 0 7px; margin-top: 4px; color: var(--muted); }
+  .swim { margin-bottom: 16px; }
+  .swim > h2 { font-size: 13px; margin: 0 0 6px 2px; display: flex; gap: 8px; align-items: baseline; }
+  .swim > h2 .muted { font-weight: 400; }
 </style>
 </head>
 <body>
 <div class="bar">
   <input id="new" class="input" placeholder="Add a card to the backlog…" aria-label="New card title" />
   <button id="add" class="btn primary">Add</button>
+  <select id="vf" class="input" aria-label="Show the cards of a vertical" hidden></select>
+  <label id="gl" hidden><input type="checkbox" id="group" /> Group by vertical</label>
 </div>
-<div id="lanes" class="lanes" aria-live="polite"></div>
+<div id="lanes" aria-live="polite"></div>
 <div id="toast" class="toast" hidden></div>
 <script>
 // ── the bridge to Drydock (all calls run with this package's own grant) ──
@@ -65,7 +73,7 @@ addEventListener('message', (e) => {
     m.drydock === 'result' ? p.resolve(m.result) : p.reject(new Error(m.error.message));
   } else if (m.drydock === 'changed') {
     const c = m.change || {};
-    if (c.collection === 'cards' || c.collection === '*') load();
+    if (c.collection === 'cards' || c.collection === 'workspaces' || c.collection === '*') load();
   }
 });
 const fit = () => parent.postMessage({ drydock: 'height', px: document.documentElement.scrollHeight + 8 }, '*');
@@ -74,6 +82,10 @@ new ResizeObserver(fit).observe(document.body);
 // ── the board ──
 const LANES = [['backlog', 'Backlog'], ['queued', 'Queued'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['done', 'Done']];
 let cards = [];
+let verticals = [];
+// which vertical's cards show: '' every card, '-' those with none
+let only = '';
+let grouped = false;
 let editing = null;
 let drag = null;
 
@@ -88,7 +100,13 @@ function toast(msg) {
 async function load() {
   if (!workspace) return;
   try {
-    cards = await call('entities.query', { collection: 'cards', where: { workspace }, limit: 1000 });
+    const [got, ws] = await Promise.all([call('entities.query', { collection: 'cards', where: { workspace }, limit: 1000 }), call('entities.get', { collection: 'workspaces', id: workspace })]);
+    cards = got;
+    verticals = (ws && Array.isArray(ws.props.verticals) ? ws.props.verticals : []);
+    // a card can name a vertical the workspace dropped: it still shows
+    for (const c of cards) if (c.props.vertical && !verticals.includes(c.props.vertical)) verticals = [...verticals, c.props.vertical];
+    if (only && only !== '-' && !verticals.includes(only)) only = '';
+    filters();
     render();
   } catch (e) {
     toast(e.message);
@@ -127,25 +145,38 @@ function cardView(card, laneIndex) {
     const title = el('input', { class: 'input', value: card.props.title, 'aria-label': 'Card title' });
     const req = el('textarea', { class: 'input', placeholder: 'Requirements…', 'aria-label': 'Requirements' });
     req.value = card.props.requirements || '';
-    return el('div', { class: 'card edit' }, title, req,
+    const vert = el('select', { class: 'input', 'aria-label': 'Vertical' }, el('option', { value: '' }, 'No vertical'), ...verticals.map((v) => el('option', { value: v }, v)));
+    vert.value = card.props.vertical || '';
+    return el('div', { class: 'card edit' }, title, req, verticals.length ? vert : null,
       el('label', {}, Object.assign(el('input', { type: 'checkbox', id: `b-${card.id}` }), { checked: !!card.props.blocked }), ' Blocked'),
       el('div', { class: 'row' },
-        el('button', { class: 'btn primary', onclick: () => save(card, { title: title.value.trim() || card.props.title, requirements: req.value, blocked: document.getElementById(`b-${card.id}`).checked }) }, 'Save'),
+        el('button', { class: 'btn primary', onclick: () => { const { vertical: _v, ...rest } = card.props; save({ ...card, props: rest }, { title: title.value.trim() || card.props.title, requirements: req.value, blocked: document.getElementById(`b-${card.id}`).checked, ...(vert.value ? { vertical: vert.value } : {}) }); } }, 'Save'),
         el('button', { class: 'btn', onclick: () => { editing = null; render(); } }, 'Cancel'),
         el('button', { class: 'btn danger', onclick: async () => { try { await call('entities.delete', { collection: 'cards', id: card.id }); } catch (e) { toast(e.message); } } }, 'Delete')));
   }
   return el('div', { class: 'card', draggable: 'true', ondragstart: () => (drag = card.id) },
     el('div', { class: 't', role: 'button', tabindex: '0', title: 'Edit', onclick: () => { editing = card.id; render(); }, onkeydown: (e) => e.key === 'Enter' && (editing = card.id, render()) }, card.props.title),
     card.props.blocked ? el('div', { class: 'blocked' }, 'Blocked') : null,
+    card.props.vertical && !grouped ? el('span', { class: 'chip' }, card.props.vertical) : null,
     el('div', { class: 'moves' },
       laneIndex > 0 ? el('button', { title: `Move to ${LANES[laneIndex - 1][1]}`, 'aria-label': `Move to ${LANES[laneIndex - 1][1]}`, onclick: () => move(card.id, LANES[laneIndex - 1][0]) }, '←') : null,
       laneIndex < LANES.length - 1 ? el('button', { title: `Move to ${LANES[laneIndex + 1][1]}`, 'aria-label': `Move to ${LANES[laneIndex + 1][1]}`, onclick: () => move(card.id, LANES[laneIndex + 1][0]) }, '→') : null));
 }
 
-function render() {
-  const root = document.getElementById('lanes');
-  root.replaceChildren(...LANES.map(([lane, label], i) => {
-    const mine = cards.filter((c) => c.props.lane === lane).sort((a, b) => (a.props.order ?? 0) - (b.props.order ?? 0));
+function filters() {
+  const vf = document.getElementById('vf');
+  vf.hidden = document.getElementById('gl').hidden = verticals.length === 0;
+  vf.replaceChildren(el('option', { value: '' }, 'All verticals'), ...verticals.map((v) => el('option', { value: v }, v)), el('option', { value: '-' }, 'No vertical'));
+  vf.value = only;
+}
+document.getElementById('vf').addEventListener('change', (e) => { only = e.target.value; render(); });
+document.getElementById('group').addEventListener('change', (e) => { grouped = e.target.checked; render(); });
+
+const shown = () => cards.filter((c) => !only || (only === '-' ? !c.props.vertical : c.props.vertical === only));
+
+function lanes(list) {
+  return el('div', { class: 'lanes' }, ...LANES.map(([lane, label], i) => {
+    const mine = list.filter((c) => c.props.lane === lane).sort((a, b) => (a.props.order ?? 0) - (b.props.order ?? 0));
     return el('section', {
       class: 'lane', 'aria-label': label,
       ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('drop'); },
@@ -155,12 +186,26 @@ function render() {
   }));
 }
 
+function render() {
+  const root = document.getElementById('lanes');
+  const list = shown();
+  if (!grouped || !verticals.length) return root.replaceChildren(lanes(list));
+  // one row of lanes per vertical (swimlanes), then the cards with none
+  const rows = [...verticals.filter((v) => !only || only === v), ...(!only || only === '-' ? [null] : [])];
+  root.replaceChildren(...rows.map((v) => {
+    const mine = list.filter((c) => (v === null ? !c.props.vertical : c.props.vertical === v));
+    if (v === null && !mine.length) return null;
+    return el('section', { class: 'swim', 'aria-label': v ?? 'No vertical' }, el('h2', {}, v ?? 'No vertical', el('span', { class: 'muted' }, `${mine.length} card${mine.length === 1 ? '' : 's'}`)), lanes(mine));
+  }).filter(Boolean));
+}
+
 async function add() {
   const input = document.getElementById('new');
   const title = input.value.trim();
   if (!title || !workspace) return;
   try {
-    await call('entities.save', { collection: 'cards', props: { title, workspace, lane: 'backlog', order: Date.now() } });
+    // a new card belongs to the vertical being shown
+    await call('entities.save', { collection: 'cards', props: { title, workspace, lane: 'backlog', order: Date.now(), ...(only && only !== '-' ? { vertical: only } : {}) } });
     input.value = '';
   } catch (e) {
     toast(e.message);

@@ -114,6 +114,10 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `workspaces.create` | owner | start a workspace: name, what it is, and a folder (`existing`, `new`, or `clone` from a git link); git set up unless `git: false`; runs `workspace.create.before`, emits `.after` |
 | `workspaces.update` / `.archive` | owner | rename or describe it; archive it (`workspace.archive.before` may veto) |
 | `workspaces.folder` / `.setFolder` / `.setRemote` | owner | its folder (there or not, git branch, remote); give it a folder or point it at where its folder moved (its records move in); set its git remote. Drydock never pushes |
+| `workspaces.state` / `.send` | owner | a workspace's phase, Brief, PM and verticals; say something in it (to its PM unless `to` names another agent), answered in its thread |
+| `workspaces.setBrief` / `.approveBrief` | owner | change the Brief; approve it (the first phase ends, the PM proposes the team) |
+| `workspaces.decideMember` / `.decideVertical` / `.setVerticals` | owner | add or turn down a proposed member (without `index`: all still proposed); a proposed vertical; set the verticals |
+| `pm.writeBrief` / `.submitBrief` / `.proposeMembers` / `.proposeVertical` | agent | a workspace's PM only: its MCP tools `write_brief`, `submit_brief`, `propose_members`, `propose_vertical` |
 | `fs.list` / `fs.mkdir` | owner | the folder browser: folders in a folder (marked git and workspace), and making one |
 | `subscribe` | granted | WebSocket only: live notifications (below) |
 

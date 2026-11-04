@@ -103,6 +103,36 @@ agent({ name: 'fake' })
       await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);
       return { stopReason: 'end_turn' };
     }
+    // a workspace's PM: the Brief, the team, verticals (words_with_underscores become spaces)
+    if (said.includes('The user says:') && /(brief:|submit-brief|propose-team|propose-vertical:)/.test(said)) {
+      const m = /brief:(\S+)/.exec(said);
+      if (m && !said.includes('submit-brief:')) {
+        const r = await drydock('pm.writeBrief', { text: `# Brief\n\n## Goal\n${m[1].replace(/_/g, ' ')}\n` });
+        await say(`\nBrief: ${r.error ?? 'written'}`);
+      }
+      if (said.includes('submit-brief')) {
+        const r = await drydock('pm.submitBrief', { summary: 'Bookings for the garage.' });
+        await say(`\nSubmitted the Brief: ${r.error ?? 'asked'}`);
+      }
+      if (said.includes('propose-team')) {
+        const r = await drydock('pm.proposeMembers', {
+          why: 'To build the booking site.',
+          members: [
+            { name: 'Cy', role: 'reviewer', soul: 'Reviews what is built.' },
+            { name: 'Ana', role: 'senior', soul: 'Builds the site.', why: 'Someone has to lead the build.' },
+            { name: 'Ben', role: 'worker', soul: 'Writes the forms and their tests.' },
+            { name: 'Dee', role: 'worker', soul: 'Writes the copy.' },
+          ],
+        });
+        await say(`\nProposed the team: ${r.error ?? 'asked'}`);
+      }
+      const v = /propose-vertical:(\S+)/.exec(said);
+      if (v) {
+        const r = await drydock('pm.proposeVertical', { name: v[1].replace(/_/g, ' '), why: 'A new line of work.' });
+        await say(`\nProposed a vertical: ${r.error ?? 'asked'}`);
+      }
+      return { stopReason: 'end_turn' };
+    }
     if (said.includes('delegate-card:')) {
       const [scope, ...task] = said.slice(said.lastIndexOf('delegate-card:') + 14).trim().split(' ');
       const r = await drydock('home.delegate', { agent: 'Dev', task: task.join(' '), scope });

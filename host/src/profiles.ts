@@ -109,6 +109,8 @@ export class Profiles {
       approval: input.approval,
       ...(before?.props.lastCompacted ? { lastCompacted: before.props.lastCompacted } : {}),
       ...(before?.props.main ? { main: true } : {}),
+      // a workspace's PM stays its PM when edited
+      ...(before?.props.pm ? { pm: before.props.pm } : {}),
     };
     const saved = this.d.store.write('agent_profiles', id, props, null, { kind: 'daemon' });
     this.write(`${notes}/SOUL`, input.soul.trim() + '\n');

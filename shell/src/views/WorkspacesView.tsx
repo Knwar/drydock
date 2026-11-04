@@ -1,11 +1,15 @@
 // Workspaces, built in: the sidebar section, the list, starting one (a folder
 // on disk, a new folder, or a git repository cloned into one), and a
-// workspace's page with its modules as tabs (packages place them in the
-// workspace.tabs slot) and its overview cards (workspace.overview.cards).
-import type { Entity, FolderChoice } from '@drydock/sdk';
-import { useEffect, useState, type ReactNode } from 'react';
+// workspace's page: its chat with its PM (Home's layout, with the phase, the
+// Brief, the team and the verticals beside it), the Brief, its modules as tabs
+// (packages place them in the workspace.tabs slot) and its overview
+// (workspace.overview.cards). Also the cards the PM posts: the Brief, the
+// proposed team, a proposed vertical.
+import type { Entity, FolderChoice, MemberCard, Post, ScopeInfo, WorkspaceState } from '@drydock/sdk';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { View } from '../components/Catalog';
-import { ScopeFeed } from '../components/ScopeFeed';
+import { Markdown } from '../components/Markdown';
+import { Composer, PostView, Sheet } from './HomeView';
 import { api, message, useQuery } from '../lib/api';
 import { go, href } from '../lib/router';
 import { inSlot, useUi } from '../lib/ui';
@@ -282,56 +286,286 @@ function FolderPanel({ w }: { w: Entity }) {
   );
 }
 
-export function WorkspacePage({ id }: { id: string }) {
+const PHASE: Record<string, [string, string]> = {
+  kickoff: ['Kickoff', 'The PM is gathering the requirements. It ends when you approve the Brief.'],
+  discovery: ['Discovery', 'The PM is reading the folder to understand it. It ends when you approve the Brief.'],
+  active: ['Under way', 'The Brief is approved. The PM keeps it current and builds the team as the work grows.'],
+};
+
+/** A workspace: its chat with the PM (Home's layout), the Brief, its modules as tabs (workspace.tabs), and its overview. */
+export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: string; open?: string }) {
   const w = useQuery(() => api.call('entities.get', { collection: 'workspaces', id }), [id], ['workspaces']);
   const ui = useUi();
-  const [tab, setTab] = useState('overview');
-  const [error, setError] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
-  useEffect(() => setTab('overview'), [id]);
   if (w.error) return <div className="page error">{w.error}</div>;
   if (w.data === null) return <div className="page muted">There is no such workspace.</div>;
   if (!w.data) return <div className="page muted">Loading…</div>;
   const ws = w.data;
-  const context = { workspace: id };
   const placed = inSlot(ui.data, 'workspace.tabs');
-  const tabs: { key: string; label: string; render: () => ReactNode }[] = [
-    {
-      key: 'overview',
-      label: 'Overview',
-      render: () => (
-        <div className="stack">
-          <FolderPanel w={ws} />
-          {inSlot(ui.data, 'workspace.overview.cards').map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={context} />)}
-          {ws.props.status !== 'archived' && (
-            <div className="row">
-              {asking && <span className="muted">Archive {String(ws.props.name)}?</span>}
-              <button className="btn danger" onClick={() => (asking ? api.call('workspaces.archive', { id }).then(() => setAsking(false), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, archive' : 'Archive workspace'}</button>
-              {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
-            </div>
-          )}
-          {error && <div className="error">{error}</div>}
-        </div>
-      ),
-    },
-    { key: 'activity', label: 'Activity', render: () => <ScopeFeed scope={`workspaces/${id}`} /> },
-    ...placed.map((p) => ({ key: `${p.package}:${p.id}`, label: p.label ?? p.id, render: () => <View pkg={p.package} view={p.view!} context={context} /> })),
+  const tabs = [
+    { key: 'chat', label: 'Chat' },
+    { key: 'brief', label: 'Brief' },
+    ...placed.map((p) => ({ key: `${p.package}.${p.id}`, label: p.label ?? p.id })),
+    { key: 'overview', label: 'Overview' },
   ];
   const current = tabs.find((t) => t.key === tab) ?? tabs[0];
+  const phase = PHASE[String(ws.props.phase ?? 'kickoff')] ?? PHASE.kickoff;
+  const header = (
+    <header className="ws-head">
+      <div className="row" style={{ gap: 10 }}>
+        <h1 style={{ margin: 0, fontSize: 22 }}>{String(ws.props.name)}</h1>
+        <span className={`pill ${ws.props.phase === 'active' ? 'g' : 'a'}`} title={phase[1]}>{phase[0]}</span>
+        {ws.props.status !== 'active' && <span className="muted">{String(ws.props.status)}</span>}
+      </div>
+      {ws.props.description ? <div className="muted" style={{ whiteSpace: 'pre-wrap' }}>{String(ws.props.description)}</div> : null}
+      <nav className="tabs" role="tablist" style={{ margin: '10px 0 0' }}>
+        {tabs.map((t) => (
+          <a key={t.key} role="tab" aria-selected={t === current} className={t === current ? 'on' : undefined} href={href('workspaces', id, t.key)}>{t.label}</a>
+        ))}
+      </nav>
+    </header>
+  );
+  if (current.key === 'chat') return <WorkspaceChat ws={ws} header={header} open={open} />;
+  const slotted = placed.find((p) => `${p.package}.${p.id}` === current.key);
+  let body: ReactNode;
+  if (current.key === 'brief') body = <BriefView id={id} />;
+  else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
+  else body = <Overview ws={ws} />;
   return (
     <div className="page pkg">
-      <div className="row">
-        <h1>{String(ws.props.name)}</h1>
-        <span className="muted">{String(ws.props.status)}</span>
+      {header}
+      <div className="tab-body" style={{ marginTop: 18 }}>{body}</div>
+    </div>
+  );
+}
+
+function Overview({ ws }: { ws: Entity }) {
+  const ui = useUi();
+  const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  return (
+    <div className="stack">
+      <FolderPanel w={ws} />
+      {inSlot(ui.data, 'workspace.overview.cards').map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={{ workspace: ws.id }} />)}
+      {ws.props.status !== 'archived' && (
+        <div className="row">
+          {asking && <span className="muted">Archive {String(ws.props.name)}?</span>}
+          <button className="btn danger" onClick={() => (asking ? api.call('workspaces.archive', { id: ws.id }).then(() => setAsking(false), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, archive' : 'Archive workspace'}</button>
+          {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
+        </div>
+      )}
+      {error && <div className="error">{error}</div>}
+    </div>
+  );
+}
+
+function WorkspaceChat({ ws, header, open }: { ws: Entity; header: ReactNode; open?: string }) {
+  const scope = `workspaces/${ws.id}`;
+  const feed = useQuery(() => api.call('home.feed', { scope, limit: 200 }), [scope], ['posts']);
+  const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 200 }), [], ['sessions']);
+  const state = useQuery(() => api.call('workspaces.state', { id: ws.id }), [ws.id, String(ws.props.phase)], ['workspaces', 'agent_profiles']);
+  const team = useQuery(() => api.call('scopes.get', { scope }), [scope], ['assignments', 'agent_profiles']);
+  const end = useRef<HTMLDivElement>(null);
+  const posts = feed.data ?? [];
+  const sheet = open ? posts.find((p) => p.id === open) : undefined;
+  const mine = (sessions.data ?? []).filter((s) => s.props.scope === scope);
+  const busy = new Set(mine.filter((s) => ['starting', 'running', 'waiting'].includes(String(s.props.status))).map((s) => s.id));
+  const answered = new Set(posts.filter((p) => p.author !== 'user' && p.kind === 'text' && p.session).map((p) => p.session));
+  const pm = state.data?.pm ?? null;
+  // the PM speaks first (no message of the user's before it): say so while it does
+  const opening = mine.find((s) => busy.has(s.id) && !answered.has(s.id) && !posts.some((p) => p.author === 'user' && p.session === s.id));
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' });
+  }, [posts.length]);
+  return (
+    <div className="hm">
+      <div className="hm-main">
+        <div className="ws-chat-head">{header}</div>
+        <section className="hm-feed" aria-label="Conversation" aria-live="polite">
+          {feed.data && posts.length === 0 && !opening && <div className="muted hm-empty">{pm ? `Talk to ${pm.name}, this workspace’s PM: what you want, decisions, questions.` : 'This workspace has no PM.'}</div>}
+          {posts.map((p) => <PostView key={p.id} post={p} open={() => go('workspaces', ws.id, 'chat', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
+          {opening && <div className="muted hm-typing">{pm?.name ?? 'The PM'} is {posts.some((p) => p.author !== 'user') ? 'working' : ws.props.phase === 'discovery' ? 'reading the folder' : 'getting started'}…</div>}
+          <div ref={end} />
+        </section>
+        <Composer workspace={ws.id} pm={pm?.id ?? null} team={(team.data?.assignments ?? []).map((a) => a.profile)} />
       </div>
-      {ws.props.description ? <p className="muted" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{String(ws.props.description)}</p> : null}
-      <div className="tabs" role="tablist">
-        {tabs.map((t) => (
-          <button key={t.key} role="tab" aria-selected={t === current} className={t === current ? 'on' : undefined} onClick={() => setTab(t.key)}>{t.label}</button>
+      {sheet ? <Sheet post={sheet} close={() => go('workspaces', ws.id, 'chat')} /> : <WorkspaceRail ws={ws} state={state.data} team={team.data} posts={posts} />}
+    </div>
+  );
+}
+
+function WorkspaceRail({ ws, state, team, posts }: { ws: Entity; state: WorkspaceState | undefined; team: ScopeInfo | undefined; posts: Post[] }) {
+  const phase = PHASE[state?.phase ?? 'kickoff'];
+  const [vertical, setVertical] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const brief = state?.brief.trim() ?? '';
+  const words = brief ? brief.split(/\s+/).length : 0;
+  const proposed = posts.filter((p) => p.card?.kind === 'team' && (p.card.data as { members: { status: string }[] }).members.some((m) => m.status === 'proposed'));
+  const verticals = state?.verticals ?? [];
+  const setV = (list: string[]) => api.call('workspaces.setVerticals', { id: ws.id, verticals: list }).then(() => setError(null), (e) => setError(message(e)));
+  return (
+    <aside className="hm-rail" aria-label="About this workspace">
+      <section>
+        <div className="row hm-rail-h"><b>Phase</b><span className={`pill ${state?.phase === 'active' ? 'g' : 'a'}`}>{phase[0]}</span></div>
+        <div className="card hm-rail-card stack" style={{ gap: 6, fontSize: 13 }}>
+          <div className="muted">{phase[1]}</div>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <a href={href('workspaces', ws.id, 'brief')}>{words ? `The Brief · ${words} words` : 'No Brief yet'}</a>
+            {state && state.phase !== 'active' && words > 0 && <button className="btn primary" onClick={() => api.call('workspaces.approveBrief', { id: ws.id }).catch((e) => setError(message(e)))}>Approve</button>}
+          </div>
+        </div>
+      </section>
+      <section>
+        <div className="row hm-rail-h"><b>Team</b><span className="muted">{team?.assignments.length ?? 0}</span></div>
+        <div className="card hm-rail-card">
+          {team?.assignments.length === 0 && <div className="muted">Nobody yet.</div>}
+          {team?.assignments.map((a) => (
+            <div key={a.id} className="hm-rail-item" style={{ flexDirection: 'column', gap: 2 }}>
+              <div className="row" style={{ gap: 6 }}><b>{a.name}</b><span className="pill">{a.role === 'lead' ? 'PM' : a.role}</span></div>
+              <span className="muted" style={{ fontSize: 12 }}>reports to {a.reportsTo}</span>
+              {a.headline && <span style={{ fontSize: 12 }}>{a.headline}</span>}
+            </div>
+          ))}
+          {proposed.map((p) => <a key={p.id} className="hm-rail-item" href={href('workspaces', ws.id, 'chat', p.id)}><span className="pill a">proposed</span>{(p.card!.data as { members: { status: string }[] }).members.filter((m) => m.status === 'proposed').length} members wait for you</a>)}
+        </div>
+      </section>
+      <section>
+        <div className="row hm-rail-h"><b>Verticals</b><span className="muted">{verticals.length}</span></div>
+        <div className="card hm-rail-card stack" style={{ gap: 8 }}>
+          {verticals.length === 0 && <div className="muted" style={{ fontSize: 13 }}>None yet. Each card on the board can belong to one.</div>}
+          {verticals.length > 0 && (
+            <div className="row" style={{ gap: 4 }}>
+              {verticals.map((v) => <span key={v} className="pill">{v} <button className="hm-x" aria-label={`Remove ${v}`} onClick={() => setV(verticals.filter((x) => x !== v))}>✕</button></span>)}
+            </div>
+          )}
+          <form className="row" onSubmit={(e) => (e.preventDefault(), vertical.trim() && setV([...verticals, vertical.trim()]).then(() => setVertical('')))}>
+            <label htmlFor="ws-v" className="sr-only">New vertical</label>
+            <input id="ws-v" className="input" style={{ flex: 1 }} placeholder="Add a vertical" value={vertical} onChange={(e) => setVertical(e.target.value)} />
+            <button className="btn" disabled={!vertical.trim()}>Add</button>
+          </form>
+        </div>
+      </section>
+      <section>
+        <div className="row hm-rail-h"><b>Folder</b></div>
+        <div className="card hm-rail-card" style={{ fontSize: 12 }}>
+          {ws.props.folder ? <span className="mono" style={{ wordBreak: 'break-all' }}>{String(ws.props.folder)}</span> : <span className="muted">None yet.</span>} <a href={href('workspaces', ws.id, 'overview')}>Overview</a>
+        </div>
+      </section>
+      {error && <div className="error">{error}</div>}
+    </aside>
+  );
+}
+
+function BriefView({ id }: { id: string }) {
+  const state = useQuery(() => api.call('workspaces.state', { id }), [id], ['workspaces']);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const s = state.data;
+  if (state.error) return <div className="error">{state.error}</div>;
+  if (!s) return <div className="muted">Loading…</div>;
+  const act = (fn: () => Promise<unknown>) => fn().then(() => (setError(null), state.reload()), (e) => setError(message(e)));
+  return (
+    <div className="stack" style={{ maxWidth: 820 }}>
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <span className="muted">{s.phase === 'active' ? 'Approved. The PM keeps it current as requirements change.' : s.brief.trim() ? 'A draft: the PM fills it in as you talk. Approve it to end the first phase.' : 'Empty so far: the PM writes it as you talk in Chat.'}</span>
+        <span className="row">
+          {draft === null ? <button className="btn" onClick={() => setDraft(s.brief)}>Edit</button> : null}
+          {s.phase !== 'active' && s.brief.trim() && draft === null && <button className="btn primary" onClick={() => act(() => api.call('workspaces.approveBrief', { id }))}>Approve the Brief</button>}
+        </span>
+      </div>
+      {draft === null ? (
+        s.brief.trim() ? <div className="card"><Markdown text={s.brief} /></div> : null
+      ) : (
+        <>
+          <label htmlFor="ws-brief" className="sr-only">The Brief</label>
+          <textarea id="ws-brief" className="input mono" rows={24} value={draft} onChange={(e) => setDraft(e.target.value)} style={{ width: '100%', boxSizing: 'border-box' }} />
+          <div className="row">
+            <button className="btn primary" onClick={() => act(async () => { await api.call('workspaces.setBrief', { id, text: draft }); setDraft(null); })}>Save</button>
+            <button className="btn" onClick={() => setDraft(null)}>Cancel</button>
+          </div>
+        </>
+      )}
+      {error && <div className="error">{error}</div>}
+    </div>
+  );
+}
+
+// ── what the PM posts ──
+
+/** The Brief, ready for approval. */
+export function BriefCard({ post }: { post: Post }) {
+  const data = (post.card?.data ?? {}) as { workspace: string; summary?: string };
+  const state = useQuery(() => api.call('workspaces.state', { id: data.workspace }), [data.workspace], ['workspaces']).data;
+  const [error, setError] = useState<string | null>(null);
+  const done = state?.phase === 'active';
+  return (
+    <article className={`card hm-card${done ? '' : ' hm-wait'}`} aria-label="The Brief">
+      <div className="row"><span className={`pill ${done ? 'g' : 'a'}`}>{done ? 'Brief approved' : 'Brief ready'}</span><b>{post.authorName}</b></div>
+      <div style={{ margin: '6px 0' }}>{data.summary || post.summary}</div>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <a className="btn" href={href('workspaces', data.workspace, 'brief')}>Read the Brief</a>
+        {state && !done && <button className="btn primary" onClick={() => api.call('workspaces.approveBrief', { id: data.workspace }).catch((e) => setError(message(e)))}>Approve</button>}
+      </div>
+      {error && <div className="error">{error}</div>}
+    </article>
+  );
+}
+
+/** Proposed team members: add one, turn one down, or add all. */
+export function TeamCard({ post }: { post: Post }) {
+  const data = (post.card?.data ?? {}) as { why?: string; members: MemberCard[] };
+  const [error, setError] = useState<string | null>(null);
+  const decide = (index: number | undefined, add: boolean) => api.call('workspaces.decideMember', { post: post.id, ...(index === undefined ? {} : { index }), add }).then(() => setError(null), (e) => setError(message(e)));
+  const open = data.members.filter((m) => m.status === 'proposed').length;
+  return (
+    <article className={`card hm-card${open ? ' hm-wait' : ''}`} aria-label="Proposed team">
+      <div className="row"><span className={`pill ${open ? 'a' : 'g'}`}>Team</span><b>{post.authorName}</b><span className="muted" style={{ fontSize: 13 }}>proposes {data.members.length === 1 ? 'a member' : `${data.members.length} members`}</span></div>
+      {data.why && <div className="muted" style={{ margin: '6px 0', fontSize: 13 }}>{data.why}</div>}
+      <div className="stack" style={{ gap: 8, marginTop: 8 }}>
+        {data.members.map((m, i) => (
+          <div key={i} className="ws-member">
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <span className="row" style={{ gap: 6 }}><b>{m.name}</b><span className="pill">{m.role}</span><span className="muted" style={{ fontSize: 12 }}>reports to {m.reportsTo}{m.reuse ? ` · an agent you have` : ''}</span></span>
+              {m.status === 'proposed' ? (
+                <span className="row" style={{ gap: 4 }}>
+                  <button className="btn" onClick={() => decide(i, false)}>Turn down</button>
+                  <button className="btn primary" onClick={() => decide(i, true)}>Add</button>
+                </span>
+              ) : (
+                <span className={`pill ${m.status === 'added' ? 'g' : ''}`}>{m.status === 'added' ? 'added' : 'turned down'}</span>
+              )}
+            </div>
+            <div style={{ fontSize: 13 }}>{m.soul}</div>
+            {m.why && <div className="muted" style={{ fontSize: 12 }}>{m.why}</div>}
+          </div>
         ))}
       </div>
-      <div className="tab-body">{current.render()}</div>
-    </div>
+      {open > 1 && <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}><button className="btn primary" onClick={() => decide(undefined, true)}>Add all {open}</button></div>}
+      {error && <div className="error">{error}</div>}
+    </article>
+  );
+}
+
+/** A proposed vertical. */
+export function VerticalCard({ post }: { post: Post }) {
+  const data = (post.card?.data ?? {}) as { name: string; why?: string; status: string };
+  const [error, setError] = useState<string | null>(null);
+  const decide = (add: boolean) => api.call('workspaces.decideVertical', { post: post.id, add }).then(() => setError(null), (e) => setError(message(e)));
+  return (
+    <article className={`card hm-card${data.status === 'proposed' ? ' hm-wait' : ''}`} aria-label="Proposed vertical">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <span className="row" style={{ gap: 6 }}><span className="pill">Vertical</span><b>{data.name}</b><span className="muted" style={{ fontSize: 13 }}>{post.authorName} proposes it</span></span>
+        {data.status === 'proposed' ? (
+          <span className="row" style={{ gap: 4 }}>
+            <button className="btn" onClick={() => decide(false)}>Turn down</button>
+            <button className="btn primary" onClick={() => decide(true)}>Add</button>
+          </span>
+        ) : (
+          <span className={`pill ${data.status === 'added' ? 'g' : ''}`}>{data.status === 'added' ? 'added' : 'turned down'}</span>
+        )}
+      </div>
+      {data.why && <div className="muted" style={{ marginTop: 4, fontSize: 13 }}>{data.why}</div>}
+      {error && <div className="error">{error}</div>}
+    </article>
   );
 }
 

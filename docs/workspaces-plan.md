@@ -49,19 +49,26 @@ Each milestone is usable on its own and ends with its own check.
   - On a copy of the user's library: Punjab Garage became a workspace, Board upgraded 0.1.0 → 0.5.0 (waiting for approval), Projects removed with its data archived. In the browser: a workspace cloned from a git repository into a chosen folder; its Board; a card written into the folder.
   - Not built: agents cannot create or archive workspaces yet (the Projects tools did that); W2 gives the PM what it needs
 
-### W2. The workspace's home and its PM
-- [ ] The workspace page: the feed and chat (Home's layout) with the PM; Board and other modules as tabs
-- [ ] The PM: created with each workspace from a PM template; the workspace's lead; reports to the main agent
-- [ ] The phase on the workspace (kickoff, discovery, active). The Brief note in the folder; the Brief's approval card ends the first phase
-- [ ] Kickoff questions, a few at a time; Discovery's bounded read of the folder
-- **Check:** with real Claude Code, a new workspace goes through Kickoff to an approved Brief, and a cloned repository through Discovery.
+### W2. The workspace's home and its PM: done
+- [x] The workspace page: Chat (Home's layout: the feed, the message box talking to the PM, the team listed first in "Talk to"), Brief, the modules' tabs (Board), Overview; beside the chat, the phase, the Brief, the team, the verticals and the folder
+- [x] The PM (`host/src/pm.ts`): made with each workspace (`<Name> PM`, from a PM template soul) and assigned as its lead, reporting to the main agent; on start, every active workspace gets one. `workspaces.create { pm: false }` makes one without
+- [x] The phase on the workspace (`kickoff`, `discovery`, `active`): a folder with work in it starts with Discovery, anything else with Kickoff. The Brief is Markdown in `<folder>/.drydock/brief.md`; `submit_brief` posts its approval card; approving it ends the first phase and wakes the PM to propose the team
+- [x] Each message is a fresh run with what the workspace says about itself: the phase's instructions, the Brief, the team, the verticals, the recent thread. Kickoff asks two or three questions at a time; Discovery reads at most about 15 files with its file tools and `git log`
+- [x] A permission an agent asks for in a conversation is posted in that conversation (a workspace's chat), not only on Home
+- **Check: passed** with real Claude Code (throwaway library): a new workspace's PM opened Kickoff with three questions, wrote a full Brief from two answers, asked for approval; approved, it proposed a team of four and three verticals. A cloned repository went through Discovery: the PM read it, wrote the Brief, noticed the API would not start, proposed verticals (API, Mobile) and a team, and asked its open questions. Tests: `test/pm.test.ts`
 
-### W3. The team
-- [ ] `propose_members` (PM only): a team card with each member (role, soul, skill, model, reports to); approve one, turn one down, **Add all**
-- [ ] On approval: create or reuse the agent, assign its role; the hierarchy shows on the workspace page
-- **Check:** tests for approving one member, all members, and turning one down; with a real agent, the PM proposes a team after Kickoff.
+### W3. The team: done
+- [x] `propose_members` (PM only): a team card with each member (role, soul, why, whom it reports to; optionally an agent to reuse, a skill, an engine, a model); add one, turn one down, **Add all**
+- [x] On adding: the agent is made (or reused) and assigned its role on the workspace; the rail shows the team with whom each reports to. A worker reports to a senior before a reviewer
+- **Check: passed.** Tests: adding one, turning one down, adding the rest, and the resulting hierarchy. In the browser: Add all on the PM's proposed team of four
 
-### W4. Verticals
-- [ ] Verticals on the workspace; `propose_vertical` (PM only) as an approval card
-- [ ] A card's `vertical` (one); Board: a filter, and lanes grouped by vertical
-- **Check:** tests for proposing, approving, and assigning cards; in the browser, Board filtered and grouped.
+### W4. Verticals: done
+- [x] Verticals on the workspace; `propose_vertical` (PM only) as an approval card; added or removed by hand beside the chat
+- [x] A card's `vertical` (one; Board 0.6). Board: a filter, "Group by vertical" (a row of lanes per vertical), a tag on each card, the vertical chosen when editing; a new card belongs to the vertical being shown
+- **Check: passed.** Tests: proposing, adding, a duplicate refused, setting the list, cards queried by vertical. In the browser: Board filtered and grouped by vertical
+
+## Not built yet
+
+- Agents cannot create or archive workspaces (the Projects tools did); the main agent can show a workspace card.
+- Agents are not tied to verticals; verticals do not have their own leads.
+- The Brief is a file, not a note: it has no links or backlinks.

@@ -18,6 +18,7 @@ import { git, isRepo } from './git.js';
 import type { HookBus } from './hook-bus.js';
 import { isInside } from './library.js';
 import type { PackageManager } from './package-manager.js';
+import type { Pm } from './pm.js';
 import type { Scopes } from './scopes.js';
 import type { Store } from './store.js';
 import type { Watcher } from './watcher.js';
@@ -44,6 +45,7 @@ export interface WorkspacesDeps {
   scopes: () => Scopes;
   watcher: () => Watcher | null;
   manager: () => PackageManager;
+  pm: () => Pm;
   kick: () => void;
   log: (msg: string, data?: object) => void;
 }
@@ -169,7 +171,7 @@ export class Workspaces {
 
   // ── the workspace itself ──
 
-  async create(input: { name: string; description?: string; folder?: FolderChoice; git: boolean }, caller: Caller): Promise<Entity> {
+  async create(input: { name: string; description?: string; folder?: FolderChoice; git: boolean; pm?: boolean }, caller: Caller): Promise<Entity> {
     if (input.folder) this.checkPath(input.folder.path);
     const draft: WorkspaceDraft = { name: input.name.trim(), ...(input.description?.trim() ? { description: input.description.trim() } : {}), status: 'active', started: today(), ...(input.folder ? { folder: expand(input.folder.path) } : {}) };
     const out = await this.d.bus.filter('workspace.create.before', { workspace: draft, caller });
@@ -183,13 +185,25 @@ export class Workspaces {
     }
     const again = folder ? this.stamped(folder) : null;
     const id = again && !this.d.store.index.get('workspaces', again) ? again : newId();
-    const saved = this.d.store.write('workspaces', id, { ...fields, name: fields.name || draft.name, status: fields.status ?? 'active', ...(folder ? { folder } : {}) }, null, caller);
+    // a folder with work in it is discovered first; anything else starts with Kickoff
+    const phase = this.d.pm().firstPhase(folder);
+    const saved = this.d.store.write('workspaces', id, { ...fields, name: fields.name || draft.name, status: fields.status ?? 'active', phase, ...(folder ? { folder } : {}) }, null, caller);
     if (folder) {
       this.stamp(folder, id, String(saved.props.name));
       this.mount(id, folder);
     }
     this.d.store.index.appendEvent('workspace.create.after', { workspace: draftOf(saved), caller });
     this.d.kick();
+    if (input.pm !== false) {
+      // its PM, who opens the first phase in the workspace's thread
+      const pm = this.d.pm();
+      try {
+        pm.ensure(id);
+        void pm.begin(id).catch((e) => this.d.log('the PM could not start', { workspace: id, error: String(e) }));
+      } catch (e) {
+        this.d.log('could not give the workspace its PM', { workspace: id, error: String(e) });
+      }
+    }
     return saved;
   }
 

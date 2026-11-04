@@ -179,13 +179,38 @@ const REPORT_TOOL: Tool = {
   ),
 };
 
+/** A workspace's PM: the Brief, the team, the verticals. */
+const PM_TOOLS: Tool[] = [
+  { name: 'write_brief', description: 'Replace the workspace’s Brief with this whole text (Markdown, with its headings; open questions under "Open questions"). Rewrite it whenever you learn something.', inputSchema: object({ text: str('the whole Brief') }, ['text']) },
+  { name: 'submit_brief', description: 'Ask the user to approve the Brief: it ends Kickoff or Discovery. Only when every heading has an answer or an agreed open question.', inputSchema: object({ summary: str('one or two sentences on what it says') }) },
+  {
+    name: 'propose_members',
+    description: 'Propose members for the workspace’s team, on one card the user decides from (one by one, or all). Under you: a senior or reviewer reports to you; a worker to the senior or reviewer when there is one. Reuse an agent Drydock already has (see catalog) when one fits.',
+    inputSchema: object(
+      {
+        members: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { name: str('its name: letters, digits, spaces, _ and -'), role: str('senior, reviewer or worker'), soul: str('who it is and what it is there for, a few sentences'), why: str('why the team needs it now'), reuse: str('optional: an existing agent’s name to put on the team instead'), skill: str('optional: a skill by name'), engine: str('optional: an agent option, e.g. claude:cli or codex:cli'), model: str('optional: a model') },
+            required: ['name', 'role', 'soul'],
+          },
+        },
+        why: str('optional: why this team, in a sentence'),
+      },
+      ['members'],
+    ),
+  },
+  { name: 'propose_vertical', description: 'Propose a new vertical: a line of work the workspace’s cards belong to (Web, API, Mobile; YouTube scripts). The user approves it.', inputSchema: object({ name: str('a short name'), why: str('what it covers') }, ['name']) },
+];
+
 /** Serve MCP on stdio until the client goes away. */
 export async function runMcp({ url, token }: { url: string; token: string }): Promise<void> {
   const api = createClient(url, token);
   // a session that runs as an agent gets the tools to keep its memory
   const me = await api.call('profiles.me').catch(() => ({ profile: null }));
   const memoryTools = me.profile ? MEMORY_TOOLS : [];
-  const homeTools = me.profile ? [...HOME_TOOLS, ...(me.profile.delegates ? [DELEGATE_TOOL] : []), ...(me.profile.scope !== 'home' ? [REPORT_TOOL, ...CHANGE_TOOLS] : [])] : [];
+  const homeTools = me.profile ? [...HOME_TOOLS, ...(me.profile.delegates ? [DELEGATE_TOOL] : []), ...(me.profile.scope !== 'home' ? [REPORT_TOOL, ...CHANGE_TOOLS] : []), ...(me.profile.pm ? PM_TOOLS : [])] : [];
   let packageTools: Result<'tools.list'> = [];
   const loadTools = async () => {
     try {
@@ -240,6 +265,14 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
             }
             return ok({ title: info.title, status: info.changeset.props.status, versions: info.versions, comments: info.comments, changes: diffs.join('\n\n') });
           }
+          case 'write_brief':
+            return ok(await api.call('pm.writeBrief', { text: String(args.text ?? '') }));
+          case 'submit_brief':
+            return ok(await api.call('pm.submitBrief', { summary: String(args.summary ?? '') }));
+          case 'propose_members':
+            return ok(await api.call('pm.proposeMembers', { members: Array.isArray(args.members) ? args.members : [], why: String(args.why ?? '') }));
+          case 'propose_vertical':
+            return ok(await api.call('pm.proposeVertical', { name: String(args.name ?? ''), why: String(args.why ?? '') }));
           case 'report':
             return ok(await api.call('scopes.report', { headline: String(args.headline), ...(args.summary ? { summary: String(args.summary) } : {}), issues: Array.isArray(args.issues) ? args.issues : [] }));
         }

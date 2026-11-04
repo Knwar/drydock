@@ -9,7 +9,7 @@ export const WORKSPACES_SCHEMA: CollectionSchema = {
   name: 'workspaces',
   title: 'Workspaces',
   owner: 'core',
-  version: 1,
+  version: 2,
   views: [],
   fields: {
     name: { type: 'text', required: true, multiple: false, description: 'Name' },
@@ -17,8 +17,43 @@ export const WORKSPACES_SCHEMA: CollectionSchema = {
     status: { type: 'select', required: true, options: ['active', 'paused', 'archived'], multiple: false, description: 'Status' },
     started: { type: 'date', required: false, multiple: false, description: 'Started' },
     folder: { type: 'text', required: false, multiple: false, description: 'Its folder on this machine (absolute); its records live in <folder>/.drydock/' },
+    phase: { type: 'select', required: false, options: ['kickoff', 'discovery', 'active'], multiple: false, description: 'Kickoff (a new workspace: gathering requirements), discovery (an existing folder: understanding it), active (the Brief is approved)' },
+    verticals: { type: 'text', required: false, multiple: true, description: 'Its lines of work (Web, API, Mobile…); each card belongs to one' },
   },
 };
+
+export const Phase = z.enum(['kickoff', 'discovery', 'active']);
+export type Phase = z.infer<typeof Phase>;
+
+/** A member the PM proposes for the workspace's team. */
+export const ProposedMember = z.object({
+  name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$/, 'letters, digits, spaces, _ and - (at most 40)'),
+  /** under the PM (the workspace's lead): senior and reviewer report to the PM; a worker to a senior or reviewer when there is one */
+  role: z.enum(['senior', 'reviewer', 'worker']),
+  /** what the member is there for: a short soul */
+  soul: z.string().min(1).max(4000),
+  why: z.string().max(1000).default(''),
+  /** an agent already in Drydock to put on the team instead of making a new one (its id or name) */
+  reuse: z.string().optional(),
+  /** a skill by name, an agent option (claude:cli, codex:cli…) and a model; left out: none and the defaults */
+  skill: z.string().optional(),
+  engine: z.string().optional(),
+  model: z.string().optional(),
+});
+export type ProposedMember = z.infer<typeof ProposedMember>;
+
+/** A proposed member on the team card, with what became of it. */
+export const MemberCard = ProposedMember.extend({ status: z.enum(['proposed', 'added', 'declined']), reportsTo: z.string(), agent: z.string().optional() });
+export type MemberCard = z.infer<typeof MemberCard>;
+
+/** What a workspace's page shows beside its chat. */
+export const WorkspaceState = z.object({
+  phase: Phase,
+  brief: z.string(),
+  pm: z.object({ id: z.string(), name: z.string() }).nullable(),
+  verticals: z.array(z.string()),
+});
+export type WorkspaceState = z.infer<typeof WorkspaceState>;
 
 /** A workspace as the hooks see it. */
 export const WorkspaceDraft = z.object({

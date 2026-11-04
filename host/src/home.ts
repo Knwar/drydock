@@ -48,8 +48,9 @@ export class Home {
     d.agents.onWaiting((session, pending) => {
       const s = this.d.store.index.get('sessions', session);
       if (!s) return;
-      // what waits on the user is posted on Home, whatever scope the agent works in
-      this.post('home', { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)} asks: ${pending.title}`, card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options } }, follows: `sessions/${session}`, session });
+      // what waits on the user is posted on Home, whatever scope the agent works in; in a conversation (a workspace's chat), there
+      const where = s.props.origin === 'home' && typeof s.props.scope === 'string' ? s.props.scope : 'home';
+      this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)} asks: ${pending.title}`, card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options } }, follows: `sessions/${session}`, session });
     });
   }
 
@@ -121,13 +122,26 @@ ${lines(recent.map((p) => `${p.authorName}: ${cut((p.text ?? p.summary ?? '').re
   async send(text: string, to: string | undefined, attachments: string[]): Promise<{ post: string; session: string }> {
     const profile = this.d.store.index.get('agent_profiles', to ?? MAIN);
     if (!profile) throw new HomeError(`no agent ${to}`, 'not-found');
-    for (const a of attachments) if (!existsSync(a)) throw new HomeError(`${a} is not there`, 'not-found');
     // the digest first: it tells what was going on before this message, not the message again
-    const digest = profile.props.main ? `${this.digest()}\n\n` : '';
-    const post = this.post('home', { author: 'user', authorName: 'You', kind: 'text', text: attachments.length ? `${text}\n\n${attachments.map((a) => `📎 ${basename(a)}`).join('\n')}` : text });
-    const prompt = `${digest}The user says:\n${text}${attachments.length ? `\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}` : ''}`;
-    const { session } = await this.d.agents.run({ prompt, profile: profile.id, worktree: false }, { kind: 'user' }, true, true, { title: cut(text.replace(/\s+/g, ' '), 80), props: { scope: 'home', origin: 'home' } });
-    this.d.store.write('posts', post, { ...this.d.store.index.get('posts', post)!.props, session }, null, { kind: 'daemon' });
+    const out = await this.converse({ scope: 'home', profile: profile.id, context: profile.props.main ? this.digest() : null, text, attachments });
+    return { post: out.post!, session: out.session };
+  }
+
+  /**
+   * A message to an agent in a scope (Home, or a workspace): posted there, then a
+   * fresh run with what the scope says about itself (`context`); its answer is
+   * posted back there. With no text, the agent speaks first (a workspace's PM
+   * opening its first phase).
+   */
+  async converse(c: { scope: string; profile: string; context: string | null; text: string | null; attachments?: string[]; cwd?: string | null; role?: string; title?: string }): Promise<{ post: string | null; session: string }> {
+    const attachments = c.attachments ?? [];
+    for (const a of attachments) if (!existsSync(a)) throw new HomeError(`${a} is not there`, 'not-found');
+    const post = c.text === null ? null : this.post(c.scope, { author: 'user', authorName: 'You', kind: 'text', text: attachments.length ? `${c.text}\n\n${attachments.map((a) => `📎 ${basename(a)}`).join('\n')}` : c.text });
+    const said = c.text === null ? '' : `The user says:\n${c.text}${attachments.length ? `\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}` : ''}`;
+    const prompt = [c.context, said].filter(Boolean).join('\n\n');
+    const title = c.title ?? cut((c.text ?? 'Starts').replace(/\s+/g, ' '), 80);
+    const { session } = await this.d.agents.run({ prompt, profile: c.profile, worktree: false, ...(c.cwd ? { cwd: c.cwd } : {}) }, { kind: 'user' }, true, true, { title, props: { scope: c.scope, origin: 'home', ...(c.role ? { role: c.role } : {}) }, ...(c.role === 'lead' ? { delegates: true } : {}) });
+    if (post) this.d.store.write('posts', post, { ...this.d.store.index.get('posts', post)!.props, session }, null, { kind: 'daemon' });
     return { post, session };
   }
 

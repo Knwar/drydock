@@ -1,0 +1,28 @@
+{
+  "access": "granted",
+  "description": "As a workspace’s PM: ask the user to approve the Brief (ends Kickoff or Discovery).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "summary": {
+        "default": "",
+        "type": "string",
+        "maxLength": 2000
+      }
+    }
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post"
+    ],
+    "additionalProperties": false
+  }
+}

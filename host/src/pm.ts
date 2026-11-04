@@ -1,0 +1,326 @@
+// A workspace's PM: one agent per workspace, its lead, reporting to the main
+// agent. It opens the workspace's first phase: Kickoff for a new one
+// (requirement gathering, as an organisation starts a project) or Discovery
+// for a folder that already holds something (understanding it first). Either
+// ends when the user approves the Brief. Then it keeps the Brief current,
+// proposes team members as the work needs them (the user adds one, all, or
+// turns one down) and the workspace's verticals.
+//
+// The Brief is Markdown in <folder>/.drydock/brief.md (in the library's
+// private data for a workspace with no folder).
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { Caller, Entity, MemberCard, Phase, ProposedMember, WorkspaceState } from '@drydock/sdk';
+import { writeAtomic } from './files.js';
+import type { Home } from './home.js';
+import type { Profiles } from './profiles.js';
+import type { Scopes } from './scopes.js';
+import type { Store } from './store.js';
+
+export class PmError extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'invalid' | 'not-found' | 'forbidden' | 'conflict' = 'invalid',
+  ) {
+    super(message);
+  }
+}
+
+const DAEMON: Caller = { kind: 'daemon' };
+
+const SOUL = (ws: string) => `You are the project manager of the workspace "${ws}" in Drydock. You run it the way a good PM runs a project in an organisation: you find out what is wanted before anything is built, keep the Brief true, build the team the work needs, and keep everyone working in order.
+
+You are the workspace's lead. Your team reports to you; you report to the user's main agent (Drydock, on Home). You talk with the user in the workspace's own thread.
+
+Be brief and concrete. Ask a few questions at a time, never a questionnaire. Say what you decided and why in a sentence. When you do not know, say so and ask.`;
+
+const KICKOFF = `Phase: Kickoff. This workspace is new. Gather its requirements the way an organisation starts a project. Find out, two or three questions per message and never all at once:
+- the goal: what it is and why now;
+- who it is for;
+- scope, and what is out of scope;
+- constraints (technical, brand, legal);
+- deadline and budget;
+- how success is measured;
+- risks;
+- stakeholders, and who decides.
+After each answer, rewrite the Brief with \`write_brief\` (the whole Brief, in Markdown, with those headings; what is not known yet goes under "Open questions"). When every heading has an answer or an agreed open question, summarise it and ask the user to approve it with \`submit_brief\`. Do not propose a team before the Brief is approved.`;
+
+const DISCOVERY = `Phase: Discovery. This workspace's folder already holds work. Understand it before asking anything. Read, in its folder: the README, the manifest files (package.json, pyproject.toml, Cargo.toml, go.mod, …), the top two levels of folders, and the last 20 commits. Read files and list folders with your file tools, not shell commands (those ask the user each time); the one command to run is \`git log --oneline -20\`. Read no more than about 15 files. Then:
+- write the Brief with \`write_brief\` from what you found: what it is, how it is built, what state it is in, and "Open questions" for what the files cannot tell;
+- propose the verticals you see (\`propose_vertical\`, one each) and a first team (\`propose_members\`);
+- ask the user your open questions, two or three at a time.
+When they are answered, ask the user to approve the Brief with \`submit_brief\`.`;
+
+const ACTIVE = `Phase: under way (the Brief is approved). Keep the Brief current with \`write_brief\` when requirements change, and tell the user what changed. As the work grows, propose members (\`propose_members\`) when a role is missing, and a vertical (\`propose_vertical\`) when a new line of work appears (a web app that adds an API and a mobile app has three; a channel that adds film scripts has a new one). Put work on the board as cards, each with its vertical (the card's \`vertical\` field), and hand cards to your team with \`delegate\` (an agent, on a card).`;
+
+const name40 = (s: string) => s.replace(/[^A-Za-z0-9 _-]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[^A-Za-z0-9]+/, '').slice(0, 37).trim() || 'Workspace';
+
+export interface PmDeps {
+  store: Store;
+  profiles: () => Profiles;
+  scopes: () => Scopes;
+  home: () => Home;
+  log: (msg: string, data?: object) => void;
+}
+
+export class Pm {
+  constructor(private d: PmDeps) {}
+
+  private ws(id: string): Entity {
+    const w = this.d.store.index.get('workspaces', id);
+    if (!w) throw new PmError(`there is no workspace ${id}`, 'not-found');
+    return w;
+  }
+
+  pmOf(ws: string): Entity | null {
+    return this.d.store.index.query('agent_profiles', { pm: ws }, 5)[0] ?? null;
+  }
+
+  phaseOf(w: Entity): Phase {
+    return (['kickoff', 'discovery', 'active'].includes(String(w.props.phase)) ? w.props.phase : 'kickoff') as Phase;
+  }
+
+  /** A folder with something in it (other than git and Drydock's own) is discovered first; anything else starts with Kickoff. */
+  firstPhase(folder: string | null): Phase {
+    if (!folder || !existsSync(folder)) return 'kickoff';
+    return readdirSync(folder).some((n) => n !== '.git' && n !== '.drydock' && n !== '.DS_Store') ? 'discovery' : 'kickoff';
+  }
+
+  /** The workspace's PM: made (with its soul) and assigned as its lead when it has none. */
+  ensure(wsId: string): Entity {
+    const w = this.ws(wsId);
+    const had = this.pmOf(wsId);
+    if (had) return had;
+    const profiles = this.d.profiles();
+    const taken = new Set(this.d.store.index.list('agent_profiles', 10_000, 0).map((p) => String(p.props.name).toLowerCase()));
+    const base = `${name40(String(w.props.name))} PM`;
+    let name = base;
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base.slice(0, 36)} ${i}`;
+    const saved = profiles.save({ name, soul: SOUL(String(w.props.name)), engine: null, model: null, autonomy: 'ask', skill: null, folder: null, budget: 1500, approval: 'approve' });
+    const pm = this.d.store.write('agent_profiles', saved.id, { ...saved.props, pm: wsId }, null, DAEMON);
+    this.d.scopes().assign(`workspaces/${wsId}`, pm.id, 'lead');
+    return pm;
+  }
+
+  /** Every active workspace has its PM (on start: workspaces made before PMs). */
+  ensureAll(): void {
+    for (const w of this.d.store.index.query('workspaces', { status: 'active' }, 10_000)) {
+      try {
+        this.ensure(w.id);
+      } catch (e) {
+        this.d.log('could not give a workspace its PM', { workspace: w.id, error: String(e) });
+      }
+    }
+  }
+
+  // ── the Brief ──
+
+  private briefFile(w: Entity): string {
+    const folder = w.props.folder;
+    return typeof folder === 'string' && existsSync(folder) ? join(folder, '.drydock', 'brief.md') : join(this.d.store.lib.data, 'briefs', `${w.id}.md`);
+  }
+
+  brief(wsId: string): string {
+    const f = this.briefFile(this.ws(wsId));
+    return existsSync(f) ? readFileSync(f, 'utf8') : '';
+  }
+
+  setBrief(wsId: string, text: string): void {
+    const w = this.ws(wsId);
+    const f = this.briefFile(w);
+    mkdirSync(dirname(f), { recursive: true });
+    writeAtomic(f, text.endsWith('\n') ? text : `${text}\n`);
+    // the workspace changes with it, so whoever shows it hears
+    this.d.store.write('workspaces', wsId, { ...w.props, briefAt: new Date().toISOString() }, null, DAEMON);
+  }
+
+  state(wsId: string): WorkspaceState {
+    const w = this.ws(wsId);
+    const pm = this.pmOf(wsId);
+    return { phase: this.phaseOf(w), brief: this.brief(wsId), pm: pm ? { id: pm.id, name: String(pm.props.name) } : null, verticals: (w.props.verticals as string[] | undefined) ?? [] };
+  }
+
+  /** What an agent in the workspace is told before the user's words: who it is there, the phase, the Brief, the team, the verticals, the recent thread. */
+  context(wsId: string, profile: string): string {
+    const w = this.ws(wsId);
+    const scopes = this.d.scopes();
+    const scope = `workspaces/${wsId}`;
+    const pm = this.pmOf(wsId);
+    const isPm = pm?.id === profile;
+    const team = scopes.assignmentsOf(scope).map((a) => `- ${String(this.d.store.index.get('agent_profiles', String(a.props.profile))?.props.name ?? a.props.profile)} (${a.props.role})`);
+    const verticals = (w.props.verticals as string[] | undefined) ?? [];
+    const recent = this.d.store.index
+      .query('posts', { scope }, 500)
+      .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
+      .slice(-16)
+      .map((p) => `- ${p.props.authorName}: ${String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' ').slice(0, 300)}`);
+    const brief = this.brief(wsId).trim();
+    const phase = this.phaseOf(w);
+    return [
+      `Workspace: ${w.props.name}${w.props.description ? ` — ${w.props.description}` : ''}`,
+      typeof w.props.folder === 'string' ? `Its folder: ${w.props.folder} (you work in it)` : 'It has no folder yet.',
+      isPm ? (phase === 'kickoff' ? KICKOFF : phase === 'discovery' ? DISCOVERY : ACTIVE) : `You are on this workspace's team; ${pm ? `${pm.props.name} is its PM` : 'it has no PM'}. Phase: ${phase}.`,
+      `The Brief:\n${brief ? brief.slice(0, 12_000) : '(empty so far)'}`,
+      `Verticals: ${verticals.length ? verticals.join(', ') : 'none yet'}`,
+      `Team:\n${team.length ? team.join('\n') : '- nobody yet'}`,
+      recent.length ? `Recent in this workspace:\n${recent.join('\n')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  }
+
+  private cwdOf(w: Entity): string | null {
+    return typeof w.props.folder === 'string' && existsSync(w.props.folder) ? w.props.folder : null;
+  }
+
+  /** The user says something in a workspace: to its PM unless they name another agent. */
+  async send(wsId: string, text: string, to: string | undefined, attachments: string[]): Promise<{ post: string; session: string }> {
+    const w = this.ws(wsId);
+    const profile = to ? (this.d.store.index.get('agent_profiles', to) ?? this.d.store.index.list('agent_profiles', 10_000, 0).find((p) => String(p.props.name).toLowerCase() === to.toLowerCase())) : this.ensure(wsId);
+    if (!profile) throw new PmError(`no agent ${to}`, 'not-found');
+    const isPm = profile.props.pm === wsId;
+    const out = await this.d.home().converse({ scope: `workspaces/${wsId}`, profile: profile.id, context: this.context(wsId, profile.id), text, attachments, cwd: this.cwdOf(w), ...(isPm ? { role: 'lead' } : {}) });
+    return { post: out.post!, session: out.session };
+  }
+
+  /** The PM speaks first: it opens the first phase, or picks up after the Brief is approved. */
+  async prompt(wsId: string, words: string, title: string): Promise<string> {
+    const w = this.ws(wsId);
+    const pm = this.ensure(wsId);
+    const { session } = await this.d.home().converse({ scope: `workspaces/${wsId}`, profile: pm.id, context: `${this.context(wsId, pm.id)}\n\n${words}`, text: null, cwd: this.cwdOf(w), role: 'lead', title });
+    return session;
+  }
+
+  begin(wsId: string): Promise<string> {
+    const phase = this.phaseOf(this.ws(wsId));
+    return this.prompt(
+      wsId,
+      phase === 'discovery'
+        ? 'The user just opened this workspace. Start Discovery now: read the folder as above, then write the Brief, and tell the user in a few lines what you found and your first questions.'
+        : 'The user just started this workspace. Start the Kickoff: say who you are in one line, then ask your first two or three questions.',
+      phase === 'discovery' ? 'Discovery' : 'Kickoff',
+    );
+  }
+
+  // ── what the PM does through its tools ──
+
+  /** The workspace whose PM is calling. */
+  private mine(caller: Caller): { ws: Entity; pm: Entity; session: Entity } {
+    const m = caller.kind === 'agent' ? /^session:(.+)$/.exec(caller.id) : null;
+    const session = m ? this.d.store.index.get('sessions', m[1]) : null;
+    const pm = session?.props.profile ? this.d.store.index.get('agent_profiles', String(session.props.profile)) : null;
+    if (!session || !pm || typeof pm.props.pm !== 'string') throw new PmError('only a workspace’s PM does this', 'forbidden');
+    return { ws: this.ws(String(pm.props.pm)), pm, session };
+  }
+
+  private postAs(c: { ws: Entity; pm: Entity; session: Entity }, post: { summary: string; card: { kind: string; data: unknown }; text?: string }): string {
+    return this.d.home().post(`workspaces/${c.ws.id}`, { author: `agent:${c.pm.id}`, authorName: String(c.pm.props.name), kind: 'card', summary: post.summary, card: { package: null, kind: post.card.kind, data: post.card.data }, session: c.session.id });
+  }
+
+  writeBrief(caller: Caller, text: string): void {
+    const c = this.mine(caller);
+    this.setBrief(c.ws.id, text);
+  }
+
+  submitBrief(caller: Caller, summary: string): string {
+    const c = this.mine(caller);
+    if (!this.brief(c.ws.id).trim()) throw new PmError('write the Brief first (write_brief)');
+    if (this.phaseOf(c.ws) === 'active') throw new PmError('the Brief is approved already; keep it current with write_brief');
+    return this.postAs(c, { summary: `The Brief for ${c.ws.props.name} is ready for your approval${summary ? `: ${summary}` : ''}`, card: { kind: 'brief', data: { workspace: c.ws.id, summary } } });
+  }
+
+  async approveBrief(wsId: string): Promise<WorkspaceState> {
+    const w = this.ws(wsId);
+    if (!this.brief(wsId).trim()) throw new PmError('there is no Brief to approve yet', 'conflict');
+    if (this.phaseOf(w) !== 'active') {
+      this.d.store.write('workspaces', wsId, { ...w.props, phase: 'active' }, null, { kind: 'user' });
+      this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: 'Approved the Brief' });
+      await this.prompt(wsId, 'The user approved the Brief. Now propose the first team for it with `propose_members` (a few members, each with its role and why), and the verticals you see with `propose_vertical`. Then say in a few lines what happens next.', 'Proposes the team').catch((e) => this.d.log('the PM could not be woken', { workspace: wsId, error: String(e) }));
+    }
+    return this.state(wsId);
+  }
+
+  proposeMembers(caller: Caller, members: ProposedMember[], why: string): string {
+    const c = this.mine(caller);
+    const scopes = this.d.scopes();
+    const team = scopes.assignmentsOf(`workspaces/${c.ws.id}`);
+    const above = (m: ProposedMember) => {
+      if (m.role !== 'worker') return String(c.pm.props.name);
+      // as the hierarchy has it: a senior before a reviewer
+      const senior = members.find((x) => x.role === 'senior') ?? members.find((x) => x.role === 'reviewer') ?? null;
+      const there = team.find((a) => a.props.role === 'senior') ?? team.find((a) => a.props.role === 'reviewer');
+      return senior ? senior.name : there ? String(this.d.store.index.get('agent_profiles', String(there.props.profile))?.props.name) : String(c.pm.props.name);
+    };
+    const cards: MemberCard[] = members.map((m) => ({ ...m, status: 'proposed', reportsTo: above(m) }));
+    return this.postAs(c, { summary: `${c.pm.props.name} proposes ${members.length === 1 ? 'a member' : `${members.length} members`} for the team: ${members.map((m) => `${m.name} (${m.role})`).join(', ')}`, card: { kind: 'team', data: { workspace: c.ws.id, why, members: cards } } });
+  }
+
+  /** Add (or turn down) one proposed member, or every one still proposed. */
+  decideMember(postId: string, index: number | undefined, add: boolean): { members: { name: string; status: string; agent?: string }[] } {
+    const post = this.d.store.index.get('posts', postId);
+    const card = post?.props.card as { kind?: string; data?: { workspace: string; members: MemberCard[] } } | undefined;
+    if (!post || card?.kind !== 'team' || !card.data) throw new PmError('that is not a team card', 'not-found');
+    const wsId = card.data.workspace;
+    const members = card.data.members.map((m) => ({ ...m }));
+    const which = index === undefined ? members.map((_, i) => i).filter((i) => members[i].status === 'proposed') : [index];
+    if (index !== undefined && !members[index]) throw new PmError('there is no such member on the card', 'not-found');
+    const profiles = this.d.profiles();
+    const done: string[] = [];
+    for (const i of which) {
+      const m = members[i];
+      if (m.status !== 'proposed') continue;
+      if (!add) {
+        m.status = 'declined';
+        continue;
+      }
+      const all = this.d.store.index.list('agent_profiles', 10_000, 0);
+      let agent = m.reuse ? (all.find((p) => p.id === m.reuse) ?? all.find((p) => String(p.props.name).toLowerCase() === m.reuse!.toLowerCase())) : undefined;
+      if (!agent) {
+        const skill = m.skill ? this.d.store.index.list('skills', 10_000, 0).find((s) => s.id === m.skill || String(s.props.name).toLowerCase() === m.skill!.toLowerCase()) : undefined;
+        const taken = new Set(all.map((p) => String(p.props.name).toLowerCase()));
+        let name = m.name;
+        for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${m.name.slice(0, 36)} ${n}`;
+        agent = profiles.save({ name, soul: m.soul, engine: m.engine ?? null, model: m.model ?? null, autonomy: 'ask', skill: skill?.id ?? null, folder: null, budget: 1500, approval: 'approve' });
+      }
+      this.d.scopes().assign(`workspaces/${wsId}`, agent.id, m.role);
+      m.status = 'added';
+      m.agent = agent.id;
+      done.push(`${agent.props.name} (${m.role})`);
+    }
+    this.d.store.write('posts', post.id, { ...post.props, card: { ...card, data: { ...card.data, members } } }, null, DAEMON);
+    if (done.length) this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: `Added to the team: ${done.join(', ')}` });
+    return { members: members.map((m) => ({ name: m.name, status: m.status, ...(m.agent ? { agent: m.agent } : {}) })) };
+  }
+
+  // ── verticals ──
+
+  proposeVertical(caller: Caller, name: string, why: string): string {
+    const c = this.mine(caller);
+    const has = ((c.ws.props.verticals as string[] | undefined) ?? []).some((v) => v.toLowerCase() === name.trim().toLowerCase());
+    if (has) throw new PmError(`${name} is a vertical already`, 'conflict');
+    return this.postAs(c, { summary: `${c.pm.props.name} proposes a new vertical: ${name.trim()}${why ? ` (${why})` : ''}`, card: { kind: 'vertical', data: { workspace: c.ws.id, name: name.trim(), why, status: 'proposed' } } });
+  }
+
+  decideVertical(postId: string, add: boolean): { verticals: string[] } {
+    const post = this.d.store.index.get('posts', postId);
+    const card = post?.props.card as { kind?: string; data?: { workspace: string; name: string; status: string } } | undefined;
+    if (!post || card?.kind !== 'vertical' || !card.data) throw new PmError('that is not a vertical card', 'not-found');
+    const wsId = card.data.workspace;
+    if (card.data.status === 'proposed') {
+      this.d.store.write('posts', post.id, { ...post.props, card: { ...card, data: { ...card.data, status: add ? 'added' : 'declined' } } }, null, DAEMON);
+      if (add) {
+        this.setVerticals(wsId, [...this.state(wsId).verticals, card.data.name]);
+        this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: `Added the vertical ${card.data.name}` });
+      }
+    }
+    return { verticals: this.state(wsId).verticals };
+  }
+
+  setVerticals(wsId: string, verticals: string[]): { verticals: string[] } {
+    const w = this.ws(wsId);
+    const seen = new Set<string>();
+    const clean = verticals.map((v) => v.trim()).filter((v) => v && !seen.has(v.toLowerCase()) && seen.add(v.toLowerCase()));
+    this.d.store.write('workspaces', wsId, { ...w.props, verticals: clean }, null, { kind: 'user' });
+    return { verticals: clean };
+  }
+}

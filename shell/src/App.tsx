@@ -41,7 +41,7 @@ export function App() {
   else if (section === 'c' && a) view = <CollectionView key={a} collection={a} />;
   else if (section === 'p' && a && b) view = <PackagePage key={route.join('/')} pkg={a} id={b} params={route.slice(3)} />;
   else if (section === 'workspaces' && a === 'new') view = <NewWorkspace />;
-  else if (section === 'workspaces' && a) view = <WorkspacePage key={a} id={a} />;
+  else if (section === 'workspaces' && a) view = <WorkspacePage key={a} id={a} tab={b} open={route[3]} />;
   else if (section === 'workspaces') view = <WorkspaceList />;
   else if (section === 'graph') view = <GraphView />;
   else if (section === 'tags' && a) view = <TagView key={a} tag={a} />;

@@ -30,8 +30,8 @@ before(async () => {
   await d.client.call('providers.scan');
   await d.client.call('providers.save', { name: 'openai', kind: 'openai', key: 'sk-test-0000000000' });
   for (const source of ['bundled:board']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
-  project = (await d.client.call('workspaces.create', { name: 'Punjab Garage' })).id;
-  other = (await d.client.call('workspaces.create', { name: 'Packing list' })).id;
+  project = (await d.client.call('workspaces.create', { name: 'Punjab Garage', pm: false })).id;
+  other = (await d.client.call('workspaces.create', { name: 'Packing list', pm: false })).id;
   card = (await d.client.call('entities.save', { collection: 'cards', props: { title: 'Wire the booking form', workspace: project, lane: 'queued' } })).id;
   for (const name of ['Lead', 'Senior', 'Dev']) ids[name] = (await d.client.call('profiles.save', { name, soul: `${name} of the team.`, autonomy: 'ask' })).id;
 });

@@ -5,7 +5,8 @@
     "children": [
       { "type": "row", "children": [
         { "type": "heading", "level": 3, "text": "{{card.props.title}}" },
-        { "type": "text", "text": "{{card.props.lane}}", "muted": true }
+        { "type": "text", "text": "{{card.props.lane}}", "muted": true },
+        { "type": "text", "text": "{{card.props.vertical}}", "muted": true }
       ] },
       { "type": "text", "text": "{{card.props.requirements}}", "muted": true }
     ]

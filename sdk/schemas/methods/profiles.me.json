@@ -27,13 +27,22 @@
               },
               "scope": {
                 "type": "string"
+              },
+              "pm": {
+                "default": null,
+                "description": "the workspace it is the PM of",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
               "id",
               "name",
               "delegates",
-              "scope"
+              "scope",
+              "pm"
             ],
             "additionalProperties": false
           },

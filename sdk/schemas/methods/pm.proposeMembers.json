@@ -1,0 +1,80 @@
+{
+  "access": "granted",
+  "description": "As a workspace’s PM: propose members for its team, on one card the user decides from.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "members": {
+        "minItems": 1,
+        "maxItems": 12,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$"
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "senior",
+                "reviewer",
+                "worker"
+              ]
+            },
+            "soul": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            },
+            "why": {
+              "default": "",
+              "type": "string",
+              "maxLength": 1000
+            },
+            "reuse": {
+              "type": "string"
+            },
+            "skill": {
+              "type": "string"
+            },
+            "engine": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "role",
+            "soul"
+          ]
+        }
+      },
+      "why": {
+        "default": "",
+        "type": "string",
+        "maxLength": 2000
+      }
+    },
+    "required": [
+      "members"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post"
+    ],
+    "additionalProperties": false
+  }
+}
