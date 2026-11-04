@@ -1,0 +1,58 @@
+# Home: the main agent, the hierarchy, and reviews
+
+The home page is where the user talks to one **main agent**, which runs an organisation of agents that report up a chain. Mockups (agreed 4 Nov 2026): https://claude.ai/artifact/AQR3RnUFAhPbsY2LRBW7pQ, row 2 (Home, Review sheet, Hierarchy, Card thread).
+
+## Decisions
+
+- **Home:** the chat in the middle, the "Pulse" sidebar on the right (needs you, working, up next, plans). One continuous feed.
+- **Talk to:** a dropdown in the message box; the main agent by default, any agent on request. A direct conversation also shows in that agent's own scope.
+- **Cards** in the feed come in three sizes: compact (inline), expanded (a sheet over the chat that hides the right sidebar; Esc closes; its own link), full page (pop out).
+- **Cards come from packages.** A package declares card kinds with a compact and an expanded view (catalog or iframe, as today). The core provides the shared ones (task, approval, learning, findings, text). Every card carries a plain-text summary, so the feed reads right when its package is off.
+- **Hierarchy:** like an organisation. The main agent on Home; a lead per project; seniors, mids and interns on cards. Each agent posts only in its own scope (Home, a project, a card), enforced by its token. Packages declare what a scope is (Projects: project → card; others their own).
+- **Reporting goes up one level at a time,** compactly: a headline (~30 tokens) pushed up, a summary (~200) kept on the card, full detail only on request. Leads roll up their cards; anything blocked passes straight through. Issues are structured (severity, blocking, what is needed).
+- **The main agent starts fresh each time it wakes,** with its soul, a digest of what is open (kept by Drydock, not the AI) and the new reports; older reports are looked up with a tool. Agents wake on events, not in a loop; each scope has a budget.
+- **Risky actions** (running commands, publishing, spending, touching files outside the scope) go straight to the user, never up the chain.
+- **Changes are held until approved** (a project may choose apply-then-review). Code on its own branch; notes, documents and records as a proposed version beside the live one.
+- **What needs approval is set by rules, not agents:** just do it (with Undo) / review / always ask. Packages set the defaults per kind of task; projects and agents can loosen or tighten them; out-of-scope changes always come for review.
+- **The module decides the approval unit:** a card, or a phase of dependent cards approved together.
+- **Senior agents review before the user.** The user's comment goes back to the same worker, in the card's thread, with the lead taking part; the next version shows only what changed since the comment.
+
+## Build order
+
+Each milestone is usable on its own; each ends with its own check.
+
+### H1. Home feed and the main agent
+- [ ] `posts`: the core collection behind every feed (scope, author, kind: text, line or card; summary; card data or a record it follows)
+- [ ] The main agent: a built-in agent profile ("Drydock", editable like any agent; engine default: Claude Code on the user's plan). Each message is a fresh run with its soul, learnings, the open-work digest and what is new
+- [ ] Its tools: `post`, `show_card`, `catalog` (packages, their tools and card kinds; agents and their roles), `delegate` (a task to an agent), `report_of` (a scope, at headline, summary or full depth)
+- [ ] The home page: the feed, the Pulse sidebar, the message box with "Talk to", engine and model, plan usage and attachments
+- [ ] The sheet: a card expanded over the chat, sidebar hidden, linkable; "pop out" to a page
+- **Check:** ask the main agent about a project; it answers from the digest, delegates one task to an agent, and the task's card updates live in the feed
+
+### H2. Cards from packages
+- [ ] `provides.cards` in package.yaml: a kind, its data schema, a compact and an expanded view
+- [ ] The core's card kinds: task, approval, learning, findings, text, line
+- [ ] Rendering in the feed and the sheet; the summary when the package is off; cards that follow a record update live
+- [ ] Projects and Board provide their cards (project roll-up, card status)
+- **Check:** a test package adds a card kind; an agent shows it; turning the package off leaves its summary
+
+### H3. Scopes and the hierarchy
+- [ ] Packages declare scopes and their parent (Projects: `projects`, `cards` → `project`)
+- [ ] Assignments: a scope's agents and their roles (lead, senior, worker, reviewer) and who they report to; phases in Board (cards grouped, with an approval unit)
+- [ ] Scoped session tokens: post only in its scope; write only what its scope owns; anything else comes to the user
+- [ ] `report(headline, summary, issues)`: kept on the scope, sent to the parent agent; leads batch roll-ups; blocked items pass straight up
+- [ ] Waking on events (a card moves, a report arrives) with batching; a budget per scope, shown beside plan usage
+- **Check:** a lead splits a request into a phase of cards, assigns workers, and the main agent gets only the roll-up and the one blocked item
+
+### H4. Changes held for review
+- [ ] Proposed changes: a held version of notes and records; code on a branch per card; change sets per card and per phase
+- [ ] Review rules: package defaults per kind of task, project and agent overrides, always-ask for external and irreversible actions, out-of-scope forces review
+- [ ] The senior review step before the user
+- [ ] The review sheet: changes grouped by card; a preview per type (code diff, document with tracked changes, images side by side, record fields old → new, a package's own previews); comments anchored to a line, paragraph or region; approve some, ask for changes on others; keyboard (A, C, J, K)
+- [ ] Comments go back to the same worker in the card's thread; the next version shows only what changed since; approving applies everything (merge, swap) with a window to undo
+- **Check (the whole plan):** the canvas's story end to end with real agents: a request to the main agent, a lead's phase of four cards, a senior's review, the user's comment, v3, approval applies the phase, the release notes follow
+
+## Open
+
+- Where this sits against the plan's Phase 3 (the OBS overlay and the secretary dashboard as packages), which has not started.
+- Notifications outside Drydock (a ready review, a blocked card) are not designed yet.
