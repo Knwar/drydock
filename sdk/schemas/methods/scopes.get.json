@@ -1,0 +1,143 @@
+{
+  "access": "granted",
+  "description": "A scope: its title, the scopes above it, its agents with their roles, whom each reports to and their last reports, and the budget over it.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "scope"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "chain": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "scope",
+            "title"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "assignments": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "profile": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "worker",
+                "reviewer",
+                "senior",
+                "lead"
+              ]
+            },
+            "reportsTo": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "headline": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "summary": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reportedAt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "profile",
+            "name",
+            "role",
+            "reportsTo",
+            "headline",
+            "summary",
+            "reportedAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "budget": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "number"
+              },
+              "used": {
+                "type": "number"
+              },
+              "scope": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "limit",
+              "used",
+              "scope"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "scope",
+      "title",
+      "chain",
+      "assignments",
+      "budget"
+    ],
+    "additionalProperties": false
+  }
+}

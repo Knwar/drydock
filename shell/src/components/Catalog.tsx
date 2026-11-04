@@ -11,6 +11,7 @@ import { clientFor, findPage, inSlot, pageRoute, useUi, type Ui } from '../lib/u
 import { CollectionView } from '../views/CollectionView';
 import { Edit } from '../views/fields';
 import { Frame } from './Frame';
+import { ScopeFeed } from './ScopeFeed';
 
 interface Ctx {
   pkg: string;
@@ -242,6 +243,8 @@ export function Render({ node, ctx }: { node: CatalogNode; ctx: Ctx }) {
       );
     case 'empty':
       return <p className="muted">{text(n.text, ctx.scope)}</p>;
+    case 'feed':
+      return <ScopeFeed scope={text(n.scope, ctx.scope)} />;
     default:
       return <div className="error">Unknown component “{String(node.type)}”</div>;
   }

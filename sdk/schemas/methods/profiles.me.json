@@ -24,12 +24,16 @@
               },
               "delegates": {
                 "type": "boolean"
+              },
+              "scope": {
+                "type": "string"
               }
             },
             "required": [
               "id",
               "name",
-              "delegates"
+              "delegates",
+              "scope"
             ],
             "additionalProperties": false
           },

@@ -76,6 +76,32 @@ agent({ name: 'fake' })
     await say(prompt);
     await say(`\ncontext blocks=${texts.length - 1} cwd=${cwd} key=${process.env.ANTHROPIC_API_KEY ? 'set' : 'unset'} mcp=${mcp ? 'drydock' : 'none'}`);
     await say(`\nsystem=${system ? system.slice(0, 60).replace(/\n/g, ' ') : 'none'} preamble=${texts.slice(0, -1).some((t) => t.includes('You are ')) ? 'yes' : 'no'} model=${model} mode=${mode}`);
+    // woken to act on reports: roll the first one up
+    const woken = /^You are the (lead|senior|reviewer|worker) of ([^.]+)\. Since you last looked:/.exec(prompt);
+    if (woken && !/(delegate-card:|report:|touch-)/.test(prompt)) {
+      const first = /reports: ([^(\n]+)/.exec(prompt)?.[1]?.trim() ?? /The user says in [^:]+: (.+)/.exec(prompt)?.[1] ?? 'nothing';
+      const r = await drydock('scopes.report', { headline: `Rolled up: ${first}`, summary: `As ${woken[1]} of ${woken[2]}.` });
+      await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);
+      return { stopReason: 'end_turn' };
+    }
+    if (said.includes('delegate-card:')) {
+      const [scope, ...task] = said.slice(said.lastIndexOf('delegate-card:') + 14).trim().split(' ');
+      const r = await drydock('home.delegate', { agent: 'Dev', task: task.join(' '), scope });
+      await say(`\nDelegated on ${scope}: ${r.error ?? r.session}`);
+    } else if (said.includes('report:')) {
+      const headline = said.slice(said.lastIndexOf('report:') + 7).split('\n')[0].trim();
+      const blocking = headline.includes('blocked');
+      const r = await drydock('scopes.report', { headline, summary: 'Did the work.', issues: blocking ? [{ text: 'No Stripe test key', blocking: true, needs: 'user' }] : [] });
+      await say(`\nReported: ${r.error ?? r.to}`);
+    }
+    if (said.includes('touch-other:') || said.includes('touch-own:')) {
+      const other = said.includes('touch-other:');
+      const arg = said.slice(said.lastIndexOf(other ? 'touch-other:' : 'touch-own:') + (other ? 12 : 10)).trim().split(/\s/)[0];
+      const r = other
+        ? await drydock('entities.save', { collection: 'cards', props: { title: 'Sneaky', project: arg, lane: 'backlog' } })
+        : await drydock('entities.save', { collection: 'cards', id: arg, props: { title: 'Wire the booking form', project: said.match(/project=(\S+)/)?.[1], lane: 'in_review' } });
+      await say(`\nTouch: ${r.error ?? 'saved'}`);
+    }
     if (said.includes('delegate:')) {
       const r = await drydock('home.delegate', { agent: 'Helper', task: prompt.slice(prompt.lastIndexOf('delegate:') + 9).trim() });
       await say(`\nDelegated: ${r.error ?? r.session}`);

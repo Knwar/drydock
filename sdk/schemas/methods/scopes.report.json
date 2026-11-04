@@ -1,0 +1,79 @@
+{
+  "access": "granted",
+  "description": "For an agent session on a scope: report up. The headline goes to whom you report to (woken soon; at once if something blocks); the summary stays on your scope; blocking issues also go straight to Home.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "headline": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 300
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 4000
+      },
+      "issues": {
+        "default": [],
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "severity": {
+              "default": "medium",
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            },
+            "blocking": {
+              "default": false,
+              "type": "boolean"
+            },
+            "needs": {
+              "default": "decision",
+              "type": "string",
+              "enum": [
+                "decision",
+                "work",
+                "user"
+              ]
+            }
+          },
+          "required": [
+            "text"
+          ]
+        }
+      }
+    },
+    "required": [
+      "headline"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      },
+      "to": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post",
+      "to"
+    ],
+    "additionalProperties": false
+  }
+}

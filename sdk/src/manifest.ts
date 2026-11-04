@@ -101,6 +101,8 @@ export const Manifest = z.object({
     .object({
       hooks: z.array(z.object({ point: PackagePoint, kind: z.enum(['filter', 'event', 'stream']), description: z.string(), payload: z.string().optional() })).default([]),
       slots: z.array(z.object({ id: PackagePoint, description: z.string(), accepts: SlotAccepts })).default([]),
+      /** records that are scopes: where agents work and post. parent: the field naming the record of the scope above */
+      scopes: z.array(z.object({ collection: CollectionName, title: z.string(), parent: z.object({ field: z.string(), collection: CollectionName }).optional() })).default([]),
       /** card kinds it draws in feeds: a compact view inline, an expanded one in the sheet; their data checked against the schema */
       cards: z
         .array(
@@ -115,7 +117,7 @@ export const Manifest = z.object({
         )
         .default([]),
     })
-    .default({ hooks: [], slots: [], cards: [] }),
+    .default({ hooks: [], slots: [], scopes: [], cards: [] }),
   /** what it places into slots: the core's or a required package's */
   ui: z.array(Contribution).default([]),
   tools: z.array(z.object({ name: ToolName, description: z.string().optional(), schema: z.string().optional() })).default([]),

@@ -191,7 +191,7 @@ export const REFLECT = 'Before you finish: something in this task went wrong (an
  * As Claude Code (mcp__drydock__read_note) and Codex (mcp.drydock.read_note) name them.
  * Writing, and handing work to other agents, still asks.
  */
-const SAFE_DRYDOCK_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember|post|show_card|catalog|report_of|search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|hook_points|package_guide)\b/;
+const SAFE_DRYDOCK_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember|post|show_card|catalog|report_of|report|search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|hook_points|package_guide)\b/;
 
 /** A user's prompt that corrects the agent. */
 const CORRECTION = /^(no\b|nope\b|wrong\b|that'?s (not|wrong)|not (what|like)|you (forgot|missed|broke)|don'?t\b|stop\b|undo\b|actually\b|instead\b)|\b(that'?s incorrect|that is wrong|you were wrong|i said|i told you)\b/i;
@@ -395,7 +395,7 @@ export class Agents {
     caller: Caller,
     owner: boolean,
     automatedAllowed: boolean,
-    opts: { tools?: boolean; title?: string; props?: Record<string, unknown> } = {},
+    opts: { tools?: boolean; title?: string; props?: Record<string, unknown>; delegates?: boolean } = {},
   ): Promise<{ session: string; option: string }> {
     const tools = opts.tools ?? true;
     if (!owner && !automatedAllowed) throw new AgentError('automated runs need two separate providers (Settings › Providers and secrets); with one, Drydock is interactive only', 'forbidden');
@@ -445,7 +445,7 @@ export class Agents {
     });
 
     // the session's own token: it may read and write the workspace and call package tools, nothing more
-    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates), secrets: [] } }, { ttlMs: TOKEN_TTL_MS });
+    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates || opts.delegates), secrets: [] } }, { ttlMs: TOKEN_TTL_MS });
     const env: NodeJS.ProcessEnv = { ...this.d.env };
     for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
     delete env.DRYDOCK_TOKEN;

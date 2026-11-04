@@ -299,3 +299,10 @@ a.hm-rail-item:hover{color:var(--accent)}
 .md-code{background:var(--hover);border-radius:4px;padding:0 4px}
 .md-pre{margin:0;padding:9px 11px;border-radius:8px;background:var(--hover);overflow-x:auto;white-space:pre}
 .hm-finding{padding:7px 0;border-top:1px solid var(--border);align-items:baseline}
+
+/* a scope's feed */
+.sf{display:flex;flex-wrap:wrap;gap:16px}
+.sf-main{flex:999 1 420px;min-width:0}
+.sf-side{flex:1 1 240px;max-width:300px;border:1px solid var(--border);border-radius:var(--radius);padding:12px;background:var(--surface);align-self:flex-start;display:flex;flex-direction:column;gap:4px}
+.sf-member{padding:7px 0;border-top:1px solid var(--border)}
+.sf-report{font-size:13px;margin-top:3px;padding:5px 8px;border-radius:6px;background:var(--hover)}

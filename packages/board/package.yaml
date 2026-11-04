@@ -1,6 +1,6 @@
 # Board: a kanban board inside every project, with the lanes from the previous Drydock.
 name: board
-version: 0.2.0
+version: 0.3.0
 description: A kanban board for each project (backlog → queued → in progress → in review → done).
 hostApi: ">=0.1 <1"
 
@@ -22,6 +22,11 @@ hooks:
   - point: projects.project.archive.before
 
 provides:
+  scopes:
+    # a card is a scope inside its project: its worker posts here and reports to the project's lead
+    - collection: cards
+      title: title
+      parent: { field: project, collection: projects }
   cards:
     - kind: card
       description: A board card, live (its title, lane and requirements); expanded, with moves. data { card }

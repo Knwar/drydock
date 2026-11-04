@@ -9,6 +9,7 @@ import { AgentOption, AgentUsage, PendingPermission, TranscriptEntry } from './a
 import { AiReview, StagedSkill } from './skills.js';
 import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post } from './home.js';
+import { Issue, Role, ScopeInfo } from './scopes.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -245,7 +246,7 @@ export const METHODS = {
   'profiles.pin': m('owner', 'Pin a learning (it survives compaction) or unpin it.', z.object({ id: z.string(), text: z.string(), pinned: z.boolean() }), z.object({ ok: z.literal(true) })),
   'profiles.compact': m('owner', 'Compact an agent’s memory and learnings now (it also happens when they go over budget). The previous version is kept.', z.object({ id: z.string() }), z.object({ before: z.number().int(), after: z.number().int() })),
   'profiles.undoCompact': m('owner', 'Put back the memory and learnings from before the last compaction.', z.object({ id: z.string() }), z.object({ restored: z.boolean() })),
-  'profiles.me': m('granted', 'For an agent session: the agent profile it runs as, if any, and whether it may hand work to others.', z.object({}).default({}), z.object({ profile: z.object({ id: z.string(), name: z.string(), delegates: z.boolean() }).nullable() })),
+  'profiles.me': m('granted', 'For an agent session: the agent profile it runs as, if any, and whether it may hand work to others.', z.object({}).default({}), z.object({ profile: z.object({ id: z.string(), name: z.string(), delegates: z.boolean(), scope: z.string() }).nullable() })),
   'profiles.propose': m(
     'granted',
     'For an agent session with a profile: propose a fact to remember or a lesson learned. It waits for the user unless the profile approves at once.',
@@ -265,7 +266,22 @@ export const METHODS = {
   'home.post': m('granted', 'For an agent session: post a message or a one-line update in the session’s own scope.', z.object({ text: z.string().min(1).max(20_000), line: z.boolean().default(false) }), z.object({ post: z.string() })),
   'home.showCard': m('granted', 'For an agent session: show a card in the session’s scope. A core kind (text…) or a package’s kind; the summary is what it says in plain words.', z.object({ kind: z.string(), package: z.string().nullable().default(null), data: z.unknown().default({}), summary: z.string().min(1).max(2000), follows: z.string().optional() }), z.object({ post: z.string() })),
   'home.catalog': m('granted', 'What exists: packages with their tools and card kinds, and the agents with their roles.', z.object({}).default({}), Catalog),
-  'home.delegate': m('granted', 'For an agent that may start others: give an agent a task. It runs, its progress shows as a task card in the delegator’s scope, and it reports back when done.', z.object({ agent: z.string(), task: z.string().min(1).max(20_000) }), z.object({ session: z.string(), post: z.string() })),
+  'home.delegate': m(
+    'granted',
+    'For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back.',
+    z.object({ agent: z.string(), task: z.string().min(1).max(20_000), scope: z.string().optional() }),
+    z.object({ session: z.string(), post: z.string() }),
+  ),
+  'scopes.get': m('granted', 'A scope: its title, the scopes above it, its agents with their roles, whom each reports to and their last reports, and the budget over it.', z.object({ scope: z.string() }), ScopeInfo),
+  'scopes.assign': m('owner', 'Put an agent on a scope with a role (one lead per scope). A lead may carry a budget: agent runs a day for its scope and below.', z.object({ scope: z.string(), profile: z.string(), role: Role, budget: z.number().int().min(1).max(1000).optional() }), z.object({ id: z.string() })),
+  'scopes.unassign': m('owner', 'Take an agent off a scope.', z.object({ scope: z.string(), profile: z.string() }), z.object({ removed: z.boolean() })),
+  'scopes.say': m('owner', 'Post in a scope as the user; the agent at the top of it (or the one named) is woken to answer there.', z.object({ scope: z.string(), text: z.string().min(1).max(20_000), to: z.string().optional() }), z.object({ post: z.string() })),
+  'scopes.report': m(
+    'granted',
+    'For an agent session on a scope: report up. The headline goes to whom you report to (woken soon; at once if something blocks); the summary stays on your scope; blocking issues also go straight to Home.',
+    z.object({ headline: z.string().min(3).max(300), summary: z.string().max(4000).optional(), issues: z.array(Issue).max(20).default([]) }),
+    z.object({ post: z.string(), to: z.string() }),
+  ),
   'home.reportOf': m(
     'granted',
     'A session’s report at a depth: headline (one line), summary (what it said at the end, and what it did), or full (the transcript, capped).',

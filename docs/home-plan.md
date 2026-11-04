@@ -36,13 +36,13 @@ Each milestone is usable on its own; each ends with its own check.
 - [x] Projects and Board provide their cards (project roll-up, card status)
 - **Check: passed.** Tests: `test/cards.test.ts` (a test package's card kind with a schema; turned off, its cards keep their summary). With real Claude Code: asked about Punjab Garage, the main agent found the card kinds in its catalog and showed the Projects card (with Board's in-progress list drawn inside it through the slot) and the Board card. Agents show core cards of kind text and findings; task, approval and learning cards are Drydock's own. A Home answer is what the agent said after its last tool call
 
-### H3. Scopes and the hierarchy
-- [ ] Packages declare scopes and their parent (Projects: `projects`, `cards` → `project`)
-- [ ] Assignments: a scope's agents and their roles (lead, senior, worker, reviewer) and who they report to; phases in Board (cards grouped, with an approval unit)
-- [ ] Scoped session tokens: post only in its scope; write only what its scope owns; anything else comes to the user
-- [ ] `report(headline, summary, issues)`: kept on the scope, sent to the parent agent; leads batch roll-ups; blocked items pass straight up
-- [ ] Waking on events (a card moves, a report arrives) with batching; a budget per scope, shown beside plan usage
-- **Check:** a lead splits a request into a phase of cards, assigns workers, and the main agent gets only the roll-up and the one blocked item
+### H3. Scopes and the hierarchy: done
+- [x] Packages declare scopes and their parent (Projects: `projects`, `cards` → `project`)
+- [x] Assignments: a scope's agents and their roles (lead, senior, worker, reviewer) and who they report to; phases in Board (cards grouped, with an approval unit)
+- [x] Scoped session tokens: post only in its scope; write only what its scope owns; anything else comes to the user
+- [x] `report(headline, summary, issues)`: kept on the scope, sent to the parent agent; leads batch roll-ups; blocked items pass straight up
+- [x] Waking on events (a card moves, a report arrives) with batching; a budget per scope, shown beside plan usage
+- **Check: passed.** Tests (`test/scopes.test.ts`): a lead puts a worker on a card; the worker's report goes to the card's reviewer, who is woken and rolls it up to the lead, who rolls it up to Home as one line; a blocking issue reaches Home at once; an agent cannot change a card in another project; a lead's budget stops runs and Home says so. With real Claude Code: Quill as Punjab Garage's lead, woken by a message in the project, looked at it, reported (a report card in the project, the headline as one line on Home) and answered in the project's thread. Not built: waking on board events other than reports and messages (a card moving lanes); phases are H4
 
 ### H4. Changes held for review
 - [ ] Proposed changes: a held version of notes and records; code on a branch per card; change sets per card and per phase

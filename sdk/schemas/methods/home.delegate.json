@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "For an agent that may start others: give an agent a task. It runs, its progress shows as a task card in the delegator’s scope, and it reports back when done.",
+  "description": "For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -12,6 +12,9 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 20000
+      },
+      "scope": {
+        "type": "string"
       }
     },
     "required": [

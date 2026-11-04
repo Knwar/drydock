@@ -1,0 +1,307 @@
+// Scopes and the hierarchy. Packages declare which records are scopes (and the
+// field naming the scope above); agents are assigned to scopes with a role.
+// Who reports to whom follows: a worker → its scope's reviewer or senior → the
+// lead of the nearest scope above → … → the main agent on Home. An agent posts
+// and writes only in its own scope and below, and reports up one level: its
+// summary stays on its scope, its headline goes to its parent, who is woken to
+// act on it (batched; at once when something blocks). Blocking issues also go
+// straight to Home. A lead's scope may have a budget of runs a day.
+import { ASSIGNMENTS_SCHEMA, ROLE_RANK, type Caller, type Entity, type Issue, type Role, type ScopeInfo } from '@drydock/sdk';
+import type { Agents } from './agents.js';
+import type { Home } from './home.js';
+import { newId } from './files.js';
+import type { Packages } from './packages.js';
+import { MAIN } from './profiles.js';
+import type { Store } from './store.js';
+
+export class ScopeError extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'invalid' | 'not-found' | 'forbidden' = 'invalid',
+  ) {
+    super(message);
+  }
+}
+
+export interface ScopesDeps {
+  store: Store;
+  packages: Packages;
+  agents: Agents;
+  home: () => Home;
+  /** may automated runs start (the two-provider rule) */
+  automated: () => boolean;
+  env: NodeJS.ProcessEnv;
+  log: (msg: string, data?: object) => void;
+}
+
+interface Wake {
+  reasons: string[];
+  timer: NodeJS.Timeout | null;
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+export class Scopes {
+  private wakes = new Map<string, Wake>();
+
+  constructor(private d: ScopesDeps) {
+    if ((d.store.schema('assignments')?.version ?? 0) < ASSIGNMENTS_SCHEMA.version) d.store.defineCollection(ASSIGNMENTS_SCHEMA);
+  }
+
+  /** Reports wait this long for others to join them before the parent is woken (0: at once). */
+  private get batchMs(): number {
+    return Number(this.d.env.DRYDOCK_WAKE_MS ?? 120_000);
+  }
+
+  // ── what a scope is ──
+
+  private spec(collection: string) {
+    for (const p of this.d.packages.list()) {
+      const a = this.d.packages.active(p.name);
+      const s = a?.manifest.provides.scopes.find((x) => x.collection === collection);
+      if (s) return s;
+    }
+    return null;
+  }
+
+  private record(scope: string): Entity | null {
+    const i = scope.indexOf('/');
+    return i > 0 ? this.d.store.index.get(scope.slice(0, i), scope.slice(i + 1)) : null;
+  }
+
+  /** The scope must be home or a record a started package declares as a scope. */
+  check(scope: string): void {
+    if (scope === 'home') return;
+    const i = scope.indexOf('/');
+    if (i < 0 || !this.spec(scope.slice(0, i))) throw new ScopeError(`${scope} is not a scope (home, or collection/id of a collection a package declares as one)`);
+    if (!this.record(scope)) throw new ScopeError(`there is no ${scope}`, 'not-found');
+  }
+
+  title(scope: string): string {
+    if (scope === 'home') return 'Home';
+    const r = this.record(scope);
+    const s = r && this.spec(r.collection);
+    return r && s ? String(r.props[s.title] ?? r.id) : scope;
+  }
+
+  parentOf(scope: string): string {
+    const r = this.record(scope);
+    const s = r && this.spec(r.collection);
+    if (!r || !s?.parent) return 'home';
+    const v = r.props[s.parent.field];
+    return typeof v === 'string' && v ? `${s.parent.collection}/${v}` : 'home';
+  }
+
+  /** The scopes above, nearest first, ending with home. */
+  chain(scope: string): string[] {
+    const out: string[] = [];
+    for (let s = scope; s !== 'home' && out.length < 16; ) {
+      s = this.parentOf(s);
+      out.push(s);
+    }
+    return out.length ? out : scope === 'home' ? [] : ['home'];
+  }
+
+  /** Is `target` this scope or below it? */
+  within(target: string, scope: string): boolean {
+    return scope === 'home' || target === scope || this.chain(target).includes(scope);
+  }
+
+  // ── who is where ──
+
+  assignmentsOf(scope: string): Entity[] {
+    return this.d.store.index.query('assignments', { scope }, 200);
+  }
+
+  private assignment(scope: string, profile: string): Entity | null {
+    return this.assignmentsOf(scope).find((a) => a.props.profile === profile) ?? null;
+  }
+
+  assign(scope: string, profile: string, role: Role, budget?: number): string {
+    this.check(scope);
+    if (scope === 'home') throw new ScopeError('Home is the main agent’s; assign agents to a project or a card');
+    if (!this.d.store.index.get('agent_profiles', profile)) throw new ScopeError(`no agent ${profile}`, 'not-found');
+    if (profile === MAIN) throw new ScopeError('the main agent works on Home, above every scope');
+    const all = this.assignmentsOf(scope);
+    if (role === 'lead') for (const a of all) if (a.props.role === 'lead' && a.props.profile !== profile) this.d.store.write('assignments', a.id, { ...a.props, role: 'senior' }, null, { kind: 'daemon' });
+    const before = all.find((a) => a.props.profile === profile);
+    const id = before?.id ?? newId();
+    this.d.store.write('assignments', id, { ...(before?.props ?? {}), scope, profile, role, ...(budget ? { budget } : {}) }, null, { kind: 'daemon' });
+    return id;
+  }
+
+  unassign(scope: string, profile: string): boolean {
+    const a = this.assignment(scope, profile);
+    if (a) this.d.store.delete(a, { kind: 'daemon' });
+    return Boolean(a);
+  }
+
+  /** Whom an agent on a scope reports to: a higher role on the same scope, else the lead of the nearest scope above, else the main agent. */
+  reportsTo(scope: string, role: Role): { profile: string; scope: string } {
+    const here = this.assignmentsOf(scope)
+      .filter((a) => ROLE_RANK[a.props.role as Role] > ROLE_RANK[role])
+      .sort((a, b) => ROLE_RANK[a.props.role as Role] - ROLE_RANK[b.props.role as Role])[0];
+    if (here) return { profile: String(here.props.profile), scope };
+    for (const s of this.chain(scope)) {
+      if (s === 'home') break;
+      const lead = this.assignmentsOf(s).find((a) => a.props.role === 'lead');
+      if (lead) return { profile: String(lead.props.profile), scope: s };
+    }
+    return { profile: MAIN, scope: 'home' };
+  }
+
+  private nameOf(profile: string): string {
+    return String(this.d.store.index.get('agent_profiles', profile)?.props.name ?? profile);
+  }
+
+  /** The nearest lead's budget over a scope, and how much of it today's runs used. */
+  budget(scope: string): ScopeInfo['budget'] {
+    for (const s of [scope, ...this.chain(scope)]) {
+      if (s === 'home') return null;
+      const lead = this.assignmentsOf(s).find((a) => a.props.role === 'lead' && typeof a.props.budget === 'number');
+      if (lead) {
+        const used = this.d.store.index.list('sessions', 2000, 0).filter((x) => typeof x.props.scope === 'string' && String(x.props.startedAt ?? '').startsWith(today()) && this.within(String(x.props.scope), s)).length;
+        return { limit: Number(lead.props.budget), used, scope: s };
+      }
+    }
+    return null;
+  }
+
+  info(scope: string): ScopeInfo {
+    this.check(scope);
+    const assignments = this.assignmentsOf(scope)
+      .sort((a, b) => ROLE_RANK[b.props.role as Role] - ROLE_RANK[a.props.role as Role])
+      .map((a) => {
+        const to = this.reportsTo(scope, a.props.role as Role);
+        return {
+          id: a.id,
+          profile: String(a.props.profile),
+          name: this.nameOf(String(a.props.profile)),
+          role: a.props.role as Role,
+          reportsTo: `${this.nameOf(to.profile)}${to.scope === scope ? '' : ` (${this.title(to.scope)})`}`,
+          headline: (a.props.headline as string) ?? null,
+          summary: (a.props.summary as string) ?? null,
+          reportedAt: (a.props.reportedAt as string) ?? null,
+        };
+      });
+    return { scope, title: this.title(scope), chain: this.chain(scope).map((s) => ({ scope: s, title: this.title(s) })), assignments, budget: this.budget(scope) };
+  }
+
+  // ── running agents on scopes ──
+
+  /** Run an agent on a scope, in its role there, within the budget. */
+  async run(scope: string, profile: string, prompt: string, origin: 'wake' | 'delegate', caller: Caller, title: string, extra: Record<string, unknown> = {}): Promise<string> {
+    const a = this.assignment(scope, profile);
+    if (!a) throw new ScopeError(`${this.nameOf(profile)} is not assigned to ${this.title(scope)}`, 'not-found');
+    const b = this.budget(scope);
+    if (b && b.used >= b.limit) {
+      this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.title(b.scope)} has used its ${b.limit} agent runs for today; ${this.nameOf(profile)} waits until tomorrow, or raise the budget on its lead.` });
+      throw new ScopeError(`${this.title(b.scope)} has used its ${b.limit} agent runs for today`, 'forbidden');
+    }
+    if (!this.d.automated()) throw new ScopeError('automated runs need two separate providers (Settings › Providers and secrets)', 'forbidden');
+    const role = a.props.role as Role;
+    const { session } = await this.d.agents.run({ prompt, profile, worktree: false }, caller, false, true, {
+      title,
+      delegates: role === 'lead' || role === 'senior',
+      props: { scope, role, origin, startedAt: new Date().toISOString(), ...extra },
+    });
+    return session;
+  }
+
+  /** Wake an agent on a scope to act on new reports: soon (so reports batch), or at once. */
+  wake(profile: string, scope: string, reason: string, now: boolean): void {
+    if (profile === MAIN) return; // the main agent reads what reached Home when the user next writes
+    const key = `${profile}@${scope}`;
+    const w = this.wakes.get(key) ?? { reasons: [], timer: null };
+    w.reasons.push(reason);
+    this.wakes.set(key, w);
+    if (w.timer && !now) return;
+    if (w.timer) clearTimeout(w.timer);
+    w.timer = setTimeout(() => void this.fire(profile, scope), now ? 0 : this.batchMs);
+    w.timer.unref?.();
+  }
+
+  private async fire(profile: string, scope: string): Promise<void> {
+    const key = `${profile}@${scope}`;
+    const w = this.wakes.get(key);
+    if (!w) return;
+    // one run at a time per agent and scope: if it is still at work, try again later
+    const busy = this.d.store.index.list('sessions', 500, 0).some((s) => s.props.scope === scope && s.props.profile === profile && ['starting', 'running', 'waiting'].includes(String(s.props.status)));
+    if (busy) {
+      w.timer = setTimeout(() => void this.fire(profile, scope), Math.max(this.batchMs, 1000));
+      w.timer.unref?.();
+      return;
+    }
+    this.wakes.delete(key);
+    const a = this.assignment(scope, profile);
+    if (!a) return;
+    const role = a.props.role as Role;
+    const to = this.reportsTo(scope, role);
+    const prompt = `You are the ${role} of ${this.title(scope)}. Since you last looked:\n${w.reasons.map((r) => `- ${r}`).join('\n')}\n\nDecide what to do next. ${role === 'lead' || role === 'senior' ? 'Hand out follow-up work with `delegate` (an agent, on a card below you), ' : ''}Answer in your scope with \`post\` if needed, and report up to ${this.nameOf(to.profile)} with \`report\`: one headline, and only the issues they must handle.`;
+    try {
+      await this.run(scope, profile, prompt, 'wake', { kind: 'daemon' }, `${this.nameOf(profile)} catches up`);
+    } catch (e) {
+      this.d.log('wake failed', { profile, scope, error: String(e) });
+    }
+  }
+
+  // ── reports ──
+
+  private sessionOf(caller: Caller): Entity {
+    const m = caller.kind === 'agent' ? /^session:(.+)$/.exec(caller.id) : null;
+    const s = m ? this.d.store.index.get('sessions', m[1]) : null;
+    if (!s?.props.profile || !s.props.scope || s.props.scope === 'home') throw new ScopeError('only an agent working on a scope reports up', 'forbidden');
+    return s;
+  }
+
+  /** An agent reports up: kept on its scope, sent to whom it reports to, blocking issues straight to Home. */
+  report(caller: Caller, headline: string, summary: string | undefined, issues: Issue[]): { post: string; to: string } {
+    const s = this.sessionOf(caller);
+    const scope = String(s.props.scope);
+    const profile = String(s.props.profile);
+    const name = this.nameOf(profile);
+    const a = this.assignment(scope, profile);
+    const role = (a?.props.role ?? s.props.role ?? 'worker') as Role;
+    const home = this.d.home();
+    const post = home.post(scope, { author: `agent:${profile}`, authorName: name, kind: 'card', summary: headline, card: { package: null, kind: 'report', data: { headline, summary: summary ?? null, issues } }, session: s.id });
+    if (a) this.d.store.write('assignments', a.id, { ...a.props, headline, ...(summary ? { summary } : {}), reportedAt: new Date().toISOString() }, null, { kind: 'daemon' });
+    const to = this.reportsTo(scope, role);
+    const where = this.title(scope);
+    const issueLine = issues.length ? ` (${issues.map((i) => `${i.blocking ? 'blocking: ' : ''}${i.text}`).join('; ')})` : '';
+    if (to.profile === MAIN) home.post('home', { author: `agent:${profile}`, authorName: name, kind: 'line', text: `${where}: ${headline}`, session: s.id });
+    else {
+      home.post(to.scope, { author: `agent:${profile}`, authorName: name, kind: 'line', text: `${name}${to.scope === scope ? '' : ` (${where})`}: ${headline}`, session: s.id });
+      this.wake(to.profile, to.scope, `${name}, ${role} on ${where}, reports: ${headline}${issueLine}${summary ? ` (summary on ${where})` : ''}`, issues.some((i) => i.blocking));
+    }
+    // what blocks, or needs the user, reaches Home at once, whatever the chain
+    const urgent = issues.filter((i) => i.blocking || i.needs === 'user');
+    if (urgent.length && to.profile !== MAIN)
+      home.post('home', { author: `agent:${profile}`, authorName: name, kind: 'card', summary: `${where}: ${urgent.length} issue${urgent.length > 1 ? 's' : ''} need${urgent.length > 1 ? '' : 's'} attention`, card: { package: null, kind: 'findings', data: { title: `${where}: needs attention`, items: urgent.map((i) => ({ severity: i.blocking ? 'high' : i.severity, text: i.text, where: `${name} · ${i.needs === 'user' ? 'needs you' : `needs ${i.needs}`}` })) } }, session: s.id });
+    if (urgent.length && to.profile === MAIN)
+      home.post('home', { author: `agent:${profile}`, authorName: name, kind: 'card', summary: `${where}: needs attention`, card: { package: null, kind: 'findings', data: { title: `${where}: needs attention`, items: urgent.map((i) => ({ severity: i.blocking ? 'high' : i.severity, text: i.text, where: name })) } }, session: s.id });
+    return { post, to: `${this.nameOf(to.profile)}${to.scope === 'home' ? '' : ` (${this.title(to.scope)})`}` };
+  }
+
+  /** The user writes in a scope: posted there, and the agent named (or the top one) is woken to answer at once. */
+  say(scope: string, text: string, to: string | undefined): string {
+    this.check(scope);
+    const post = this.d.home().post(scope, { author: 'user', authorName: 'You', kind: 'text', text });
+    const all = this.assignmentsOf(scope).sort((a, b) => ROLE_RANK[b.props.role as Role] - ROLE_RANK[a.props.role as Role]);
+    const target = to ? all.find((a) => a.props.profile === to) : all[0];
+    if (target) this.wake(String(target.props.profile), scope, `The user says in ${this.title(scope)}: ${text}`, true);
+    return post;
+  }
+
+  /** An agent on a scope may write a record only inside its scope (or below); records of other collections, as its grant allows. */
+  guard(caller: Caller, collection: string, id: string | undefined, props: Record<string, unknown>): void {
+    const m = caller.kind === 'agent' ? /^session:(.+)$/.exec(caller.id) : null;
+    const s = m ? this.d.store.index.get('sessions', m[1]) : null;
+    const mine = s?.props.scope;
+    if (typeof mine !== 'string' || mine === 'home') return;
+    const spec = this.spec(collection);
+    if (!spec) return;
+    // where the record is: itself if it exists, else the scope its parent field names
+    const target = id && this.d.store.index.get(collection, id) ? `${collection}/${id}` : spec.parent && typeof props[spec.parent.field] === 'string' ? `${spec.parent.collection}/${props[spec.parent.field]}` : null;
+    if (!target || !this.within(target, mine)) throw new ScopeError(`an agent on ${this.title(mine)} may not change ${collection} outside it`, 'forbidden');
+  }
+}

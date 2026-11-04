@@ -158,8 +158,20 @@ const HOME_TOOLS: Tool[] = [
 ];
 const DELEGATE_TOOL: Tool = {
   name: 'delegate',
-  description: 'Give an agent a task (by name or id; see catalog). It runs on its own; its progress shows as a task card, and its result reaches you through report_of and the digest.',
-  inputSchema: object({ agent: str('the agent'), task: str('what to do, with what it needs to know') }, ['agent', 'task']),
+  description: 'Give an agent a task (by name or id; see catalog). It runs on its own; its progress shows as a task card, and its result reaches you through its report, report_of and the digest. scope: a scope below yours (e.g. cards/<id>) to put it to work there.',
+  inputSchema: object({ agent: str('the agent'), task: str('what to do, with what it needs to know'), scope: str('optional: where it works, as collection/id, below your own scope') }, ['agent', 'task']),
+};
+const REPORT_TOOL: Tool = {
+  name: 'report',
+  description: 'Report up to whom you report to: a one-line headline (what is done or where it stands), a short summary kept on your scope, and issues (blocking first). Do this when your work is done, or when something blocks it. Blocking issues reach the user at once.',
+  inputSchema: object(
+    {
+      headline: str('one line'),
+      summary: str('a few sentences: what was done, decisions made'),
+      issues: { type: 'array', description: 'what needs someone', items: { type: 'object', properties: { text: str('the issue'), severity: str('low, medium or high'), blocking: { type: 'boolean', description: 'work stops until it is resolved' }, needs: str('decision, work or user') }, required: ['text'] } },
+    },
+    ['headline'],
+  ),
 };
 
 /** Serve MCP on stdio until the client goes away. */
@@ -168,7 +180,7 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
   // a session that runs as an agent gets the tools to keep its memory
   const me = await api.call('profiles.me').catch(() => ({ profile: null }));
   const memoryTools = me.profile ? MEMORY_TOOLS : [];
-  const homeTools = me.profile ? [...HOME_TOOLS, ...(me.profile.delegates ? [DELEGATE_TOOL] : [])] : [];
+  const homeTools = me.profile ? [...HOME_TOOLS, ...(me.profile.delegates ? [DELEGATE_TOOL] : []), ...(me.profile.scope !== 'home' ? [REPORT_TOOL] : [])] : [];
   let packageTools: Result<'tools.list'> = [];
   const loadTools = async () => {
     try {
@@ -205,7 +217,9 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
           case 'report_of':
             return ok(await api.call('home.reportOf', { session: String(args.session), depth: (['headline', 'summary', 'full'].includes(String(args.depth)) ? args.depth : 'summary') as 'summary' }));
           case 'delegate':
-            return ok(await api.call('home.delegate', { agent: String(args.agent), task: String(args.task) }));
+            return ok(await api.call('home.delegate', { agent: String(args.agent), task: String(args.task), ...(args.scope ? { scope: String(args.scope) } : {}) }));
+          case 'report':
+            return ok(await api.call('scopes.report', { headline: String(args.headline), ...(args.summary ? { summary: String(args.summary) } : {}), issues: Array.isArray(args.issues) ? args.issues : [] }));
         }
       }
       if (memoryTools.some((t) => t.name === name)) {

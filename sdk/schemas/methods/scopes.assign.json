@@ -1,0 +1,48 @@
+{
+  "access": "owner",
+  "description": "Put an agent on a scope with a role (one lead per scope). A lead may carry a budget: agent runs a day for its scope and below.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string"
+      },
+      "profile": {
+        "type": "string"
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "worker",
+          "reviewer",
+          "senior",
+          "lead"
+        ]
+      },
+      "budget": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      }
+    },
+    "required": [
+      "scope",
+      "profile",
+      "role"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  }
+}

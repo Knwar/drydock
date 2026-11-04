@@ -76,6 +76,7 @@
       "default": {
         "hooks": [],
         "slots": [],
+        "scopes": [],
         "cards": []
       },
       "type": "object",
@@ -138,6 +139,42 @@
               "id",
               "description",
               "accepts"
+            ]
+          }
+        },
+        "scopes": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "collection": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+              },
+              "title": {
+                "type": "string"
+              },
+              "parent": {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "collection": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "field",
+                  "collection"
+                ]
+              }
+            },
+            "required": [
+              "collection",
+              "title"
             ]
           }
         },

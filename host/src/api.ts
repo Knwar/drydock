@@ -17,6 +17,7 @@ import type { CliScanner } from './clis.js';
 import { SkillError, type Skills } from './skills.js';
 import { ProfileError, type Profiles } from './profiles.js';
 import { HomeError, type Home } from './home.js';
+import { ScopeError, type Scopes } from './scopes.js';
 import { policyOf, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
@@ -37,6 +38,7 @@ export interface Services {
   skills: Skills;
   profiles: Profiles;
   home: Home;
+  scopes: Scopes;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -91,6 +93,18 @@ function secretsCall<T>(fn: () => T): T {
 function skillCall<T>(fn: () => T): T {
   const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict };
   const fault = (e: unknown) => (e instanceof SkillError ? new Fault(code[e.kind], e.message) : e);
+  try {
+    const out = fn();
+    return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
+  } catch (e) {
+    throw fault(e);
+  }
+}
+
+/** Run a scopes call; its errors are the caller's to see. */
+function scopeCall<T>(fn: () => T): T {
+  const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, forbidden: ErrorCode.Forbidden };
+  const fault = (e: unknown) => (e instanceof ScopeError ? new Fault(code[e.kind], e.message) : e);
   try {
     const out = fn();
     return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
@@ -175,6 +189,8 @@ const HANDLERS: Handlers = {
   'entities.save': async (input, p, s) => {
     writable(p, input.collection);
     if (s.store.schema(input.collection)?.owner === 'core') throw new Fault(ErrorCode.Forbidden, `${input.collection} is written by Drydock only`);
+    // an agent working on a scope changes records only inside it
+    if (p.kind === 'agent') scopeCall(() => s.scopes.guard(callerOf(p), input.collection, input.id, input.props));
     if (input.collection !== 'notes' && input.id?.includes('/')) throw new Fault(ErrorCode.InvalidParams, 'only notes can sit in folders');
     const id: string = input.id ?? freshId(s, input.collection, input.props);
     const previous = s.store.index.get(input.collection, id);
@@ -508,7 +524,9 @@ Answer with one JSON object and nothing else:
   'profiles.undoCompact': ({ id }, _p, s) => ({ restored: profileCall(() => s.profiles.undoCompact(id)) }),
   'profiles.me': (_params, p, s) => {
     const prof = p.kind === 'agent' ? s.profiles.ofSession(p.id) : null;
-    return { profile: prof ? { id: prof.id, name: String(prof.props.name), delegates: Boolean(prof.props.main) } : null };
+    const session = prof && p.kind === 'agent' ? s.store.index.get('sessions', p.id.slice('session:'.length)) : null;
+    const role = session?.props.role;
+    return { profile: prof ? { id: prof.id, name: String(prof.props.name), delegates: Boolean(prof.props.main) || role === 'lead' || role === 'senior', scope: String(session?.props.scope ?? 'home') } : null };
   },
   'profiles.propose': ({ kind, text, why }, p, s) => {
     if (p.kind !== 'agent') throw new Fault(ErrorCode.Forbidden, 'only an agent session proposes memories');
@@ -522,10 +540,15 @@ Answer with one JSON object and nothing else:
   'home.post': ({ text, line }, p, s) => ({ post: homeCall(() => s.home.agentPost(callerOf(p), text, line)) }),
   'home.showCard': (c, p, s) => ({ post: homeCall(() => s.home.showCard(callerOf(p), c)) }),
   'home.catalog': (_params, _p, s) => s.home.catalog(),
-  'home.delegate': ({ agent, task }, p, s) => {
+  'home.delegate': ({ agent, task, scope }, p, s) => {
     if (!canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not hand work to other agents');
-    return homeCall(() => agentCall(() => s.home.delegate(callerOf(p), agent, task)));
+    return homeCall(() => scopeCall(() => agentCall(() => s.home.delegate(callerOf(p), agent, task, scope))));
   },
+  'scopes.get': ({ scope }, p, s) => (readable(p, 'assignments'), scopeCall(() => s.scopes.info(scope))),
+  'scopes.assign': ({ scope, profile, role, budget }, _p, s) => ({ id: scopeCall(() => s.scopes.assign(scope, profile, role, budget)) }),
+  'scopes.unassign': ({ scope, profile }, _p, s) => ({ removed: s.scopes.unassign(scope, profile) }),
+  'scopes.say': ({ scope, text, to }, _p, s) => ({ post: scopeCall(() => s.scopes.say(scope, text, to)) }),
+  'scopes.report': ({ headline, summary, issues }, p, s) => scopeCall(() => s.scopes.report(callerOf(p), headline, summary, issues)),
   'home.reportOf': ({ session, depth }, p, s) => (readable(p, 'sessions'), homeCall(() => agentCall(() => s.home.reportOf(session, depth)))),
 
   'themes.list': (_params, _p, s) => {

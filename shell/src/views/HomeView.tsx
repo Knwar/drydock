@@ -101,6 +101,21 @@ function LearningCard({ post }: { post: Post }) {
   );
 }
 
+/** An agent's report up: a headline, its summary, and issues. */
+function ReportCard({ post }: { post: Post }) {
+  const data = (post.card?.data ?? {}) as { headline?: string; summary?: string | null; issues?: { text: string; severity?: string; blocking?: boolean; needs?: string }[] };
+  return (
+    <article className="card hm-card" aria-label="Report">
+      <div className="row"><span className="pill">Report</span><b>{post.authorName}</b></div>
+      <div style={{ margin: '6px 0', fontWeight: 600 }}>{data.headline}</div>
+      {data.summary && <div className="muted" style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{data.summary}</div>}
+      {(data.issues ?? []).map((it, i) => (
+        <div key={i} className="row hm-finding"><span className={`pill ${it.blocking ? 'r' : it.severity === 'high' ? 'r' : it.severity === 'medium' ? 'a' : ''}`}>{it.blocking ? 'blocking' : (it.severity ?? 'issue')}</span><span style={{ flex: 1 }}>{it.text}</span>{it.needs && <span className="muted" style={{ fontSize: 12 }}>needs {it.needs}</span>}</div>
+      ))}
+    </article>
+  );
+}
+
 /** What an agent found: a title and items by severity. */
 function FindingsCard({ post }: { post: Post }) {
   const data = (post.card?.data ?? {}) as { title?: string; items?: { severity?: string; text?: string; where?: string }[] };
@@ -139,7 +154,7 @@ function PackageCard({ post, open, expanded }: { post: Post; open?: () => void; 
   );
 }
 
-function PostView({ post, open, working }: { post: Post; open: () => void; working: boolean }) {
+export function PostView({ post, open, working }: { post: Post; open: () => void; working: boolean }) {
   if (post.author === 'user') {
     return (
       <div className="hm-you-wrap">
@@ -164,6 +179,7 @@ function PostView({ post, open, working }: { post: Post; open: () => void; worki
   if (c.kind === 'text') return <TextCard post={post} />;
   if (c.kind === 'learning') return <LearningCard post={post} />;
   if (c.kind === 'findings') return <FindingsCard post={post} />;
+  if (c.kind === 'report') return <ReportCard post={post} />;
   return <article className="card hm-card">{post.summary}</article>;
 }
 

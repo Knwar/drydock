@@ -15,7 +15,7 @@ export const CatalogAction: z.ZodType<CatalogAction> = z.lazy(() => z.intersecti
 export type CatalogAction = z.infer<typeof Action> & { then?: CatalogAction; confirm?: string };
 
 export interface CatalogNode {
-  type: 'stack' | 'row' | 'heading' | 'text' | 'button' | 'table' | 'form' | 'tabs' | 'slot' | 'card' | 'empty';
+  type: 'stack' | 'row' | 'heading' | 'text' | 'button' | 'table' | 'form' | 'tabs' | 'slot' | 'card' | 'empty' | 'feed';
   [key: string]: unknown;
 }
 
@@ -53,6 +53,8 @@ export const Node: z.ZodType<CatalogNode> = z.lazy(() =>
     z.object({ type: z.literal('slot'), id: z.string(), context: z.record(z.string(), z.unknown()).default({}) }),
     z.object({ type: z.literal('card'), title: z.string().optional(), children: z.array(Node) }),
     z.object({ type: z.literal('empty'), text: z.string() }),
+    /** a scope's feed: its posts, its team, their last reports, and a message box (scope: collection/id) */
+    z.object({ type: z.literal('feed'), scope: z.string() }),
   ]) as z.ZodType<CatalogNode>,
 );
 
