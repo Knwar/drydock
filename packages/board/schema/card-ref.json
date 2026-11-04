@@ -1,0 +1,1 @@
+{ "type": "object", "required": ["card"], "properties": { "card": { "type": "string", "description": "A card's id" } } }

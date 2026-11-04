@@ -9,7 +9,7 @@ export const PostKind = z.enum(['text', 'line', 'card']);
 export type PostKind = z.infer<typeof PostKind>;
 
 /** The core's card kinds; a package's are `<package>.<kind>`. */
-export const CoreCardKind = z.enum(['task', 'approval', 'learning', 'text']);
+export const CoreCardKind = z.enum(['task', 'approval', 'learning', 'text', 'findings']);
 
 export const PostCard = z.object({
   /** null for the core's own kinds */

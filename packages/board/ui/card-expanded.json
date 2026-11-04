@@ -1,0 +1,15 @@
+{
+  "bind": { "card": { "method": "entities.get", "params": { "collection": "cards", "id": "{{context.data.card}}" } } },
+  "root": {
+    "type": "stack",
+    "children": [
+      { "type": "heading", "level": 2, "text": "{{card.props.title}}" },
+      { "type": "text", "text": "Lane: {{card.props.lane}}", "muted": true },
+      { "type": "card", "title": "Requirements", "children": [ { "type": "text", "text": "{{card.props.requirements}}" } ] },
+      { "type": "row", "children": [
+        { "type": "button", "label": "Move to in review", "action": { "type": "tool", "tool": "board.move", "args": { "id": "{{context.data.card}}", "to": "in_review" } } },
+        { "type": "button", "label": "Move to done", "variant": "primary", "action": { "type": "tool", "tool": "board.move", "args": { "id": "{{context.data.card}}", "to": "done" } } }
+      ] }
+    ]
+  }
+}

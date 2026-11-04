@@ -55,6 +55,8 @@ export interface ProfilesDeps {
   store: Store;
   agents: () => Agents;
   log: (msg: string, data?: object) => void;
+  /** a proposal waits for the user (Home shows it) */
+  onProposed?: (proposalId: string) => void;
 }
 
 export class Profiles {
@@ -192,6 +194,7 @@ export class Profiles {
       this.decide(id, true);
       return { id, status: 'approved' };
     }
+    this.d.onProposed?.(id);
     return { id, status: 'proposed' };
   }
 

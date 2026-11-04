@@ -1,0 +1,1 @@
+{ "root": { "type": "heading", "level": 2, "text": "Score: {{context.data.score}} / 10" } }

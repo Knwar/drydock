@@ -51,6 +51,15 @@ export class Home {
     });
   }
 
+  /** An agent proposed a memory: a learning card on Home, which follows the proposal. */
+  proposed(proposalId: string): void {
+    const pr = this.d.store.index.get('agent_proposals', proposalId);
+    if (!pr || pr.props.status !== 'proposed') return;
+    const p = this.d.store.index.get('agent_profiles', String(pr.props.profile));
+    const name = p ? String(p.props.name) : 'An agent';
+    this.post('home', { author: `agent:${pr.props.profile}`, authorName: name, kind: 'card', summary: `${name} wants to ${pr.props.kind === 'memory' ? 'remember' : 'learn'}: ${pr.props.text}`, card: { package: null, kind: 'learning', data: { proposal: proposalId } }, follows: `agent_proposals/${proposalId}`, ...(pr.props.session ? { session: String(pr.props.session) } : {}) });
+  }
+
   private nameOf(s: Entity): string {
     const p = s.props.profile ? this.d.store.index.get('agent_profiles', String(s.props.profile)) : null;
     return p ? String(p.props.name) : String(s.props.label ?? 'An agent').split(' · ')[0];
@@ -148,7 +157,8 @@ ${lines(recent.map((p) => `${p.authorName}: ${cut((p.text ?? p.summary ?? '').re
 
   showCard(caller: Caller, c: { kind: string; package: string | null; data: unknown; summary: string; follows?: string }): string {
     const s = this.sessionOf(caller);
-    if (c.package === null && !['task', 'approval', 'learning', 'text'].includes(c.kind)) throw new HomeError(`no core card kind ${c.kind}; name the package that draws it`);
+    if (c.package === null && !['text', 'findings'].includes(c.kind)) throw new HomeError(`an agent shows core cards of kind text or findings; ${c.kind} is not one (name the package that draws it)`);
+    if (c.package === null && c.kind === 'findings' && !Array.isArray((c.data as { items?: unknown })?.items)) throw new HomeError('a findings card needs data.items: [{ severity, text, where }]');
     if (c.package !== null) {
       const problem = this.d.packages.checkCard(c.package, c.kind, c.data);
       if (problem) throw new HomeError(problem);

@@ -80,7 +80,13 @@ agent({ name: 'fake' })
       const r = await drydock('home.delegate', { agent: 'Helper', task: prompt.slice(prompt.lastIndexOf('delegate:') + 9).trim() });
       await say(`\nDelegated: ${r.error ?? r.session}`);
     }
-    if (said.includes('card:')) {
+    if (said.includes('pkgcard:')) {
+      const score = Number(said.slice(said.lastIndexOf('pkgcard:') + 8).trim());
+      const r = await drydock('home.showCard', { package: 'cardkit', kind: 'score', data: { score }, summary: `Score ${score}` });
+      const bad = await drydock('home.showCard', { package: 'cardkit', kind: 'score', data: { score: 'high' }, summary: 'x' });
+      const findings = await drydock('home.showCard', { kind: 'findings', data: { title: 'Checks', items: [{ severity: 'high', text: 'No tests', where: 'src/a.ts' }] }, summary: '1 finding' });
+      await say(`\nPkgcard: ${r.error ?? 'shown'} / ${bad.error ?? 'shown'} / ${findings.error ?? 'shown'}`);
+    } else if (said.includes('card:')) {
       const r = await drydock('home.showCard', { kind: 'text', data: { title: 'Note', body: prompt.slice(prompt.lastIndexOf('card:') + 5).trim() }, summary: 'A highlighted note' });
       const bad = await drydock('home.showCard', { kind: 'nonsense', data: {}, summary: 'x' });
       await say(`\nCard: ${r.error ?? 'shown'} / ${bad.error ?? 'shown'}`);

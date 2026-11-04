@@ -95,7 +95,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     log,
     profile: (id) => profiles.forRun(id),
   });
-  const profiles: Profiles = new Profiles({ store, agents: () => agents, log });
+  const profiles: Profiles = new Profiles({ store, agents: () => agents, log, onProposed: (id) => home.proposed(id) });
   const home = new Home({ store, agents, profiles, packages, automated: () => policyOf(providers.list(), clis.list().clis).automated, log });
   const skills = new Skills({ store, paths: { home: env.HOME ?? homedir(), drydock: drydockHome(env) }, env, kick, log });
   const manager = new PackageManager(ws, store, packages, bus, ext, kick);

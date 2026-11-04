@@ -638,7 +638,11 @@ export class Agents {
     // what the agent said this turn, up to any reflection
     const turn = l.entries.slice(l.turnStart);
     const reflect = turn.findIndex((e, i) => i > 0 && e.kind === 'user');
-    const said = (reflect < 0 ? turn : turn.slice(0, reflect)).filter((e) => e.kind === 'text').map((e) => e.text).join('').trim();
+    // the answer is what it said after its last tool call; what it said before ("let me check…") is narration
+    const own = reflect < 0 ? turn : turn.slice(0, reflect);
+    const lastTool = own.map((e) => e.kind === 'tool' || e.kind === 'permission' || e.kind === 'plan').lastIndexOf(true);
+    const tail = own.slice(lastTool + 1).filter((e) => e.kind === 'text');
+    const said = (tail.length ? tail : own.filter((e) => e.kind === 'text')).map((e) => e.text).join('').trim();
     const end = { text: said, headline: headlineOf(said), ok };
     if (end.headline) this.record(l.id, { headline: end.headline });
     for (const fn of this.turnListeners) fn(l.id, end);

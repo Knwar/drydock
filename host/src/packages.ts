@@ -254,6 +254,15 @@ export class Packages {
       const v = c.view;
       if (v?.kind === 'collection' && !grantOf(m).collections.read.concat(grantOf(m).collections.write).some((x) => x === '*' || x === v.collection)) problems.push(`ui ${c.id} shows ${v.collection}, which its capabilities do not let it read`);
     }
+    for (const c of m.provides.cards) {
+      if (c.schema) json(c.schema);
+      for (const v of [c.compact, c.expanded]) {
+        if (v?.kind !== 'catalog') continue;
+        const raw = json(v.source);
+        const parsed = raw === undefined ? null : CatalogView.safeParse(raw);
+        if (parsed && !parsed.success) problems.push(`${v.source}: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`).join('; ')}`);
+      }
+    }
     return { manifest: m, problems };
   }
 

@@ -1,6 +1,6 @@
 # Projects: start a project; other packages add its modules (Board, …) as tabs.
 name: projects
-version: 0.2.0
+version: 0.3.0
 description: Projects you work on. Other packages add a project's modules as tabs.
 hostApi: ">=0.1 <1"
 
@@ -17,6 +17,11 @@ tools:
     description: Archive a project. Runs projects.project.archive.before, then emits projects.project.archive.after.
 
 provides:
+  cards:
+    - kind: project
+      description: A project, live (its name, status and what its modules show on its overview). data { project }
+      schema: schema/project-ref.json
+      compact: { kind: catalog, source: ui/project-card.json }
   hooks:
     - point: projects.project.create.before
       kind: filter

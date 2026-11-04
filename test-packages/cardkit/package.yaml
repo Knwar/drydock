@@ -1,0 +1,11 @@
+# A test package for package cards: one kind, a score, checked by its schema.
+name: cardkit
+version: 0.1.0
+description: Draws a score card.
+hostApi: ">=0.1 <1"
+provides:
+  cards:
+    - kind: score
+      description: A score out of 10. data { score }
+      schema: schema/score.json
+      compact: { kind: catalog, source: ui/score.json }

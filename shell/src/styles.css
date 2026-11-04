@@ -298,3 +298,4 @@ a.hm-rail-item:hover{color:var(--accent)}
 .md-list li{margin:2px 0}
 .md-code{background:var(--hover);border-radius:4px;padding:0 4px}
 .md-pre{margin:0;padding:9px 11px;border-radius:8px;background:var(--hover);overflow-x:auto;white-space:pre}
+.hm-finding{padding:7px 0;border-top:1px solid var(--border);align-items:baseline}

@@ -76,6 +76,45 @@ function ApprovalCard({ post }: { post: Post }) {
   );
 }
 
+/** An agent wants to remember or learn something: kept only if the user says so. */
+function LearningCard({ post }: { post: Post }) {
+  const id = post.follows?.slice('agent_proposals/'.length) ?? '';
+  const pr = useQuery(() => api.call('entities.get', { collection: 'agent_proposals', id }), [id], ['agent_proposals']).data;
+  const [error, setError] = useState<string | null>(null);
+  if (!pr) return <article className="card hm-card">{post.summary}</article>;
+  const p = pr.props;
+  const open = p.status === 'proposed';
+  const decide = (approve: boolean) => api.call('profiles.decide', { proposal: id, approve }).catch((e) => setError(message(e)));
+  return (
+    <article className="card hm-card" aria-label="Learning">
+      <div className="row">
+        <span className="pill">{p.kind === 'memory' ? 'Memory' : 'Learning'}</span>
+        <b>{post.authorName}</b><span>wants to {p.kind === 'memory' ? 'remember' : 'learn'}</span>
+        {p.risk !== 'none' && <span className={`pill ${p.risk === 'low' ? '' : 'r'}`} title={(p.findings as string[] | undefined)?.join('; ')}>{String(p.risk)} risk</span>}
+        {!open && <span className={`pill ${p.status === 'approved' ? 'g' : ''}`}>{p.status === 'approved' ? 'kept' : 'turned down'}</span>}
+      </div>
+      <p style={{ margin: '8px 0' }}>“{String(p.text)}”</p>
+      {p.why ? <div className="muted" style={{ fontSize: 13 }}>Why: {String(p.why)}</div> : null}
+      {open && <div className="row" style={{ justifyContent: 'flex-end' }}><a className="btn quiet" href={href('settings', 'agents')}>Edit</a><button className="btn" onClick={() => decide(false)}>Turn down</button><button className="btn primary" onClick={() => decide(true)}>Keep</button></div>}
+      {error && <div className="error">{error}</div>}
+    </article>
+  );
+}
+
+/** What an agent found: a title and items by severity. */
+function FindingsCard({ post }: { post: Post }) {
+  const data = (post.card?.data ?? {}) as { title?: string; items?: { severity?: string; text?: string; where?: string }[] };
+  const tone = (s?: string) => (s === 'high' || s === 'critical' ? 'r' : s === 'medium' ? 'a' : '');
+  return (
+    <article className="card hm-card" aria-label={data.title ?? 'Findings'}>
+      <div className="row" style={{ justifyContent: 'space-between' }}><b>{data.title ?? post.summary}</b><span className="muted" style={{ fontSize: 12 }}>{data.items?.length ?? 0} found</span></div>
+      {(data.items ?? []).map((it, i) => (
+        <div key={i} className="row hm-finding"><span className={`pill ${tone(it.severity)}`}>{it.severity ?? 'note'}</span><span style={{ flex: 1 }}>{it.text}</span>{it.where && <span className="mono muted">{it.where}</span>}</div>
+      ))}
+    </article>
+  );
+}
+
 function TextCard({ post }: { post: Post }) {
   const data = (post.card?.data ?? {}) as { title?: string; body?: string };
   return (
@@ -123,6 +162,8 @@ function PostView({ post, open, working }: { post: Post; open: () => void; worki
   if (c.kind === 'task') return <TaskCard post={post} open={open} />;
   if (c.kind === 'approval') return <ApprovalCard post={post} />;
   if (c.kind === 'text') return <TextCard post={post} />;
+  if (c.kind === 'learning') return <LearningCard post={post} />;
+  if (c.kind === 'findings') return <FindingsCard post={post} />;
   return <article className="card hm-card">{post.summary}</article>;
 }
 

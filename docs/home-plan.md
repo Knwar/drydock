@@ -29,12 +29,12 @@ Each milestone is usable on its own; each ends with its own check.
 - [x] The sheet: a card expanded over the chat, sidebar hidden, linkable; "pop out" to a page
 - **Check: passed** with real Claude Code (throwaway workspace): asked who it is and what exists, it answered from its catalog; asked to have Quill write a release note, it asked to delegate (approved from the feed's card), Quill ran, its task card showed the result, the sheet showed its session. Also: Drydock's own read and post tools need no permission; handing work on asks. Tests: `test/home.test.ts`
 
-### H2. Cards from packages
-- [ ] `provides.cards` in package.yaml: a kind, its data schema, a compact and an expanded view
-- [ ] The core's card kinds: task, approval, learning, findings, text, line
-- [ ] Rendering in the feed and the sheet; the summary when the package is off; cards that follow a record update live
-- [ ] Projects and Board provide their cards (project roll-up, card status)
-- **Check:** a test package adds a card kind; an agent shows it; turning the package off leaves its summary
+### H2. Cards from packages: done
+- [x] `provides.cards` in package.yaml: a kind, its data schema, a compact and an expanded view
+- [x] The core's card kinds: task, approval, learning, findings, text, line
+- [x] Rendering in the feed and the sheet; the summary when the package is off; cards that follow a record update live
+- [x] Projects and Board provide their cards (project roll-up, card status)
+- **Check: passed.** Tests: `test/cards.test.ts` (a test package's card kind with a schema; turned off, its cards keep their summary). With real Claude Code: asked about Punjab Garage, the main agent found the card kinds in its catalog and showed the Projects card (with Board's in-progress list drawn inside it through the slot) and the Board card. Agents show core cards of kind text and findings; task, approval and learning cards are Drydock's own. A Home answer is what the agent said after its last tool call
 
 ### H3. Scopes and the hierarchy
 - [ ] Packages declare scopes and their parent (Projects: `projects`, `cards` → `project`)
