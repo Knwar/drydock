@@ -72,7 +72,7 @@ describe('running as the agent', () => {
     assert.match(text, /system=append:You are Reviewer, an agent in Drydock/);
     assert.match(text, /preamble=no model=fast mode=plan/);
     const rec = (await d.client.call('entities.get', { collection: 'sessions', id: session }))!.props;
-    assert.deepEqual([rec.profile, rec.label], [reviewer, 'Reviewer · Claude Code · Claude Max subscription']);
+    assert.deepEqual([rec.profile, rec.label, rec.model], [reviewer, 'Reviewer · Claude Code · Claude Max subscription', 'Fast'], 'the record names the agent’s model');
     // read-only: the agent's request to edit is refused without asking the user
     await d.client.call('agents.prompt', { session, prompt: 'ask to edit' });
     await settled(session);

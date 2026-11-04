@@ -152,6 +152,9 @@ export interface RunProfile {
 /** Asked at the end of a turn on which something went wrong, of an agent with a profile. */
 export const REFLECT = 'Before you finish: something in this task went wrong (an error, a refusal, or a correction). If it taught you a lesson that will help next time, record it with the `learn` tool: one sentence each ("When X, do Y, because Z"), at most two. If there is nothing worth keeping, reply only: Nothing to learn.';
 
+/** Drydock's memory tools, as Claude Code (mcp__drydock__learn) and Codex (mcp.drydock.learn) name them. */
+const MEMORY_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember)\b/;
+
 /** A user's prompt that corrects the agent. */
 const CORRECTION = /^(no\b|nope\b|wrong\b|that'?s (not|wrong)|not (what|like)|you (forgot|missed|broke)|don'?t\b|stop\b|undo\b|actually\b|instead\b)|\b(that'?s incorrect|that is wrong|you were wrong|i said|i told you)\b/i;
 
@@ -400,8 +403,8 @@ export class Agents {
             this.add(l, { kind: 'permission', text: `${params.toolCall.title ?? 'permission'}: refused (this run has no tools)` });
             return resolve({ outcome: { outcome: 'cancelled' } });
           }
-          // an agent's autonomy answers some requests by itself
-          const auto = profile ? decide(profile.autonomy, params.toolCall.kind) : 'ask';
+          // an agent's autonomy answers some requests by itself; keeping its memory is only ever a proposal to the user, so it is always allowed
+          const auto = profile && MEMORY_TOOL.test(params.toolCall.title ?? '') ? 'allow' : profile ? decide(profile.autonomy, params.toolCall.kind) : 'ask';
           if (auto !== 'ask') {
             const pickOpt = params.options.find((o) => o.kind === (auto === 'allow' ? 'allow_once' : 'reject_once')) ?? params.options.find((o) => o.kind.startsWith(auto === 'allow' ? 'allow' : 'reject'));
             this.add(l, { kind: 'permission', text: `${params.toolCall.title ?? 'permission'}: ${auto === 'allow' ? 'allowed' : 'refused'} (${profile!.autonomy})` });
@@ -443,9 +446,10 @@ export class Agents {
         ...(profile && systemPrompt ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: profile.instructions }] } } : {}),
       });
       l.acpSession = created.sessionId;
-      if (profile) await this.applyProfile(l, profile, created);
       const model = modelName(created.configOptions);
       if (model) this.record(id, { model });
+      // after the engine's own model: the agent's choice replaces it on the record
+      if (profile) await this.applyProfile(l, profile, created);
     } catch (e) {
       this.end(l, 'failed', `the agent did not start: ${(e as Error).message}${stderr ? ` (${stderr.trim().split('\n').slice(-2).join(' ')})` : ''}`);
       throw new AgentError(`${option.label} did not start: ${(e as Error).message}`);
@@ -456,8 +460,11 @@ export class Agents {
 
   /** An agent's model and autonomy, set through the engine's own options where it has them. */
   private async applyProfile(l: Live, profile: RunProfile, created: { configOptions?: { id: string; category?: string | null; type: string; currentValue?: unknown; options?: unknown }[] | null; modes?: { currentModeId: string; availableModes: { id: string }[] } | null }): Promise<void> {
+    // the mode first: an engine may pick its own model for a mode (Claude Code does for plan), and the agent's choice must win
+    const mode = created.modes?.availableModes.find((m) => MODES[profile.autonomy].includes(m.id));
+    if (mode && mode.id !== created.modes!.currentModeId) await l.conn.agent.request(methods.agent.session.setMode, { sessionId: l.acpSession, modeId: mode.id }).catch(() => {});
     const modelOpt = created.configOptions?.find((o) => o.category === 'model' && o.type === 'select');
-    if (profile.model && modelOpt && modelOpt.currentValue !== profile.model) {
+    if (profile.model && modelOpt) {
       const offered = ((modelOpt.options ?? []) as { value?: string; options?: { value: string }[] }[]).flatMap((x) => x.options ?? [x]).some((x) => x.value === profile.model);
       if (offered) {
         const res = await l.conn.agent.request(methods.agent.session.setConfigOption, { sessionId: l.acpSession, configId: modelOpt.id, value: profile.model } as never).catch((e: Error) => (this.add(l, { kind: 'error', text: `could not choose the model ${profile.model}: ${e.message}` }), null));
@@ -465,8 +472,6 @@ export class Agents {
         if (model) this.record(l.id, { model });
       } else this.add(l, { kind: 'status', text: `${l.option.label} does not offer the model ${profile.model}; it uses its default.` });
     }
-    const mode = created.modes?.availableModes.find((m) => MODES[profile.autonomy].includes(m.id));
-    if (mode && mode.id !== created.modes!.currentModeId) await l.conn.agent.request(methods.agent.session.setMode, { sessionId: l.acpSession, modeId: mode.id }).catch(() => {});
   }
 
   private onUpdate_(l: Live, u: SessionUpdate): void {

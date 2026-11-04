@@ -87,6 +87,10 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `packages.uninstall` | owner | remove it; its collections are archived. Refused while others need it |
 | `ui.contributions` | granted | every UI slot and what started packages placed in it |
 | `ui.catalog` | granted | a package's catalog view (validated JSON) |
+| `profiles.save` / `.get` / `.delete` | owner | agents: settings, soul (Agents/<Name>/SOUL.md), memory, learnings, what they are told and what it costs |
+| `profiles.models` | owner | the models an engine offers (asked of it, no prompt) |
+| `profiles.decide` / `.pin` / `.compact` / `.undoCompact` | owner | keep or turn down what an agent proposed; pin a learning; compact; undo |
+| `profiles.me` / `.propose` | granted | for a session running as an agent: which one; propose a memory or learning (the MCP tools `remember` and `learn`) |
 | `skills.status` / `.scan` | owner | where skills are looked for, the last scan, Cisco's scanner; scan now. Records are in the `skills` collection |
 | `skills.approve` / `.setEnabled` / `.file` | owner | approve a skill's current files; turn the user's own skills off and on; read one of its files |
 | `skills.stage` / `.install` / `.discard` | owner | fetch and check skills before installing; install the ones picked |
