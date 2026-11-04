@@ -4,6 +4,7 @@ export * from './grants.js';
 export * from './hooks.js';
 export * from './manifest.js';
 export * from './providers.js';
+export * from './skills.js';
 export * from './rpc.js';
 export * from './workspace.js';
 export * from './client.js';

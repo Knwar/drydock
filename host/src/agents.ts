@@ -292,7 +292,13 @@ export class Agents {
     writeFileSync(file, l.entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
   }
 
-  async run(input: { prompt: string; option?: string; cwd?: string; worktree: boolean }, caller: Caller, owner: boolean, automatedAllowed: boolean): Promise<{ session: string; option: string }> {
+  /**
+   * `tools: false` runs the agent with no Drydock MCP server and refuses every
+   * permission it asks for: for reading untrusted text (a skill under review)
+   * without letting it act on anything.
+   */
+  async run(input: { prompt: string; option?: string; cwd?: string; worktree: boolean }, caller: Caller, owner: boolean, automatedAllowed: boolean, opts: { tools?: boolean; title?: string } = {}): Promise<{ session: string; option: string }> {
+    const tools = opts.tools ?? true;
     if (!owner && !automatedAllowed) throw new AgentError('automated runs need two separate providers (Settings › Providers and secrets); with one, Drydock is interactive only', 'forbidden');
     const options = this.options();
     const wanted = input.option ? options.find((o) => o.id === input.option) : this.defaultOption();
@@ -322,7 +328,7 @@ export class Agents {
 
     const launch = this.launchFor(option);
     this.record(id, {
-      title: input.prompt.replace(/\s+/g, ' ').slice(0, 80),
+      title: opts.title ?? input.prompt.replace(/\s+/g, ' ').slice(0, 80),
       option: option.id,
       agent: option.agent,
       label: option.label,
@@ -335,7 +341,7 @@ export class Agents {
     });
 
     // the session's own token: it may read and write the workspace and call package tools, nothing more
-    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: false, secrets: [] } }, { ttlMs: TOKEN_TTL_MS });
+    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: false, secrets: [], manageSkills: false } }, { ttlMs: TOKEN_TTL_MS });
     const env: NodeJS.ProcessEnv = { ...this.d.env };
     for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
     delete env.DRYDOCK_TOKEN;
@@ -348,6 +354,10 @@ export class Agents {
       .onNotification(methods.client.session.update, ({ params }) => this.onUpdate_(l, params.update))
       .onRequest(methods.client.session.requestPermission, ({ params }) =>
         new Promise((resolve) => {
+          if (!tools) {
+            this.add(l, { kind: 'permission', text: `${params.toolCall.title ?? 'permission'}: refused (this run has no tools)` });
+            return resolve({ outcome: { outcome: 'cancelled' } });
+          }
           const pid = newId();
           l.pending.set(pid, {
             id: pid,
@@ -375,7 +385,7 @@ export class Agents {
       await l.conn.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
       const created = await l.conn.agent.request(methods.agent.session.new, {
         cwd,
-        mcpServers: [{ name: 'drydock', command: process.execPath, args: [BIN, 'mcp'], env: [{ name: 'DRYDOCK_MCP_TOKEN', value: token }, { name: 'DRYDOCK_HOME', value: this.d.home }] }],
+        mcpServers: tools ? [{ name: 'drydock', command: process.execPath, args: [BIN, 'mcp'], env: [{ name: 'DRYDOCK_MCP_TOKEN', value: token }, { name: 'DRYDOCK_HOME', value: this.d.home }] }] : [],
       });
       l.acpSession = created.sessionId;
       const model = modelName(created.configOptions);
@@ -469,6 +479,32 @@ export class Agents {
     this.d.store.index.appendEvent('agent.run.after', { session: l.id, agent: l.option.id, ok });
     this.d.kick();
     this.plans.delete(l.option.id);
+    this.turnEnded.get(l.id)?.();
+  }
+
+  private turnEnded = new Map<string, () => void>();
+
+  /** One prompt, no tools: the agent's answer as text. The session is closed after; its record stays. */
+  async ask(option: string | undefined, prompt: string, title: string, cwd: string): Promise<{ text: string; option: AgentOption }> {
+    const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false }, { kind: 'daemon' }, true, true, { tools: false, title });
+    const l = this.live.get(session);
+    try {
+      if (l?.busy) {
+        await new Promise<void>((done, fail) => {
+          const t = setTimeout(() => fail(new AgentError('the agent took more than 5 minutes')), 5 * 60_000);
+          this.turnEnded.set(session, () => (clearTimeout(t), done()));
+        });
+      }
+      const entries = l?.entries ?? [];
+      const from = entries.findIndex((e) => e.kind === 'user');
+      const err = entries.find((e) => e.kind === 'error');
+      const text = entries.slice(from + 1).filter((e) => e.kind === 'text').map((e) => e.text).join('');
+      if (!text && err) throw new AgentError(err.text ?? 'the agent failed');
+      return { text, option: this.options().find((o) => o.id === used)! };
+    } finally {
+      this.turnEnded.delete(session);
+      if (this.live.has(session)) this.end(this.live.get(session)!, 'closed');
+    }
   }
 
   private get(id: string, caller: Caller, owner: boolean): Live {

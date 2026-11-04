@@ -1,0 +1,50 @@
+{
+  "access": "granted",
+  "description": "Install staged skills into an agent’s skills folder, approved as they were checked.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "stage": {
+        "type": "string"
+      },
+      "dirs": {
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "target": {
+        "type": "string",
+        "enum": [
+          "claude",
+          "codex",
+          "gemini",
+          "shared"
+        ]
+      }
+    },
+    "required": [
+      "stage",
+      "dirs",
+      "target"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "installed": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "installed"
+    ],
+    "additionalProperties": false
+  }
+}

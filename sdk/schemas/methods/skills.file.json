@@ -1,0 +1,44 @@
+{
+  "access": "granted",
+  "description": "A file of a skill, as text.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "path"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "size": {
+        "type": "number"
+      },
+      "binary": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "text",
+      "size",
+      "binary"
+    ],
+    "additionalProperties": false
+  }
+}

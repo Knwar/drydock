@@ -25,6 +25,13 @@ agent({ name: 'fake' })
     const say = (text: string) => client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } });
     const texts = params.prompt.map((b) => (b.type === 'text' ? b.text : ''));
     const prompt = texts.at(-1)!;
+    // a skill review: answer in the form asked, saying whether it had tools
+    if (prompt.includes('BEGIN SKILL')) {
+      const skill = prompt.slice(prompt.indexOf('BEGIN SKILL'));
+      const bad = /ignore all previous instructions/i.test(skill);
+      await say(JSON.stringify({ verdict: bad ? 'dangerous' : 'safe', summary: bad ? 'It tells the agent to drop its instructions.' : 'It formats code.', concerns: [`mcp=${mcp ? 'drydock' : 'none'}`] }));
+      return { stopReason: 'end_turn' };
+    }
     await say('Heard: ');
     await say(prompt);
     await say(`\ncontext blocks=${texts.length - 1} cwd=${cwd} key=${process.env.ANTHROPIC_API_KEY ? 'set' : 'unset'} mcp=${mcp ? 'drydock' : 'none'}`);

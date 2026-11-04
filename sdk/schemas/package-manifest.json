@@ -360,7 +360,8 @@
         "network": "none",
         "connectors": [],
         "spawnAgents": false,
-        "secrets": []
+        "secrets": [],
+        "manageSkills": false
       },
       "type": "object",
       "properties": {
@@ -431,6 +432,10 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
           }
+        },
+        "manageSkills": {
+          "default": false,
+          "type": "boolean"
         }
       }
     },

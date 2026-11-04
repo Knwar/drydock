@@ -1,0 +1,70 @@
+{
+  "access": "granted",
+  "description": "Where skills are looked for, when they were last scanned, and whether Cisco’s skill-scanner is installed. Needs manageSkills.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "scannedAt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "cisco": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "locations": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "exists": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "label",
+            "path",
+            "exists"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "scannedAt",
+      "cisco",
+      "locations"
+    ],
+    "additionalProperties": false
+  }
+}

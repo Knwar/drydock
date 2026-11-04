@@ -1,0 +1,31 @@
+{
+  "access": "granted",
+  "description": "Run Cisco’s skill-scanner on a skill; its findings join Drydock’s until the skill changes.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "findings": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "findings"
+    ],
+    "additionalProperties": false
+  }
+}

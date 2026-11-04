@@ -2,6 +2,7 @@
 // up with whatever changed on disk while it was down, loads packages, watches
 // the folder, serves the API on loopback and delivers queued events.
 import { rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Services } from './api.js';
 import { Agents } from './agents.js';
@@ -15,6 +16,7 @@ import { PackageManager } from './package-manager.js';
 import { Packages } from './packages.js';
 import { Providers } from './providers.js';
 import { Secrets } from './secrets.js';
+import { Skills } from './skills.js';
 import { ApiServer } from './server.js';
 import { Store } from './store.js';
 import { Watcher } from './watcher.js';
@@ -89,8 +91,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     kick,
     log,
   });
+  const skills = new Skills({ store, paths: { home: env.HOME ?? homedir(), drydock: drydockHome(env) }, env, kick, log });
   const manager = new PackageManager(ws, store, packages, bus, ext, kick);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();
@@ -106,7 +109,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const tick = setInterval(() => dispatcher.runOnce().catch((e) => log('dispatcher failed', { error: String(e) })), TICK_MS);
   kick();
   // agent CLIs signed in here count as providers: look now, and again now and then
-  const scanClis = () => void clis.scan().catch((e) => log('CLI scan failed', { error: String(e) }));
+  const scanClis = () => {
+    void clis.scan().catch((e) => log('CLI scan failed', { error: String(e) }));
+    void skills.scan().catch((e) => log('skills scan failed', { error: String(e) }));
+  };
   scanClis();
   const rescan = setInterval(scanClis, CLI_SCAN_MS);
   log('daemon started', { url, workspace: ws.root, caughtUp, packages: packages.list().length });

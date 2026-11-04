@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { allowed, Auth, canCallTool, canRead, canSpawnAgents, canWrite, cookieValue, type Grant, type Principal } from './auth.js';
 
-const grant = (g: Partial<Grant> = {}): Grant => ({ collections: { read: [], write: [] }, tools: [], spawnAgents: false, secrets: [], ...g });
+const grant = (g: Partial<Grant> = {}): Grant => ({ collections: { read: [], write: [] }, tools: [], spawnAgents: false, secrets: [], manageSkills: false, ...g });
 const kanban: Principal = { kind: 'package', id: 'kanban', grant: grant({ collections: { read: ['projects'], write: ['tasks'] }, tools: ['kanban.move_card'] }) };
 
 describe('callers and tokens', () => {

@@ -6,6 +6,7 @@ import { HookKind } from './hooks.js';
 import { Grant } from './grants.js';
 import { Contribution } from './manifest.js';
 import { AgentOption, AgentUsage, PendingPermission, TranscriptEntry } from './agents.js';
+import { AiReview, StagedSkill } from './skills.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -210,6 +211,22 @@ export const METHODS = {
     z.object({ session: z.string(), after: z.number().int().nonnegative().default(0) }),
     z.object({ entries: z.array(TranscriptEntry), next: z.number().int(), pending: z.array(PendingPermission) }),
   ),
+
+  'skills.status': m('granted', 'Where skills are looked for, when they were last scanned, and whether Cisco’s skill-scanner is installed. Needs manageSkills.', z.object({}).default({}), z.object({ scannedAt: z.string().nullable(), cisco: z.object({ path: z.string() }).nullable(), locations: z.array(z.object({ label: z.string(), path: z.string(), exists: z.boolean() })) })),
+  'skills.scan': m('granted', 'Find and check every skill on this machine now (also on start and every 15 minutes). The records are in the skills collection.', z.object({}).default({}), z.object({ count: z.number().int() })),
+  'skills.approve': m('granted', 'The user has looked at this skill: remember its fingerprint, so a later change is flagged.', z.object({ id: z.string() }), z.object({ ok: z.literal(true) })),
+  'skills.setEnabled': m('granted', 'Turn one of the user’s own skills off (moved aside, never deleted) or back on.', z.object({ id: z.string(), enabled: z.boolean() }), z.object({ ok: z.literal(true) })),
+  'skills.file': m('granted', 'A file of a skill, as text.', z.object({ id: z.string(), path: z.string() }), z.object({ text: z.string().nullable(), size: z.number(), binary: z.boolean() })),
+  'skills.deepScan': m('granted', 'Run Cisco’s skill-scanner on a skill; its findings join Drydock’s until the skill changes.', z.object({ id: z.string() }), z.object({ findings: z.number().int() })),
+  'skills.review': m('granted', 'Ask an agent (the default, or the option named) to read the skill and say what it does and what risk it carries. Runs without tools; the skill’s content is passed as data.', z.object({ id: z.string(), option: z.string().optional() }), AiReview),
+  'skills.stage': m(
+    'granted',
+    'Fetch a skill (a folder, a git URL, owner/repo, or a GitHub folder URL) into a staging area and check every skill in it. Nothing is installed.',
+    z.object({ source: z.string().min(1) }),
+    z.object({ stage: z.string(), source: z.string(), skills: z.array(StagedSkill) }),
+  ),
+  'skills.install': m('granted', 'Install staged skills into an agent’s skills folder, approved as they were checked.', z.object({ stage: z.string(), dirs: z.array(z.string()).min(1), target: z.enum(['claude', 'codex', 'gemini', 'shared']) }), z.object({ installed: z.array(z.string()) })),
+  'skills.discard': m('granted', 'Throw a staging away.', z.object({ stage: z.string() }), z.object({ ok: z.literal(true) })),
 
   'themes.list': m('granted', 'Enabled packages that carry a theme, and which one is in use.', z.object({}).default({}), z.object({ active: z.string().nullable(), themes: z.array(z.object({ package: z.string(), tokens: ThemeTokens.nullable(), error: z.string().nullable() })) })),
   'themes.use': m('owner', 'Use a theme package (null for the built-in look).', z.object({ package: z.string().nullable() }), z.object({ active: z.string().nullable() })),
