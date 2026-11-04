@@ -1,0 +1,38 @@
+{
+  "access": "owner",
+  "description": "Pin a learning (it survives compaction) or unpin it.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string"
+      },
+      "pinned": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "text",
+      "pinned"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean",
+        "const": true
+      }
+    },
+    "required": [
+      "ok"
+    ],
+    "additionalProperties": false
+  }
+}

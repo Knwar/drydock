@@ -1,0 +1,43 @@
+{
+  "access": "granted",
+  "description": "For an agent session: the agent profile it runs as, if any.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "profile": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "profile"
+    ],
+    "additionalProperties": false
+  }
+}

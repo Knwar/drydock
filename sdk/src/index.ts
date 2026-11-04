@@ -3,6 +3,7 @@ export * from './entities.js';
 export * from './grants.js';
 export * from './hooks.js';
 export * from './manifest.js';
+export * from './profiles.js';
 export * from './providers.js';
 export * from './skills.js';
 export * from './rpc.js';

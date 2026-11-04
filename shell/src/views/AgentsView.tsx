@@ -32,7 +32,9 @@ export function AgentPicker() {
   );
 }
 
-function NewSession() {
+function NewSession({ profile: preset }: { profile?: string }) {
+  const profiles = useQuery(() => api.call('entities.list', { collection: 'agent_profiles', limit: 200 }), [], ['agent_profiles']);
+  const [profile, setProfile] = useState(preset ?? '');
   const [prompt, setPrompt] = useState('');
   const [cwd, setCwd] = useState('');
   const [worktree, setWorktree] = useState(false);
@@ -42,7 +44,7 @@ function NewSession() {
     setBusy(true);
     setError(null);
     try {
-      const { session } = await api.call('agents.run', { prompt, worktree, ...(cwd.trim() ? { cwd: cwd.trim() } : {}) });
+      const { session } = await api.call('agents.run', { prompt, worktree, ...(profile ? { profile } : {}), ...(cwd.trim() ? { cwd: cwd.trim() } : {}) });
       go('agents', session);
     } catch (e) {
       setError(message(e));
@@ -51,6 +53,16 @@ function NewSession() {
   };
   return (
     <div className="card">
+      {(profiles.data?.length ?? 0) > 0 && (
+        <div className="row" style={{ marginBottom: 8 }}>
+          <label htmlFor="ns-profile">Run as</label>
+          <select id="ns-profile" className="input" value={profile} onChange={(e) => setProfile(e.target.value)}>
+            <option value="">No agent: the engine as it is</option>
+            {profiles.data!.map((p) => <option key={p.id} value={p.id}>{String(p.props.name)}</option>)}
+          </select>
+          <a href={href('settings', 'agents')} className="muted">Manage agents</a>
+        </div>
+      )}
       <textarea className="input" style={{ width: '100%', minHeight: 90, resize: 'vertical' }} placeholder="What should the agent do?" value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && prompt.trim() && start()} aria-label="Prompt" />
       <div className="row" style={{ marginTop: 8 }}>
         <input className="input mono" style={{ flex: 1 }} placeholder="Folder (default: the workspace), e.g. /Users/you/code/app" value={cwd} onChange={(e) => setCwd(e.target.value)} aria-label="Folder" />
@@ -62,14 +74,14 @@ function NewSession() {
   );
 }
 
-export function AgentsView() {
+export function AgentsView({ profile }: { profile?: string } = {}) {
   const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 100 }), [], ['sessions']);
   return (
     <div className="page">
       <h1>Agents</h1>
       <p className="sub">Agents work in a folder with Drydock's tools (notes, records, every package's tools) under their own token. Packages can add context to each prompt and see every run.</p>
       <div style={{ marginBottom: 14 }}><AgentPicker /></div>
-      <NewSession />
+      <NewSession profile={profile} />
       <h2>Sessions</h2>
       <div className="stack">
         {sessions.data?.length === 0 && <p className="muted">None yet.</p>}

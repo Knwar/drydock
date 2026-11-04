@@ -131,9 +131,26 @@ async function core(api: Client, name: string, a: Record<string, any>): Promise<
   throw new Error(`no tool ${name}`);
 }
 
+/** For a session that runs as an agent: keeping its memory. */
+const MEMORY_TOOLS: Tool[] = [
+  {
+    name: 'remember',
+    description: 'Keep a fact worth knowing next time: the user’s preferences, how this project works. One sentence. The user approves it before it is kept.',
+    inputSchema: object({ text: str('the fact, one sentence'), why: str('how you know it') }, ['text']),
+  },
+  {
+    name: 'learn',
+    description: 'Keep a lesson from a mistake, as "When X, do Y, because Z". Use it when the user corrects you, a command or test fails and you find why, or an action is refused. One sentence. The user approves it before it is kept.',
+    inputSchema: object({ text: str('the lesson, one sentence'), why: str('what went wrong') }, ['text']),
+  },
+];
+
 /** Serve MCP on stdio until the client goes away. */
 export async function runMcp({ url, token }: { url: string; token: string }): Promise<void> {
   const api = createClient(url, token);
+  // a session that runs as an agent gets the tools to keep its memory
+  const me = await api.call('profiles.me').catch(() => ({ profile: null }));
+  const memoryTools = me.profile ? MEMORY_TOOLS : [];
   let packageTools: Result<'tools.list'> = [];
   const loadTools = async () => {
     try {
@@ -149,6 +166,7 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
       ...CORE,
+      ...memoryTools,
       ...packageTools.map((t) => ({ name: t.name, description: `${t.description ?? t.name} (from the ${t.package} package)`, inputSchema: { type: 'object' as const, ...t.inputSchema } })),
     ],
   }));
@@ -157,6 +175,10 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
     const { name, arguments: args = {} } = req.params;
     try {
       if (CORE.some((t) => t.name === name)) return ok(await core(api, name, args));
+      if (memoryTools.some((t) => t.name === name)) {
+        const r = await api.call('profiles.propose', { kind: name === 'remember' ? 'memory' : 'learning', text: String(args.text ?? ''), ...(args.why ? { why: String(args.why) } : {}) });
+        return ok(r.status === 'approved' ? 'Kept.' : 'Proposed: the user will approve it before it is kept.');
+      }
       if (packageTools.some((t) => t.name === name)) return ok((await api.call('tools.call', { tool: name, args })).result);
       return fail(`there is no tool ${name}`);
     } catch (e) {

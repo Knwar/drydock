@@ -41,6 +41,7 @@ export function App() {
   else if (section === 'p' && a && b) view = <PackagePage key={route.join('/')} pkg={a} id={b} params={route.slice(3)} />;
   else if (section === 'graph') view = <GraphView />;
   else if (section === 'tags' && a) view = <TagView key={a} tag={a} />;
+  else if (section === 'agents' && a === 'with' && b) view = <AgentsView key={b} profile={b} />;
   else if (section === 'agents' && a) view = <SessionView key={a} id={a} />;
   else if (section === 'agents') view = <AgentsView />;
   else if (section === 'settings') view = <SettingsView section={a} />;

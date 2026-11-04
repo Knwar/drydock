@@ -4,27 +4,65 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { agent, methods, ndJsonStream, PROTOCOL_VERSION, type McpServerStdio } from '@agentclientprotocol/sdk';
+import { agent, methods, ndJsonStream, PROTOCOL_VERSION, type McpServerStdio } from '@agentclientprotocol/sdk/unstable';
 
 let cwd = '';
 let mcp: McpServerStdio | undefined;
 let cancelled: (() => void) | null = null;
+let system: string | null = null;
+let model = 'default';
+let mode = 'default';
+const modelOption = () => ({ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'default', name: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks' }, { value: 'fast', name: 'Fast' }] });
+
+/** Call Drydock's API with the session's own token (as the MCP server would). */
+async function drydock(method: string, params: object) {
+  const token = mcp!.env.find((e) => e.name === 'DRYDOCK_MCP_TOKEN')!.value;
+  const home = mcp!.env.find((e) => e.name === 'DRYDOCK_HOME')!.value;
+  const { url } = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8'));
+  const res = await fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  const out = await res.json();
+  return out.error ? { error: out.error.message } : out.result;
+}
 
 agent({ name: 'fake' })
-  .onRequest(methods.agent.initialize, () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }))
+  // a folder named "nosys" plays an engine that takes no system prompt
+  .onRequest(methods.agent.initialize, () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: process.cwd().includes('nosys') ? {} : { sessionCapabilities: { systemPrompt: {} } } }))
   .onRequest(methods.agent.session.new, ({ params }) => {
     cwd = params.cwd;
     mcp = params.mcpServers.find((s): s is McpServerStdio => 'command' in s && s.name === 'drydock');
+    const sp = params.systemPrompt;
+    system = sp ? `${sp.mode}:${sp.content.map((c) => (c.type === 'text' ? c.text : '')).join('')}` : null;
     return {
       sessionId: 'fake-1',
-      configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'default', options: [{ value: 'default', name: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks' }] }],
-    };
+      configOptions: [modelOption()],
+      modes: { currentModeId: mode, availableModes: [{ id: 'default', name: 'Default' }, { id: 'acceptEdits', name: 'Accept edits' }, { id: 'plan', name: 'Plan' }] },
+    } as never;
+  })
+  .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
+    model = String((params as { value: unknown }).value);
+    return { configOptions: [modelOption()] } as never;
+  })
+  .onRequest(methods.agent.session.setMode, ({ params }) => {
+    mode = params.modeId;
+    return {};
   })
   .onNotification(methods.agent.session.cancel, () => cancelled?.())
   .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
     const say = (text: string) => client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } });
     const texts = params.prompt.map((b) => (b.type === 'text' ? b.text : ''));
     const prompt = texts.at(-1)!;
+    // compacting an agent's memory: one merged lesson, the first fact
+    if (prompt.includes('BEGIN LEARNINGS')) {
+      const facts = prompt.slice(prompt.indexOf('BEGIN MEMORY'), prompt.indexOf('END MEMORY')).split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2));
+      await say(JSON.stringify({ memory: facts.slice(0, 1), learnings: ['When tests fail, read the whole error before changing code, because the first line is rarely the cause.'] }));
+      return { stopReason: 'end_turn' };
+    }
+    // reflecting after trouble: keep one lesson
+    if (prompt.startsWith('Before you finish')) {
+      const r = await drydock('profiles.propose', { kind: 'learning', text: 'When the build tool fails, run it again with --verbose before guessing.', why: 'the build failed' });
+      await say(`Reflected: ${r.error ?? r.status}`);
+      return { stopReason: 'end_turn' };
+    }
     // a skill review: answer in the form asked, saying whether it had tools
     if (prompt.includes('BEGIN SKILL')) {
       const skill = prompt.slice(prompt.indexOf('BEGIN SKILL'));
@@ -35,12 +73,21 @@ agent({ name: 'fake' })
     await say('Heard: ');
     await say(prompt);
     await say(`\ncontext blocks=${texts.length - 1} cwd=${cwd} key=${process.env.ANTHROPIC_API_KEY ? 'set' : 'unset'} mcp=${mcp ? 'drydock' : 'none'}`);
+    await say(`\nsystem=${system ? system.slice(0, 60).replace(/\n/g, ' ') : 'none'} preamble=${texts.slice(0, -1).some((t) => t.includes('You are ')) ? 'yes' : 'no'} model=${model} mode=${mode}`);
+    if (prompt.includes('remember:')) {
+      const r = await drydock('profiles.propose', { kind: 'memory', text: prompt.slice(prompt.indexOf('remember:') + 9).trim() });
+      await say(`\nRemembered: ${r.error ?? r.status}`);
+    }
+    if (prompt.includes('break')) {
+      await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'b1', title: 'npm run build', kind: 'execute', status: 'in_progress' } });
+      await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'b1', status: 'failed' } });
+    }
     await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: 1234, size: 200000, cost: { amount: 0.42, currency: 'USD' } } });
     if (prompt.includes('ask')) {
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit plan.md', kind: 'edit', status: 'pending' } });
       const r = await client.request(methods.client.session.requestPermission, {
         sessionId: params.sessionId,
-        toolCall: { toolCallId: 't1', title: 'Edit plan.md' },
+        toolCall: { toolCallId: 't1', title: 'Edit plan.md', kind: 'edit' },
         options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }],
       });
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: r.outcome.outcome === 'selected' && r.outcome.optionId === 'allow' ? 'completed' : 'failed' } });

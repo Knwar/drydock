@@ -35,7 +35,7 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
   name: 'sessions',
   title: 'Agent sessions',
   owner: 'core',
-  version: 2,
+  version: 3,
   views: [],
   fields: {
     title: { type: 'text', required: true, multiple: false, description: 'The first prompt, shortened' },
@@ -43,6 +43,7 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
     agent: { type: 'select', required: true, options: [...AgentKind.options], multiple: false, description: 'Agent' },
     label: { type: 'text', required: true, multiple: false, description: 'Agent and sign-in' },
     model: { type: 'text', required: false, multiple: false, description: 'The model, as the agent named it' },
+    profile: { type: 'text', required: false, multiple: false, description: 'The agent profile it runs as (an agent_profiles id)' },
     status: { type: 'select', required: true, options: [...SessionStatus.options], multiple: false, description: 'starting, running, waiting (for a permission), ready (for the next prompt), failed, closed' },
     cwd: { type: 'text', required: true, multiple: false, description: 'The folder it works in' },
     worktree: { type: 'text', required: false, multiple: false, description: 'Its git worktree branch, when it has one' },

@@ -235,3 +235,8 @@ export function riskOf(findings: SkillFinding[]): 'none' | 'low' | 'medium' | 'h
   for (const s of ['critical', 'high', 'medium', 'low'] as const) if (findings.some((f) => f.severity === s)) return s;
   return 'none';
 }
+
+/** The danger rules over a piece of text (what an agent proposes to remember, say), as if it were instructions. */
+export function riskText(text: string): SkillFinding[] {
+  return riskScan({ dir: '/', frontmatter: null, frontmatterError: null, frontmatterStrict: true, body: text, lines: 0, files: [{ rel: 'text.md', size: text.length, text, binary: false, executable: false, link: null }], hash: '', modifiedAt: null }).map((f) => ({ ...f, file: null, line: null }));
+}

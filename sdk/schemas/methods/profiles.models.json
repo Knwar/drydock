@@ -1,0 +1,55 @@
+{
+  "access": "owner",
+  "description": "The models an engine offers (asked of the engine, no prompt sent; cached for a day).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "engine": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "engine"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "models": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value",
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "current": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "models",
+      "current"
+    ],
+    "additionalProperties": false
+  }
+}

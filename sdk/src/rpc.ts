@@ -7,6 +7,7 @@ import { Grant } from './grants.js';
 import { Contribution } from './manifest.js';
 import { AgentOption, AgentUsage, PendingPermission, TranscriptEntry } from './agents.js';
 import { AiReview, StagedSkill } from './skills.js';
+import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -198,7 +199,7 @@ export const METHODS = {
   'agents.run': m(
     'granted',
     'Start an agent session on a prompt. The owner may; a package or agent only with spawnAgents, and only when the two-provider rule allows automated runs.',
-    z.object({ prompt: z.string().min(1).max(100_000), option: z.string().optional(), cwd: z.string().optional(), worktree: z.boolean().default(false) }),
+    z.object({ prompt: z.string().min(1).max(100_000), option: z.string().optional(), profile: z.string().optional(), cwd: z.string().optional(), worktree: z.boolean().default(false) }),
     z.object({ session: z.string(), option: z.string() }),
   ),
   'agents.prompt': m('granted', 'Send the next prompt to a session that is ready.', z.object({ session: z.string(), prompt: z.string().min(1).max(100_000) }), z.object({ ok: z.literal(true) })),
@@ -227,6 +228,27 @@ export const METHODS = {
   ),
   'skills.install': m('owner', 'Install staged skills into an agent’s skills folder, approved as they were checked.', z.object({ stage: z.string(), dirs: z.array(z.string()).min(1), target: z.enum(['claude', 'codex', 'gemini', 'shared']) }), z.object({ installed: z.array(z.string()) })),
   'skills.discard': m('owner', 'Throw a staging away.', z.object({ stage: z.string() }), z.object({ ok: z.literal(true) })),
+
+  'profiles.save': m('owner', 'Create or change an agent: its soul (written to Agents/<Name>/SOUL.md), engine, model, autonomy, skill, folder, budget and approval.', ProfileInput, Entity),
+  'profiles.get': m(
+    'owner',
+    'An agent with its soul, memory, learnings, and what its instructions cost in every session.',
+    z.object({ id: z.string() }),
+    z.object({ profile: Entity, soul: z.string(), memory: z.array(MemoryLine), learnings: z.array(MemoryLine), context: ProfileContext }),
+  ),
+  'profiles.delete': m('owner', 'Remove an agent. Its notes stay in the vault.', z.object({ id: z.string() }), z.object({ deleted: z.boolean() })),
+  'profiles.models': m('owner', 'The models an engine offers (asked of the engine, no prompt sent; cached for a day).', z.object({ engine: z.string().nullable() }), z.object({ models: z.array(z.object({ value: z.string(), name: z.string() })), current: z.string().nullable() })),
+  'profiles.decide': m('owner', 'Keep or turn down what an agent proposed to remember or learn (optionally reworded).', z.object({ proposal: z.string(), approve: z.boolean(), text: z.string().min(1).max(1000).optional() }), z.object({ status: z.enum(['approved', 'rejected']) })),
+  'profiles.pin': m('owner', 'Pin a learning (it survives compaction) or unpin it.', z.object({ id: z.string(), text: z.string(), pinned: z.boolean() }), z.object({ ok: z.literal(true) })),
+  'profiles.compact': m('owner', 'Compact an agent’s memory and learnings now (it also happens when they go over budget). The previous version is kept.', z.object({ id: z.string() }), z.object({ before: z.number().int(), after: z.number().int() })),
+  'profiles.undoCompact': m('owner', 'Put back the memory and learnings from before the last compaction.', z.object({ id: z.string() }), z.object({ restored: z.boolean() })),
+  'profiles.me': m('granted', 'For an agent session: the agent profile it runs as, if any.', z.object({}).default({}), z.object({ profile: z.object({ id: z.string(), name: z.string() }).nullable() })),
+  'profiles.propose': m(
+    'granted',
+    'For an agent session with a profile: propose a fact to remember or a lesson learned. It waits for the user unless the profile approves at once.',
+    z.object({ kind: z.enum(['memory', 'learning']), text: z.string().min(3).max(500), why: z.string().max(1000).optional() }),
+    z.object({ id: z.string(), status: z.enum(['proposed', 'approved']) }),
+  ),
 
   'themes.list': m('granted', 'Enabled packages that carry a theme, and which one is in use.', z.object({}).default({}), z.object({ active: z.string().nullable(), themes: z.array(z.object({ package: z.string(), tokens: ThemeTokens.nullable(), error: z.string().nullable() })) })),
   'themes.use': m('owner', 'Use a theme package (null for the built-in look).', z.object({ package: z.string().nullable() }), z.object({ active: z.string().nullable() })),

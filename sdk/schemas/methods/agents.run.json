@@ -13,6 +13,9 @@
       "option": {
         "type": "string"
       },
+      "profile": {
+        "type": "string"
+      },
       "cwd": {
         "type": "string"
       },

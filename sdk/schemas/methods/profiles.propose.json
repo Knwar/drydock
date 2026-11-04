@@ -1,0 +1,51 @@
+{
+  "access": "granted",
+  "description": "For an agent session with a profile: propose a fact to remember or a lesson learned. It waits for the user unless the profile approves at once.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "memory",
+          "learning"
+        ]
+      },
+      "text": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 500
+      },
+      "why": {
+        "type": "string",
+        "maxLength": 1000
+      }
+    },
+    "required": [
+      "kind",
+      "text"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "proposed",
+          "approved"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "status"
+    ],
+    "additionalProperties": false
+  }
+}

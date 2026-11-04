@@ -15,6 +15,7 @@ import type { Packages } from './packages.js';
 import { AgentError, type Agents } from './agents.js';
 import type { CliScanner } from './clis.js';
 import { SkillError, type Skills } from './skills.js';
+import { ProfileError, type Profiles } from './profiles.js';
 import { policyOf, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
@@ -33,6 +34,7 @@ export interface Services {
   clis: CliScanner;
   agents: Agents;
   skills: Skills;
+  profiles: Profiles;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -87,6 +89,18 @@ function secretsCall<T>(fn: () => T): T {
 function skillCall<T>(fn: () => T): T {
   const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict };
   const fault = (e: unknown) => (e instanceof SkillError ? new Fault(code[e.kind], e.message) : e);
+  try {
+    const out = fn();
+    return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
+  } catch (e) {
+    throw fault(e);
+  }
+}
+
+/** Run a profiles call; its errors are the caller's to see. */
+function profileCall<T>(fn: () => T): T {
+  const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict };
+  const fault = (e: unknown) => (e instanceof ProfileError ? new Fault(code[e.kind], e.message) : e);
   try {
     const out = fn();
     return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
@@ -467,6 +481,23 @@ Answer with one JSON object and nothing else:
     };
     s.skills.setReview(id, review);
     return review;
+  },
+
+  'profiles.save': (input, _p, s) => profileCall(() => s.profiles.save(input)),
+  'profiles.get': ({ id }, _p, s) => profileCall(() => s.profiles.full(id)),
+  'profiles.delete': ({ id }, _p, s) => ({ deleted: s.profiles.delete(id) }),
+  'profiles.models': ({ engine }, _p, s) => agentCall(() => s.agents.models(engine)),
+  'profiles.decide': ({ proposal, approve, text }, _p, s) => ({ status: profileCall(() => s.profiles.decide(proposal, approve, text)) }),
+  'profiles.pin': ({ id, text, pinned }, _p, s) => (profileCall(() => s.profiles.pin(id, text, pinned)), { ok: true as const }),
+  'profiles.compact': ({ id }, _p, s) => profileCall(() => agentCall(() => s.profiles.compact(id))),
+  'profiles.undoCompact': ({ id }, _p, s) => ({ restored: profileCall(() => s.profiles.undoCompact(id)) }),
+  'profiles.me': (_params, p, s) => {
+    const prof = p.kind === 'agent' ? s.profiles.ofSession(p.id) : null;
+    return { profile: prof ? { id: prof.id, name: String(prof.props.name) } : null };
+  },
+  'profiles.propose': ({ kind, text, why }, p, s) => {
+    if (p.kind !== 'agent') throw new Fault(ErrorCode.Forbidden, 'only an agent session proposes memories');
+    return profileCall(() => s.profiles.propose(p.id, kind, text, why));
   },
 
   'themes.list': (_params, _p, s) => {

@@ -1,0 +1,42 @@
+{
+  "access": "owner",
+  "description": "Keep or turn down what an agent proposed to remember or learn (optionally reworded).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "proposal": {
+        "type": "string"
+      },
+      "approve": {
+        "type": "boolean"
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      }
+    },
+    "required": [
+      "proposal",
+      "approve"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": [
+          "approved",
+          "rejected"
+        ]
+      }
+    },
+    "required": [
+      "status"
+    ],
+    "additionalProperties": false
+  }
+}
