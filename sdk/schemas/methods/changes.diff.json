@@ -1,0 +1,62 @@
+{
+  "access": "granted",
+  "description": "One item of a change set: a code file’s unified diff (all of it, or only what changed since the user’s last comment), or a note’s or record’s text before and after.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "since": {
+        "default": "base",
+        "type": "string",
+        "enum": [
+          "base",
+          "comment"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "path"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string"
+      },
+      "diff": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "before": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "after": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "kind",
+      "diff",
+      "before",
+      "after"
+    ],
+    "additionalProperties": false
+  }
+}

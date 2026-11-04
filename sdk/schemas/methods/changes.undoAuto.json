@@ -1,0 +1,30 @@
+{
+  "access": "owner",
+  "description": "Undo something an agent created without review (a new note): it is removed.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean",
+        "const": true
+      }
+    },
+    "required": [
+      "ok"
+    ],
+    "additionalProperties": false
+  }
+}

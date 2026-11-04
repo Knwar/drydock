@@ -1,12 +1,46 @@
 {
   "name": "cards",
   "title": "Cards",
+  "version": 2,
   "fields": {
-    "title": { "type": "text", "required": true, "description": "Title" },
-    "project": { "type": "relation", "collection": "projects", "required": true, "description": "Project" },
-    "lane": { "type": "select", "options": ["backlog", "queued", "in_progress", "in_review", "done"], "required": true, "description": "Lane" },
-    "requirements": { "type": "text", "description": "Requirements" },
-    "order": { "type": "number", "description": "Order in its lane" },
-    "blocked": { "type": "boolean", "description": "Blocked" }
+    "title": {
+      "type": "text",
+      "required": true,
+      "description": "Title"
+    },
+    "project": {
+      "type": "relation",
+      "collection": "projects",
+      "required": true,
+      "description": "Project"
+    },
+    "lane": {
+      "type": "select",
+      "options": [
+        "backlog",
+        "queued",
+        "in_progress",
+        "in_review",
+        "done"
+      ],
+      "required": true,
+      "description": "Lane"
+    },
+    "requirements": {
+      "type": "text",
+      "description": "Requirements"
+    },
+    "order": {
+      "type": "number",
+      "description": "Order in its lane"
+    },
+    "blocked": {
+      "type": "boolean",
+      "description": "Blocked"
+    },
+    "phase": {
+      "type": "text",
+      "description": "A phase: its cards are approved together"
+    }
   }
 }

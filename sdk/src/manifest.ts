@@ -103,6 +103,11 @@ export const Manifest = z.object({
       slots: z.array(z.object({ id: PackagePoint, description: z.string(), accepts: SlotAccepts })).default([]),
       /** records that are scopes: where agents work and post. parent: the field naming the record of the scope above */
       scopes: z.array(z.object({ collection: CollectionName, title: z.string(), parent: z.object({ field: z.string(), collection: CollectionName }).optional() })).default([]),
+      /**
+       * How agents' changes to its collections are treated (default: done at once), and how its
+       * scopes are approved: phaseField groups cards into a phase the user approves together.
+       */
+      review: z.array(z.object({ collection: CollectionName, create: z.enum(['auto', 'review']).default('auto'), edit: z.enum(['auto', 'review']).default('auto'), delete: z.enum(['auto', 'review']).default('review'), phaseField: z.string().optional() })).default([]),
       /** card kinds it draws in feeds: a compact view inline, an expanded one in the sheet; their data checked against the schema */
       cards: z
         .array(
@@ -117,7 +122,7 @@ export const Manifest = z.object({
         )
         .default([]),
     })
-    .default({ hooks: [], slots: [], scopes: [], cards: [] }),
+    .default({ hooks: [], slots: [], scopes: [], review: [], cards: [] }),
   /** what it places into slots: the core's or a required package's */
   ui: z.array(Contribution).default([]),
   tools: z.array(z.object({ name: ToolName, description: z.string().optional(), schema: z.string().optional() })).default([]),

@@ -20,6 +20,7 @@ import { Skills } from './skills.js';
 import { Profiles } from './profiles.js';
 import { Home } from './home.js';
 import { Scopes } from './scopes.js';
+import { Changes } from './changes.js';
 import { policyOf } from './providers.js';
 import { ApiServer } from './server.js';
 import { Store } from './store.js';
@@ -99,10 +100,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const profiles: Profiles = new Profiles({ store, agents: () => agents, log, onProposed: (id) => home.proposed(id) });
   const automated = () => policyOf(providers.list(), clis.list().clis).automated;
   const home: Home = new Home({ store, agents, profiles, packages, automated, log, scopes: () => scopes });
-  const scopes: Scopes = new Scopes({ store, packages, agents, home: () => home, automated, env, log });
+  const scopes: Scopes = new Scopes({ store, packages, agents, home: () => home, automated, env, log, changes: () => changes });
+  const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log });
   const skills = new Skills({ store, paths: { home: env.HOME ?? homedir(), drydock: drydockHome(env) }, env, kick, log });
   const manager = new PackageManager(ws, store, packages, bus, ext, kick);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();

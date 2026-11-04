@@ -12,6 +12,7 @@ import type { Home } from './home.js';
 import { newId } from './files.js';
 import type { Packages } from './packages.js';
 import { MAIN } from './profiles.js';
+import type { Changes } from './changes.js';
 import type { Store } from './store.js';
 
 export class ScopeError extends Error {
@@ -24,6 +25,7 @@ export class ScopeError extends Error {
 }
 
 export interface ScopesDeps {
+  changes: () => Changes;
   store: Store;
   packages: Packages;
   agents: Agents;
@@ -200,7 +202,9 @@ export class Scopes {
     }
     if (!this.d.automated()) throw new ScopeError('automated runs need two separate providers (Settings › Providers and secrets)', 'forbidden');
     const role = a.props.role as Role;
-    const { session } = await this.d.agents.run({ prompt, profile, worktree: false }, caller, false, true, {
+    // on a card of a project with a repository: the card's own branch, in its own worktree
+    const cwd = this.d.changes().workdir(scope, profile) ?? undefined;
+    const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}) }, caller, false, true, {
       title,
       delegates: role === 'lead' || role === 'senior',
       props: { scope, role, origin, startedAt: new Date().toISOString(), ...extra },

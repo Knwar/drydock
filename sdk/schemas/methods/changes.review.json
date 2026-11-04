@@ -1,0 +1,38 @@
+{
+  "access": "granted",
+  "description": "For the reviewer of a card: approve the submitted version for the user, or send it back to the worker with comments.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "verdict": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "changes"
+        ]
+      },
+      "comments": {
+        "default": "",
+        "type": "string",
+        "maxLength": 10000
+      }
+    },
+    "required": [
+      "verdict"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "status": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "status"
+    ],
+    "additionalProperties": false
+  }
+}

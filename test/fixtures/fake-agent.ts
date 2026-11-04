@@ -1,7 +1,7 @@
 // A fake ACP agent for tests. It answers what it was sent, and on cue asks a
 // permission, writes a note through Drydock's API with the token it was given,
 // or works until it is cancelled.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { agent, methods, ndJsonStream, PROTOCOL_VERSION, type McpServerStdio } from '@agentclientprotocol/sdk/unstable';
@@ -76,9 +76,28 @@ agent({ name: 'fake' })
     await say(prompt);
     await say(`\ncontext blocks=${texts.length - 1} cwd=${cwd} key=${process.env.ANTHROPIC_API_KEY ? 'set' : 'unset'} mcp=${mcp ? 'drydock' : 'none'}`);
     await say(`\nsystem=${system ? system.slice(0, 60).replace(/\n/g, ' ') : 'none'} preamble=${texts.slice(0, -1).some((t) => t.includes('You are ')) ? 'yes' : 'no'} model=${model} mode=${mode}`);
+    // work held for review: write files in the card's worktree (write:a.txt=text), hold note edits (edit-note:id=text), submit;
+    // a reviewer approves, or sends back what says needs-work; a worker sent back does what the comment says and submits again
+    if (/(write:|edit-note:|submit:)/.test(said) || prompt.includes('for your review') || prompt.includes('then `submit` again')) {
+      for (const m of said.matchAll(/write:(\S+?)=([^\s.,]+)/g)) writeFileSync(join(cwd, m[1]), `${m[2].replace(/_/g, ' ')}\n`);
+      for (const m of said.matchAll(/edit-note:(\S+?)=([^\s.,]+)/g)) {
+        const r = await drydock('entities.save', { collection: 'notes', id: m[1], props: {}, body: m[2].replace(/_/g, ' ') });
+        await say(`\nEdited: ${r.error ?? r.hash}`);
+      }
+      if (prompt.includes('for your review')) {
+        const back = prompt.includes('needs-work');
+        const r = await drydock('changes.review', back ? { verdict: 'changes', comments: 'Name the field write:form.txt=Booking_form_v2' } : { verdict: 'approve', comments: '' });
+        await say(`\nReviewed: ${r.error ?? r.status}`);
+      } else if (said.includes('submit:') || prompt.includes('then `submit` again')) {
+        const summary = said.includes('submit:') ? said.slice(said.lastIndexOf('submit:') + 7).split('\n')[0].trim() : 'Made the changes asked for.';
+        const r = await drydock('changes.submit', { summary });
+        await say(`\nSubmitted: ${r.error ?? `v${r.version} ${r.status}`}`);
+      }
+      return { stopReason: 'end_turn' };
+    }
     // woken to act on reports: roll the first one up
     const woken = /^You are the (lead|senior|reviewer|worker) of ([^.]+)\. Since you last looked:/.exec(prompt);
-    if (woken && !/(delegate-card:|report:|touch-)/.test(prompt)) {
+    if (woken && !/(delegate-card:|report:|touch-|make-note)/.test(prompt)) {
       const first = /reports: ([^(\n]+)/.exec(prompt)?.[1]?.trim() ?? /The user says in [^:]+: (.+)/.exec(prompt)?.[1] ?? 'nothing';
       const r = await drydock('scopes.report', { headline: `Rolled up: ${first}`, summary: `As ${woken[1]} of ${woken[2]}.` });
       await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);

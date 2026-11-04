@@ -11,6 +11,7 @@ import { api, message, onAgentUpdate, useQuery } from '../lib/api';
 import { go, href } from '../lib/router';
 import { useUi } from '../lib/ui';
 import { SessionView } from './AgentsView';
+import { ReviewSheet } from './ReviewSheet';
 
 const when = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const STATUS: Record<string, [string, string]> = { starting: ['run', 'starting'], running: ['run', 'working'], waiting: ['wait', 'needs you'], ready: ['ok', 'ready'], closed: ['ok', 'done'], failed: ['bad', 'failed'] };
@@ -101,6 +102,57 @@ function LearningCard({ post }: { post: Post }) {
   );
 }
 
+/** Work on a card, submitted: its version and where its review stands. */
+function ChangeCard({ post, open }: { post: Post; open: () => void }) {
+  const id = post.follows?.slice('changesets/'.length) ?? '';
+  const cs = useQuery(() => api.call('entities.get', { collection: 'changesets', id }), [id], ['changesets']).data;
+  const st = String(cs?.props.status ?? '');
+  const label: Record<string, [string, string]> = { in_review: ['', 'with the reviewer'], changes_requested: ['a', 'changes asked'], ready: ['a', 'waiting for you'], applied: ['g', 'applied'], rejected: ['', 'turned down'], reverted: ['', 'undone'], open: ['', 'open'] };
+  return (
+    <article className="card hm-card" aria-label="Submitted work">
+      <div className="row"><span className="pill">Change</span><b>{post.authorName}</b>{st && <span className={`pill ${label[st]?.[0] ?? ''}`}>{label[st]?.[1] ?? st}</span>}</div>
+      <div style={{ margin: '6px 0' }}>{post.summary}</div>
+      <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={open}>See the changes</button></div>
+    </article>
+  );
+}
+
+/** Ready for the user: a card, or a phase of cards, held until approved. */
+function ReviewCard({ post, open }: { post: Post; open: () => void }) {
+  const data = (post.card?.data ?? {}) as { ids: string[]; title: string; counts: string; phase: string | null };
+  const sets = useQuery(() => Promise.all(data.ids.map((id) => api.call('entities.get', { collection: 'changesets', id }))), [data.ids.join(',')], ['changesets']).data;
+  const ready = sets?.every((s) => s?.props.status === 'ready');
+  const applied = sets?.every((s) => s?.props.status === 'applied');
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <article className={`card hm-card${ready ? ' hm-wait' : ''}`} aria-label="Ready for review">
+      <div className="row"><span className={`pill ${ready ? 'a' : applied ? 'g' : ''}`}>{ready ? 'Ready for review' : applied ? 'Applied' : sets?.every((s) => s?.props.status === 'reverted') ? 'Undone' : sets?.some((s) => s?.props.status === 'rejected') ? 'Turned down' : 'Reviewed'}</span><b>{data.title}</b>{data.phase && <span className="muted" style={{ fontSize: 12 }}>· phase of {data.ids.length} cards</span>}</div>
+      <div className="muted" style={{ margin: '6px 0', fontSize: 13 }}>{data.counts}</div>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button className="btn" onClick={open}>Open review</button>
+        {ready && <button className="btn primary" onClick={() => api.call('changes.approve', { ids: data.ids }).catch((e) => setError(message(e)))}>Approve{data.ids.length > 1 ? ' phase' : ''}</button>}
+      </div>
+      {error && <div className="error">{error}</div>}
+    </article>
+  );
+}
+
+/** Something applied: a change set (undo reverts it) or a note an agent made (undo removes it). */
+function AppliedCard({ post }: { post: Post }) {
+  const data = (post.card?.data ?? {}) as { changeset?: string; collection?: string; id?: string };
+  const cs = useQuery(() => (data.changeset ? api.call('entities.get', { collection: 'changesets', id: data.changeset }) : Promise.resolve(null)), [data.changeset], ['changesets']).data;
+  const [undone, setDone] = useState<string | null>(null);
+  const done = undone ?? (cs && cs.props.status !== 'applied' ? 'Undone.' : null);
+  const undo = () => (data.changeset ? api.call('changes.undo', { id: data.changeset }) : api.call('changes.undoAuto', { post: post.id })).then(() => setDone('Undone.'), (e) => setDone(message(e)));
+  return (
+    <div className="row muted hm-line">
+      <span style={{ color: 'var(--g-fg)' }}>✓</span>
+      {data.collection === 'notes' && data.id ? <span>{post.authorName} added the note <a href={href('notes', data.id)}>{data.id}</a></span> : <span>{post.summary}</span>}
+      {done ? <span>{done}</span> : <button className="btn quiet" style={{ padding: '0 4px', textDecoration: 'underline' }} onClick={undo}>Undo</button>}
+    </div>
+  );
+}
+
 /** An agent's report up: a headline, its summary, and issues. */
 function ReportCard({ post }: { post: Post }) {
   const data = (post.card?.data ?? {}) as { headline?: string; summary?: string | null; issues?: { text: string; severity?: string; blocking?: boolean; needs?: string }[] };
@@ -180,6 +232,9 @@ export function PostView({ post, open, working }: { post: Post; open: () => void
   if (c.kind === 'learning') return <LearningCard post={post} />;
   if (c.kind === 'findings') return <FindingsCard post={post} />;
   if (c.kind === 'report') return <ReportCard post={post} />;
+  if (c.kind === 'change') return <ChangeCard post={post} open={open} />;
+  if (c.kind === 'review') return <ReviewCard post={post} open={open} />;
+  if (c.kind === 'applied') return <AppliedCard post={post} />;
   return <article className="card hm-card">{post.summary}</article>;
 }
 
@@ -200,7 +255,17 @@ function Sheet({ post, close }: { post: Post; close: () => void }) {
         <button className="btn quiet" aria-label="Close" onClick={close}>✕</button>
       </div>
       <div className="hm-sheet-body">
-        {post.card?.package ? <PackageCard post={post} expanded /> : session ? <SessionView id={session} /> : <div className="page"><TextCard post={post} /></div>}
+        {post.card?.package ? (
+          <PackageCard post={post} expanded />
+        ) : post.card?.kind === 'review' ? (
+          <ReviewSheet ids={(post.card.data as { ids: string[] }).ids} title={(post.card.data as { title: string }).title} />
+        ) : post.card?.kind === 'change' && post.follows ? (
+          <ReviewSheet ids={[post.follows.slice('changesets/'.length)]} title={post.summary ?? ''} />
+        ) : session ? (
+          <SessionView id={session} />
+        ) : (
+          <div className="page"><TextCard post={post} /></div>
+        )}
       </div>
     </section>
   );
@@ -285,14 +350,21 @@ function Pulse() {
   const waiting = (sessions.data ?? []).filter((s) => s.props.status === 'waiting');
   const working = (sessions.data ?? []).filter((s) => s.props.status === 'running' || s.props.status === 'starting');
   const props = proposals.data?.length ?? 0;
+  // reviews waiting for the user: the Home review cards whose change sets are all ready
+  const ready = useQuery(() => api.call('entities.query', { collection: 'changesets', where: { status: 'ready' }, limit: 200 }), [], ['changesets']);
+  const feed = useQuery(() => api.call('home.feed', { scope: 'home', limit: 200 }), [], ['posts']);
+  const readyIds = new Set((ready.data ?? []).map((c) => c.id));
+  const reviews = (feed.data ?? []).filter((p) => p.card?.kind === 'review' && (p.card.data as { ids: string[] }).ids.every((id) => readyIds.has(id)));
+  const needs = waiting.length + props + reviews.length;
   return (
     <aside className="hm-rail" aria-label="Pulse">
       <section>
-        <div className="row hm-rail-h"><b>Needs you</b><span className={`pill ${waiting.length + props ? 'a' : ''}`}>{waiting.length + props}</span></div>
+        <div className="row hm-rail-h"><b>Needs you</b><span className={`pill ${needs ? 'a' : ''}`}>{needs}</span></div>
         <div className="card hm-rail-card">
+          {reviews.map((p) => <a key={p.id} className="hm-rail-item" href={`#/home/${p.id}`}><span className="pill a">review</span>{(p.card!.data as { title: string }).title}</a>)}
           {waiting.map((s) => <a key={s.id} className="hm-rail-item" href={href('agents', s.id)}><span className="pill a">permission</span>{String(s.props.label).split(' · ')[0]}: {String(s.props.title)}</a>)}
           {props > 0 && <a className="hm-rail-item" href={href('settings', 'agents')}><span className="pill">learning</span>{props} memor{props === 1 ? 'y' : 'ies'} to approve</a>}
-          {!waiting.length && !props && <div className="muted">Nothing.</div>}
+          {!needs && <div className="muted">Nothing.</div>}
         </div>
       </section>
       <section>

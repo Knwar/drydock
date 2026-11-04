@@ -1,0 +1,399 @@
+// Changes held for review. An agent working on a card changes nothing live:
+//   - code: the card's project names a git repository; the card gets its own
+//     branch in its own worktree (<workspace>/.drydock/worktrees/card-<id>),
+//     merged into the repository only when the user approves;
+//   - notes and records: by the collection's review rule (the package's, else
+//     the core's: a new note is made at once, with undo; edits and deletions are
+//     held), a held change is kept beside the live version until approved.
+// The worker submits; the card's reviewer agent looks first; then the user, by
+// the unit the package chose: the card, or every card of its phase together.
+// A comment goes back to the same worker (the lead is told), and the next
+// version shows what changed since the comment. Approving can be undone.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
+import { extname, join } from 'node:path';
+import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type Entity } from '@drydock/sdk';
+import { newId } from './files.js';
+import type { Home } from './home.js';
+import type { Packages } from './packages.js';
+import type { Scopes } from './scopes.js';
+import type { Store } from './store.js';
+
+export class ChangeError extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'invalid' | 'not-found' | 'forbidden' | 'conflict' = 'invalid',
+  ) {
+    super(message);
+  }
+}
+
+interface Held {
+  collection: string;
+  id: string;
+  op: 'save' | 'delete';
+  props: Record<string, unknown>;
+  body: string | null;
+}
+interface Version {
+  version: number;
+  commit: string | null;
+  summary: string;
+  at: string;
+}
+interface Comment {
+  at: string;
+  text: string;
+  anchor: string | null;
+  version: number;
+}
+interface Undo {
+  merge: string | null;
+  records: { collection: string; id: string; props: Record<string, unknown> | null; body: string | null }[];
+}
+
+const MEDIA = /\.(png|jpe?g|gif|webp|svg|ico|bmp|avif|mp4|mov|webm|mp3|wav|pdf)$/i;
+const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.avif': 'image/avif', '.pdf': 'application/pdf' };
+
+function git(dir: string, args: string[]): string {
+  return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 << 20 }).trim();
+}
+
+export interface ChangesDeps {
+  store: Store;
+  packages: Packages;
+  scopes: () => Scopes;
+  home: () => Home;
+  log: (msg: string, data?: object) => void;
+}
+
+export class Changes {
+  constructor(private d: ChangesDeps) {
+    if ((d.store.schema('changesets')?.version ?? 0) < CHANGESETS_SCHEMA.version) d.store.defineCollection(CHANGESETS_SCHEMA);
+  }
+
+  private sessionOf(caller: Caller): Entity | null {
+    const m = caller.kind === 'agent' ? /^session:(.+)$/.exec(caller.id) : null;
+    return m ? (this.d.store.index.get('sessions', m[1]) ?? null) : null;
+  }
+
+  private rule(collection: string, op: 'create' | 'edit' | 'delete'): 'auto' | 'review' {
+    for (const p of this.d.packages.list()) {
+      const r = this.d.packages.active(p.name)?.manifest.provides.review.find((x) => x.collection === collection);
+      if (r) return r[op];
+    }
+    if (collection === 'notes') return op === 'create' ? 'auto' : 'review';
+    return op === 'delete' ? 'review' : 'auto';
+  }
+
+  private record(scope: string): Entity | null {
+    const i = scope.indexOf('/');
+    return i > 0 ? (this.d.store.index.get(scope.slice(0, i), scope.slice(i + 1)) ?? null) : null;
+  }
+
+  /** The repository code for a scope lives in: the nearest record up its chain with a `repo` that is a git repository. */
+  private repoOf(scope: string): string | null {
+    for (const s of [scope, ...this.d.scopes().chain(scope)]) {
+      const repo = this.record(s)?.props.repo;
+      if (typeof repo === 'string' && existsSync(join(repo, '.git'))) return repo;
+    }
+    return null;
+  }
+
+  /** The scope's change set: the open one, else a new one. */
+  private open(scope: string, worker: string | null): Entity {
+    const live = this.d.store.index.query('changesets', { scope }, 50).find((c) => !['applied', 'rejected', 'reverted'].includes(String(c.props.status)));
+    if (live) return live;
+    const chain = this.d.scopes().chain(scope);
+    const id = newId();
+    return this.d.store.write('changesets', id, { scope, ...(chain[0] && chain[0] !== 'home' ? { project: chain[0] } : {}), status: 'open', version: 0, ...(worker ? { worker } : {}), held: [], items: [], versions: [], comments: [] }, null, { kind: 'daemon' });
+  }
+
+  private save(cs: Entity, patch: Record<string, unknown>): Entity {
+    return this.d.store.write('changesets', cs.id, { ...cs.props, ...patch }, null, { kind: 'daemon' });
+  }
+
+  /** Where an agent on a scope works: the card's worktree on its own branch when its project has a repository, else nothing to set. */
+  workdir(scope: string, worker: string): string | null {
+    const repo = this.repoOf(scope);
+    // the record that names the repository (a project) is not worked on in a branch: the cards below it are
+    if (!repo || this.record(scope)?.props.repo) return null;
+    const cs = this.open(scope, worker);
+    const slug = scope.replace(/[^\w-]+/g, '-');
+    const dir = join(this.d.store.ws.data, 'worktrees', slug);
+    const branch = `drydock/${slug}`;
+    if (!existsSync(dir)) {
+      mkdirSync(join(this.d.store.ws.data, 'worktrees'), { recursive: true });
+      const base = String(cs.props.base ?? git(repo, ['rev-parse', 'HEAD']));
+      const exists = git(repo, ['branch', '--list', branch]);
+      git(repo, exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, base]);
+      this.save(cs, { repo, branch, base, worker });
+    }
+    return dir;
+  }
+
+  /** An agent on a scope saves or deletes: held when the rule says review (the would-be entity is returned), else null (go on as usual). */
+  hold(caller: Caller, op: 'save' | 'delete', collection: string, id: string, props: Record<string, unknown>, body: string | null | undefined): Entity | null {
+    const s = this.sessionOf(caller);
+    const scope = s?.props.scope;
+    if (typeof scope !== 'string' || scope === 'home') return null;
+    const live = this.d.store.index.get(collection, id);
+    const rule = this.rule(collection, op === 'delete' ? 'delete' : live ? 'edit' : 'create');
+    if (rule === 'auto') return null;
+    const cs = this.open(scope, String(s!.props.profile ?? ''));
+    const held = ((cs.props.held as Held[]) ?? []).filter((h) => !(h.collection === collection && h.id === id));
+    held.push({ collection, id, op, props, body: body ?? null });
+    this.save(cs, { held });
+    return { id, type: collection === 'notes' ? 'note' : 'record', collection, path: `held/${collection}/${id}`, props, body: body ?? null, links: [], updatedAt: Date.now(), hash: 'held' } as Entity;
+  }
+
+  /** An agent made a note at once (no review): say so where it works, with undo. */
+  added(caller: Caller, collection: string, id: string, existed: boolean): void {
+    const s = this.sessionOf(caller);
+    if (!s?.props.profile || existed || collection !== 'notes' || this.rule(collection, 'create') !== 'auto') return;
+    const name = this.name(String(s.props.profile));
+    this.d.home().post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile}`, authorName: name, kind: 'card', summary: `${name} added the note ${id}`, card: { package: null, kind: 'applied', data: { collection, id } }, session: s.id });
+  }
+
+  // ── the worker submits, the reviewer looks ──
+
+  private worktree(cs: Entity): string | null {
+    const dir = join(this.d.store.ws.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-'));
+    return cs.props.repo && existsSync(dir) ? dir : null;
+  }
+
+  private gather(cs: Entity, head: string | null): ChangeItem[] {
+    const items: ChangeItem[] = [];
+    const repo = cs.props.repo as string | undefined;
+    if (repo && head && cs.props.base) {
+      const status = new Map(git(repo, ['diff', '--name-status', `${cs.props.base}..${head}`]).split('\n').filter(Boolean).map((l) => { const [st, ...p] = l.split('\t'); return [p.at(-1)!, st[0]]; }));
+      for (const line of git(repo, ['diff', '--numstat', `${cs.props.base}..${head}`]).split('\n').filter(Boolean)) {
+        const [a, del, path] = line.split('\t');
+        const st = status.get(path);
+        items.push({ kind: MEDIA.test(path) || a === '-' ? 'media' : 'code', path, op: st === 'A' ? 'add' : st === 'D' ? 'delete' : 'edit', additions: a === '-' ? null : Number(a), deletions: del === '-' ? null : Number(del) });
+      }
+    }
+    for (const h of (cs.props.held as Held[]) ?? []) {
+      const live = this.d.store.index.get(h.collection, h.id);
+      items.push({ kind: h.collection === 'notes' ? 'note' : 'record', path: `${h.collection}/${h.id}`, op: h.op === 'delete' ? 'delete' : live ? 'edit' : 'add', additions: null, deletions: null });
+    }
+    return items;
+  }
+
+  submit(caller: Caller, summary: string): { id: string; version: number; status: string } {
+    const s = this.sessionOf(caller);
+    const scope = s?.props.scope;
+    if (typeof scope !== 'string' || scope === 'home') throw new ChangeError('only an agent working on a card submits', 'forbidden');
+    let cs = this.open(scope, String(s!.props.profile ?? ''));
+    const dir = this.worktree(cs);
+    let head: string | null = null;
+    if (dir) {
+      git(dir, ['add', '-A']);
+      if (git(dir, ['status', '--porcelain'])) git(dir, ['-c', 'user.name=Drydock agent', '-c', 'user.email=agent@drydock.local', 'commit', '-q', '-m', `v${Number(cs.props.version) + 1}: ${summary.split('\n')[0].slice(0, 70)}`]);
+      head = git(dir, ['rev-parse', 'HEAD']);
+    }
+    const items = this.gather(cs, head);
+    if (!items.length) throw new ChangeError('there is nothing to submit: no code changed and no edits are held');
+    const version = Number(cs.props.version) + 1;
+    const scopes = this.d.scopes();
+    const worker = String(s!.props.profile);
+    const reviewer = scopes.assignmentsOf(scope).find((a) => (a.props.role === 'reviewer' || a.props.role === 'senior') && a.props.profile !== worker);
+    const status = reviewer ? 'in_review' : 'ready';
+    cs = this.save(cs, { items, version, status, summary, worker, versions: [...((cs.props.versions as Version[]) ?? []), { version, commit: head, summary, at: new Date().toISOString() }] });
+    const home = this.d.home();
+    const title = scopes.title(scope);
+    home.post(scope, { author: `agent:${worker}`, authorName: this.name(worker), kind: 'card', summary: `v${version}: ${summary.split('\n')[0]}`, card: { package: null, kind: 'change', data: { changeset: cs.id, version } }, follows: `changesets/${cs.id}`, session: s!.id });
+    if (reviewer) scopes.wake(String(reviewer.props.profile), scope, `${this.name(worker)} submitted v${version} of ${title} for your review: ${summary}. Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: approve it for the user, or send it back with comments.`, true);
+    else this.ready(cs);
+    return { id: cs.id, version, status };
+  }
+
+  review(caller: Caller, verdict: 'approve' | 'changes', comments: string): { status: string } {
+    const s = this.sessionOf(caller);
+    const scope = s?.props.scope;
+    if (typeof scope !== 'string') throw new ChangeError('only a reviewer on a card reviews', 'forbidden');
+    const cs = this.d.store.index.query('changesets', { scope }, 50).find((c) => c.props.status === 'in_review');
+    if (!cs) throw new ChangeError('nothing on this card waits for review', 'not-found');
+    const me = String(s!.props.profile);
+    const home = this.d.home();
+    home.post(scope, { author: `agent:${me}`, authorName: this.name(me), kind: 'text', text: verdict === 'approve' ? `Reviewed v${cs.props.version}: good to go.${comments ? ` ${comments}` : ''}` : `Changes requested on v${cs.props.version}: ${comments}`, session: s!.id });
+    if (verdict === 'changes') {
+      this.save(cs, { status: 'changes_requested' });
+      this.d.scopes().wake(String(cs.props.worker), scope, `The reviewer sent v${cs.props.version} back: ${comments}. Make the changes, then \`submit\` again.`, true);
+      return { status: 'changes_requested' };
+    }
+    this.ready(this.save(cs, { status: 'ready' }));
+    return { status: 'ready' };
+  }
+
+  /** Ready for the user: by itself, or once every card of its phase is. */
+  private ready(cs: Entity): void {
+    const scope = String(cs.props.scope);
+    const scopes = this.d.scopes();
+    const rec = this.record(scope);
+    const phaseField = rec ? this.phaseField(rec.collection) : null;
+    const phase = phaseField && typeof rec!.props[phaseField] === 'string' ? String(rec!.props[phaseField]) : null;
+    const project = cs.props.project as string | undefined;
+    if (project && project !== 'home') this.d.home().post(project, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${scopes.title(scope)}: v${cs.props.version} ready for review${phase ? ` (phase ${phase})` : ''}` });
+    let ids = [cs.id];
+    let title = scopes.title(scope);
+    if (phase && rec) {
+      const siblings = this.d.store.index.query(rec.collection, { [phaseField!]: phase }, 500).filter((r) => scopes.parentOf(`${r.collection}/${r.id}`) === scopes.parentOf(scope));
+      const sets = siblings.map((r) => this.d.store.index.query('changesets', { scope: `${r.collection}/${r.id}` }, 50).find((c) => c.props.status === 'ready'));
+      if (sets.some((x) => !x)) return; // the phase waits for its other cards
+      ids = sets.map((x) => x!.id);
+      title = `${phase} (${ids.length} card${ids.length > 1 ? 's' : ''})`;
+      this.save(cs, { phase });
+    }
+    const items = ids.flatMap((id) => (this.d.store.index.get('changesets', id)!.props.items as ChangeItem[]) ?? []);
+    const code = items.filter((i) => i.kind === 'code');
+    const add = code.reduce((n, i) => n + (i.additions ?? 0), 0);
+    const del = code.reduce((n, i) => n + (i.deletions ?? 0), 0);
+    const counts = [code.length ? `${code.length} code file${code.length > 1 ? 's' : ''} +${add} −${del}` : '', items.filter((i) => i.kind === 'note').length ? `${items.filter((i) => i.kind === 'note').length} note(s)` : '', items.filter((i) => i.kind === 'record').length ? `${items.filter((i) => i.kind === 'record').length} record(s)` : '', items.filter((i) => i.kind === 'media').length ? `${items.filter((i) => i.kind === 'media').length} image(s)` : ''].filter(Boolean).join(' · ');
+    const where = project && project !== 'home' ? scopes.title(project) : '';
+    this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Ready for review: ${title}${where ? ` · ${where}` : ''} (${counts})`, card: { package: null, kind: 'review', data: { ids, title, project: project ?? null, phase, counts } } });
+  }
+
+  private phaseField(collection: string): string | null {
+    for (const p of this.d.packages.list()) {
+      const r = this.d.packages.active(p.name)?.manifest.provides.review.find((x) => x.collection === collection && x.phaseField);
+      if (r) return r.phaseField!;
+    }
+    return null;
+  }
+
+  private name(profile: string): string {
+    return String(this.d.store.index.get('agent_profiles', profile)?.props.name ?? profile);
+  }
+
+  // ── the user looks, comments, approves ──
+
+  private get(id: string): Entity {
+    const cs = this.d.store.index.get('changesets', id);
+    if (!cs) throw new ChangeError(`no change set ${id}`, 'not-found');
+    return cs;
+  }
+
+  info(id: string) {
+    const cs = this.get(id);
+    return {
+      changeset: cs,
+      items: (cs.props.items as ChangeItem[]) ?? [],
+      versions: (cs.props.versions as Version[]) ?? [],
+      comments: (cs.props.comments as Comment[]) ?? [],
+      title: this.d.scopes().title(String(cs.props.scope)),
+    };
+  }
+
+  diff(id: string, path: string, since: 'base' | 'comment'): { kind: string; diff: string | null; before: string | null; after: string | null } {
+    const cs = this.get(id);
+    const held = ((cs.props.held as Held[]) ?? []).find((h) => `${h.collection}/${h.id}` === path);
+    if (held) {
+      const live = this.d.store.index.get(held.collection, held.id);
+      const text = (e: { props: Record<string, unknown>; body: string | null } | null | undefined) => (e ? (e.body ?? JSON.stringify(e.props, null, 2)) : null);
+      return { kind: held.collection === 'notes' ? 'note' : 'record', diff: null, before: text(live), after: held.op === 'delete' ? null : text(held) };
+    }
+    const repo = cs.props.repo as string | undefined;
+    const versions = (cs.props.versions as Version[]) ?? [];
+    const head = versions.at(-1)?.commit;
+    if (!repo || !head) throw new ChangeError(`${path} is not part of this change set`, 'not-found');
+    let from = String(cs.props.base);
+    if (since === 'comment') {
+      const c = ((cs.props.comments as Comment[]) ?? []).at(-1);
+      const v = c ? versions.find((x) => x.version === c.version) : null;
+      if (v?.commit) from = v.commit;
+    }
+    return { kind: MEDIA.test(path) ? 'media' : 'code', diff: git(repo, ['diff', `${from}..${head}`, '--', path]), before: null, after: null };
+  }
+
+  file(id: string, path: string): { data: string; mime: string } {
+    const cs = this.get(id);
+    const repo = cs.props.repo as string | undefined;
+    const head = ((cs.props.versions as Version[]) ?? []).at(-1)?.commit;
+    if (!repo || !head || path.includes('..')) throw new ChangeError('no such file in this change set', 'not-found');
+    const buf = execFileSync('git', ['-C', repo, 'show', `${head}:${path}`], { maxBuffer: 16 << 20 });
+    if (buf.length > 8 << 20) throw new ChangeError('too big to show');
+    return { data: buf.toString('base64'), mime: MIME[extname(path).toLowerCase()] ?? 'application/octet-stream' };
+  }
+
+  comment(id: string, text: string, anchor: string | undefined): void {
+    const cs = this.get(id);
+    const scope = String(cs.props.scope);
+    const version = Number(cs.props.version);
+    this.save(cs, { status: 'changes_requested', comments: [...((cs.props.comments as Comment[]) ?? []), { at: new Date().toISOString(), text, anchor: anchor ?? null, version }] });
+    const home = this.d.home();
+    const scopes = this.d.scopes();
+    home.post(scope, { author: 'user', authorName: 'You', kind: 'text', text: `${anchor ? `On ${anchor}: ` : ''}${text}` });
+    const project = cs.props.project as string | undefined;
+    // the order stays: the lead is told, the same worker does it
+    if (project && project !== 'home') home.post(project, { author: 'user', authorName: 'You', kind: 'line', text: `Asked for changes on ${scopes.title(scope)} v${version}: ${text.slice(0, 160)}` });
+    if (cs.props.worker) scopes.wake(String(cs.props.worker), scope, `The user commented on v${version}${anchor ? ` (on ${anchor})` : ''}: ${text}. Make the change, then \`submit\` again.`, true);
+  }
+
+  approve(ids: string[]): string[] {
+    const done: string[] = [];
+    for (const id of ids) {
+      const cs = this.get(id);
+      if (cs.props.status !== 'ready') throw new ChangeError(`${this.d.scopes().title(String(cs.props.scope))} is ${cs.props.status}, not ready for approval`, 'conflict');
+      const undo: Undo = { merge: null, records: [] };
+      const repo = cs.props.repo as string | undefined;
+      const head = ((cs.props.versions as Version[]) ?? []).at(-1)?.commit;
+      if (repo && head && head !== cs.props.base) {
+        try {
+          git(repo, ['-c', 'user.name=Drydock', '-c', 'user.email=drydock@drydock.local', 'merge', '--no-ff', '-q', '-m', `Drydock: ${this.d.scopes().title(String(cs.props.scope))} (v${cs.props.version})`, String(cs.props.branch)]);
+          undo.merge = git(repo, ['rev-parse', 'HEAD']);
+        } catch (e) {
+          try {
+            git(repo, ['merge', '--abort']);
+          } catch {}
+          throw new ChangeError(`could not merge ${cs.props.branch}: ${(e as Error).message.split('\n')[0]}`, 'conflict');
+        }
+        const wt = this.worktree(cs);
+        if (wt) {
+          try {
+            git(repo, ['worktree', 'remove', '--force', wt]);
+          } catch {}
+        }
+      }
+      for (const h of (cs.props.held as Held[]) ?? []) {
+        const live = this.d.store.index.get(h.collection, h.id);
+        undo.records.push({ collection: h.collection, id: h.id, props: live?.props ?? null, body: live?.body ?? null });
+        if (h.op === 'delete') {
+          if (live) this.d.store.delete(live, { kind: 'user' });
+        } else this.d.store.write(h.collection, h.id, h.props, h.body, { kind: 'user' });
+      }
+      this.save(cs, { status: 'applied', undo, appliedAt: new Date().toISOString() });
+      this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Applied: ${this.d.scopes().title(String(cs.props.scope))} v${cs.props.version}`, card: { package: null, kind: 'applied', data: { changeset: id } } });
+      done.push(id);
+    }
+    return done;
+  }
+
+  reject(ids: string[]): string[] {
+    for (const id of ids) this.save(this.get(id), { status: 'rejected', held: [] });
+    return ids;
+  }
+
+  undo(id: string): void {
+    const cs = this.get(id);
+    if (cs.props.status !== 'applied') throw new ChangeError('only an applied change set can be undone', 'conflict');
+    const u = cs.props.undo as Undo;
+    if (u.merge && cs.props.repo) git(String(cs.props.repo), ['-c', 'user.name=Drydock', '-c', 'user.email=drydock@drydock.local', 'revert', '--no-edit', '-m', '1', u.merge]);
+    for (const r of u.records) {
+      const live = this.d.store.index.get(r.collection, r.id);
+      if (r.props === null) {
+        if (live) this.d.store.delete(live, { kind: 'user' });
+      } else this.d.store.write(r.collection, r.id, r.props, r.body, { kind: 'user' });
+    }
+    this.save(cs, { status: 'reverted' });
+  }
+
+  /** Undo a note an agent created without review. */
+  undoAuto(postId: string): void {
+    const post = this.d.store.index.get('posts', postId);
+    const data = ((post?.props.card as { data?: { collection?: string; id?: string } }) ?? {}).data;
+    const live = data?.collection && data.id ? this.d.store.index.get(data.collection, data.id) : null;
+    if (!live) throw new ChangeError('there is nothing to undo there', 'not-found');
+    this.d.store.delete(live, { kind: 'user' });
+  }
+}

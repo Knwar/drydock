@@ -161,6 +161,11 @@ const DELEGATE_TOOL: Tool = {
   description: 'Give an agent a task (by name or id; see catalog). It runs on its own; its progress shows as a task card, and its result reaches you through its report, report_of and the digest. scope: a scope below yours (e.g. cards/<id>) to put it to work there.',
   inputSchema: object({ agent: str('the agent'), task: str('what to do, with what it needs to know'), scope: str('optional: where it works, as collection/id, below your own scope') }, ['agent', 'task']),
 };
+const CHANGE_TOOLS: Tool[] = [
+  { name: 'submit', description: 'Submit your work on this card for review: your code is committed on the card’s branch and your held edits gathered. The card’s reviewer looks first, then the user. Submit again after comments.', inputSchema: object({ summary: str('what you did, in a few sentences') }, ['summary']) },
+  { name: 'changes_of', description: 'Read a change set: what changed (files with their diffs, held notes and records), its versions and comments. Give its id, from the message that woke you.', inputSchema: object({ id: str('the change set id'), since_comment: { type: 'boolean', description: 'only what changed since the user’s last comment' } }, ['id']) },
+  { name: 'review_changes', description: 'As the card’s reviewer: approve the submitted version for the user, or send it back to the worker with what to change.', inputSchema: object({ verdict: str('approve or changes'), comments: str('what to change, or notes for the user') }, ['verdict']) },
+];
 const REPORT_TOOL: Tool = {
   name: 'report',
   description: 'Report up to whom you report to: a one-line headline (what is done or where it stands), a short summary kept on your scope, and issues (blocking first). Do this when your work is done, or when something blocks it. Blocking issues reach the user at once.',
@@ -180,7 +185,7 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
   // a session that runs as an agent gets the tools to keep its memory
   const me = await api.call('profiles.me').catch(() => ({ profile: null }));
   const memoryTools = me.profile ? MEMORY_TOOLS : [];
-  const homeTools = me.profile ? [...HOME_TOOLS, ...(me.profile.delegates ? [DELEGATE_TOOL] : []), ...(me.profile.scope !== 'home' ? [REPORT_TOOL] : [])] : [];
+  const homeTools = me.profile ? [...HOME_TOOLS, ...(me.profile.delegates ? [DELEGATE_TOOL] : []), ...(me.profile.scope !== 'home' ? [REPORT_TOOL, ...CHANGE_TOOLS] : [])] : [];
   let packageTools: Result<'tools.list'> = [];
   const loadTools = async () => {
     try {
@@ -218,6 +223,23 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
             return ok(await api.call('home.reportOf', { session: String(args.session), depth: (['headline', 'summary', 'full'].includes(String(args.depth)) ? args.depth : 'summary') as 'summary' }));
           case 'delegate':
             return ok(await api.call('home.delegate', { agent: String(args.agent), task: String(args.task), ...(args.scope ? { scope: String(args.scope) } : {}) }));
+          case 'submit':
+            return ok(await api.call('changes.submit', { summary: String(args.summary ?? '') }));
+          case 'review_changes':
+            return ok(await api.call('changes.review', { verdict: args.verdict === 'approve' ? 'approve' : 'changes', comments: String(args.comments ?? '') }));
+          case 'changes_of': {
+            const info = await api.call('changes.get', { id: String(args.id) });
+            const diffs: string[] = [];
+            let room = 30_000;
+            for (const it of info.items) {
+              if (room <= 0) break;
+              const d = await api.call('changes.diff', { id: String(args.id), path: it.path, since: args.since_comment ? 'comment' : 'base' });
+              const text = (d.diff ?? `--- before\n${d.before ?? '(none)'}\n+++ after\n${d.after ?? '(deleted)'}`).slice(0, room);
+              room -= text.length;
+              diffs.push(`### ${it.kind} ${it.op} ${it.path}\n${text}`);
+            }
+            return ok({ title: info.title, status: info.changeset.props.status, versions: info.versions, comments: info.comments, changes: diffs.join('\n\n') });
+          }
           case 'report':
             return ok(await api.call('scopes.report', { headline: String(args.headline), ...(args.summary ? { summary: String(args.summary) } : {}), issues: Array.isArray(args.issues) ? args.issues : [] }));
         }

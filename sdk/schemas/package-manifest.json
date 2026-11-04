@@ -77,6 +77,7 @@
         "hooks": [],
         "slots": [],
         "scopes": [],
+        "review": [],
         "cards": []
       },
       "type": "object",
@@ -175,6 +176,49 @@
             "required": [
               "collection",
               "title"
+            ]
+          }
+        },
+        "review": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "collection": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+              },
+              "create": {
+                "default": "auto",
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "review"
+                ]
+              },
+              "edit": {
+                "default": "auto",
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "review"
+                ]
+              },
+              "delete": {
+                "default": "review",
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "review"
+                ]
+              },
+              "phaseField": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "collection"
             ]
           }
         },

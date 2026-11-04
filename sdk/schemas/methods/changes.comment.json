@@ -1,0 +1,39 @@
+{
+  "access": "owner",
+  "description": "Comment on a change set (on an item, or on all of it): it goes back to the same worker, with the lead told; the next version shows what changed since.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 10000
+      },
+      "anchor": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "text"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean",
+        "const": true
+      }
+    },
+    "required": [
+      "ok"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -18,6 +18,7 @@ import { SkillError, type Skills } from './skills.js';
 import { ProfileError, type Profiles } from './profiles.js';
 import { HomeError, type Home } from './home.js';
 import { ScopeError, type Scopes } from './scopes.js';
+import { ChangeError, type Changes } from './changes.js';
 import { policyOf, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
@@ -39,6 +40,7 @@ export interface Services {
   profiles: Profiles;
   home: Home;
   scopes: Scopes;
+  changes: Changes;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -93,6 +95,18 @@ function secretsCall<T>(fn: () => T): T {
 function skillCall<T>(fn: () => T): T {
   const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict };
   const fault = (e: unknown) => (e instanceof SkillError ? new Fault(code[e.kind], e.message) : e);
+  try {
+    const out = fn();
+    return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
+  } catch (e) {
+    throw fault(e);
+  }
+}
+
+/** Run a changes call; its errors are the caller's to see. */
+function changeCall<T>(fn: () => T): T {
+  const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, forbidden: ErrorCode.Forbidden, conflict: ErrorCode.Conflict };
+  const fault = (e: unknown) => (e instanceof ChangeError ? new Fault(code[e.kind], e.message) : e);
   try {
     const out = fn();
     return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
@@ -189,8 +203,12 @@ const HANDLERS: Handlers = {
   'entities.save': async (input, p, s) => {
     writable(p, input.collection);
     if (s.store.schema(input.collection)?.owner === 'core') throw new Fault(ErrorCode.Forbidden, `${input.collection} is written by Drydock only`);
-    // an agent working on a scope changes records only inside it
-    if (p.kind === 'agent') scopeCall(() => s.scopes.guard(callerOf(p), input.collection, input.id, input.props));
+    // an agent working on a scope changes records only inside it, and what the rules hold waits for review
+    if (p.kind === 'agent') {
+      scopeCall(() => s.scopes.guard(callerOf(p), input.collection, input.id, input.props));
+      const held = s.changes.hold(callerOf(p), 'save', input.collection, input.id ?? freshId(s, input.collection, input.props), input.props, input.body);
+      if (held) return held;
+    }
     if (input.collection !== 'notes' && input.id?.includes('/')) throw new Fault(ErrorCode.InvalidParams, 'only notes can sit in folders');
     const id: string = input.id ?? freshId(s, input.collection, input.props);
     const previous = s.store.index.get(input.collection, id);
@@ -204,6 +222,8 @@ const HANDLERS: Handlers = {
     try {
       const saved = s.store.write(input.collection, id, props, body, caller);
       s.kick();
+      // a note an agent made without review: one line where it works, with undo
+      if (p.kind === 'agent') s.changes.added(callerOf(p), input.collection, id, Boolean(previous));
       return saved;
     } catch (e) {
       if (e instanceof SchemaError) throw new Fault(ErrorCode.SchemaViolation, e.message, { errors: e.errors });
@@ -217,6 +237,10 @@ const HANDLERS: Handlers = {
     if (!entity) return { deleted: false };
     const out = await s.bus.filter('entity.delete.before', { entity, caller: callerOf(p) });
     if ('veto' in out) throw new Fault(ErrorCode.Vetoed, out.veto.message, out.veto);
+    if (p.kind === 'agent') {
+      scopeCall(() => s.scopes.guard(callerOf(p), collection, id, entity.props));
+      if (s.changes.hold(callerOf(p), 'delete', collection, id, entity.props, entity.body)) return { deleted: true };
+    }
     s.store.delete(entity, callerOf(p));
     s.kick();
     return { deleted: true };
@@ -544,6 +568,16 @@ Answer with one JSON object and nothing else:
     if (!canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not hand work to other agents');
     return homeCall(() => scopeCall(() => agentCall(() => s.home.delegate(callerOf(p), agent, task, scope))));
   },
+  'changes.get': ({ id }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.info(id))),
+  'changes.diff': ({ id, path, since }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.diff(id, path, since))),
+  'changes.file': ({ id, path }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.file(id, path))),
+  'changes.comment': ({ id, text, anchor }, _p, s) => (changeCall(() => s.changes.comment(id, text, anchor)), { ok: true as const }),
+  'changes.approve': ({ ids }, _p, s) => ({ applied: changeCall(() => s.changes.approve(ids)) }),
+  'changes.reject': ({ ids }, _p, s) => ({ rejected: changeCall(() => s.changes.reject(ids)) }),
+  'changes.undo': ({ id }, _p, s) => (changeCall(() => s.changes.undo(id)), { ok: true as const }),
+  'changes.undoAuto': ({ post }, _p, s) => (changeCall(() => s.changes.undoAuto(post)), { ok: true as const }),
+  'changes.submit': ({ summary }, p, s) => changeCall(() => s.changes.submit(callerOf(p), summary)),
+  'changes.review': ({ verdict, comments }, p, s) => changeCall(() => s.changes.review(callerOf(p), verdict, comments)),
   'scopes.get': ({ scope }, p, s) => (readable(p, 'assignments'), scopeCall(() => s.scopes.info(scope))),
   'scopes.assign': ({ scope, profile, role, budget }, _p, s) => ({ id: scopeCall(() => s.scopes.assign(scope, profile, role, budget)) }),
   'scopes.unassign': ({ scope, profile }, _p, s) => ({ removed: s.scopes.unassign(scope, profile) }),

@@ -10,6 +10,7 @@ import { AiReview, StagedSkill } from './skills.js';
 import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
+import { ChangeItem } from './changes.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -288,6 +289,33 @@ export const METHODS = {
     z.object({ session: z.string(), depth: z.enum(['headline', 'summary', 'full']).default('summary') }),
     z.object({ status: z.string(), headline: z.string().nullable(), text: z.string() }),
   ),
+
+  'changes.get': m(
+    'granted',
+    'A change set: its card, status, versions, what changed, and the comments on it. Needs read access to changesets.',
+    z.object({ id: z.string() }),
+    z.object({
+      changeset: Entity,
+      items: z.array(ChangeItem),
+      versions: z.array(z.object({ version: z.number(), commit: z.string().nullable(), summary: z.string(), at: z.string() })),
+      comments: z.array(z.object({ at: z.string(), text: z.string(), anchor: z.string().nullable(), version: z.number() })),
+      title: z.string(),
+    }),
+  ),
+  'changes.diff': m(
+    'granted',
+    'One item of a change set: a code file’s unified diff (all of it, or only what changed since the user’s last comment), or a note’s or record’s text before and after.',
+    z.object({ id: z.string(), path: z.string(), since: z.enum(['base', 'comment']).default('base') }),
+    z.object({ kind: z.string(), diff: z.string().nullable(), before: z.string().nullable(), after: z.string().nullable() }),
+  ),
+  'changes.file': m('granted', 'A media file of a change set, as base64 (images up to 8 MB).', z.object({ id: z.string(), path: z.string() }), z.object({ data: z.string(), mime: z.string() })),
+  'changes.comment': m('owner', 'Comment on a change set (on an item, or on all of it): it goes back to the same worker, with the lead told; the next version shows what changed since.', z.object({ id: z.string(), text: z.string().min(1).max(10_000), anchor: z.string().optional() }), z.object({ ok: z.literal(true) })),
+  'changes.approve': m('owner', 'Approve change sets: code merged into the repository, held notes and records applied. Each can be undone.', z.object({ ids: z.array(z.string()).min(1) }), z.object({ applied: z.array(z.string()) })),
+  'changes.reject': m('owner', 'Turn change sets down: held edits dropped, the branch kept.', z.object({ ids: z.array(z.string()).min(1) }), z.object({ rejected: z.array(z.string()) })),
+  'changes.undo': m('owner', 'Undo an applied change set: the merge reverted, the records put back as they were.', z.object({ id: z.string() }), z.object({ ok: z.literal(true) })),
+  'changes.undoAuto': m('owner', 'Undo something an agent created without review (a new note): it is removed.', z.object({ post: z.string() }), z.object({ ok: z.literal(true) })),
+  'changes.submit': m('granted', 'For a worker on a card: submit the work for review. Code is committed on the card’s branch; held edits are gathered; the reviewer is woken, or it is ready for the user.', z.object({ summary: z.string().min(3).max(4000) }), z.object({ id: z.string(), version: z.number(), status: z.string() })),
+  'changes.review': m('granted', 'For the reviewer of a card: approve the submitted version for the user, or send it back to the worker with comments.', z.object({ verdict: z.enum(['approve', 'changes']), comments: z.string().max(10_000).default('') }), z.object({ status: z.string() })),
 
   'themes.list': m('granted', 'Enabled packages that carry a theme, and which one is in use.', z.object({}).default({}), z.object({ active: z.string().nullable(), themes: z.array(z.object({ package: z.string(), tokens: ThemeTokens.nullable(), error: z.string().nullable() })) })),
   'themes.use': m('owner', 'Use a theme package (null for the built-in look).', z.object({ package: z.string().nullable() }), z.object({ active: z.string().nullable() })),

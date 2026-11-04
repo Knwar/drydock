@@ -1,0 +1,39 @@
+{
+  "access": "granted",
+  "description": "For a worker on a card: submit the work for review. Code is committed on the card’s branch; held edits are gathered; the reviewer is woken, or it is ready for the user.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "summary": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "summary"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "version": {
+        "type": "number"
+      },
+      "status": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "version",
+      "status"
+    ],
+    "additionalProperties": false
+  }
+}

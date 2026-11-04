@@ -44,12 +44,13 @@ Each milestone is usable on its own; each ends with its own check.
 - [x] Waking on events (a card moves, a report arrives) with batching; a budget per scope, shown beside plan usage
 - **Check: passed.** Tests (`test/scopes.test.ts`): a lead puts a worker on a card; the worker's report goes to the card's reviewer, who is woken and rolls it up to the lead, who rolls it up to Home as one line; a blocking issue reaches Home at once; an agent cannot change a card in another project; a lead's budget stops runs and Home says so. With real Claude Code: Quill as Punjab Garage's lead, woken by a message in the project, looked at it, reported (a report card in the project, the headline as one line on Home) and answered in the project's thread. Not built: waking on board events other than reports and messages (a card moving lanes); phases are H4
 
-### H4. Changes held for review
-- [ ] Proposed changes: a held version of notes and records; code on a branch per card; change sets per card and per phase
-- [ ] Review rules: package defaults per kind of task, project and agent overrides, always-ask for external and irreversible actions, out-of-scope forces review
-- [ ] The senior review step before the user
-- [ ] The review sheet: changes grouped by card; a preview per type (code diff, document with tracked changes, images side by side, record fields old → new, a package's own previews); comments anchored to a line, paragraph or region; approve some, ask for changes on others; keyboard (A, C, J, K)
-- [ ] Comments go back to the same worker in the card's thread; the next version shows only what changed since; approving applies everything (merge, swap) with a window to undo
+### H4. Changes held for review: done
+- [x] Proposed changes: a held version of notes and records; code on a branch per card (a worktree at `.drydock/worktrees/<scope>`, from the project's `repo`); change sets per card and per phase (`changesets`, `host/src/changes.ts`)
+- [x] Review rules: package defaults per collection (`provides.review`: create, edit, delete as auto or review; `phaseField`), the core's default for notes (a new note at once with undo, edits and deletions held). Not built: project and agent overrides, always-ask for external and irreversible actions; out of scope is refused (H3), not held
+- [x] The senior review step before the user: the card's reviewer (or senior) is woken on submit and approves or sends it back (`review_changes`)
+- [x] The review sheet: changes grouped by card; code diff, note with word-level tracked changes, record before and after, image; comments anchored to a file; keyboard (A, C, J, K). Not built: anchors to a line or paragraph, images side by side, approving part of a phase, a package's own previews
+- [x] Comments go back to the same worker in the card's thread (the project is told); the next version can show only what changed since the comment; approving merges (`--no-ff`) and applies held edits; undo reverts the merge and restores the records (any time, no window)
+- **Check: passed.** Tests (`test/changes.test.ts`, against the fake agent and a real git repository): the worker writes on its branch, the reviewer sends v1 back, v2 reaches the user while main is untouched; a comment brings v3 with a since-comment diff; approve merges, undo reverts; Board's phase waits for both cards and is approved together; a held note edit applies on approval and undoes; a note made at once can be undone. In the browser: the review card, the sheet (diff, tracked changes, J/K/A), approve, undo, and the review under Needs you
 - **Check (the whole plan):** the canvas's story end to end with real agents: a request to the main agent, a lead's phase of four cards, a senior's review, the user's comment, v3, approval applies the phase, the release notes follow
 
 ## Open

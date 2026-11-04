@@ -108,6 +108,9 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `agents.transcript` | granted | a session's transcript and what it waits on (needs read on `sessions`); live: the `agent.update` notification |
 | `secrets.list` / `.set` / `.delete` | owner | secrets by name; values are never returned |
 | `secrets.get` | granted | a secret's value, only to a package or agent whose grant names it (`capabilities.secrets`); not even the owner reads a value back |
+| `changes.get` / `.diff` / `.file` | owner | a change set (items, versions, comments); a file's or held record's diff (`since: base` or `comment`); an image from the card's branch |
+| `changes.comment` / `.approve` / `.reject` / `.undo` / `.undoAuto` | owner | send a card back to its worker; approve (merge the branch, apply held edits) one card or a phase; turn down; undo an approval, or a note an agent made at once |
+| `changes.submit` / `.review` | agent | a worker on a card submits its work; the card's reviewer approves it for the user or sends it back |
 | `subscribe` | granted | WebSocket only: live notifications (below) |
 
 ## Notifications (WebSocket)
