@@ -614,6 +614,7 @@ Answer with one JSON object and nothing else:
   'workspaces.create': (input, p, s) => workspaceCall(() => s.workspaces.create(input, callerOf(p))),
   'workspaces.update': ({ id, name, description }, p, s) => workspaceCall(() => s.workspaces.update(id, { name, description }, callerOf(p))),
   'workspaces.archive': ({ id }, p, s) => workspaceCall(() => s.workspaces.archive(id, callerOf(p))),
+  'workspaces.remove': ({ id }, _p, s) => workspaceCall(() => s.workspaces.remove(id)),
   'workspaces.folder': ({ id }, _p, s) => workspaceCall(() => s.workspaces.folderInfo(id)),
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),

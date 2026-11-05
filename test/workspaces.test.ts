@@ -160,3 +160,31 @@ describe('projects from before', () => {
     }
   });
 });
+
+describe('mistakes and removal', () => {
+  it('a new folder inside an existing project is refused: open the project itself', async () => {
+    const project = join(where, 'Kusic');
+    mkdirSync(project);
+    git(project, 'init', '-q', '-b', 'main');
+    writeFileSync(join(project, 'pubspec.yaml'), 'name: kusic\n');
+    assert.equal((await d.client.call('fs.list', { path: project })).repo, project);
+    await assert.rejects(d.client.call('workspaces.create', { name: 'Kusic', folder: { mode: 'new', path: join(project, 'Kusic') } }), fault(ErrorCode.Conflict, /is a project already .*open it as an existing folder/));
+    assert.ok(!existsSync(join(project, 'Kusic')), 'nothing was made inside it');
+  });
+
+  it('an archived workspace is removed from Drydock; its folder stays, and it can be opened again', async () => {
+    const project = join(where, 'Kusic');
+    const w = await d.client.call('workspaces.create', { name: 'Kusic', folder: { mode: 'existing', path: project } });
+    const c = await card(w.id, 'A card in it');
+    await assert.rejects(d.client.call('workspaces.remove', { id: w.id }), fault(ErrorCode.Conflict, /archive the workspace first/));
+    await d.client.call('entities.save', { collection: 'cards', id: c.id, props: { ...c.props, lane: 'done' } });
+    await d.client.call('workspaces.archive', { id: w.id });
+    assert.deepEqual(await d.client.call('workspaces.remove', { id: w.id }), { removed: true, folder: project });
+    assert.equal(await d.client.call('entities.get', { collection: 'workspaces', id: w.id }), null);
+    assert.equal(await d.client.call('entities.get', { collection: 'cards', id: c.id }), null, 'Drydock forgets what was in it');
+    assert.ok(existsSync(join(project, 'pubspec.yaml')) && existsSync(join(project, '.drydock', 'collections', 'cards', `${c.id}.json`)), 'the folder is as it was');
+    const again = await d.client.call('workspaces.create', { name: 'Kusic', folder: { mode: 'existing', path: project } });
+    assert.ok(await d.client.call('entities.get', { collection: 'cards', id: c.id }), 'opened again, its records are back');
+    assert.equal(again.id, w.id);
+  });
+});

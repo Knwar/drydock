@@ -52,13 +52,21 @@
           ],
           "additionalProperties": false
         }
+      },
+      "repo": {
+        "description": "the git repository this folder is, or is inside",
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [
       "path",
       "parent",
       "home",
-      "dirs"
+      "dirs",
+      "repo"
     ],
     "additionalProperties": false
   }

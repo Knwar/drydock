@@ -300,6 +300,7 @@ export const METHODS = {
   ),
   'workspaces.update': m('owner', 'Rename a workspace or change what it is.', z.object({ id: EntityId, name: z.string().min(1).max(200).optional(), description: z.string().max(4000).optional() }), Entity),
   'workspaces.archive': m('owner', 'Archive a workspace. Runs workspace.archive.before (a package may veto), then emits workspace.archive.after.', z.object({ id: EntityId }), Entity),
+  'workspaces.remove': m('owner', 'Remove an archived workspace from Drydock: its record, its PM and its team go; its folder (and what is in it) stays on disk, so it can be opened again. Agents never remove workspaces.', z.object({ id: EntityId }), z.object({ removed: z.literal(true), folder: z.string().nullable() })),
   'workspaces.folder': m('owner', 'A workspace’s folder: whether it is there, and its git branch and remote.', z.object({ id: EntityId }), FolderInfo),
   'workspaces.setFolder': m('owner', 'Give a workspace a folder, or point it at where its folder moved. What it holds moves with it.', z.object({ id: EntityId, path: z.string().min(1), create: z.boolean().default(false) }), Entity),
   'workspaces.setRemote': m('owner', 'Set up git in a workspace’s folder if needed, and set its remote (origin). Drydock never pushes on its own.', z.object({ id: EntityId, url: z.string().min(1).max(2000) }), FolderInfo),
@@ -318,7 +319,7 @@ export const METHODS = {
   'pm.submitBrief': m('granted', 'As a workspace’s PM: ask the user to approve the Brief (ends Kickoff or Discovery).', z.object({ summary: z.string().max(2000).default('') }), z.object({ post: z.string() })),
   'pm.proposeMembers': m('granted', 'As a workspace’s PM: propose members for its team, on one card the user decides from.', z.object({ members: z.array(ProposedMember).min(1).max(12), why: z.string().max(2000).default('') }), z.object({ post: z.string() })),
   'pm.proposeVertical': m('granted', 'As a workspace’s PM: propose a new vertical (a line of work its cards belong to).', z.object({ name: z.string().min(1).max(60), why: z.string().max(1000).default('') }), z.object({ post: z.string() })),
-  'fs.list': m('owner', 'The folders in a folder (the home folder when none is given), for picking a workspace’s folder. Hidden folders are left out.', z.object({ path: z.string().optional() }), z.object({ path: z.string(), parent: z.string().nullable(), home: z.string(), dirs: z.array(DirEntry) })),
+  'fs.list': m('owner', 'The folders in a folder (the home folder when none is given), for picking a workspace’s folder. Hidden folders are left out.', z.object({ path: z.string().optional() }), z.object({ path: z.string(), parent: z.string().nullable(), home: z.string(), dirs: z.array(DirEntry), repo: z.string().nullable().describe('the git repository this folder is, or is inside') })),
   'fs.mkdir': m('owner', 'Make a folder (and the ones above it).', z.object({ path: z.string().min(1) }), z.object({ path: z.string() })),
 
   'changes.get': m(

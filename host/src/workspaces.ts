@@ -112,9 +112,14 @@ export class Workspaces {
       if (!existsSync(path) || !statSync(path).isDirectory()) throw new WorkspaceError(`there is no folder ${path}`, 'not-found');
     } else if (choice.mode === 'new') {
       if (existsSync(path) && readdirSync(path).length) throw new WorkspaceError(`${path} is already there and not empty: open it as an existing folder`, 'conflict');
+      // a new folder inside an existing project is almost always the project meant
+      const repo = repoAbove(dirname(path));
+      if (repo) throw new WorkspaceError(`${repo} is a project already (a git repository): to work on it, open it as an existing folder rather than making a new one inside it`, 'conflict');
       mkdirSync(path, { recursive: true });
     } else {
       if (existsSync(path)) throw new WorkspaceError(`${path} is already there: clone into a new folder`, 'conflict');
+      const repo = repoAbove(dirname(path));
+      if (repo) throw new WorkspaceError(`${repo} is a git repository: clone into a folder outside it`, 'conflict');
       if (choice.url.startsWith('-')) throw new WorkspaceError('that is not a git link');
       if (!existsSync(dirname(path))) throw new WorkspaceError(`there is no folder ${dirname(path)}`, 'not-found');
       try {
@@ -245,6 +250,31 @@ export class Workspaces {
     return saved;
   }
 
+  /**
+   * Forget an archived workspace: its record, its PM and the team's
+   * assignments go from Drydock; its folder stays on disk as it is (with its
+   * .drydock/ records, unless it was Drydock that made the folder and it holds
+   * nothing else). Agents never do this: it is the user's.
+   */
+  remove(id: string): { removed: true; folder: string | null } {
+    const w = this.get(id);
+    if (w.props.status !== 'archived') throw new WorkspaceError('archive the workspace first; only an archived one can be removed', 'conflict');
+    const folder = typeof w.props.folder === 'string' ? w.props.folder : null;
+    for (const p of this.d.store.index.query('agent_profiles', { pm: id }, 10)) this.d.store.delete(p, DAEMON);
+    // what lives in its folder stays there (the index forgets it); what the library kept for it goes
+    const kept: Entity[] = [];
+    for (const c of this.d.store.index.collections()) {
+      if (c.archived || c.name === 'notes' || LIBRARY_ONLY.has(c.name)) continue;
+      for (const e of this.d.store.index.list(c.name, 100_000, 0)) if (!e.path.startsWith('@') && this.placeOf(c.name, e.props) === id) kept.push(e);
+    }
+    this.d.store.unmount(id);
+    this.d.watcher()?.unwatchMount(id);
+    for (const rel of this.d.store.index.paths().keys()) if (rel.startsWith(`@${id}/`)) this.d.store.forget(rel);
+    for (const e of kept) this.d.store.delete(e, DAEMON);
+    this.d.store.delete(w, DAEMON);
+    return { removed: true, folder };
+  }
+
   /** Give a workspace a folder, or point it at where its folder went. Its records move into the folder. */
   setFolder(id: string, path: string, create: boolean, caller: Caller): Entity {
     const w = this.get(id);
@@ -341,7 +371,7 @@ export class Workspaces {
 
 // ── the folder browser (owner only) ──
 
-export function listDirs(path?: string): { path: string; parent: string | null; home: string; dirs: DirEntry[] } {
+export function listDirs(path?: string): { path: string; parent: string | null; home: string; dirs: DirEntry[]; repo: string | null } {
   const home = resolve(homedir());
   const at = path ? expand(path) : home;
   if (!existsSync(at) || !statSync(at).isDirectory()) throw new WorkspaceError(`there is no folder ${at}`, 'not-found');
@@ -353,7 +383,7 @@ export function listDirs(path?: string): { path: string; parent: string | null; 
     if (dirs.length >= 1000) break;
   }
   dirs.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  return { path: at, parent: dirname(at) === at ? null : dirname(at), home, dirs };
+  return { path: at, parent: dirname(at) === at ? null : dirname(at), home, dirs, repo: repoAbove(at) };
 }
 
 const statSafe = (p: string) => {
@@ -369,4 +399,12 @@ export function makeDir(path: string): { path: string } {
   if (!isAbsolute(at)) throw new WorkspaceError('give the folder as a full path');
   mkdirSync(at, { recursive: true });
   return { path: at };
+}
+
+/** The git repository a folder is in (it or a folder above it), if any. */
+function repoAbove(dir: string): string | null {
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    if (existsSync(join(d, '.git'))) return d;
+    if (dirname(d) === d || d === resolve(homedir())) return null;
+  }
 }

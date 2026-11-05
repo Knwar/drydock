@@ -132,6 +132,14 @@ export class Store {
     return ws && this.mounts.has(ws) ? `@${ws}/${rel}` : rel;
   }
 
+  /** Drop an entity from the index, leaving its file where it is (a workspace removed from Drydock keeps its folder). */
+  forget(rel: string): void {
+    const at = this.index.paths().get(rel);
+    if (!at) return;
+    this.index.remove(at.collection, at.id);
+    this.announce({ op: 'delete', collection: at.collection, id: at.id, hash: null });
+  }
+
   /** Index everything in a mounted workspace's folder. */
   reconcileMount(id: string): number {
     let changed = 0;

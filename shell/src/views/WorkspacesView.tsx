@@ -144,7 +144,9 @@ function useFolderChoice(name: string, initial?: FolderSuggestion) {
   const [picking, setPicking] = useState(false);
   const fname = folderName || (mode === 'clone' ? repoName(url) : slug(name));
   const path = mode === 'existing' ? existing : parent && fname ? `${parent}/${fname}` : null;
-  const choice: FolderChoice | null = !path || (mode === 'clone' && !url.trim()) ? null : mode === 'clone' ? { mode, path, url: url.trim() } : { mode, path };
+  // a project already there: making a new folder inside it is almost never what is meant
+  const inRepo = useQuery(() => (mode !== 'existing' && parent ? api.call('fs.list', { path: parent }).then((l) => l.repo) : Promise.resolve(null)), [mode, parent]).data ?? null;
+  const choice: FolderChoice | null = !path || inRepo || (mode === 'clone' && !url.trim()) ? null : mode === 'clone' ? { mode, path, url: url.trim() } : { mode, path };
   const fields = (
     <fieldset className="stack ws-folder" style={{ gap: 10 }}>
       <legend><b>Folder</b></legend>
@@ -198,7 +200,14 @@ function useFolderChoice(name: string, initial?: FolderSuggestion) {
           }}
         />
       )}
-      {path && <div className="muted" style={{ fontSize: 13 }}>Folder: <span className="mono">{path}</span></div>}
+      {inRepo ? (
+        <div className="warn" role="alert">
+          <div><span className="mono">{inRepo}</span> is a project already (a git repository). {mode === 'clone' ? 'Clone into a folder outside it.' : 'To work on it, use that folder itself instead of making a new one inside it.'}</div>
+          {mode === 'new' && <button className="btn primary" style={{ marginTop: 6 }} onClick={() => (setExisting(inRepo), setMode('existing'), setPicking(false))}>Use {inRepo.split('/').pop()} itself</button>}
+        </div>
+      ) : (
+        path && <div className="muted" style={{ fontSize: 13 }}>Folder: <span className="mono">{path}</span></div>
+      )}
       {mode !== 'clone' && (
         <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
           <input type="checkbox" checked={gitOn} onChange={(e) => setGitOn(e.target.checked)} style={{ marginTop: 3 }} />
@@ -417,6 +426,13 @@ function Overview({ ws }: { ws: Entity }) {
         <div className="row">
           {asking && <span className="muted">Archive {String(ws.props.name)}?</span>}
           <button className="btn danger" onClick={() => (asking ? api.call('workspaces.archive', { id: ws.id }).then(() => setAsking(false), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, archive' : 'Archive workspace'}</button>
+          {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
+        </div>
+      )}
+      {ws.props.status === 'archived' && (
+        <div className="row">
+          {asking && <span className="muted">Remove {String(ws.props.name)} from Drydock? Its PM and team go; its folder stays on disk, and you can open it again.</span>}
+          <button className="btn danger" onClick={() => (asking ? api.call('workspaces.remove', { id: ws.id }).then(() => go('workspaces'), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, remove it' : 'Remove from Drydock'}</button>
           {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
         </div>
       )}
