@@ -1,0 +1,38 @@
+{
+  "access": "owner",
+  "description": "Open this computer’s own folder dialog (Finder on a Mac) and give back the folder the user chose, or null when they cancelled. `supported: false` where there is no such dialog (then use fs.list).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "prompt": {
+        "default": "Choose a folder",
+        "type": "string",
+        "maxLength": 200
+      },
+      "start": {
+        "type": "string"
+      }
+    }
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "supported": {
+        "type": "boolean"
+      },
+      "path": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "supported",
+      "path"
+    ],
+    "additionalProperties": false
+  }
+}

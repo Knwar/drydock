@@ -371,7 +371,7 @@ export class Workspaces {
 
 // ── the folder browser (owner only) ──
 
-export function listDirs(path?: string): { path: string; parent: string | null; home: string; dirs: DirEntry[]; repo: string | null } {
+export function listDirs(path?: string): { path: string; parent: string | null; home: string; dirs: DirEntry[]; repo: string | null; empty: boolean } {
   const home = resolve(homedir());
   const at = path ? expand(path) : home;
   if (!existsSync(at) || !statSync(at).isDirectory()) throw new WorkspaceError(`there is no folder ${at}`, 'not-found');
@@ -383,7 +383,8 @@ export function listDirs(path?: string): { path: string; parent: string | null; 
     if (dirs.length >= 1000) break;
   }
   dirs.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  return { path: at, parent: dirname(at) === at ? null : dirname(at), home, dirs, repo: repoAbove(at) };
+  const empty = !readdirSync(at).some((n) => n !== '.git' && n !== '.drydock' && n !== '.DS_Store');
+  return { path: at, parent: dirname(at) === at ? null : dirname(at), home, dirs, repo: repoAbove(at), empty };
 }
 
 const statSafe = (p: string) => {
@@ -407,4 +408,34 @@ function repoAbove(dir: string): string | null {
     if (existsSync(join(d, '.git'))) return d;
     if (dirname(d) === d || d === resolve(homedir())) return null;
   }
+}
+
+/**
+ * The computer's own folder dialog, run by the daemon (which runs on that
+ * computer as the user): a web page is never told a folder's path, so it
+ * asks here. macOS: Finder's dialog through osascript (it has New Folder);
+ * Linux: zenity or kdialog when installed. DRYDOCK_PICKER names a command
+ * that prints the chosen path instead (tests).
+ */
+export async function pickFolder(prompt: string, start: string | undefined, env: NodeJS.ProcessEnv = process.env): Promise<{ supported: boolean; path: string | null }> {
+  const from = start && existsSync(expand(start)) ? expand(start) : resolve(homedir());
+  const quote = (s: string) => s.replace(/["\\]/g, '\\$&');
+  let cmd: [string, string[]] | null = null;
+  if (env.DRYDOCK_PICKER) cmd = [env.DRYDOCK_PICKER, [prompt, from]];
+  else if (process.platform === 'darwin') cmd = ['osascript', ['-e', 'activate', '-e', `POSIX path of (choose folder with prompt "${quote(prompt)}" default location (POSIX file "${quote(from)}"))`]];
+  else if (process.platform === 'linux' && which('zenity')) cmd = ['zenity', ['--file-selection', '--directory', `--title=${prompt}`, `--filename=${from}/`]];
+  else if (process.platform === 'linux' && which('kdialog')) cmd = ['kdialog', ['--getexistingdirectory', from, '--title', prompt]];
+  if (!cmd) return { supported: false, path: null };
+  try {
+    const { stdout } = await run(cmd[0], cmd[1], { timeout: 15 * 60_000, env });
+    const path = stdout.trim().replace(/\/$/, '');
+    return { supported: true, path: path || null };
+  } catch {
+    // cancelled (osascript: error -128; zenity and kdialog exit 1)
+    return { supported: true, path: null };
+  }
+}
+
+function which(bin: string): boolean {
+  return (process.env.PATH ?? '').split(':').some((d) => d && existsSync(join(d, bin)));
 }

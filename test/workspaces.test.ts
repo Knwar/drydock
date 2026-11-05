@@ -6,7 +6,7 @@
 // workspaces.
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { ErrorCode, RpcFault } from '@drydock/sdk';
@@ -21,6 +21,10 @@ const card = (workspace: string, title: string) => d.client.call('entities.save'
 
 before(async () => {
   mkdirSync(where, { recursive: true });
+  // the computer's folder dialog, played by a script: it prints what the test put in picked.txt, or exits 1 (cancelled)
+  const picker = join(box.dir, 'picker.sh');
+  writeFileSync(picker, `#!/bin/sh\ncat "${join(box.dir, 'picked.txt')}" 2>/dev/null || exit 1\n`, { mode: 0o755 });
+  Object.assign(box.env, { DRYDOCK_PICKER: picker });
   d = await box.start();
   for (const source of ['bundled:board', join(import.meta.dirname, '..', 'test-packages', 'wsguard')]) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
 });
@@ -188,3 +192,19 @@ describe('mistakes and removal', () => {
     assert.equal(again.id, w.id);
   });
 });
+
+describe('the folder dialog', () => {
+  it('gives back the folder chosen in the computer’s own dialog, or nothing when cancelled', async () => {
+    writeFileSync(join(box.dir, 'picked.txt'), `${where}/Notes/\n`);
+    assert.deepEqual(await d.client.call('fs.pick', { prompt: 'Choose a folder' }), { supported: true, path: join(where, 'Notes') });
+    rmSync(join(box.dir, 'picked.txt'));
+    assert.deepEqual(await d.client.call('fs.pick', {}), { supported: true, path: null });
+  });
+
+  it('says whether a folder is empty, and which project it is in', async () => {
+    const l = await d.client.call('fs.list', { path: join(where, 'Fresh') });
+    assert.deepEqual([l.empty, l.repo], [true, null]);
+    assert.equal((await d.client.call('fs.list', { path: join(where, 'Notes') })).empty, false);
+  });
+});
+

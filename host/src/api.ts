@@ -19,7 +19,7 @@ import { ProfileError, type Profiles } from './profiles.js';
 import { HomeError, type Home } from './home.js';
 import { ScopeError, type Scopes } from './scopes.js';
 import { ChangeError, type Changes } from './changes.js';
-import { listDirs, makeDir, WorkspaceError, type Workspaces } from './workspaces.js';
+import { listDirs, makeDir, pickFolder, WorkspaceError, type Workspaces } from './workspaces.js';
 import { PmError, type Pm } from './pm.js';
 import { policyOf, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
@@ -634,6 +634,7 @@ Answer with one JSON object and nothing else:
   'pm.proposeMembers': ({ members, why }, p, s) => pmCall(() => ({ post: s.pm.proposeMembers(callerOf(p), members, why) })),
   'pm.proposeVertical': ({ name, why }, p, s) => pmCall(() => ({ post: s.pm.proposeVertical(callerOf(p), name, why) })),
   'fs.list': ({ path }) => workspaceCall(() => listDirs(path)),
+  'fs.pick': ({ prompt, start }) => pickFolder(prompt, start),
   'fs.mkdir': ({ path }) => workspaceCall(() => makeDir(path)),
   'changes.get': ({ id }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.info(id))),
   'changes.diff': ({ id, path, since }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.diff(id, path, since))),

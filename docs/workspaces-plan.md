@@ -75,6 +75,11 @@ Each milestone is usable on its own and ends with its own check.
 - [x] `propose_team` (PM only): a team for a vertical with one team lead (role `lead`) and members. Added, it is a `teams` record (a scope inside the workspace, kept in its folder); the lead reports to the PM, its members to the lead; a card of that vertical sits under the team (its worker reports to the team lead), a card of a vertical without a team under the PM. A team lead may change cards of its vertical. The rail shows each vertical's team under the PM
 - **Check: passed.** Tests (`test/pm.test.ts`): a vertical's team proposed, added, its hierarchy and the chain of its cards; a lead refused outside one; a PM's workspace proposal refused; the main agent's proposal started (context handed to the PM) and another turned down. With real Claude Code: told on Home about a separate parts shop, the main agent advised, put a "Car Parts Shop" card up and asked whether to start it; started from the card, its PM opened Kickoff with a 321-word Brief drafted from that conversation and asked three questions about what was missing
 
+### Choosing a folder (5 Nov 2026)
+- [x] The computer's own folder dialog (`fs.pick`, run by the daemon: Finder on a Mac, zenity or kdialog on Linux); a browser page is never told a folder's path. The in-page browser is the fallback where there is no dialog
+- [x] Two choices instead of three: a folder on this computer (the project, or a new one made with New Folder in the dialog; empty starts Kickoff, with work in it starts Discovery, and the form says which) or a clone. A folder inside a project offers the project itself; a new folder or clone inside a git repository is refused
+- [x] Remove from Drydock (`workspaces.remove`): an archived workspace's record, PM and team go; its folder stays on disk
+
 ## Not built yet
 
 - The Brief is a file, not a note: it has no links or backlinks.
