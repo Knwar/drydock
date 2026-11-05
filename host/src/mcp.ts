@@ -214,7 +214,7 @@ const PM_TOOLS: Tool[] = [
       ['vertical', 'members'],
     ),
   },
-  { name: 'propose_vertical', description: 'Propose a new vertical: a line of work the workspace’s cards belong to (Web, API, Mobile; YouTube scripts). The user approves it.', inputSchema: object({ name: str('a short name'), why: str('what it covers') }, ['name']) },
+  { name: 'propose_vertical', description: 'Propose a new vertical: a separate thing the workspace ships, with its own stack or release (iOS app, Web app, Backend API, a car app; YouTube scripts). Not a feature such as playback, offline or search: those are cards. The user approves it.', inputSchema: object({ name: str('a short name'), why: str('what it covers') }, ['name']) },
 ];
 
 /** The main agent only: suggest a workspace, which the user starts (or not) from the card. */
