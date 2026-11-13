@@ -165,6 +165,13 @@ export class Scopes {
     return id;
   }
 
+  /** Drop places on teams whose agent is gone: left by an older Drydock, or in a folder brought from another library. */
+  prune(): number {
+    const gone = this.d.store.index.list('assignments', 100_000, 0).filter((a) => !this.d.store.index.get('agent_profiles', String(a.props.profile)));
+    for (const a of gone) this.d.store.delete(a, { kind: 'daemon' });
+    return gone.length;
+  }
+
   unassign(scope: string, profile: string): boolean {
     const a = this.assignment(scope, profile);
     if (a) this.d.store.delete(a, { kind: 'daemon' });

@@ -199,6 +199,7 @@ export class Workspaces {
     if (folder) {
       this.stamp(folder, id, String(saved.props.name));
       this.mount(id, folder);
+      this.d.scopes().prune();
     }
     this.d.store.index.appendEvent('workspace.create.after', { workspace: draftOf(saved), caller });
     this.d.kick();
@@ -260,7 +261,11 @@ export class Workspaces {
     const w = this.get(id);
     if (w.props.status !== 'archived') throw new WorkspaceError('archive the workspace first; only an archived one can be removed', 'conflict');
     const folder = typeof w.props.folder === 'string' ? w.props.folder : null;
-    for (const p of this.d.store.index.query('agent_profiles', { pm: id }, 10)) this.d.store.delete(p, DAEMON);
+    // its PM, and the PM's places on teams (kept in the folder, they would come back with it)
+    for (const p of this.d.store.index.query('agent_profiles', { pm: id }, 10)) {
+      for (const a of this.d.store.index.query('assignments', { profile: p.id }, 10_000)) this.d.store.delete(a, DAEMON);
+      this.d.store.delete(p, DAEMON);
+    }
     // what lives in its folder stays there (the index forgets it); what the library kept for it goes
     const kept: Entity[] = [];
     for (const c of this.d.store.index.collections()) {

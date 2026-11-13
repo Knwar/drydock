@@ -187,9 +187,13 @@ describe('mistakes and removal', () => {
     assert.equal(await d.client.call('entities.get', { collection: 'workspaces', id: w.id }), null);
     assert.equal(await d.client.call('entities.get', { collection: 'cards', id: c.id }), null, 'Drydock forgets what was in it');
     assert.ok(existsSync(join(project, 'pubspec.yaml')) && existsSync(join(project, '.drydock', 'collections', 'cards', `${c.id}.json`)), 'the folder is as it was');
+    // a place on the team for an agent this library does not have (a folder from another machine)
+    writeFileSync(join(project, '.drydock', 'collections', 'assignments', 'stray.json'), JSON.stringify({ scope: `workspaces/${w.id}`, profile: 'not-here', role: 'senior' }));
     const again = await d.client.call('workspaces.create', { name: 'Kusic', folder: { mode: 'existing', path: project } });
     assert.ok(await d.client.call('entities.get', { collection: 'cards', id: c.id }), 'opened again, its records are back');
     assert.equal(again.id, w.id);
+    const team = (await d.client.call('scopes.get', { scope: `workspaces/${w.id}` })).assignments;
+    assert.deepEqual(team.map((a) => [a.name, a.role]), [['Kusic PM', 'lead']], 'only its new PM: the old PM and the stray place are gone');
   });
 });
 

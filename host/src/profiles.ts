@@ -123,6 +123,8 @@ export class Profiles {
     const p = this.d.store.index.get('agent_profiles', id);
     if (!p) return false;
     if (p.props.main) throw new ProfileError('the main agent cannot be removed; change it instead');
+    // its places on teams go with it (they would show as a member with no agent)
+    for (const a of this.d.store.index.query('assignments', { profile: id }, 10_000)) this.d.store.delete(a, { kind: 'daemon' });
     this.d.store.delete(p, { kind: 'daemon' });
     return true;
   }

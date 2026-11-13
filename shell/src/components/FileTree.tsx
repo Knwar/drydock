@@ -14,6 +14,8 @@ const load = (): Set<string> => {
   }
 };
 
+const agents = (path: string) => path === 'Agents' || path.startsWith('Agents/');
+
 interface Folder {
   path: string;
   folders: Folder[];
@@ -50,7 +52,8 @@ export function FileTree({ current }: { current: string | null }) {
   const [name, setName] = useState('');
   const [over, setOver] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const root = useMemo(() => build(tree.data?.folders ?? [], (tree.data?.notes ?? []).map((n) => n.id)), [tree.data]);
+  // agents' notes (soul, memory, learnings) are opened from Settings › Agents, not here
+  const root = useMemo(() => build((tree.data?.folders ?? []).filter((f) => !agents(f)), (tree.data?.notes ?? []).map((n) => n.id).filter((id) => !agents(id))), [tree.data]);
 
   // the open note's folders stay open
   useEffect(() => {

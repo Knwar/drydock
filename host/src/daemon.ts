@@ -118,6 +118,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   watcher = new Watcher(store, 75, (e) => log('watcher error', { error: String(e) }));
   watcher.start();
   workspaces.mountAll();
+  scopes.prune();
 
   const server = new ApiServer(auth, services, join(lib.data, 'log'), log, opts.webPort);
   const port = await server.listen(opts.port ?? readConfig(env).port ?? DEFAULT_PORT);
