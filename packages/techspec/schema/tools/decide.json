@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "required": ["title", "context", "decision"],
+  "properties": {
+    "spec": { "type": "string", "description": "optional: the spec's id (the one you work on when left out)" },
+    "title": { "type": "string", "description": "The decision, as a short title, e.g. \"Postgres for bookings\"" },
+    "context": { "type": "string", "description": "What forces the decision: the need and the constraints" },
+    "options": { "type": "array", "description": "The options weighed", "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" }, "pros": { "type": "string" }, "cons": { "type": "string" } } } },
+    "decision": { "type": "string", "description": "What was chosen, and why over the others" },
+    "consequences": { "type": "string", "description": "What follows from it, good and bad" },
+    "supersedes": { "type": "number", "description": "optional: the number of an earlier decision this replaces" }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "root": {
+    "type": "stack",
+    "children": [
+      { "type": "text", "text": "Technical specs for this workspace's work: written by the architect, reviewed, and approved by you before the PM plans it.", "muted": true },
+      { "type": "table",
+        "data": { "method": "entities.query", "params": { "collection": "specs", "where": { "workspace": "{{context.workspace}}" } } },
+        "columns": [ { "label": "Spec", "value": "{{item.props.title}}" }, { "label": "Size", "value": "{{item.props.size}}" }, { "label": "Status", "value": "{{item.props.status}}" }, { "label": "By", "value": "{{item.props.by}}" } ],
+        "rowAction": { "type": "navigate", "page": "spec", "params": ["{{item.id}}"] },
+        "empty": "No specs here yet." }
+    ]
+  }
+}

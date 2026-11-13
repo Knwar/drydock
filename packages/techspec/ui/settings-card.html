@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Tech spec</title>
+<link rel="stylesheet" href="common.css" />
+</head>
+<body>
+<div id="root" class="stack" aria-live="polite"></div>
+<script src="common.js"></script>
+<script>
+// A workspace's Settings: whether its new work waits for an approved tech spec.
+let workspace = null;
+
+async function load() {
+  if (!workspace) return;
+  try {
+    const s = await tool('settings', { workspace });
+    const box = el('input', { type: 'checkbox', id: 'req', checked: s.required ? true : undefined });
+    box.addEventListener('change', async () => {
+      box.disabled = true;
+      try { await tool('settings', { workspace, required: box.checked }); } catch (e) { toast(e.message); box.checked = !box.checked; } finally { box.disabled = false; }
+    });
+    document.getElementById('root').replaceChildren(
+      el('b', {}, 'Tech spec'),
+      el('label', { class: 'row', for: 'req' }, box, el('span', {}, 'Plan new work only from an approved tech spec')),
+      el('div', { class: 'muted', style: 'font-size:13px' }, 'The architect writes it, the reviewer checks it, and you approve it before the PM plans phases. Turn it off for work that is not software.'));
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+window.onInit = (_params, context) => { workspace = context.workspace; load(); };
+window.onChanged = (c) => { if (['spec_settings', '*'].includes(c.collection)) load(); };
+</script>
+</body>
+</html>

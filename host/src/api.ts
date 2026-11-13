@@ -647,6 +647,15 @@ Answer with one JSON object and nothing else:
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
   'workspaces.files': ({ id, path }, _p, s) => workspaceCall(() => s.workspaces.files(id, path)),
   'workspaces.readFile': ({ id, path }, _p, s) => workspaceCall(() => s.workspaces.readFile(id, path)),
+  'workspaces.brief': ({ id }, p, s) => {
+    readable(p, 'workspaces');
+    const session = p.kind === 'agent' && p.id.startsWith('session:') ? s.store.index.get('sessions', p.id.slice('session:'.length)) : null;
+    const ws = id ?? (session?.props.scope ? s.scopes.workspaceOf(String(session.props.scope)) : null);
+    if (!ws) throw new Fault(ErrorCode.InvalidParams, 'which workspace? (you do not work in one)');
+    const w = s.store.index.get('workspaces', ws);
+    if (!w) throw new Fault(ErrorCode.NotFound, `no workspace ${ws}`);
+    return { workspace: ws, name: String(w.props.name), text: pmCall(() => s.pm.brief(ws)) };
+  },
   'workspaces.state': ({ id }, _p, s) => pmCall(() => s.pm.state(id)),
   'workspaces.send': ({ id, text, to, attachments }, _p, s) => pmCall(() => s.pm.send(id, text, to, attachments)),
   'workspaces.setBrief': ({ id, text }, _p, s) => pmCall(() => (s.pm.setBrief(id, text), { ok: true as const })),

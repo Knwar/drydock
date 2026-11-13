@@ -321,6 +321,12 @@ export const METHODS = {
   'workspaces.setRemote': m('owner', 'Set up git in a workspace’s folder if needed, and set its remote (origin). Drydock never pushes on its own.', z.object({ id: EntityId, url: z.string().min(1).max(2000) }), FolderInfo),
   'workspaces.files': m('owner', 'What is in a folder of a workspace (its top folder when `path` is empty): folders first, then files, each marked when git ignores it. Read-only.', z.object({ id: EntityId, path: z.string().max(4000).default('') }), z.object({ path: z.string(), entries: z.array(FileEntry) })),
   'workspaces.readFile': m('owner', 'A file in a workspace’s folder, as text (nothing for a binary file or one over 1 MB). Read-only; changes to a workspace’s files go through review.', z.object({ id: EntityId, path: z.string().min(1).max(4000) }), FileContent),
+  'workspaces.brief': m(
+    'granted',
+    'A workspace’s Brief (Markdown; empty before the PM writes one). Without `id`, an agent gets the Brief of the workspace it works in. Needs read access to workspaces.',
+    z.object({ id: EntityId.optional() }).default({}),
+    z.object({ workspace: z.string(), name: z.string(), text: z.string() }),
+  ),
   'workspaces.state': m('owner', 'A workspace’s phase, Brief, PM and verticals.', z.object({ id: EntityId }), WorkspaceState),
   'workspaces.send': m('owner', 'Say something in a workspace: to its PM unless `to` names another agent. A fresh run with what the workspace says about itself; the answer is posted in the workspace.', z.object({ id: EntityId, text: z.string().min(1).max(20_000), to: z.string().optional(), attachments: z.array(z.string()).max(10).default([]) }), z.object({ post: z.string(), session: z.string() })),
   'workspaces.setBrief': m('owner', 'Change a workspace’s Brief (Markdown).', z.object({ id: EntityId, text: z.string().max(100_000) }), z.object({ ok: z.literal(true) })),

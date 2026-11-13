@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["text"],
+  "properties": {
+    "spec": { "type": "string", "description": "optional: the spec's id (the one you work on when left out)" },
+    "text": { "type": "string", "description": "The whole spec, in Markdown, with its headings (see the architect skill)" },
+    "summary": { "type": "string", "description": "What it decides, in a few sentences" }
+  }
+}

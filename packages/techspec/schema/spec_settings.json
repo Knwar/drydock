@@ -1,0 +1,8 @@
+{
+  "name": "spec_settings",
+  "title": "Tech spec settings",
+  "version": 1,
+  "fields": {
+    "required": { "type": "boolean", "required": true, "description": "New work is planned only from an approved tech spec (per workspace; the record's id is the workspace's)" }
+  }
+}

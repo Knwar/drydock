@@ -1,6 +1,6 @@
 # Drydock
 
-Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifact/5BFa2S3SNe5KpsTRPq67P8). Phase task lists: `docs/phase-0.md` (done), `docs/phase-1.md` (done but the desktop installer), `docs/phase-2.md` (done). How modules are packages (manifest, hooks, slots, views, bridge): `docs/base-system.md`. Skills (built in, Settings › Skills): `docs/skills.md`. Agents with a soul and memory (built in, Settings › Agents): `docs/agents.md`. The home page, main agent, hierarchy and reviews (built): `docs/home-plan.md`. Workspaces (folders, a PM, a team, verticals; built): `docs/workspaces-plan.md`. Phases and sized cards (the Plan package): `docs/plan.md`. Ideas talked through on a whiteboard (the Ideaboard package): `docs/ideaboard.md`. Nothing from a later phase starts before the current phase's gate passes.
+Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifact/5BFa2S3SNe5KpsTRPq67P8). Phase task lists: `docs/phase-0.md` (done), `docs/phase-1.md` (done but the desktop installer), `docs/phase-2.md` (done). How modules are packages (manifest, hooks, slots, views, bridge): `docs/base-system.md`. Skills (built in, Settings › Skills): `docs/skills.md`. Agents with a soul and memory (built in, Settings › Agents): `docs/agents.md`. The home page, main agent, hierarchy and reviews (built): `docs/home-plan.md`. Workspaces (folders, a PM, a team, verticals; built): `docs/workspaces-plan.md`. Phases and sized cards (the Plan package): `docs/plan.md`. Ideas talked through on a whiteboard (the Ideaboard package): `docs/ideaboard.md`. Technical specs and their decisions, approved before work is planned (the Tech spec package): `docs/techspec.md`. Nothing from a later phase starts before the current phase's gate passes.
 
 ## Layout
 
@@ -9,7 +9,7 @@ Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifac
 - `ext-host/`: the extension host, a child process of the daemon that runs package code.
 - `shell/`: the web shell (React + Vite, Tiptap editor), served by the daemon at `/app/`. Holds no state; calls the API only.
 - `desktop/`: the Electron app, a window onto the shell. Attaches to the daemon or starts it; never runs logic.
-- `packages/`: the first-party packages (Board, Plan, Ideaboard) that `drydock init` installs. Built only on the public package format. Ideaboard's whiteboard (Excalidraw) is built from `packages/ideaboard/web` with `npm run build:ideaboard`; the built `ui/board` ships with the package.
+- `packages/`: the first-party packages (Board, Plan, Ideaboard, Tech spec) that `drydock init` installs. Built only on the public package format. Ideaboard's whiteboard (Excalidraw) is built from `packages/ideaboard/web` with `npm run build:ideaboard`; the built `ui/board` ships with the package.
 - `test-packages/`: Drydock packages used by tests.
 - `skills/`: Drydock's own agent skills (`drydock-package`, the package-maker guide, served to agents as `package_guide`).
 

@@ -1,0 +1,1 @@
+{ "type": "object", "required": ["spec"], "properties": { "spec": { "type": "string", "description": "A spec's id" } } }

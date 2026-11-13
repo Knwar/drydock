@@ -1,0 +1,7 @@
+{
+  "type": "object",
+  "properties": {
+    "spec": { "type": "string", "description": "optional: a spec's id" },
+    "workspace": { "type": "string", "description": "optional: a workspace's id (yours when left out): its latest spec" }
+  }
+}

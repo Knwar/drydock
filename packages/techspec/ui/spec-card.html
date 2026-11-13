@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Tech spec</title>
+<link rel="stylesheet" href="common.css" />
+</head>
+<body>
+<div id="root" class="stack" aria-live="polite"></div>
+<script src="common.js"></script>
+<script>
+// A tech spec in a workspace's thread: where it stands and what it decides;
+// open it to read it; approve it or send it back when it waits for the user.
+let specId = null;
+let sending = false;
+
+async function load() {
+  if (!specId) return;
+  try {
+    render(await tool('read', { spec: specId }));
+  } catch (e) {
+    document.getElementById('root').replaceChildren(el('div', { class: 'muted' }, e.message));
+  }
+}
+
+function render(s) {
+  const parts = [
+    el('div', { class: 'row' },
+      el('span', { class: `pill ${PILL[s.status] || ''}` }, `Tech spec · ${STATUS[s.status] || s.status}`),
+      el('b', {}, s.title),
+      el('span', { class: 'muted' }, [s.size === 'note' ? 'design note' : 'full spec', s.version ? `version ${s.version}` : '', s.by ? `by ${s.by}` : ''].filter(Boolean).join(' · '))),
+  ];
+  if (s.summary) parts.push(el('div', {}, s.summary));
+  const mine = s.decisions.filter((d) => d.mine && d.status === 'accepted');
+  if (mine.length) parts.push(el('div', { class: 'muted', style: 'font-size:13px' }, `${mine.length} decision${mine.length === 1 ? '' : 's'}: ${mine.map((d) => d.title).join('; ')}`));
+  if (s.review) parts.push(el('div', { class: 'muted', style: 'font-size:13px' }, `${s.review.by}: ${s.review.verdict === 'approve' ? 'ready for you. ' : 'changes needed. '}${s.review.comments}`));
+  const decide = ['awaiting_user', 'in_review'].includes(s.status);
+  if (decide && sending) {
+    const box = el('textarea', { class: 'input', rows: '2', placeholder: 'What should change?', 'aria-label': 'What should change' });
+    parts.push(box, el('div', { class: 'row', style: 'justify-content:flex-end' },
+      el('button', { class: 'btn', onclick: () => { sending = false; load(); } }, 'Cancel'),
+      el('button', { class: 'btn primary', onclick: async () => { try { await tool('send_back', { spec: s.id, comments: box.value }); sending = false; load(); } catch (e) { toast(e.message); } } }, 'Send back')));
+  } else {
+    parts.push(el('div', { class: 'row', style: 'justify-content:flex-end' },
+      el('button', { class: 'btn', onclick: () => go('spec', [s.id]) }, 'Read it'),
+      decide ? el('button', { class: 'btn', onclick: () => { sending = true; load(); } }, 'Send back') : null,
+      s.status === 'awaiting_user' ? el('button', { class: 'btn primary', onclick: async (e) => { e.target.disabled = true; try { await tool('approve', { spec: s.id }); load(); } catch (err) { toast(err.message); e.target.disabled = false; } } }, 'Approve') : null));
+  }
+  document.getElementById('root').replaceChildren(...parts);
+}
+
+window.onInit = (_params, context) => { specId = context.data && context.data.spec; load(); };
+window.onChanged = (c) => { if (['specs', 'spec_decisions', '*'].includes(c.collection)) load(); };
+</script>
+</body>
+</html>

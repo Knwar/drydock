@@ -1,0 +1,17 @@
+{
+  "name": "spec_decisions",
+  "title": "Architecture decisions",
+  "version": 1,
+  "fields": {
+    "workspace": { "type": "relation", "collection": "workspaces", "required": true, "description": "The workspace it belongs to" },
+    "spec": { "type": "relation", "collection": "specs", "required": true, "description": "The spec it was made in" },
+    "number": { "type": "number", "required": true, "description": "ADR number, counted per workspace" },
+    "title": { "type": "text", "required": true, "description": "What was decided, as a title" },
+    "status": { "type": "select", "options": ["accepted", "superseded"], "required": true, "description": "In force, or replaced by a later decision" },
+    "context": { "type": "text", "required": true, "description": "What forces the decision" },
+    "decision": { "type": "text", "required": true, "description": "What was chosen" },
+    "consequences": { "type": "text", "description": "What follows from it, good and bad" },
+    "supersededBy": { "type": "number", "description": "The decision that replaced it" },
+    "by": { "type": "text", "description": "Who made it" }
+  }
+}

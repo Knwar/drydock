@@ -1,0 +1,104 @@
+# Tech spec: the technical design of a piece of work, written and approved
+# before it is planned. After the Brief (or an idea taken into the workspace),
+# the PM starts a spec; the team's architect writes it (or the PM, when there
+# is none), with its decisions as numbered records (ADRs); the team's reviewer
+# critiques it, the author revises, and the user approves it. Only then does
+# the PM plan phases from it, and every agent on a card is told the decisions
+# it must follow. A small change gets a half-page design note through the same
+# gate. Each workspace can turn the requirement off on its Settings page.
+name: techspec
+version: 0.1.0
+description: Technical specs and their decisions, written by the architect, reviewed, and approved before work is planned.
+hostApi: ">=0.1 <1"
+
+collections:
+  - schema/specs.json
+  - schema/spec_decisions.json
+  - schema/spec_settings.json
+
+capabilities:
+  collections:
+    read: [specs, spec_decisions, spec_settings, workspaces, sessions, assignments, agent_profiles, skills, plans, cards]
+    write: [specs, spec_decisions, spec_settings]
+  post: true
+
+skills:
+  - skills/architect
+  - skills/spec-review
+
+hooks:
+  # agents are told where the spec stands: the PM what to do next, the architect and reviewer the spec itself, a card's agent the decisions to follow
+  - point: agent.run.before
+  # a plan waits for the spec: proposed only from an approved one, revised only while none is in progress
+  - point: tool.call.before
+  # an approved plan uses up the spec it was made from
+  - point: entity.save.after
+
+provides:
+  scopes:
+    # a spec is a scope: its conversation is there, and the architect works in it
+    - collection: specs
+      title: title
+      parent: { field: workspace, collection: workspaces }
+  cards:
+    - kind: spec
+      description: "A tech spec at a step that needs someone: submitted, reviewed, or waiting for the user's approval. data { spec }"
+      schema: schema/spec-ref.json
+      compact: { kind: iframe, source: ui/spec-card.html }
+
+# writing and reviewing a spec only proposes: nothing is planned until the user approves it
+tools:
+  - name: techspec.start
+    ask: false
+    schema: schema/tools/start.json
+    description: "As a workspace's PM: start the tech spec for a piece of work before planning it: its title and size (note: a half-page design note for a small change; full: a full spec for a new system or a big change). Returns its id and scope (specs/<id>): have the team's architect write it there with delegate, or write it yourself."
+  - name: techspec.write
+    ask: false
+    schema: schema/tools/write.json
+    description: "As the spec's author (the architect working on it, or the PM): replace the spec's text with this whole Markdown, with the headings its size needs (a refusal lists what is missing). While it is a draft or sent back for changes."
+  - name: techspec.decide
+    ask: false
+    schema: schema/tools/decide.json
+    description: "As the spec's author: record an architecture decision (an ADR): its context, the options weighed, what was chosen and why, and its consequences. Numbered per workspace; one may replace an earlier one."
+  - name: techspec.submit
+    ask: false
+    schema: schema/tools/submit.json
+    description: "As the spec's author: submit it for review. The team's reviewer looks first (the PM hands it over), then the user approves it."
+  - name: techspec.review
+    ask: false
+    schema: schema/tools/review.json
+    description: "As the reviewer asked to review a spec: approve it for the user, or send it back to its author with what to change (blocking first)."
+  - name: techspec.read
+    ask: false
+    schema: schema/tools/read.json
+    description: "A tech spec with its decisions: by id, or a workspace's latest (yours when left out). Read it before work that touches its design."
+  - name: techspec.approve
+    description: The user approves a spec from its card or page; the PM then plans from it.
+  - name: techspec.send_back
+    description: The user sends a spec back to its author, with comments.
+  - name: techspec.drop
+    description: The user drops a spec that is no longer wanted.
+  - name: techspec.settings
+    description: "The user turns the requirement on or off for a workspace: { workspace, required }. Read it with { workspace }."
+
+ui:
+  # a workspace's specs: the section shows once one is started there
+  - slot: workspace.tabs
+    id: specs
+    label: Tech spec
+    order: 12
+    view: { kind: catalog, source: ui/ws-specs.json }
+    list:
+      data: { method: entities.query, params: { collection: specs, where: { workspace: "{{workspace}}" } } }
+      label: "{{item.props.title}}"
+      page: spec
+      params: ["{{item.id}}"]
+  - slot: shell.pages
+    id: spec
+    label: Tech spec
+    view: { kind: iframe, source: ui/spec.html }
+    chat: "specs/{{params.0}}"
+  - slot: workspace.overview.cards
+    id: spec-settings
+    label: Tech spec
+    view: { kind: iframe, source: ui/settings-card.html }

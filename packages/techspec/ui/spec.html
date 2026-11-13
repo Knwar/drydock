@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Tech spec</title>
+<link rel="stylesheet" href="common.css" />
+</head>
+<body>
+<div class="fill"><div id="root" class="page stack" aria-live="polite"></div></div>
+<script src="common.js"></script>
+<script src="md.js"></script>
+<script>
+// A tech spec: where it stands, the review, the text, and the decisions made
+// in it and in force; the user approves it, sends it back, or drops it. Its
+// conversation (with the workspace's PM) is beside this page.
+let specId = null;
+let sending = false;
+
+async function load() {
+  if (!specId) return;
+  try {
+    render(await tool('read', { spec: specId }));
+  } catch (e) {
+    document.getElementById('root').replaceChildren(el('div', { class: 'muted' }, e.message));
+  }
+}
+
+const html = (cls, markup) => {
+  const n = el('div', { class: cls });
+  n.innerHTML = markup;
+  return n;
+};
+
+function actions(s) {
+  if (!['awaiting_user', 'in_review', 'draft', 'changes'].includes(s.status)) return null;
+  const decide = ['awaiting_user', 'in_review'].includes(s.status);
+  if (sending) {
+    const box = el('textarea', { class: 'input', rows: '3', placeholder: 'What should change?', 'aria-label': 'What should change' });
+    return el('div', { class: 'stack' }, box, el('div', { class: 'row', style: 'justify-content:flex-end' },
+      el('button', { class: 'btn', onclick: () => { sending = false; load(); } }, 'Cancel'),
+      el('button', { class: 'btn primary', onclick: async () => { try { await tool('send_back', { spec: s.id, comments: box.value }); sending = false; load(); } catch (e) { toast(e.message); } } }, 'Send back')));
+  }
+  return el('div', { class: 'row' },
+    decide ? el('button', { class: 'btn primary', onclick: async (e) => { e.target.disabled = true; try { await tool('approve', { spec: s.id }); load(); } catch (err) { toast(err.message); e.target.disabled = false; } } }, s.status === 'in_review' ? 'Approve without waiting for the review' : 'Approve') : null,
+    decide ? el('button', { class: 'btn', onclick: () => { sending = true; load(); } }, 'Send back') : null,
+    el('span', { style: 'flex:1' }),
+    el('button', { class: 'btn', title: 'Drop this spec: it is no longer wanted', onclick: async (e) => { e.target.disabled = true; try { await tool('drop', { spec: s.id }); load(); } catch (err) { toast(err.message); e.target.disabled = false; } } }, 'Drop'));
+}
+
+function adr(d) {
+  return el('div', { class: 'box adr' },
+    el('div', { class: 'row' }, el('h4', {}, `ADR-${d.number} ${d.title}`), d.status === 'superseded' ? el('span', { class: 'pill' }, `replaced by ADR-${d.supersededBy}`) : null, d.mine ? null : el('span', { class: 'muted', style: 'font-size:12px' }, 'from an earlier spec')),
+    el('dl', {},
+      el('dt', {}, 'Context'), el('dd', {}, d.context),
+      ...(d.options.length ? [el('dt', {}, 'Options'), el('dd', {}, el('ul', { style: 'margin:0;padding-left:16px' }, ...d.options.map((o) => el('li', {}, el('b', {}, o.name), o.pros ? ` + ${o.pros}` : '', o.cons ? ` − ${o.cons}` : ''))))] : []),
+      el('dt', {}, 'Decision'), el('dd', {}, d.decision),
+      ...(d.consequences ? [el('dt', {}, 'Consequences'), el('dd', {}, d.consequences)] : [])));
+}
+
+function render(s) {
+  const parts = [
+    el('h1', { style: 'margin:0;font-size:22px' }, s.title),
+    el('div', { class: 'row' },
+      el('span', { class: `pill ${PILL[s.status] || ''}` }, STATUS[s.status] || s.status),
+      el('span', { class: 'pill' }, s.size === 'note' ? 'design note' : 'full spec'),
+      s.version ? el('span', { class: 'muted' }, `version ${s.version}`) : null,
+      s.by ? el('span', { class: 'muted' }, `by ${s.by}`) : null),
+  ];
+  const a = actions(s);
+  if (a) parts.push(a);
+  if (s.summary) parts.push(el('div', { class: 'box' }, el('b', {}, 'What it decides: '), s.summary));
+  if (s.review) parts.push(el('div', { class: 'box' }, el('div', {}, el('b', {}, `${s.review.by}: `), s.review.verdict === 'approve' ? 'ready for you' : 'changes needed'), html('md', md(s.review.comments || ''))));
+  if (s.status === 'changes' && s.comments) parts.push(el('div', { class: 'box' }, el('b', {}, 'You sent it back: '), s.comments));
+  parts.push(s.text ? html('md', md(s.text)) : el('p', { class: 'muted' }, 'Not written yet. The architect (or the PM) writes it; talk it through in the conversation beside this page.'));
+  const mine = s.decisions.filter((d) => d.mine);
+  const earlier = s.decisions.filter((d) => !d.mine && d.status === 'accepted');
+  if (mine.length || earlier.length) parts.push(el('h2', { style: 'font-size:17px;margin:18px 0 0' }, 'Decisions'), ...mine.map(adr), ...earlier.map(adr));
+  document.getElementById('root').replaceChildren(...parts);
+}
+
+window.onInit = (params) => { specId = params[0]; load(); };
+window.onChanged = (c) => { if (['specs', 'spec_decisions', '*'].includes(c.collection)) load(); };
+</script>
+</body>
+</html>

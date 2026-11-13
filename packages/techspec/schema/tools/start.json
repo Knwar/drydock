@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["title", "size"],
+  "properties": {
+    "title": { "type": "string", "description": "The piece of work it designs, e.g. \"Booking site\" or \"Offline playback\"" },
+    "size": { "type": "string", "enum": ["note", "full"], "description": "note: a half-page design note for a small change; full: a full spec for a new system or a big change" },
+    "idea": { "type": "string", "description": "optional: the Ideaboard idea it comes from" }
+  }
+}

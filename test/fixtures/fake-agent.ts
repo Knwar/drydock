@@ -162,6 +162,33 @@ agent({ name: 'fake' })
       await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);
       return { stopReason: 'end_turn' };
     }
+    // Tech spec: spec-start:<note|full>, spec-text:<good|thin>, spec-decide, spec-submit, spec-review:<approve|changes>,
+    // spec-context (what Tech spec told it), read-brief, delegate-to:<Agent>:<scope> <task>
+    if (/(spec-start:|spec-text:|spec-decide|spec-submit|spec-review:|spec-context|delegate-to:|read-brief)/.test(said)) {
+      const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
+      const out = (label: string, r: any) => say(`\n${label}: ${r.error ?? JSON.stringify(r.result ?? r)}`);
+      if (said.includes('read-brief')) {
+        const r = await drydock('workspaces.brief', {});
+        await say(`\nBrief: ${r.error ?? `of ${r.name}, ${r.text.length} characters`}`);
+      }
+      if (said.includes('spec-context')) await say(`\nSpec context: ${texts.slice(0, -1).find((t) => /Tech specs:|The tech spec:|follows the approved tech spec/.test(t))?.replace(/\n/g, ' ') ?? 'none'}`);
+      const st = /spec-start:(\w+)/.exec(said);
+      if (st) await out('Spec started', await tool('techspec.start', { title: 'Garage bookings', size: st[1] }));
+      const tx = /spec-text:(\w+)/.exec(said);
+      if (tx) {
+        const full = ['Context', 'Goals and non-goals', 'Design', 'Alternatives', 'Risks', 'Testing', 'Rollout', 'Open questions'].map((h) => `## ${h}\nAbout ${h.toLowerCase()}.`).join('\n\n');
+        await out('Spec written', await tool('techspec.write', { text: tx[1] === 'good' ? full : '## Context\nA garage.\n\n## Design\nA site.', summary: 'A booking site on Postgres.' }));
+      }
+      if (said.includes('spec-decide')) await out('Decided', await tool('techspec.decide', { title: 'Postgres for bookings', context: 'Bookings need transactions.', options: [{ name: 'Postgres', pros: 'transactions' }, { name: 'SQLite', cons: 'one writer' }], decision: 'Postgres: several staff book at once.', consequences: 'A database to run.' }));
+      if (said.includes('spec-submit')) await out('Spec submitted', await tool('techspec.submit', { summary: 'A booking site on Postgres.' }));
+      const rv = /spec-review:(\w+)/.exec(said);
+      if (rv) await out('Spec reviewed', await tool('techspec.review', { verdict: rv[1], comments: rv[1] === 'approve' ? 'Sound. Watch the slot rules.' : 'Say how double bookings are prevented.' }));
+      const dl = /delegate-to:(\w+):(\S+)\s+([^\n]*)/.exec(said);
+      if (dl) {
+        const r = await drydock('home.delegate', { agent: dl[1], task: dl[3], scope: dl[2] });
+        await say(`\nDelegated on ${dl[2]}: ${r.error ?? r.session}`);
+      }
+    }
     // a workspace's PM: the Brief, the team, verticals (words_with_underscores become spaces)
     if (said.includes('The user says:') && /(brief:|submit-brief|propose-team|propose-vertical:|propose-workspace:|vertical-team:|lead-member|plan-it|plan-too-big|plan-revise|split:|approve-own-plan)/.test(said)) {
       const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });

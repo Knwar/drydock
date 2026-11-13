@@ -161,6 +161,7 @@ const HOME_TOOLS: Tool[] = [
     inputSchema: object({ kind: str('the card kind'), package: str('the package that draws it; leave out for the core’s kinds'), data: anyObject('the card’s data'), summary: str('what it says in plain words'), follows: str('a record it follows live, as collection/id') }, ['kind', 'summary']),
   },
   { name: 'catalog', description: 'What exists: the packages (their tools and card kinds) and the agents (their roles, engines and skills).', inputSchema: object({}) },
+  { name: 'read_brief', description: 'The Brief of the workspace you work in (or of the one named): what it is for, who it is for, what is decided and what is open. Read it before designing or planning its work.', inputSchema: object({ workspace: str('optional: a workspace id') }) },
   { name: 'report_of', description: 'A session’s report: headline (one line), summary (its last answer and what it did) or full (the transcript). Ask for more only when you need it.', inputSchema: object({ session: str('the session id'), depth: str('headline, summary or full') }, ['session']) },
 ];
 const DELEGATE_TOOL: Tool = {
@@ -279,6 +280,8 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
             return ok(await api.call('home.showCard', { kind: String(args.kind), package: args.package ? String(args.package) : null, data: args.data ?? {}, summary: String(args.summary ?? ''), ...(args.follows ? { follows: String(args.follows) } : {}) }));
           case 'catalog':
             return ok(await api.call('home.catalog'));
+          case 'read_brief':
+            return ok(await api.call('workspaces.brief', args.workspace ? { id: String(args.workspace) } : {}));
           case 'report_of':
             return ok(await api.call('home.reportOf', { session: String(args.session), depth: (['headline', 'summary', 'full'].includes(String(args.depth)) ? args.depth : 'summary') as 'summary' }));
           case 'delegate':
