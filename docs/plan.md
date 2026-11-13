@@ -22,6 +22,14 @@ Agents don't fit calendar time: a card can take minutes of agent work and hours 
 
 The defaults are in **Settings › Planning**; a workspace can set its own on its **Plan** tab. The Plan tab also shows how each size compared with what its cards actually took.
 
+## Acceptance criteria (Board 0.8, Plan 0.2; 13 Nov 2026)
+
+- A card has a **description** (what and why) and **acceptance criteria**: a checklist, each item `{ text, done, by, at }`, with its progress (`3/5`) on the card. Cards from before had `requirements`; Board's migration made them the description, and Plan's "Done when" line the first criterion.
+- The PM plans each card with its criteria as a list (`criteria: [...]`; a single `done` line is still taken).
+- The agent working on a card is told its description and criteria (Board adds them to the run with `agent.run.before`) and ticks each with `board.check` as it is met; it may untick one that does not hold, and so may the reviewer or the user. `board.check` does not ask the user: ticking is progress, not content. Only agents on that card tick it; an agent cannot tick by saving the card.
+- A card with criteria not met is not done: agents cannot move it there (`board.move` or saving its lane); the user can, by saying so (`force`; the board asks first).
+- Tests: `test/criteria.test.ts`.
+
 ## What the core gained for it
 
 - `ctx.caller` for package tools: who called (an agent with its scope, role, workspace, and whether it is that workspace's PM).

@@ -76,6 +76,29 @@ agent({ name: 'fake' })
     await say(prompt);
     await say(`\ncontext blocks=${texts.length - 1} cwd=${cwd} key=${process.env.ANTHROPIC_API_KEY ? 'set' : 'unset'} mcp=${mcp ? 'drydock' : 'none'}`);
     await say(`\nsystem=${system ? system.slice(0, 60).replace(/\n/g, ' ') : 'none'} preamble=${texts.slice(0, -1).some((t) => t.includes('You are ')) ? 'yes' : 'no'} model=${model} mode=${mode}`);
+    // on a card: what Board told it (card-brief), tick or untick criteria (check:2, uncheck:1), try to tick by saving the card, or finish it
+    if (/(card-brief|check:\d|tick-by-save|finish-card)/.test(said)) {
+      const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
+      const scope = (await drydock('profiles.me', {})).profile?.scope as string;
+      const id = scope?.slice('cards/'.length);
+      if (said.includes('card-brief')) await say(`\nBrief: ${texts.slice(0, -1).find((t) => t.includes('Acceptance criteria')) ?? 'none'}`);
+      for (const m of said.matchAll(/(un)?check:(\d+)(?:@(\w+))?/g)) {
+        const r = await tool('board.check', { item: Number(m[2]), done: !m[1], ...(m[3] ? { card: m[3] } : {}) });
+        await say(`\nChecked: ${r.error ?? JSON.stringify(r.result)}`);
+      }
+      if (said.includes('tick-by-save')) {
+        const c = await drydock('entities.get', { collection: 'cards', id });
+        const r = await drydock('entities.save', { collection: 'cards', id, props: { ...c.props, criteria: c.props.criteria.map((x: object) => ({ ...x, done: true })) } });
+        await say(`\nSaved: ${r.error ?? 'ok'}`);
+      }
+      if (said.includes('finish-card')) {
+        const r = await tool('board.move', { id, to: 'done', force: true });
+        const c = await drydock('entities.get', { collection: 'cards', id });
+        const s2 = await drydock('entities.save', { collection: 'cards', id, props: { ...c.props, lane: 'done' } });
+        await say(`\nFinished: ${r.error ?? 'moved'} / ${s2.error ?? 'saved'}`);
+      }
+      return { stopReason: 'end_turn' };
+    }
     // work held for review: write files in the card's worktree (write:a.txt=text), hold note edits (edit-note:id=text), submit;
     // a reviewer approves, or sends back what says needs-work; a worker sent back does what the comment says and submits again
     if (/(write:|edit-note:|submit:)/.test(said) || prompt.includes('for your review') || prompt.includes('then `submit` again')) {
@@ -106,7 +129,7 @@ agent({ name: 'fake' })
     // a workspace's PM: the Brief, the team, verticals (words_with_underscores become spaces)
     if (said.includes('The user says:') && /(brief:|submit-brief|propose-team|propose-vertical:|propose-workspace:|vertical-team:|lead-member|plan-it|plan-too-big|plan-revise|split:|approve-own-plan)/.test(said)) {
       const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
-      const card = (title: string, size: string, vertical?: string) => ({ title, size, what: `Build ${title.toLowerCase()}.`, done: 'it works', ...(vertical ? { vertical } : {}) });
+      const card = (title: string, size: string, vertical?: string) => ({ title, size, what: `Build ${title.toLowerCase()}.`, criteria: ['tests pass'], done: 'it works', ...(vertical ? { vertical } : {}) });
       if (said.includes('plan-it') || said.includes('plan-too-big')) {
         const big = said.includes('plan-too-big');
         const r = await tool('plan.propose', {

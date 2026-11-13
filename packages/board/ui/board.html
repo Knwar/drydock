@@ -19,6 +19,14 @@
   .form textarea { resize: vertical; }
   .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
   .row.end { justify-content: flex-end; }
+  .label { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .crit-edit { display: flex; flex-direction: column; gap: 4px; }
+  .crit { display: flex; align-items: center; gap: 6px; }
+  .crit .input { flex: 1; min-width: 0; padding: 3px 7px; }
+  .crit .x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; border-radius: 4px; }
+  .crit .x:hover { color: var(--text); background: var(--hover); }
+  .chip svg { vertical-align: -1px; }
+  .chip.met { color: var(--g-fg, var(--text)); border-color: var(--g-fg, var(--border2)); }
   .input { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 6px 9px; }
   .btn { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
   .btn:hover { background: var(--hover); }
@@ -59,7 +67,8 @@
   <form id="new-form" method="dialog" class="form">
     <h2 id="new-h">New card</h2>
     <label>Title <input id="n-title" class="input" required maxlength="200" placeholder="What is to be done" /></label>
-    <label>Requirements <textarea id="n-req" class="input" rows="5" placeholder="What it must do, and how to tell it is done"></textarea></label>
+    <label>Description <textarea id="n-desc" class="input" rows="4" placeholder="What it is and why"></textarea></label>
+    <label>Acceptance criteria <textarea id="n-crit" class="input" rows="4" placeholder="One per line: each is ticked as it is met"></textarea></label>
     <div class="cols">
       <label id="n-vert-l">Vertical <select id="n-vert" class="input"></select></label>
       <label>Size <select id="n-size" class="input"><option value="">Not sized</option><option>XS</option><option>S</option><option>M</option><option>L</option><option>XL</option></select></label>
@@ -70,6 +79,15 @@
       <button type="submit" id="n-save" class="btn primary">Add card</button>
     </div>
   </form>
+</dialog>
+<dialog id="ask" aria-labelledby="ask-text">
+  <div class="form">
+    <p id="ask-text" style="margin:0"></p>
+    <div class="row end">
+      <button type="button" id="ask-no" class="btn">Cancel</button>
+      <button type="button" id="ask-yes" class="btn primary">Move to Done</button>
+    </div>
+  </div>
 </dialog>
 <div id="lanes" aria-live="polite"></div>
 <div id="toast" class="toast" hidden></div>
@@ -138,13 +156,25 @@ async function load() {
   }
 }
 
-async function move(id, to) {
+async function move(id, to, force) {
   try {
-    await call('tools.call', { tool: 'board.move', args: { id, to } });
+    await call('tools.call', { tool: 'board.move', args: { id, to, ...(force ? { force: true } : {}) } });
   } catch (e) {
+    // criteria not all met: the user may finish it anyway
+    if (to === 'done' && !force && /not met/.test(e.message)) return confirmDone(id, e.message.replace(/; move it anyway with force$/, ''));
     toast(e.message);
   }
 }
+
+const ask = document.getElementById('ask');
+function confirmDone(id, why) {
+  document.getElementById('ask-text').textContent = `${why}. Move it to Done anyway?`;
+  document.getElementById('ask-yes').onclick = () => (ask.close(), move(id, 'done', true));
+  document.body.style.minHeight = '320px';
+  ask.showModal();
+}
+document.getElementById('ask-no').addEventListener('click', () => ask.close());
+ask.addEventListener('close', () => (document.body.style.minHeight = ''));
 
 async function save(card, props) {
   try {
@@ -165,24 +195,49 @@ function el(tag, attrs = {}, ...kids) {
   return n;
 }
 
+// a card's criteria, ticked here by the user
+const criteriaOf = (card) => (Array.isArray(card.props.criteria) ? card.props.criteria : []);
+const tick = (c, done) => (done ? { text: c.text, done: true, by: 'You', at: new Date().toISOString() } : { text: c.text, done: false });
+const CHECK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/></svg>';
+
+function criteriaEditor(list) {
+  const box = el('div', { class: 'crit-edit' });
+  const draw = () => box.replaceChildren(
+    ...list.map((c, i) => el('div', { class: 'crit' },
+      Object.assign(el('input', { type: 'checkbox', 'aria-label': `Met: ${c.text}` }), { checked: !!c.done, onchange: (e) => { list[i] = tick(c, e.target.checked); } }),
+      Object.assign(el('input', { class: 'input', 'aria-label': `Criterion ${i + 1}` }), { value: c.text, oninput: (e) => { list[i] = { ...list[i], text: e.target.value }; } }),
+      el('button', { class: 'x', type: 'button', title: 'Remove', 'aria-label': `Remove criterion ${i + 1}`, onclick: () => { list.splice(i, 1); draw(); } }, '×'))),
+    el('input', { class: 'input', placeholder: 'Add a criterion, then Enter', 'aria-label': 'Add a criterion', onkeydown: (e) => { if (e.key === 'Enter' && e.target.value.trim()) { e.preventDefault(); list.push({ text: e.target.value.trim(), done: false }); draw(); box.lastChild.focus(); } } }));
+  draw();
+  return box;
+}
+
 function cardView(card, laneIndex) {
+  const criteria = criteriaOf(card);
   if (editing === card.id) {
     const title = el('input', { class: 'input', value: card.props.title, 'aria-label': 'Card title' });
-    const req = el('textarea', { class: 'input', placeholder: 'Requirements…', 'aria-label': 'Requirements' });
-    req.value = card.props.requirements || '';
+    const desc = el('textarea', { class: 'input', placeholder: 'Description: what it is and why', 'aria-label': 'Description' });
+    desc.value = card.props.description || '';
+    const list = criteria.map((c) => ({ ...c }));
     const vert = el('select', { class: 'input', 'aria-label': 'Vertical' }, el('option', { value: '' }, 'No vertical'), ...verticals.map((v) => el('option', { value: v }, v)));
     vert.value = card.props.vertical || '';
-    return el('div', { class: 'card edit' }, title, req, verticals.length ? vert : null,
+    return el('div', { class: 'card edit' }, title, desc,
+      el('div', { class: 'label' }, 'Acceptance criteria'), criteriaEditor(list),
+      verticals.length ? vert : null,
       el('label', {}, Object.assign(el('input', { type: 'checkbox', id: `b-${card.id}` }), { checked: !!card.props.blocked }), ' Blocked'),
       el('div', { class: 'row' },
-        el('button', { class: 'btn primary', onclick: () => { const { vertical: _v, ...rest } = card.props; save({ ...card, props: rest }, { title: title.value.trim() || card.props.title, requirements: req.value, blocked: document.getElementById(`b-${card.id}`).checked, ...(vert.value ? { vertical: vert.value } : {}) }); } }, 'Save'),
+        el('button', { class: 'btn primary', onclick: () => { const { vertical: _v, ...rest } = card.props; save({ ...card, props: rest }, { title: title.value.trim() || card.props.title, description: desc.value.trim(), criteria: list.filter((c) => c.text.trim()), blocked: document.getElementById(`b-${card.id}`).checked, ...(vert.value ? { vertical: vert.value } : {}) }); } }, 'Save'),
         el('button', { class: 'btn', onclick: () => { editing = null; render(); } }, 'Cancel'),
         el('button', { class: 'btn danger', onclick: async () => { try { await call('entities.delete', { collection: 'cards', id: card.id }); } catch (e) { toast(e.message); } } }, 'Delete')));
   }
+  const met = criteria.filter((c) => c.done).length;
+  const chip = criteria.length ? el('span', { class: `chip${met === criteria.length ? ' met' : ''}`, title: `${met} of ${criteria.length} acceptance criteria met` }) : null;
+  if (chip) chip.innerHTML = `${CHECK} ${met}/${criteria.length}`;
   return el('div', { class: 'card', draggable: 'true', ondragstart: () => (drag = card.id) },
     el('div', { class: 't', role: 'button', tabindex: '0', title: 'Edit', onclick: () => { editing = card.id; render(); }, onkeydown: (e) => e.key === 'Enter' && (editing = card.id, render()) }, card.props.title),
     card.props.blocked ? el('div', { class: 'blocked' }, 'Blocked') : null,
     el('div', {},
+      chip, ' ',
       card.props.size ? el('span', { class: 'chip', title: 'Size' }, card.props.size) : null, ' ',
       card.props.vertical && !grouped ? el('span', { class: 'chip' }, card.props.vertical) : null, ' ',
       card.props.parent ? el('span', { class: 'chip', title: 'Split from another card' }, '↳ part') : null),
@@ -249,14 +304,15 @@ async function add(e) {
   e.preventDefault();
   const title = document.getElementById('n-title').value.trim();
   if (!title) return;
-  const requirements = document.getElementById('n-req').value.trim();
+  const description = document.getElementById('n-desc').value.trim();
+  const criteria = document.getElementById('n-crit').value.split('\n').map((t) => t.replace(/^\s*(?:[-*]|\d+[.)]|\[ ?\])\s*/, '').trim()).filter(Boolean).map((text) => ({ text, done: false }));
   const vertical = document.getElementById('n-vert').value;
   const size = document.getElementById('n-size').value;
   const lane = document.getElementById('n-lane').value;
   const save = document.getElementById('n-save');
   save.disabled = true;
   try {
-    await call('entities.save', { collection: 'cards', props: { title, workspace, lane, order: Date.now(), ...(requirements ? { requirements } : {}), ...(vertical ? { vertical } : {}), ...(size ? { size } : {}) } });
+    await call('entities.save', { collection: 'cards', props: { title, workspace, lane, order: Date.now(), ...(description ? { description } : {}), ...(criteria.length ? { criteria } : {}), ...(vertical ? { vertical } : {}), ...(size ? { size } : {}) } });
     closeNew();
   } catch (err) {
     toast(err.message);

@@ -6,7 +6,7 @@
     "into": {
       "type": "array",
       "minItems": 2,
-      "items": { "type": "object", "required": ["title", "size"], "properties": { "title": { "type": "string" }, "what": { "type": "string" }, "done": { "type": "string" }, "size": { "type": "string", "enum": ["XS", "S", "M", "L", "XL"] } } }
+      "items": { "type": "object", "required": ["title", "size"], "properties": { "title": { "type": "string" }, "what": { "type": "string" }, "criteria": { "type": "array", "items": { "type": "string" } }, "size": { "type": "string", "enum": ["XS", "S", "M", "L", "XL"] } } }
     }
   }
 }

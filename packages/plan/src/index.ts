@@ -14,6 +14,8 @@ type Settings = typeof DEFAULTS & { overridden: boolean };
 interface DraftCard {
   title: string;
   what?: string;
+  /** acceptance criteria; `done` is the single line plans had before */
+  criteria?: string[];
   done?: string;
   size: Size;
   vertical?: string;
@@ -58,7 +60,8 @@ function check(raw: unknown, s: Settings, known: Set<string>): { phases: DraftPh
       const size = String(c?.size ?? '').toUpperCase() as Size;
       if (!SIZES.includes(size)) fail(`${title}: size must be one of ${SIZES.join(', ')}`);
       if (s.scale[size] > max) fail(`${title} is ${size}: the largest card allowed is ${s.maxCard}; split it into smaller cards`);
-      return { title, size, ...(str(c.what) ? { what: str(c.what) } : {}), ...(str(c.done) ? { done: str(c.done) } : {}), ...(str(c.vertical) ? { vertical: str(c.vertical) } : {}), ...(str(c.agent) ? { agent: str(c.agent) } : {}) };
+      const criteria = criteriaOf(c);
+      return { title, size, ...(str(c.what) ? { what: str(c.what) } : {}), ...(criteria.length ? { criteria } : {}), ...(str(c.vertical) ? { vertical: str(c.vertical) } : {}), ...(str(c.agent) ? { agent: str(c.agent) } : {}) };
     });
     const points = cards.reduce((n, c) => n + s.scale[c.size], 0);
     if (points > s.phaseCap) fail(`${name} holds ${points} points: a phase may hold at most ${s.phaseCap}; split it into two phases`);
@@ -94,13 +97,20 @@ async function post(ctx: any, scope: string, summary: string, card: { kind: stri
   return ctx.host.post({ scope, summary, ...(card ? { card } : { text: text ?? summary }), ...(wake ? { wake } : {}) });
 }
 
+/** A planned card's acceptance criteria: its list, and the single `done` line plans had before. */
+function criteriaOf(c: any): string[] {
+  const list = Array.isArray(c?.criteria) ? c.criteria.map(str) : [];
+  return [...list, str(c?.done)].filter(Boolean);
+}
+
 /** Put a phase's cards on the board and make it active; the PM is told to hand them out. */
 async function start(ctx: any, phase: any) {
   const draft: DraftCard[] = phase.props.draft ?? [];
   const made: string[] = [];
   for (const c of draft) {
-    const requirements = [c.what, c.done ? `Done when: ${c.done}` : '', c.agent ? `Suggested: ${c.agent}` : ''].filter(Boolean).join('\n\n');
-    const card = await ctx.host.save({ collection: 'cards', props: { title: c.title, workspace: phase.props.workspace, lane: 'queued', phase: phase.id, size: c.size, order: Date.now() + made.length, ...(c.vertical ?? phase.props.vertical ? { vertical: c.vertical ?? phase.props.vertical } : {}), ...(requirements ? { requirements } : {}) } });
+    const description = [c.what, c.agent ? `Suggested: ${c.agent}` : ''].filter(Boolean).join('\n\n');
+    const criteria = criteriaOf(c).map((text) => ({ text, done: false }));
+    const card = await ctx.host.save({ collection: 'cards', props: { title: c.title, workspace: phase.props.workspace, lane: 'queued', phase: phase.id, size: c.size, order: Date.now() + made.length, ...(c.vertical ?? phase.props.vertical ? { vertical: c.vertical ?? phase.props.vertical } : {}), ...(description ? { description } : {}), ...(criteria.length ? { criteria } : {}) } });
     made.push(card.id);
   }
   await ctx.host.save({ collection: 'phases', id: phase.id, props: { ...phase.props, status: 'active', started: now() }, ifHash: phase.hash });
@@ -271,12 +281,11 @@ export default {
         const size = String(p?.size ?? '').toUpperCase() as Size;
         if (!SIZES.includes(size)) fail(`${title}: size must be one of ${SIZES.join(', ')}`);
         if (s.scale[size] > s.scale[s.maxCard]) fail(`${title} is ${size}: the largest card allowed is ${s.maxCard}`);
-        return { title, size, what: str(p.what), done: str(p.done) };
+        return { title, size, what: str(p.what), criteria: criteriaOf(p) };
       });
       const made: string[] = [];
       for (const p of parts) {
-        const requirements = [p.what, p.done ? `Done when: ${p.done}` : ''].filter(Boolean).join('\n\n');
-        const x = await ctx.host.save({ collection: 'cards', props: { title: p.title, workspace, lane: 'queued', parent: card.id, size: p.size, order: Date.now() + made.length, ...(card.props.phase ? { phase: card.props.phase } : {}), ...(card.props.vertical ? { vertical: card.props.vertical } : {}), ...(requirements ? { requirements } : {}) } });
+        const x = await ctx.host.save({ collection: 'cards', props: { title: p.title, workspace, lane: 'queued', parent: card.id, size: p.size, order: Date.now() + made.length, ...(card.props.phase ? { phase: card.props.phase } : {}), ...(card.props.vertical ? { vertical: card.props.vertical } : {}), ...(p.what ? { description: p.what } : {}), ...(p.criteria.length ? { criteria: p.criteria.map((text: string) => ({ text, done: false })) } : {}) } });
         made.push(x.id);
       }
       return { parts: made };

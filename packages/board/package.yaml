@@ -1,6 +1,6 @@
 # Board: a kanban board inside every workspace, with the lanes from the previous Drydock.
 name: board
-version: 0.7.1
+version: 0.8.0
 description: A kanban board for each workspace (backlog → queued → in progress → in review → done).
 hostApi: ">=0.1 <1"
 
@@ -8,15 +8,24 @@ collections:
   - schema/cards.json
 
 capabilities:
-  collections: { read: [cards, workspaces, changesets], write: [cards] }
+  collections: { read: [cards, workspaces, changesets, sessions], write: [cards] }
 
 tools:
   - name: board.move
-    description: Move a card to another lane. Runs board.card.move.before, then emits board.card.move.after.
+    description: "Move a card to another lane. Runs board.card.move.before, then emits board.card.move.after. A card whose acceptance criteria are not all met cannot be moved to done (the user can, with force: true)."
+  # ticking a criterion is progress, not content: agents do it without asking
+  - name: board.check
+    ask: false
+    schema: schema/tools/check.json
+    description: "Tick an acceptance criterion of the card you are working on as it is met (item: its number, from 1), or untick one that does not hold (done: false). Only the agents working on the card, and the user."
 
 hooks:
   # a workspace with unfinished cards cannot be archived
   - point: workspace.archive.before
+  # criteria kept clean, with their progress; agents tick through board.check and cannot finish a card not met
+  - point: entity.save.before
+  # an agent on a card is told its description and criteria
+  - point: agent.run.before
   # a card's lane follows its held changes: submitted → in review, sent back → in progress, approved → done
   - point: entity.save.after
 
@@ -35,7 +44,7 @@ provides:
       parent: { field: workspace, collection: workspaces }
   cards:
     - kind: card
-      description: A board card, live (its title, lane and requirements); expanded, with moves. data { card }
+      description: A board card, live (its title, lane, description and criteria met); expanded, with moves. data { card }
       schema: schema/card-ref.json
       compact: { kind: catalog, source: ui/card-compact.json }
       expanded: { kind: catalog, source: ui/card-expanded.json }

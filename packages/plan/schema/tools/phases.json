@@ -25,7 +25,7 @@
               "properties": {
                 "title": { "type": "string" },
                 "what": { "type": "string", "description": "What to do" },
-                "done": { "type": "string", "description": "Done when (acceptance)" },
+                "criteria": { "type": "array", "items": { "type": "string" }, "description": "Acceptance criteria: each a checkable statement; the agent ticks each as it is met" },
                 "size": { "type": "string", "enum": ["XS", "S", "M", "L", "XL"] },
                 "vertical": { "type": "string" },
                 "agent": { "type": "string", "description": "Who should do it, by what they are good at" }

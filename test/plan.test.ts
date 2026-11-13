@@ -90,7 +90,9 @@ describe('a plan', () => {
     const foundations = (await phases())[0];
     const cards = await cardsOf(foundations.id);
     assert.deepEqual(cards.map((c) => [c.props.title, c.props.size, c.props.lane]).sort(), [['Booking data model', 'M', 'queued'], ['Stack and hosting', 'S', 'queued']]);
-    assert.match(String(cards[0].props.requirements), /Done when: it works/);
+    assert.equal(cards[0].props.description, `Build ${String(cards[0].props.title).toLowerCase()}.`);
+    assert.deepEqual(cards[0].props.criteria, [{ text: 'tests pass', done: false }, { text: 'it works', done: false }], 'its criteria, and the single "done" line plans had before');
+    assert.equal(cards[0].props.progress, '0/2');
     await answered(/Plan: Foundations has started: 2 cards are queued on the board/);
     await idle();
   });

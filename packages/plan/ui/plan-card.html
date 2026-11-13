@@ -48,7 +48,7 @@ function render(plan, s) {
       el('div', { class: 'muted', style: 'font-size:13px;margin-top:4px' }, `Goal: ${p.goal}`),
       el('ul', { class: 'cards' }, ...p.cards.map((c) => el('li', {},
         el('span', { class: 'size', title: `${s.scale[c.size]} points` }, c.size),
-        el('span', { class: 't' }, c.title, c.done ? el('span', { class: 'muted' }, ` · done when ${c.done}`) : null),
+        el('span', { class: 't' }, c.title, (c.criteria || (c.done ? [c.done] : [])).length ? el('span', { class: 'muted' }, ` · ${(c.criteria || [c.done]).length} criteria`) : null),
         c.agent ? el('span', { class: 'muted', style: 'font-size:12px' }, c.agent) : null))));
   });
   const parts = [head];

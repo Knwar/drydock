@@ -1,7 +1,7 @@
 {
   "name": "cards",
   "title": "Cards",
-  "version": 5,
+  "version": 6,
   "fields": {
     "title": {
       "type": "text",
@@ -30,9 +30,13 @@
       "required": true,
       "description": "Lane"
     },
-    "requirements": {
+    "description": {
       "type": "text",
-      "description": "Requirements"
+      "description": "Description: what the card is and why"
+    },
+    "progress": {
+      "type": "text",
+      "description": "Criteria met, e.g. 3/5 (kept by Board)"
     },
     "order": {
       "type": "number",

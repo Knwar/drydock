@@ -28,11 +28,11 @@
       },
       {
         "type": "card",
-        "title": "Requirements",
+        "title": "Description",
         "children": [
           {
             "type": "text",
-            "text": "{{card.props.requirements}}"
+            "text": "{{card.props.description}}"
           }
         ]
       },

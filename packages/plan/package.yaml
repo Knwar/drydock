@@ -6,12 +6,12 @@
 # bigger than the largest size allowed, nor a phase than its cap (Settings ›
 # Planning, or per workspace on its Plan tab).
 name: plan
-version: 0.1.0
+version: 0.2.0
 description: Phases and their cards, planned by the PM and sized in points.
 hostApi: ">=0.1 <1"
 
 requires:
-  board: ">=0.7 <1"
+  board: ">=0.8 <1"
 
 collections:
   - schema/plans.json
@@ -29,14 +29,14 @@ tools:
   - name: plan.propose
     ask: false
     schema: schema/tools/phases.json
-    description: "As a workspace's PM: propose a plan for a piece of work, as phases (each with a goal, what it waits for, and its cards sized XS to XL). No card above the largest size allowed and no phase above the size cap (see plan.settings); a refusal says what to split. Phases that wait for nothing between them run in parallel. The user approves it from the card it posts in the workspace's thread."
+    description: "As a workspace's PM: propose a plan for a piece of work, as phases (each with a goal, what it waits for, and its cards sized XS to XL, each with what to do and its acceptance criteria as a list of checkable statements). No card above the largest size allowed and no phase above the size cap (see plan.settings); a refusal says what to split. Phases that wait for nothing between them run in parallel. The user approves it from the card it posts in the workspace's thread."
   - name: plan.revise
     ask: false
     schema: schema/tools/phases.json
     description: "As a workspace's PM: propose changes to the approved plan: the phases not started yet, as a whole new list (same form as plan.propose; dependsOn may name started or finished phases' keys). Started and finished phases stay as they are."
   - name: plan.split_card
     schema: schema/tools/split.json
-    description: "As the PM, or a team lead or senior over the card: break a card into smaller ones. card (id), into [{ title, what, done, size }]. Each no bigger than the largest size allowed; the card is done when its parts are."
+    description: "As the PM, or a team lead or senior over the card: break a card into smaller ones. card (id), into [{ title, what, criteria, size }]. Each no bigger than the largest size allowed; the card is done when its parts are."
   - name: plan.settings
     ask: false
     schema: schema/tools/settings.json

@@ -8,7 +8,7 @@
         { "type": "text", "text": "{{card.props.lane}}", "muted": true },
         { "type": "text", "text": "{{card.props.vertical}}", "muted": true }
       ] },
-      { "type": "text", "text": "{{card.props.requirements}}", "muted": true }
+      { "type": "text", "text": "{{card.props.description}}", "muted": true }
     ]
   }
 }

@@ -131,6 +131,12 @@ export class Changes {
     const branch = `drydock/${slug}`;
     if (!existsSync(dir)) {
       mkdirSync(join(this.d.store.lib.data, 'worktrees'), { recursive: true });
+      // a repository with no commits yet (a new workspace's) has nothing to branch from: start it with an empty one
+      try {
+        git(repo, ['rev-parse', '--verify', '-q', 'HEAD']);
+      } catch {
+        git(repo, ['commit', '-q', '--allow-empty', '-m', 'Start']);
+      }
       const base = String(cs.props.base ?? git(repo, ['rev-parse', 'HEAD']));
       const exists = git(repo, ['branch', '--list', branch]);
       git(repo, exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, base]);

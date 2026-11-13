@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["item"],
+  "properties": {
+    "card": { "type": "string", "description": "The card's id (by default the card you are working on)" },
+    "item": { "type": "integer", "minimum": 1, "description": "The criterion's number, from 1" },
+    "done": { "type": "boolean", "default": true, "description": "true when it is met; false to untick one that does not hold" }
+  }
+}
