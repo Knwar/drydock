@@ -181,8 +181,9 @@ agent({ name: 'fake' })
       }
       if (said.includes('spec-decide')) await out('Decided', await tool('techspec.decide', { title: 'Postgres for bookings', context: 'Bookings need transactions.', options: [{ name: 'Postgres', pros: 'transactions' }, { name: 'SQLite', cons: 'one writer' }], decision: 'Postgres: several staff book at once.', consequences: 'A database to run.' }));
       if (said.includes('spec-submit')) await out('Spec submitted', await tool('techspec.submit', { summary: 'A booking site on Postgres.' }));
-      const rv = /spec-review:(\w+)/.exec(said);
-      if (rv) await out('Spec reviewed', await tool('techspec.review', { verdict: rv[1], comments: rv[1] === 'approve' ? 'Sound. Watch the slot rules.' : 'Say how double bookings are prevented.' }));
+      const rv = /spec-review:([\w-]+)/.exec(said);
+      // changes-long: a review longer than a wake may quote
+      if (rv) await out('Spec reviewed', await tool('techspec.review', { verdict: rv[1] === 'approve' ? 'approve' : 'changes', comments: rv[1] === 'approve' ? 'Sound. Watch the slot rules.' : `Say how double bookings are prevented.${rv[1] === 'changes-long' ? ' Also check the clock change.'.repeat(200) : ''}` }));
       const dl = /delegate-to:(\w+):(\S+)\s+([^\n]*)/.exec(said);
       if (dl) {
         const r = await drydock('home.delegate', { agent: dl[1], task: dl[3], scope: dl[2] });

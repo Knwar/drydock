@@ -21,6 +21,8 @@ const fail = (msg: string): never => {
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const now = () => new Date().toISOString();
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** How much of a review or of the user's comments a wake quotes: a wake is at most 4,000 characters. */
+const WAKE_QUOTE = 2500;
 
 /** What a spec's text lacks for its size: the heading groups with no match. */
 function missing(text: string, size: 'note' | 'full'): string[] {
@@ -242,7 +244,7 @@ export default {
       if (verdict === 'approve') await post(ctx, spec.props.workspace, `${reviewer} reviewed the tech spec "${spec.props.title}": it waits for your approval`, { card: saved.id });
       else
         await post(ctx, spec.props.workspace, `${reviewer} sent the tech spec "${spec.props.title}" back: ${cut(comments, 300)}`, {
-          wake: `${reviewer} sent the tech spec "${spec.props.title}" (specs/${spec.id}) back: ${comments}\nHand it back to its author${spec.props.by ? ` (${spec.props.by})` : ''} with delegate (scope specs/${spec.id}) to revise it and submit it again.`,
+          wake: `${reviewer} sent the tech spec "${spec.props.title}" (specs/${spec.id}) back: ${cut(comments, WAKE_QUOTE)}\nHand it back to its author${spec.props.by ? ` (${spec.props.by})` : ''} with delegate (scope specs/${spec.id}) to revise it and submit it again; the whole review is in techspec.read.`,
         });
       return { spec: saved.id, status: saved.props.status };
     },
@@ -290,7 +292,7 @@ export default {
       const comments = str(args?.comments) || fail('say what should change');
       await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, status: 'changes', comments }, ifHash: spec.hash });
       await post(ctx, spec.props.workspace, `Sent the tech spec "${spec.props.title}" back: ${cut(comments, 300)}`, {
-        wake: `The user sent the tech spec "${spec.props.title}" (specs/${spec.id}) back: ${comments}\nHand it back to its author${spec.props.by ? ` (${spec.props.by})` : ''} with delegate (scope specs/${spec.id}) to revise it and submit it again.`,
+        wake: `The user sent the tech spec "${spec.props.title}" (specs/${spec.id}) back: ${cut(comments, WAKE_QUOTE)}\nHand it back to its author${spec.props.by ? ` (${spec.props.by})` : ''} with delegate (scope specs/${spec.id}) to revise it and submit it again.`,
       });
       return { sentBack: spec.id };
     },

@@ -105,11 +105,11 @@ describe('the review', () => {
 
   it('the reviewer, working in the spec, is told to review it, and sends it back', async () => {
     await d.client.call('workspaces.setBrief', { id: ws, text: '# Garage\n\nOnline MOT bookings.\n' });
-    await pm(`delegate-to:Rita:specs/${spec} read-brief spec-context spec-review:changes`);
+    await pm(`delegate-to:Rita:specs/${spec} read-brief spec-context spec-review:changes-long`);
     await answered(/Brief: of Garage, 31 characters/, `specs/${spec}`);
     await answered(/Spec context: <context source="techspec"> The tech spec: "Garage bookings" .*with the reviewer.*Read its Brief first, with read_brief.*You are asked to review it/, `specs/${spec}`);
     await answered(/Spec reviewed: \{"spec":"\S+","status":"changes"\}/, `specs/${spec}`);
-    assert.equal((await specRec()).props.reviewComments, 'Say how double bookings are prevented.');
+    assert.match(String((await specRec()).props.reviewComments), /^Say how double bookings are prevented\. Also check/, 'a review longer than a wake may quote is kept whole');
     await idle();
   });
 
