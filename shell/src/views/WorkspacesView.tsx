@@ -12,15 +12,16 @@ import { Markdown } from '../components/Markdown';
 import { Composer, PostView, Sheet } from './HomeView';
 import { api, message, useQuery } from '../lib/api';
 import { go, href } from '../lib/router';
-import { inSlot, useUi, type Ui } from '../lib/ui';
-import { ChevronDown, ChevronRight, FileText, FolderTree, LayoutGrid, ListChecks, MessageSquare, Settings, SquareKanban } from 'lucide-react';
+import { clientFor, inSlot, useUi, type Ui } from '../lib/ui';
+import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
+import { ChevronDown, ChevronRight, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, Settings, SquareKanban } from 'lucide-react';
+import { fill } from '../lib/template';
 import { WorkspaceFiles } from './WorkspaceFiles';
 
 const active = () => api.call('entities.query', { collection: 'workspaces', where: { status: 'active' }, limit: 100 });
 
 export function WorkspacesSection({ route }: { route: string[] }) {
   const list = useQuery(active, [], ['workspaces']);
-  const ui = useUi();
   const here = route[0] === 'workspaces' ? route[1] : undefined;
   // the workspace being shown is open; others open and close by their arrow
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
@@ -33,33 +34,38 @@ export function WorkspacesSection({ route }: { route: string[] }) {
         <button title="New workspace" onClick={() => go('workspaces', 'new')}>+</button>
       </h4>
       {list.data?.length === 0 && <div className="empty">None yet</div>}
-      {(list.data ?? []).map((w) => (
-        <div key={w.id}>
-          <div className={`tree-row ws-side${w.id === here ? ' here' : ''}`}>
-            <button className="ws-side-caret" aria-label={isOpen(w.id) ? `Close ${String(w.props.name)}` : `Open ${String(w.props.name)}`} aria-expanded={isOpen(w.id)} onClick={() => setToggled((t) => ({ ...t, [w.id]: !isOpen(w.id) }))}>
-              {isOpen(w.id) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            </button>
-            <a href={href('workspaces', w.id)}>{String(w.props.name)}</a>
-          </div>
-          {isOpen(w.id) && (
-            <div className="ws-side-items">
-              {workspaceSections(ui.data).map((t) => {
-                const Icon = SECTION_ICON[t.key] ?? LayoutGrid;
-                return (
-                  <a key={t.key} href={href('workspaces', w.id, ...(t.key === 'chat' ? [] : [t.key]))} className={w.id === here && section === t.key ? 'on' : undefined}>
-                    <Icon size={14} aria-hidden /> {t.label}
-                  </a>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      ))}
+      {(list.data ?? []).map((w) => <WorkspaceSide key={w.id} w={w} here={w.id === here} open={isOpen(w.id)} section={section} toggle={() => setToggled((t) => ({ ...t, [w.id]: !isOpen(w.id) }))} />)}
     </section>
   );
 }
 
-const SECTION_ICON: Record<string, typeof LayoutGrid> = { chat: MessageSquare, brief: FileText, files: FolderTree, 'board.board': SquareKanban, 'plan.plan': ListChecks, settings: Settings };
+function WorkspaceSide({ w, here, open, section, toggle }: { w: Entity; here: boolean; open: boolean; section: string; toggle: () => void }) {
+  const sections = useWorkspaceSections(w.id);
+  return (
+    <div>
+      <div className={`tree-row ws-side${here ? ' here' : ''}`}>
+        <button className="ws-side-caret" aria-label={open ? `Close ${String(w.props.name)}` : `Open ${String(w.props.name)}`} aria-expanded={open} onClick={toggle}>
+          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+        <a href={href('workspaces', w.id)}>{String(w.props.name)}</a>
+      </div>
+      {open && (
+        <div className="ws-side-items">
+          {sections.map((t) => {
+            const Icon = SECTION_ICON[t.key] ?? LayoutGrid;
+            return (
+              <a key={t.key} href={href('workspaces', w.id, ...(t.key === 'chat' ? [] : [t.key]))} className={here && section === t.key ? 'on' : undefined}>
+                <Icon size={14} aria-hidden /> {t.label}
+              </a>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const SECTION_ICON: Record<string, typeof LayoutGrid> = { chat: MessageSquare, brief: FileText, files: FolderTree, 'board.board': SquareKanban, 'plan.plan': ListChecks, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb };
 
 export function WorkspaceList() {
   const all = useQuery(() => api.call('entities.list', { collection: 'workspaces', limit: 500 }), [], ['workspaces']);
@@ -221,9 +227,9 @@ function useFolderChoice(name: string, initial?: FolderSuggestion) {
           <span className="muted" style={{ fontSize: 12 }}>A private repository uses this computer’s own git sign-in. Drydock never asks for a token.</span>
         </label>
       )}
-      <div className="row">
+      <div className="row" style={{ flexWrap: 'nowrap' }}>
         {mode === 'clone' && <span className="muted" style={{ minWidth: 70 }}>Clone into</span>}
-        <span className="mono ws-path">{target ?? 'No folder chosen'}</span>
+        <span className="mono ws-path" title={target ?? undefined}>{target ?? 'No folder chosen'}</span>
         <button className="btn" onClick={choose}>{target ? 'Change…' : 'Choose folder…'}</button>
       </div>
       {mode === 'folder' && !target && <div className="muted" style={{ fontSize: 12 }}>Pick your project’s folder, or make a new one with New Folder in the dialog.</div>}
@@ -266,8 +272,10 @@ function useFolderChoice(name: string, initial?: FolderSuggestion) {
 }
 
 export function NewWorkspace() {
-  const [name, setName] = useState('');
-  const [about, setAbout] = useState('');
+  // a package may have asked for this workspace (an idea moved to a new one): its draft fills the form
+  const [from] = useState(takePendingWorkspace);
+  const [name, setName] = useState(from?.draft.name ?? '');
+  const [about, setAbout] = useState(from?.draft.description ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const folder = useFolderChoice(name);
@@ -278,7 +286,9 @@ export function NewWorkspace() {
     setBusy(true);
     setError(null);
     try {
-      const w = await api.call('workspaces.create', { name: name.trim(), ...(about.trim() ? { description: about.trim() } : {}), folder: folder.choice!, git: folder.git });
+      const w = await api.call('workspaces.create', { name: name.trim(), ...(about.trim() ? { description: about.trim() } : {}), folder: folder.choice!, git: folder.git, ...(from?.draft.context ? { context: from.draft.context } : {}) });
+      if (from?.then) await clientFor(from.pkg).call('tools.call', { tool: from.then.tool, args: { ...from.then.args, workspace: w.id } });
+      setPendingWorkspace(null);
       go('workspaces', w.id);
     } catch (e) {
       setError(message(e));
@@ -291,6 +301,7 @@ export function NewWorkspace() {
     <div className="page" style={{ maxWidth: 720 }}>
       <h1>New workspace</h1>
       <p className="muted">A workspace is a folder on this machine. Its board, feed and team live in the folder, under <code>.drydock/</code>.</p>
+      {from?.draft.context && <div className="card" style={{ padding: '10px 14px' }}>Started from <b>{from.draft.name}</b>: its PM gets what was decided on the board, drafts the Brief from it, and plans its phases once you approve the Brief.</div>}
       <div className="stack" style={{ gap: 14, marginTop: 16 }}>
         <label className="stack" style={{ gap: 4 }}>
           <b>Name</b>
@@ -426,13 +437,23 @@ const PHASE: Record<string, [string, string]> = {
 };
 
 /** A workspace: its chat with the PM (Home's layout), the Brief, its modules as tabs (workspace.tabs), and its overview. */
-/** A workspace's sections, in the order the sidebar lists them: Chat, Brief, Files, what packages add (Board, Plan), Settings. */
-export function workspaceSections(ui: Ui | undefined): { key: string; label: string }[] {
+/** A workspace's sections, in the order the sidebar lists them: Chat, Brief, Files, what packages add (Board, Plan), Settings. A package's section with a `list` shows only while it lists something there (a workspace's ideas). */
+export function useWorkspaceSections(wsId: string): { key: string; label: string }[] {
+  const ui = useUi();
+  const placed = inSlot(ui.data, 'workspace.tabs');
+  const listed = placed.filter((p) => p.list);
+  const watch = [...new Set(listed.map((p) => String((p.list!.data.params as { collection?: string }).collection ?? '')).filter(Boolean))];
+  const counts = useQuery(
+    () => Promise.all(listed.map((p) => clientFor(p.package).call(p.list!.data.method as 'entities.query', fill(p.list!.data.params, { workspace: wsId }) as never).then((r: unknown) => (Array.isArray(r) ? r.length : 0), () => 0))),
+    [wsId, listed.map((p) => `${p.package}.${p.id}`).join(',')],
+    watch,
+  );
+  const shown = placed.filter((p) => !p.list || (counts.data?.[listed.indexOf(p)] ?? 0) > 0);
   return [
     { key: 'chat', label: 'Chat' },
     { key: 'brief', label: 'Brief' },
     { key: 'files', label: 'Files' },
-    ...inSlot(ui, 'workspace.tabs').map((p) => ({ key: `${p.package}.${p.id}`, label: p.label ?? p.id })),
+    ...shown.map((p) => ({ key: `${p.package}.${p.id}`, label: p.label ?? p.id })),
     { key: 'settings', label: 'Settings' },
   ];
 }
@@ -440,14 +461,17 @@ export function workspaceSections(ui: Ui | undefined): { key: string; label: str
 export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: string; open?: string }) {
   const w = useQuery(() => api.call('entities.get', { collection: 'workspaces', id }), [id], ['workspaces']);
   const ui = useUi();
+  const listedSections = useWorkspaceSections(id);
   if (w.error) return <div className="page error">{w.error}</div>;
   if (w.data === null) return <div className="page muted">There is no such workspace.</div>;
   if (!w.data) return <div className="page muted">Loading…</div>;
   const ws = w.data;
   const placed = inSlot(ui.data, 'workspace.tabs');
-  const sections = workspaceSections(ui.data);
-  // Overview was the old name of Settings
-  const current = sections.find((t) => t.key === (tab === 'overview' ? 'settings' : tab)) ?? sections[0];
+  // a listed section opened directly (its address) still opens, though the sidebar hides it while it is empty
+  const sections = listedSections;
+  const asked = tab === 'overview' ? 'settings' : tab;
+  const direct = placed.find((p) => `${p.package}.${p.id}` === asked);
+  const current = sections.find((t) => t.key === asked) ?? (direct ? { key: asked, label: direct.label ?? direct.id } : sections[0]);
   const phase = PHASE[String(ws.props.phase ?? 'kickoff')] ?? PHASE.kickoff;
   const header = (
     <header className="ws-head">

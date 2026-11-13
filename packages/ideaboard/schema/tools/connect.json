@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "required": [
+    "links"
+  ],
+  "properties": {
+    "idea": {
+      "type": "string",
+      "description": "The idea's id (by default the idea you are on)"
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "An item's id or ref"
+          },
+          "to": {
+            "type": "string",
+            "description": "An item's id or ref"
+          },
+          "label": {
+            "type": "string",
+            "description": "A few words on the arrow"
+          }
+        }
+      }
+    }
+  }
+}

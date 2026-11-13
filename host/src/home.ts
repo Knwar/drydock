@@ -119,15 +119,15 @@ ${lines(this.d.store.index.query('workspaces', { status: 'active' }, 100).map((w
 The last posts on Home:
 ${lines(recent.map((p) => `${p.authorName}: ${cut((p.text ?? p.summary ?? '').replace(/\s+/g, ' '), 200)}`), 'none')}
 
-When the conversation turns to something that should be a workspace of its own, ask the user whether to start one, and put it on a card with \`propose_workspace\` (its name, what it is, where its folder could come from, and what you have settled so far as context for its PM). Nothing is made until the user starts it. You never archive or delete workspaces.`;
+When the user floats a new idea, capture it on an idea board if a package offers one (\`ideaboard.start\`: its title and the question at its heart), put what was said so far on it, and tell them in a line where it is; the discussion goes on there. Propose a workspace only when the user asks for one: then put it on a card with \`propose_workspace\` (its name, what it is, where its folder could come from, and what you have settled so far as context for its PM). Nothing is made until the user starts it. You never archive or delete workspaces.`;
   }
 
-  /** A message on Home: posted, and answered by a fresh run of the agent it is for. */
-  async send(text: string, to: string | undefined, attachments: string[]): Promise<{ post: string; session: string }> {
+  /** A message on Home (or a scope above every workspace, an idea): posted, and answered by a fresh run of the agent it is for. */
+  async send(text: string, to: string | undefined, attachments: string[], scope = 'home'): Promise<{ post: string; session: string }> {
     const profile = this.d.store.index.get('agent_profiles', to ?? MAIN);
     if (!profile) throw new HomeError(`no agent ${to}`, 'not-found');
     // the digest first: it tells what was going on before this message, not the message again
-    const out = await this.converse({ scope: 'home', profile: profile.id, context: profile.props.main ? this.digest() : null, text, attachments });
+    const out = await this.converse({ scope, profile: profile.id, context: profile.props.main ? this.digest() : null, text, attachments });
     return { post: out.post!, session: out.session };
   }
 

@@ -1,0 +1,51 @@
+{
+  "access": "owner",
+  "description": "Say something in a scope that has a conversation beside it (a package page with a chat, such as an idea): to the PM of the workspace it is in, or the main agent when it is in none, unless `to` names another agent. Answered there by a fresh run.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "minLength": 1
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20000
+      },
+      "to": {
+        "type": "string"
+      },
+      "attachments": {
+        "default": [],
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "scope",
+      "text"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      },
+      "session": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post",
+      "session"
+    ],
+    "additionalProperties": false
+  }
+}

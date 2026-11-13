@@ -1,0 +1,14 @@
+{
+  "name": "ideas",
+  "title": "Ideas",
+  "version": 1,
+  "fields": {
+    "title": { "type": "text", "required": true, "description": "Title" },
+    "summary": { "type": "text", "description": "What it is about, in a line" },
+    "workspace": { "type": "relation", "collection": "workspaces", "description": "The workspace it is in (none: on Home)" },
+    "level": { "type": "select", "options": ["home", "workspace"], "required": true, "description": "Where it is discussed: on Home with the main agent, or in a workspace with its PM" },
+    "status": { "type": "select", "options": ["open", "planned"], "required": true, "description": "Open: being discussed; planned: taken into a workspace's work (read-only)" },
+    "from": { "type": "text", "description": "Where it started, when it moved (home)" },
+    "plannedAt": { "type": "date", "description": "When it was taken into a workspace's work" }
+  }
+}

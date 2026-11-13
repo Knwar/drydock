@@ -263,6 +263,13 @@ export const METHODS = {
     z.object({ text: z.string().min(1).max(20_000), to: z.string().optional(), attachments: z.array(z.string()).max(20).default([]) }),
     z.object({ post: z.string(), session: z.string() }),
   ),
+  'chat.send': m(
+    'owner',
+    'Say something in a scope that has a conversation beside it (a package page with a chat, such as an idea): to the PM of the workspace it is in, or the main agent when it is in none, unless `to` names another agent. Answered there by a fresh run.',
+    z.object({ scope: z.string().min(1), text: z.string().min(1).max(20_000), to: z.string().optional(), attachments: z.array(z.string()).max(20).default([]) }),
+    z.object({ post: z.string(), session: z.string() }),
+  ),
+  'chat.agent': m('owner', 'Who answers in a scope’s conversation by default: the PM of the workspace it is in, or the main agent.', z.object({ scope: z.string().min(1) }), z.object({ profile: z.string(), name: z.string() })),
   'home.attach': m('owner', 'Keep a file attached to a message (in the library’s attachments folder); returns its path.', z.object({ name: z.string().min(1).max(200), data: z.string().max(28_000_000) }), z.object({ path: z.string() })),
   'home.digest': m('owner', 'What the main agent is told is going on, as it is told it.', z.object({}).default({}), z.object({ text: z.string() })),
   'packages.post': m('granted', 'For a package with the post capability: post in a workspace’s, team’s or card’s thread (text, or a card of its own kinds); `wake` also wakes whoever leads there.', z.object({ scope: z.string().min(1), text: z.string().max(20_000).optional(), summary: z.string().max(2000).optional(), card: z.object({ kind: z.string(), data: z.unknown() }).optional(), wake: z.string().max(4000).optional() }), z.object({ post: z.string() })),

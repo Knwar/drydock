@@ -1,0 +1,83 @@
+{
+  "type": "object",
+  "properties": {
+    "idea": {
+      "type": "string",
+      "description": "The idea's id (by default the idea you are on)"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "note",
+              "question",
+              "source",
+              "option",
+              "risk",
+              "point",
+              "text",
+              "frame"
+            ],
+            "description": "note: what the user said; question; source: a finding (give url and source); option; risk; point: your own thought; text: a plain label; frame: an area that groups items (its name in text)"
+          },
+          "text": {
+            "type": "string",
+            "description": "What it says (a frame: its name)"
+          },
+          "url": {
+            "type": "string",
+            "description": "A source's link"
+          },
+          "source": {
+            "type": "string",
+            "description": "A source's name, e.g. gov.uk"
+          },
+          "near": {
+            "type": "string",
+            "description": "Put it beside this item (an id, or a ref given in this call)"
+          },
+          "in": {
+            "type": "string",
+            "description": "Put it in this frame (its id, name, or a ref given in this call)"
+          },
+          "ref": {
+            "type": "string",
+            "description": "A name for it within this call, to link to it or put things in it"
+          }
+        }
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "An item's id or ref"
+          },
+          "to": {
+            "type": "string",
+            "description": "An item's id or ref"
+          },
+          "label": {
+            "type": "string",
+            "description": "A few words on the arrow"
+          }
+        }
+      },
+      "description": "Arrows between items, new (by ref) or already there (by id)"
+    }
+  }
+}

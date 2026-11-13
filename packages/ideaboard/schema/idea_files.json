@@ -1,0 +1,13 @@
+{
+  "name": "idea_files",
+  "title": "Idea board files",
+  "version": 1,
+  "fields": {
+    "idea": { "type": "relation", "collection": "ideas", "required": true, "description": "The idea" },
+    "scope": { "type": "text", "required": true, "description": "ideas/<id>: kept where the idea is" },
+    "fileId": { "type": "text", "required": true, "description": "The board's id for it" },
+    "mimeType": { "type": "text", "required": true, "description": "Its type" },
+    "dataURL": { "type": "text", "required": true, "description": "Its bytes, as a data: URL" },
+    "name": { "type": "text", "description": "Its file name" }
+  }
+}

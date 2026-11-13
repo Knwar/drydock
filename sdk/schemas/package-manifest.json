@@ -532,6 +532,9 @@
               "label",
               "page"
             ]
+          },
+          "chat": {
+            "type": "string"
           }
         },
         "required": [

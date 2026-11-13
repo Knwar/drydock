@@ -313,7 +313,8 @@ export class Packages {
         if (!this.reachable(m, slot.provider)) throw new PackageError(`ui ${c.id} goes into ${c.slot} of ${slot.provider}, which it does not require`);
         const missing = slot.accepts === 'link' ? (!c.label ? 'label' : !c.page ? 'page' : null) : slot.accepts === 'view' ? (!c.view ? 'view' : null) : !c.label ? 'label' : !c.action ? 'action' : null;
         if (missing) throw new PackageError(`ui ${c.id}: ${c.slot} takes a ${slot.accepts}, which needs a ${missing}`);
-        if (c.list && c.slot !== 'shell.sidebar') throw new PackageError(`ui ${c.id}: only sidebar links can list items`);
+        if (c.list && c.slot !== 'shell.sidebar' && c.slot !== 'workspace.tabs') throw new PackageError(`ui ${c.id}: only sidebar links and workspace sections can list items`);
+        if (c.chat && c.slot !== 'shell.pages') throw new PackageError(`ui ${c.id}: only a page has a conversation beside it`);
         const v = c.view;
         if (v?.kind === 'collection' && !grantOf(m).collections.read.concat(grantOf(m).collections.write).some((x) => x === '*' || x === v.collection))
           throw new PackageError(`ui ${c.id} shows ${v.collection}, which its capabilities do not let it read`);

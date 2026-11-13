@@ -1,0 +1,167 @@
+// The Ideaboard: a floated idea is started on Home by the main agent (not a
+// workspace); talking on it goes to the main agent, told what is on the board;
+// the agent keeps the board (adds, links, frames; takes its own items off with
+// a reason; never touches the user's), records decisions, and every change can
+// be undone; wrapping up writes a note; taken into a workspace, the idea is
+// planned there (kept in its folder, read-only) and the PM is woken to plan it.
+// An idea floated with a PM stays in its workspace, which then shows Ideas.
+// Against the fake agent.
+import { strict as assert } from 'node:assert';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import type { Entity, Post } from '@drydock/sdk';
+import { Sandbox, until, type Proc } from './helpers.js';
+
+const box = new Sandbox();
+const TSX = createRequire(import.meta.url).resolve('tsx');
+let d: Proc;
+
+const feed = async (scope: string) => (await d.client.call('home.feed', { scope, limit: 300 })) as Post[];
+const answered = (scope: string, re: RegExp) => until(async () => (await feed(scope)).find((p) => p.author.startsWith('agent:') && re.test(p.text ?? '')) ?? null, 30_000, `an answer matching ${re}`);
+const idle = () => until(async () => ((await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).every((s) => ['closed', 'failed', 'ready'].includes(String(s.props.status))) ? true : null), 30_000, 'agents idle');
+const tool = async (t: string, args: object) => (await d.client.call('tools.call', { tool: `ideaboard.${t}`, args })).result as any;
+const idea = async (id: string) => (await d.client.call('entities.get', { collection: 'ideas', id })) as Entity;
+const live = (e: Entity) => (e.props.elements as any[]).filter((x) => !x.isDeleted);
+const textOf = (e: Entity, id: string) => live(e).find((x) => x.containerId === id)?.text;
+
+before(async () => {
+  const bin = join(box.dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\ncase "$1" in --version) echo "2.1.314 (Claude Code)";; auth) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}';; esac\n`, { mode: 0o755 });
+  Object.assign(box.env, { DRYDOCK_WAKE_MS: '300', DRYDOCK_ACP_AGENT: JSON.stringify({ command: process.execPath, args: ['--import', TSX, join(import.meta.dirname, 'fixtures', 'fake-agent.ts')] }) });
+  d = await box.start();
+  await d.client.call('providers.scan');
+  await d.client.call('providers.save', { name: 'openai', kind: 'openai', key: 'sk-test-0000000000' });
+  for (const source of ['bundled:board', 'bundled:ideaboard']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
+});
+after(async () => {
+  await d?.kill();
+  box.cleanup();
+});
+
+describe('an idea on Home', () => {
+  let id: string;
+  let scope: string;
+
+  it('the main agent starts it on the Ideaboard when one is floated, and fills the board', async () => {
+    await d.client.call('home.send', { text: 'idea-start:Sell_parts_online' });
+    const a = await answered('home', /Started:/);
+    assert.match(a.text!, /Started: \{"idea":"[^"]+","title":"Sell parts online","where":"home","link":"#\/p\/ideaboard\/idea\/[^"]+","question":"[^"]+"\} \/ \{"idea"/);
+    const [i] = (await d.client.call('entities.query', { collection: 'ideas', where: { level: 'home', status: 'open' } })) as Entity[];
+    id = i.id;
+    scope = `ideas/${id}`;
+    const els = live(i);
+    const boxes = els.filter((e) => e.type === 'rectangle');
+    assert.deepEqual(boxes.map((b) => b.customData.kind).sort(), ['note', 'option', 'question', 'source']);
+    assert.equal(boxes.find((b) => b.customData.kind === 'source').link, 'https://www.gov.uk/');
+    assert.match(textOf(i, boxes.find((b) => b.customData.kind === 'source').id), /14 days\n— gov\.uk/);
+    const arrows = els.filter((e) => e.type === 'arrow');
+    assert.equal(arrows.length, 2);
+    assert.ok(arrows.every((a) => a.startBinding?.elementId && a.endBinding?.elementId), 'its links are bound to what they join');
+    // nothing on top of anything else
+    const r = (e: any) => [e.x, e.y, e.x + e.width, e.y + e.height];
+    for (const a of boxes) for (const b of boxes) if (a !== b) assert.ok(r(a)[2] <= r(b)[0] || r(b)[2] <= r(a)[0] || r(a)[3] <= r(b)[1] || r(b)[3] <= r(a)[1], 'boxes do not overlap');
+    assert.equal((await d.client.call('entities.query', { collection: 'workspaces', where: {} })).length, 0, 'no workspace was made');
+    await idle();
+  });
+
+  it('talking on it goes to the main agent, told what is on the board', async () => {
+    assert.equal((await d.client.call('chat.agent', { scope })).name, 'Drydock');
+    await d.client.call('chat.send', { scope, text: 'board-brief' });
+    const a = await answered(scope, /Board:/);
+    assert.match(a.text!, /You are talking the idea “Sell parts online” through with the user, on its board/);
+    assert.match(a.text!, /\] question: Is it worth doing\?/);
+    assert.match(a.text!, /\] source: Online buyers can cancel within 14 days — gov\.uk · https:\/\/www\.gov\.uk\//);
+    assert.match(a.text!, /Links:\n- \[/);
+    await idle();
+  });
+
+  it('the agent adds in frames, takes off its own items only with a reason, and never touches the user’s', async () => {
+    await d.client.call('chat.send', { scope, text: 'board-add' });
+    await answered(scope, /Added:/);
+    await idle();
+    let i = await idea(id);
+    const frame = live(i).find((e) => e.type === 'frame');
+    assert.equal(frame.name, 'Research');
+    const inside = live(i).find((e) => e.type === 'rectangle' && e.frameId === frame.id);
+    assert.ok(inside && inside.x >= frame.x && inside.y >= frame.y && inside.x + inside.width <= frame.x + frame.width && inside.y + inside.height <= frame.y + frame.height, 'the source sits inside its frame');
+    // the user draws a box of their own
+    await d.client.call('entities.save', { collection: 'ideas', id, props: { ...i.props, elements: [...(i.props.elements as unknown[]), { id: 'mine', type: 'rectangle', x: -600, y: -600, width: 100, height: 60, version: 1, versionNonce: 1, isDeleted: false, boundElements: [] }] }, ifHash: i.hash });
+    const risk = live(i).find((e) => e.customData?.kind === 'risk');
+    await d.client.call('chat.send', { scope, text: `board-touch-user:mine board-remove:${risk.id}` });
+    const a = await answered(scope, /Removed:/);
+    assert.match(a.text!, /Touched: .*mine is the user's: add a note beside it instead of changing it \/ .*mine is the user's: an agent does not take the user's items off/);
+    assert.match(a.text!, /Removed: .*say why it comes off \(why\) \/ \{"idea":"[^"]+","change":"[^"]+"\}/);
+    await idle();
+    i = await idea(id);
+    assert.ok(live(i).some((e) => e.id === 'mine'), 'the user’s box is still there');
+    assert.ok(!live(i).some((e) => e.id === risk.id), 'the risk is off');
+    const [removal] = (await d.client.call('entities.query', { collection: 'idea_changes', where: { idea: id, kind: 'remove' } })) as Entity[];
+    assert.deepEqual([removal.props.by, removal.props.summary, removal.props.why], ['Drydock', 'Removed “Stock ties up cash”', 'Tyres are too bulky to post']);
+    // the user undoes it: it is back
+    await tool('undo', { change: removal.id });
+    assert.ok(live(await idea(id)).some((e) => e.id === risk.id), 'undone, the risk is back');
+    assert.equal((await d.client.call('entities.get', { collection: 'idea_changes', id: removal.id }))!.props.undone, true);
+  });
+
+  it('decisions and open questions are recorded; the item decided is marked', async () => {
+    await d.client.call('chat.send', { scope, text: 'board-decide' });
+    await answered(scope, /Decided:/);
+    await idle();
+    const i = await idea(id);
+    assert.deepEqual((i.props.decisions as any[]).map((x) => [x.status, x.text, x.by]), [['decided', 'Click and collect', 'Drydock'], ['open', 'Which supplier?', 'Drydock']]);
+    const option = live(i).find((e) => e.customData?.kind === 'option');
+    assert.deepEqual([option.customData.decided, option.strokeColor], [true, '#2f9e44']);
+  });
+
+  it('wrapping up writes a note of what was settled', async () => {
+    assert.deepEqual(await tool('wrap_up', { idea: id }), { note: 'Ideas/Sell parts online' });
+    const note = await d.client.call('entities.get', { collection: 'notes', id: 'Ideas/Sell parts online' });
+    assert.match(note!.body!, /# Sell parts online[\s\S]*## Decisions\n- Click and collect[\s\S]*## Open questions\n- Which supplier\?\n- Is it worth doing\?[\s\S]*## Options\n- Click and collect \(chosen\)[\s\S]*## Sources\n- \[Online buyers can cancel within 14 days — gov\.uk\]\(https:\/\/www\.gov\.uk\/\)[\s\S]*\[Open the board\]\(#\/p\/ideaboard\/idea\//);
+  });
+
+  it('taken into a workspace, it is planned there (in its folder, read-only), and its PM is woken to plan it', async () => {
+    const folder = join(box.dir, 'garage');
+    const ws = (await d.client.call('workspaces.create', { name: 'Garage', folder: { mode: 'new', path: folder } })).id;
+    await answered(`workspaces/${ws}`, /Phase: Kickoff/);
+    await idle();
+    assert.deepEqual(await tool('move', { idea: id, workspace: ws }), { idea: id, workspace: ws, status: 'planned' });
+    const i = await idea(id);
+    assert.deepEqual([i.props.workspace, i.props.level, i.props.status, i.props.from], [ws, 'workspace', 'planned', 'home']);
+    assert.ok(existsSync(join(folder, '.drydock', 'collections', 'ideas', `${id}.json`)), 'kept in the workspace’s folder');
+    assert.ok((await feed(`workspaces/${ws}`)).some((p) => p.authorName === 'Ideaboard' && /The idea “Sell parts online” moved here from Home/.test(p.text ?? '')));
+    const woken = await until(async () => (await d.client.call('entities.list', { collection: 'sessions', limit: 100 })).find((s) => s.props.origin === 'wake' && s.props.scope === `workspaces/${ws}`) ?? null, 10_000, 'the PM woken');
+    assert.ok(woken);
+    await assert.rejects(tool('add', { idea: id, items: [{ kind: 'note', text: 'More' }] }), /is planned in its workspace now/);
+    await idle();
+  });
+});
+
+describe('an idea in a workspace', () => {
+  it('floated with the PM, it stays in the workspace, whose Ideas then lists it; its PM talks it through', async () => {
+    const ws = (await d.client.call('entities.query', { collection: 'workspaces', where: { name: 'Garage' } }))[0].id;
+    await d.client.call('workspaces.send', { id: ws, text: 'idea-start:Loyalty_card' });
+    await answered(`workspaces/${ws}`, /Started: \{"idea":"[^"]+","title":"Loyalty card","where":"workspace"/);
+    await idle();
+    const ideas = (await d.client.call('entities.query', { collection: 'ideas', where: { workspace: ws, status: 'open' } })) as Entity[];
+    assert.deepEqual(ideas.map((i) => [i.props.title, i.props.level]), [['Loyalty card', 'workspace']]);
+    const pm = (await d.client.call('workspaces.state', { id: ws })).pm!;
+    assert.deepEqual(await d.client.call('chat.agent', { scope: `ideas/${ideas[0].id}` }), { profile: pm.id, name: pm.name });
+    // its page has the conversation beside it; the workspace's section lists its ideas
+    const { items } = await d.client.call('ui.contributions');
+    assert.equal(items.find((c) => c.package === 'ideaboard' && c.id === 'idea')!.chat, 'ideas/{{params.0}}');
+    assert.ok(items.find((c) => c.package === 'ideaboard' && c.slot === 'workspace.tabs')!.list);
+  });
+
+  it('a workspace started from an idea: its PM starts from it, so it is not woken again', async () => {
+    const started = await tool('start', { title: 'Mobile van', question: 'Fit at the customer’s home?' });
+    assert.equal(started.where, 'home');
+    const fresh = (await d.client.call('workspaces.create', { name: 'Mobile van', folder: { mode: 'new', path: join(box.dir, 'van') }, pm: false, context: (await tool('summary', { idea: started.idea })).markdown })).id;
+    assert.match(String((await d.client.call('entities.get', { collection: 'workspaces', id: fresh }))!.props.startedFrom), /# Mobile van[\s\S]*Fit at the customer’s home\?/);
+    await tool('move', { idea: started.idea, workspace: fresh, fresh: true });
+    assert.equal((await idea(started.idea)).props.status, 'planned');
+    assert.ok(!(await feed(`workspaces/${fresh}`)).some((p) => p.authorName === 'Ideaboard'), 'nothing posted: its PM begins from the idea');
+  });
+});

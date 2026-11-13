@@ -281,10 +281,11 @@ export function Sheet({ post, close }: { post: Post; close: () => void }) {
 // ── the message box ──
 
 /** The message box: to the main agent on Home; in a workspace, to its PM (its team listed first). */
-export function Composer({ workspace, pm, team = [] }: { workspace?: string; pm?: string | null; team?: string[] } = {}) {
+/** The message box: on Home (the main agent), in a workspace (its PM), or in another scope's conversation (`scope`: its `lead` answers by default). */
+export function Composer({ workspace, pm, team = [], scope, lead }: { workspace?: string; pm?: string | null; team?: string[]; scope?: string; lead?: string | null } = {}) {
   const profiles = useQuery(() => api.call('entities.list', { collection: 'agent_profiles', limit: 200 }), [], ['agent_profiles']);
   const [picked, setTo] = useState<string | null>(null);
-  const to = picked ?? (workspace ? (pm ?? '') : 'main');
+  const to = picked ?? (scope ? (lead ?? '') : workspace ? (pm ?? '') : 'main');
   const [text, setText] = useState('');
   const [files, setFiles] = useState<{ name: string; path: string }[]>([]);
   const [busy, setBusy] = useState(false);
@@ -292,7 +293,7 @@ export function Composer({ workspace, pm, team = [] }: { workspace?: string; pm?
   const fileInput = useRef<HTMLInputElement>(null);
   const agent = profiles.data?.find((p) => p.id === to);
   const usage = useQuery(() => api.call('agents.usage', agent?.props.engine ? { option: String(agent.props.engine) } : {}), [agent?.props.engine]);
-  const rank = (p: Entity) => (workspace ? (p.id === pm ? 0 : team.includes(p.id) ? 1 : 2) : p.props.main ? 0 : 1);
+  const rank = (p: Entity) => (scope ? (p.id === lead ? 0 : 1) : workspace ? (p.id === pm ? 0 : team.includes(p.id) ? 1 : 2) : p.props.main ? 0 : 1);
   const all = (profiles.data ?? []).sort((a, b) => rank(a) - rank(b) || String(a.props.name).localeCompare(String(b.props.name)));
 
   const attach = async (list: FileList | null) => {
@@ -315,7 +316,8 @@ export function Composer({ workspace, pm, team = [] }: { workspace?: string; pm?
     setBusy(true);
     setError(null);
     try {
-      if (workspace) await api.call('workspaces.send', { id: workspace, text: text.trim(), ...(to && to !== pm ? { to } : {}), attachments: files.map((f) => f.path) });
+      if (scope) await api.call('chat.send', { scope, text: text.trim(), ...(to && to !== lead ? { to } : {}), attachments: files.map((f) => f.path) });
+      else if (workspace) await api.call('workspaces.send', { id: workspace, text: text.trim(), ...(to && to !== pm ? { to } : {}), attachments: files.map((f) => f.path) });
       else await api.call('home.send', { text: text.trim(), to, attachments: files.map((f) => f.path) });
       setText('');
       setFiles([]);
@@ -331,7 +333,7 @@ export function Composer({ workspace, pm, team = [] }: { workspace?: string; pm?
   return (
     <form className="hm-composer" aria-label="Message" onSubmit={(e) => (e.preventDefault(), send())}>
       <label htmlFor="hm-text" className="sr-only">Message</label>
-      <textarea id="hm-text" rows={2} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())} placeholder={to === 'main' ? 'Ask anything, or hand Drydock a task…' : workspace && to === pm ? `Talk to ${agent?.props.name ?? 'the PM'}: what you want, decisions, questions…` : `Message ${agent?.props.name ?? 'the agent'}…`} />
+      <textarea id="hm-text" rows={2} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())} placeholder={scope && to === lead ? `Talk it through with ${agent?.props.name ?? 'the agent'}…` : to === 'main' ? 'Ask anything, or hand Drydock a task…' : workspace && to === pm ? `Talk to ${agent?.props.name ?? 'the PM'}: what you want, decisions, questions…` : `Message ${agent?.props.name ?? 'the agent'}…`} />
       {files.length > 0 && (
         <div className="hm-files">
           {files.map((f) => (
@@ -348,13 +350,38 @@ export function Composer({ workspace, pm, team = [] }: { workspace?: string; pm?
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ''))} />
         <label htmlFor="hm-to" className="sr-only">Talk to</label>
         <select id="hm-to" className="hm-to" value={to} onChange={(e) => setTo(e.target.value)}>
-          {all.map((p) => <option key={p.id} value={p.id}>{String(p.props.name)}{p.props.main ? ' · main agent' : p.id === pm ? ' · PM' : team.includes(p.id) ? ' · team' : ''}</option>)}
+          {all.map((p) => <option key={p.id} value={p.id}>{String(p.props.name)}{p.props.main ? ' · main agent' : p.id === pm || (scope && p.id === lead && p.props.pm) ? ' · PM' : team.includes(p.id) ? ' · team' : ''}</option>)}
         </select>
         <span className="hm-usage">{u?.label ? `${u.model ?? u.label.split(' · ')[0]}${u.plan ? ` · ${u.plan} plan` : ''}${week?.usedPercent != null ? ` · ${Math.round(week.usedPercent)}% of the week used` : ''}` : ''}</span>
         <button className="hm-send" type="submit" aria-label={busy ? 'Sending' : 'Send'} title="Send (Enter)" disabled={busy || !text.trim()}><ArrowUp size={16} aria-hidden /></button>
       </div>
       {error && <div className="error hm-error">{error}</div>}
     </form>
+  );
+}
+
+/** A scope's conversation beside a package page (an idea's board): its posts, and the message box to whoever answers there. */
+export function ScopeChat({ scope }: { scope: string }) {
+  const feed = useQuery(() => api.call('home.feed', { scope, limit: 200 }), [scope], ['posts']);
+  const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 200 }), [], ['sessions']);
+  const lead = useQuery(() => api.call('chat.agent', { scope }), [scope], ['agent_profiles']);
+  const end = useRef<HTMLDivElement>(null);
+  const posts = feed.data ?? [];
+  const busy = new Set((sessions.data ?? []).filter((s) => s.props.scope === scope && ['starting', 'running', 'waiting'].includes(String(s.props.status))).map((s) => s.id));
+  const answered = new Set(posts.filter((p) => p.author !== 'user' && p.kind === 'text' && p.session).map((p) => p.session));
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' });
+  }, [posts.length]);
+  return (
+    <aside className="chat-side" aria-label="Discussion">
+      <section className="hm-feed" aria-label="Conversation" aria-live="polite">
+        {feed.error && <div className="error">{feed.error}</div>}
+        {feed.data && posts.length === 0 && <div className="muted hm-empty">{lead.data ? `Talk it through with ${lead.data.name}. What you discuss goes on the board.` : ''}</div>}
+        {posts.map((p) => <PostView key={p.id} post={p} open={() => {}} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
+        <div ref={end} />
+      </section>
+      <Composer scope={scope} lead={lead.data?.profile ?? null} />
+    </aside>
   );
 }
 

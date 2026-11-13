@@ -36,11 +36,11 @@ The core provides these slots:
 | Slot | Accepts | Rendered as |
 | --- | --- | --- |
 | `shell.sidebar` | links (`label`, `page`; optional `action` for a + button and `list` for items under it) | a sidebar entry, optionally listing items under its heading |
-| `shell.pages` | views (`view`) | a page at `#/p/<package>/<id>/…` |
+| `shell.pages` | views (`view`; optional `chat`, a scope such as `ideas/{{params.0}}`) | a page at `#/p/<package>/<id>/…`; with `chat`, it fills the window and that scope's conversation shows beside it (answered by the PM of the workspace the scope is in, or the main agent) |
 | `shell.commands` | commands (`label`, `action`) | an entry in ⌘K |
 | `shell.settings` | views | a section on the Settings page |
-| `workspace.tabs` | views (`label`, `view`) | a tab on each workspace's page; the view gets `context.workspace` |
-| `workspace.overview.cards` | views | a card on a workspace's Overview (and its card in a feed); gets `context.workspace` |
+| `workspace.tabs` | views (`label`, `view`; optional `list`, a query with `{{workspace}}`) | a section of each workspace (in the sidebar under it); the view gets `context.workspace`. With `list`, the section shows only while the query finds something there |
+| `workspace.overview.cards` | views | a card on a workspace's Settings (and its card in a feed); gets `context.workspace` |
 
 A package's own slots (`provides.slots`) are rendered wherever its views place a `slot` component. For example, a package's page can show `<package>.tabs` as tabs and pass an id to each tab's view, as the core's workspace page does with `workspace.tabs`.
 
@@ -74,7 +74,7 @@ An iframe view is sandboxed with an opaque origin, so it cannot reach the API or
 | frame → shell | `{ drydock: 'call', id, method, params }`: any API method, run with the package's grant |
 | shell → frame | `{ drydock: 'result', id, result }` or `{ drydock: 'error', id, error }` |
 | shell → frame | `{ drydock: 'changed', change }` when anything changes; reload what you show |
-| frame → shell | `{ drydock: 'navigate', page, params }` and `{ drydock: 'height', px }` |
+| frame → shell | `{ drydock: 'navigate', page, params }`, `{ drydock: 'height', px }`, and `{ drydock: 'newWorkspace', draft: { name, description, context }, then: { tool, args } }` (opens the new-workspace form filled in; once the user starts it, the tool is called with `workspace` added) |
 
 `packages/board/ui/board.html` is a complete example.
 

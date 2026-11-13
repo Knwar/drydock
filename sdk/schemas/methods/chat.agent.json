@@ -1,0 +1,34 @@
+{
+  "access": "owner",
+  "description": "Who answers in a scope’s conversation by default: the PM of the workspace it is in, or the main agent.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "scope"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "profile": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "profile",
+      "name"
+    ],
+    "additionalProperties": false
+  }
+}

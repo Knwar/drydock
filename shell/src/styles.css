@@ -423,3 +423,9 @@ kbd{font-family:ui-monospace,monospace;font-size:11px;border:1px solid var(--bor
 :root[data-theme='light'] .hljs-title.class_, :root[data-theme='light'] .hljs-type, :root[data-theme='light'] .hljs-built_in { color: #267f99; }
 :root[data-theme='light'] .hljs-attr, :root[data-theme='light'] .hljs-attribute, :root[data-theme='light'] .hljs-variable, :root[data-theme='light'] .hljs-params, :root[data-theme='light'] .hljs-property { color: #001080; }
 :root[data-theme='light'] .hljs-meta, :root[data-theme='light'] .hljs-tag, :root[data-theme='light'] .hljs-name { color: #0000ff; }
+
+/* a package page with a conversation beside it (an idea's board) */
+.pkg-chat-main { flex: 999 1 560px; min-width: 0; height: 100vh; display: flex; flex-direction: column; }
+.chat-side { flex: 1 1 340px; max-width: 440px; min-width: 300px; height: 100vh; border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+.chat-side .hm-feed { padding: 14px 16px; }
+.chat-side .hm-composer { width: calc(100% - 24px); margin-bottom: 12px; }

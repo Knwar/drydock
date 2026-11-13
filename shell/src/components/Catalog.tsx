@@ -36,9 +36,9 @@ export async function runAction(action: CatalogAction, ctx: Ctx): Promise<void> 
 const problem = (e: unknown) => (e instanceof RpcFault && Array.isArray((e.data as any)?.errors) ? (e.data as any).errors.join('; ') : message(e));
 
 /** Any view a package placed somewhere, given what its slot passes in. */
-export function View({ pkg, view, params = [], context = {} }: { pkg: string; view: ViewSpec; params?: string[]; context?: Record<string, unknown> }) {
+export function View({ pkg, view, params = [], context = {}, fill }: { pkg: string; view: ViewSpec; params?: string[]; context?: Record<string, unknown>; fill?: boolean }) {
   if (view.kind === 'collection') return <CollectionView collection={view.collection} />;
-  if (view.kind === 'iframe') return <Frame pkg={pkg} source={view.source} params={params} context={context} />;
+  if (view.kind === 'iframe') return <Frame pkg={pkg} source={view.source} params={params} context={context} fill={fill} />;
   return <CatalogPage pkg={pkg} source={view.source} params={params} context={context} />;
 }
 

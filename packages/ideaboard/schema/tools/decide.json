@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "properties": {
+    "idea": {
+      "type": "string",
+      "description": "The idea's id (by default the idea you are on)"
+    },
+    "text": {
+      "type": "string",
+      "description": "What was decided, or the open question"
+    },
+    "item": {
+      "type": "string",
+      "description": "The item it is about (marked decided)"
+    },
+    "open": {
+      "type": "boolean",
+      "description": "true: an open question, not a decision"
+    },
+    "settle": {
+      "type": "string",
+      "description": "An open question's id: it is decided now"
+    },
+    "drop": {
+      "type": "string",
+      "description": "A decision's id: take it off the list"
+    }
+  }
+}

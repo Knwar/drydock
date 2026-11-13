@@ -1,0 +1,13 @@
+{
+  "root": {
+    "type": "stack",
+    "children": [
+      { "type": "text", "text": "Ideas floated in this workspace, each talked through with its PM on a board. Plan one from its board when it makes sense.", "muted": true },
+      { "type": "table",
+        "data": { "method": "entities.query", "params": { "collection": "ideas", "where": { "workspace": "{{context.workspace}}" } } },
+        "columns": [ { "label": "Idea", "value": "{{item.props.title}}" }, { "label": "Status", "value": "{{item.props.status}}" }, { "label": "", "value": "{{item.props.summary}}" } ],
+        "rowAction": { "type": "navigate", "page": "idea", "params": ["{{item.id}}"] },
+        "empty": "No ideas here yet." }
+    ]
+  }
+}

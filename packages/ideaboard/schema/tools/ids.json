@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "required": [
+    "ids"
+  ],
+  "properties": {
+    "idea": {
+      "type": "string",
+      "description": "The idea's id (by default the idea you are on)"
+    },
+    "ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "why": {
+      "type": "string",
+      "description": "Why it comes off (shown on the board)"
+    }
+  }
+}

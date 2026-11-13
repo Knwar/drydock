@@ -1,0 +1,579 @@
+// Ideaboard: ideas talked through with an agent on a whiteboard, as in a
+// meeting room. An idea is a scope (ideas/<id>): on Home the main agent talks
+// it through, in a workspace its PM. The board is an Excalidraw scene kept in
+// the idea's record; the agent adds, moves, links and removes what it puts
+// there with these tools (the user draws in the page), marks decisions, and
+// wraps up into a note. Every agent change is kept and can be undone; the
+// user's own items are never changed or removed by an agent. When the idea
+// makes sense, the user moves it to a workspace, whose PM turns it into work.
+
+const SIZES = { note: 220, question: 280, source: 260, option: 200, risk: 200, point: 220 } as const;
+type Kind = keyof typeof SIZES | 'text' | 'frame';
+const KINDS: Kind[] = ['note', 'question', 'source', 'option', 'risk', 'point', 'text', 'frame'];
+const LOOK: Record<string, { bg: string; stroke: string; font: number }> = {
+  note: { bg: '#ffec99', stroke: '#f08c00', font: 20 },
+  question: { bg: '#ffec99', stroke: '#e8590c', font: 24 },
+  source: { bg: '#a5d8ff', stroke: '#1971c2', font: 16 },
+  option: { bg: '#b2f2bb', stroke: '#2f9e44', font: 20 },
+  risk: { bg: '#ffd8a8', stroke: '#e8590c', font: 20 },
+  point: { bg: '#e5dbff', stroke: '#6741d9', font: 20 },
+};
+const DECIDED = '#2f9e44';
+const GAP = 40;
+
+type El = Record<string, any>;
+interface Decision {
+  id: string;
+  text: string;
+  status: 'decided' | 'open';
+  item?: string;
+  by: string;
+  at: string;
+}
+
+const rnd = () => Math.floor(Math.random() * 2 ** 31);
+const uid = () => Array.from({ length: 20 }, () => 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'[Math.floor(Math.random() * 62)]).join('');
+const now = () => new Date().toISOString();
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const fail = (msg: string): never => {
+  throw new Error(msg);
+};
+
+// ── the scene ──
+
+function base(type: string, x: number, y: number, width: number, height: number, extra: El = {}): El {
+  return { id: uid(), type, x, y, width, height, angle: 0, strokeColor: '#1e1e1e', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 2, strokeStyle: 'solid', roughness: 1, opacity: 100, groupIds: [], frameId: null, index: null, roundness: null, seed: rnd(), version: 1, versionNonce: rnd(), isDeleted: false, boundElements: [], updated: Date.now(), link: null, locked: false, ...extra };
+}
+
+const bump = (e: El) => Object.assign(e, { version: (e.version ?? 1) + 1, versionNonce: rnd(), updated: Date.now() });
+
+/** How tall a box must be for its text, roughly (the board measures it exactly when it shows it). */
+function heightFor(text: string, width: number, font: number): number {
+  // Excalifont runs wide: about 0.62 of its size per character
+  const perLine = Math.max(8, Math.floor((width - 24) / (font * 0.62)));
+  const lines = text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
+  return Math.round(lines * font * 1.25 + 28);
+}
+
+const live = (els: El[]) => els.filter((e) => !e.isDeleted);
+const byId = (els: El[], id: string) => els.find((e) => e.id === id && !e.isDeleted);
+const textOf = (els: El[], e: El) => (e.type === 'text' ? String(e.originalText ?? e.text ?? '') : String(byId(els, (e.boundElements ?? []).find((b: El) => b.type === 'text')?.id ?? '')?.originalText ?? byId(els, (e.boundElements ?? []).find((b: El) => b.type === 'text')?.id ?? '')?.text ?? ''));
+const isAgents = (e: El) => e.customData?.by === 'agent';
+/** The things on the board a person would point at: not the text inside a box, nor an arrow's label. */
+const items = (els: El[]) => live(els).filter((e) => !(e.type === 'text' && e.containerId));
+const rect = (e: El) => ({ x: Math.min(e.x, e.x + e.width), y: Math.min(e.y, e.y + e.height), w: Math.abs(e.width), h: Math.abs(e.height) });
+const overlaps = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }, m = 20) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
+
+/** A free spot of w×h: near an item, inside a frame (which grows to fit), or around the middle of the board. */
+function place(els: El[], w: number, h: number, near?: El, frame?: El): { x: number; y: number } {
+  const blocking = items(els).filter((e) => e.type !== 'arrow' && (frame ? e.frameId === frame.id : e.type === 'frame' || !e.frameId));
+  const free = (x: number, y: number) => !blocking.some((b) => overlaps({ x, y, w, h }, rect(b)));
+  if (frame) {
+    for (let y = frame.y + 50; y + h <= frame.y + frame.height - 20; y += 20) for (let x = frame.x + 20; x + w <= frame.x + frame.width - 20; x += 20) if (free(x, y)) return { x, y };
+    // full: the frame grows downward
+    const bottom = Math.max(frame.y + 50, ...blocking.map((b) => b.y + b.height + 20));
+    frame.height = Math.max(frame.height, bottom - frame.y + h + 20);
+    frame.width = Math.max(frame.width, w + 40);
+    bump(frame);
+    return { x: frame.x + 20, y: bottom };
+  }
+  let start: { x: number; y: number };
+  if (near) start = { x: near.x + near.width + GAP, y: near.y };
+  else if (!blocking.length) start = { x: 0, y: 0 };
+  else {
+    const xs = blocking.map((b) => b.x + b.width / 2);
+    const ys = blocking.map((b) => b.y + b.height / 2);
+    start = { x: Math.round(xs.reduce((a, b) => a + b, 0) / xs.length - w / 2), y: Math.round(ys.reduce((a, b) => a + b, 0) / ys.length - h / 2) };
+  }
+  if (free(start.x, start.y)) return start;
+  // rings of candidate spots, nearest first
+  for (let r = 1; r <= 40; r++) {
+    for (let i = -r; i <= r; i++) {
+      for (const [dx, dy] of [[r, i], [i, r], [-r, i], [i, -r]]) {
+        const x = start.x + dx * GAP;
+        const y = start.y + dy * GAP;
+        if (free(x, y)) return { x, y };
+      }
+    }
+  }
+  const right = Math.max(0, ...blocking.map((b) => b.x + b.width));
+  return { x: right + GAP, y: start.y };
+}
+
+/** A box with its text: a note, question, source, option, risk or point. */
+function makeBox(kind: keyof typeof LOOK, text: string, author: string, at: { x: number; y: number }, w: number, extra: { url?: string; source?: string; frameId?: string | null } = {}): El[] {
+  const look = LOOK[kind];
+  const shown = kind === 'source' && extra.source ? `${text}\n— ${extra.source}` : text;
+  const h = heightFor(shown, w, look.font);
+  const box = base('rectangle', at.x, at.y, w, h, { backgroundColor: look.bg, strokeColor: look.stroke, roundness: { type: 3 }, frameId: extra.frameId ?? null, link: extra.url ?? null, customData: { kind, by: 'agent', author, ...(extra.source ? { source: extra.source } : {}) } });
+  const label = base('text', at.x + 12, at.y + 12, w - 24, h - 24, { text: shown, originalText: shown, fontSize: look.font, fontFamily: 5, textAlign: 'center', verticalAlign: 'middle', containerId: box.id, autoResize: true, lineHeight: 1.25, frameId: extra.frameId ?? null });
+  box.boundElements = [{ id: label.id, type: 'text' }];
+  return [box, label];
+}
+
+/** Where a line from a box's middle toward a point leaves the box. */
+function edge(e: El, toward: { x: number; y: number }, gap = 6): { x: number; y: number } {
+  const c = { x: e.x + e.width / 2, y: e.y + e.height / 2 };
+  const d = { x: toward.x - c.x, y: toward.y - c.y };
+  if (!d.x && !d.y) return c;
+  const s = Math.min(d.x ? e.width / 2 / Math.abs(d.x) : Infinity, d.y ? e.height / 2 / Math.abs(d.y) : Infinity);
+  const len = Math.hypot(d.x, d.y);
+  return { x: c.x + d.x * s + (d.x / len) * gap, y: c.y + d.y * s + (d.y / len) * gap };
+}
+
+/** Lay an arrow between what it is bound to (after either moved); its label sits at its middle. */
+function lay(els: El[], arrow: El): void {
+  const a = byId(els, arrow.startBinding?.elementId ?? '');
+  const b = byId(els, arrow.endBinding?.elementId ?? '');
+  if (!a || !b) return;
+  const p = edge(a, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+  const q = edge(b, { x: a.x + a.width / 2, y: a.y + a.height / 2 });
+  Object.assign(arrow, { x: p.x, y: p.y, points: [[0, 0], [q.x - p.x, q.y - p.y]], width: Math.abs(q.x - p.x), height: Math.abs(q.y - p.y) });
+  bump(arrow);
+  const label = byId(els, (arrow.boundElements ?? []).find((x: El) => x.type === 'text')?.id ?? '');
+  if (label) {
+    Object.assign(label, { x: p.x + (q.x - p.x) / 2 - label.width / 2, y: p.y + (q.y - p.y) / 2 - label.height / 2 });
+    bump(label);
+  }
+}
+
+function makeArrow(els: El[], from: El, to: El, author: string, label?: string): El[] {
+  const arrow = base('arrow', 0, 0, 0, 0, { strokeColor: '#868e96', roundness: { type: 2 }, points: [[0, 0], [1, 1]], startBinding: { elementId: from.id, focus: 0, gap: 6 }, endBinding: { elementId: to.id, focus: 0, gap: 6 }, startArrowhead: null, endArrowhead: 'arrow', elbowed: false, lastCommittedPoint: null, customData: { kind: 'link', by: 'agent', author } });
+  const out = [arrow];
+  if (label) {
+    const t = base('text', 0, 0, Math.min(200, label.length * 9 + 10), 22, { text: label, originalText: label, fontSize: 16, fontFamily: 5, textAlign: 'center', verticalAlign: 'middle', containerId: arrow.id, autoResize: true, lineHeight: 1.25 });
+    arrow.boundElements = [{ id: t.id, type: 'text' }];
+    out.push(t);
+  }
+  for (const e of [from, to]) {
+    e.boundElements = [...(e.boundElements ?? []), { id: arrow.id, type: 'arrow' }];
+    bump(e);
+  }
+  lay([...els, ...out], arrow);
+  return out;
+}
+
+/** An item and what goes with it: the text inside, the arrows to and from it, their labels; inside a frame, what is in it. */
+function withParts(els: El[], e: El): El[] {
+  const parts = new Set<El>([e]);
+  for (const b of e.boundElements ?? []) {
+    const x = byId(els, b.id);
+    if (x) parts.add(x);
+  }
+  for (const x of live(els)) {
+    if (x.containerId === e.id) parts.add(x);
+    if (x.type === 'arrow' && (x.startBinding?.elementId === e.id || x.endBinding?.elementId === e.id)) {
+      parts.add(x);
+      for (const b of x.boundElements ?? []) {
+        const t = byId(els, b.id);
+        if (t) parts.add(t);
+      }
+    }
+  }
+  return [...parts];
+}
+
+// ── what the board says, for agents and for notes ──
+
+function describe(els: El[]): { items: Record<string, unknown>[]; links: Record<string, unknown>[]; drawings: number } {
+  const frames = new Map(live(els).filter((e) => e.type === 'frame').map((f) => [f.id, String(f.name ?? 'Frame')]));
+  const out: Record<string, unknown>[] = [];
+  const links: Record<string, unknown>[] = [];
+  let drawings = 0;
+  for (const e of items(els)) {
+    if (e.type === 'freedraw') {
+      drawings++;
+      continue;
+    }
+    if (e.type === 'arrow' && e.startBinding && e.endBinding) {
+      links.push({ id: e.id, from: e.startBinding.elementId, to: e.endBinding.elementId, ...(textOf(els, e) ? { label: textOf(els, e) } : {}), by: isAgents(e) ? e.customData.author : 'user' });
+      continue;
+    }
+    const kind = e.customData?.kind ?? (e.type === 'frame' ? 'frame' : e.type === 'image' ? 'image' : e.type === 'text' ? 'text' : e.type === 'arrow' ? 'arrow' : 'shape');
+    out.push({
+      id: e.id,
+      kind,
+      ...(e.type === 'frame' ? { name: String(e.name ?? 'Frame') } : { text: textOf(els, e) }),
+      by: isAgents(e) ? e.customData.author : 'user',
+      ...(e.frameId && frames.has(e.frameId) ? { in: frames.get(e.frameId) } : {}),
+      ...(e.link ? { url: e.link } : {}),
+      ...(e.customData?.decided ? { decided: true } : {}),
+    });
+  }
+  return { items: out, links, drawings };
+}
+
+function board(idea: El): string {
+  const els: El[] = idea.props.elements ?? [];
+  const d = describe(els);
+  const decisions: Decision[] = idea.props.decisions ?? [];
+  const line = (i: Record<string, unknown>) => `- [${i.id}] ${i.kind}${i.by === 'user' ? ' (the user’s)' : ''}: ${i.kind === 'frame' ? i.name : cut(String(i.text ?? '').replace(/\s+/g, ' '), 160)}${i.in ? ` · in ${i.in}` : ''}${i.url ? ` · ${i.url}` : ''}${i.decided ? ' · decided' : ''}`;
+  return [
+    d.items.length ? d.items.map(line).join('\n') : '(the board is empty)',
+    d.links.length ? `Links:\n${d.links.map((l) => `- [${l.id}] ${l.from} → ${l.to}${l.label ? ` (${l.label})` : ''}`).join('\n')}` : '',
+    d.drawings ? `${d.drawings} freehand drawing${d.drawings === 1 ? '' : 's'} by the user` : '',
+    decisions.length ? `Decisions:\n${decisions.map((x) => `- [${x.id}] ${x.status === 'decided' ? 'decided' : 'open'}: ${x.text}`).join('\n')}` : 'Decisions: none yet',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** What was settled on an idea's board, as Markdown: for its note, and for the PM it goes to. */
+function summaryOf(idea: El, intro?: string): string {
+  const els: El[] = idea.props.elements ?? [];
+  const d = describe(els);
+  const decisions: Decision[] = idea.props.decisions ?? [];
+  const of = (kind: string) => d.items.filter((i) => i.kind === kind);
+  const list = (xs: string[]) => xs.map((x) => `- ${x}`).join('\n');
+  const section = (title: string, xs: string[]) => (xs.length ? `## ${title}\n${list(xs)}` : '');
+  const flat = (s: unknown) => String(s ?? '').replace(/\s*\n+\s*/g, ' ').trim();
+  return [
+    `# ${idea.props.title}`,
+    intro?.trim() || str(idea.props.summary),
+    section('Decisions', decisions.filter((x) => x.status === 'decided').map((x) => x.text)),
+    section('Open questions', [...decisions.filter((x) => x.status === 'open').map((x) => x.text), ...of('question').filter((q) => !q.decided).map((q) => flat(q.text))]),
+    section('Options', of('option').map((o) => `${flat(o.text)}${o.decided ? ' (chosen)' : ''}`)),
+    section('Risks', of('risk').map((r) => flat(r.text))),
+    section('Sources', of('source').map((s) => (s.url ? `[${flat(s.text)}](${s.url})` : flat(s.text)))),
+    section('Notes', [...of('note'), ...of('point'), ...of('text')].map((n) => `${flat(n.text)}${n.by === 'user' ? ' (you)' : ''}`)),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+// ── reading and changing an idea ──
+
+async function ideaFor(args: any, ctx: any): Promise<El> {
+  const fromScope = String(ctx.caller?.scope ?? '').startsWith('ideas/') ? String(ctx.caller.scope).slice('ideas/'.length) : undefined;
+  const id = str(args?.idea) || fromScope || fail('name the idea (its id): you are not on one');
+  return (await ctx.host.get('ideas', id)) ?? fail(`there is no idea ${id}`);
+}
+
+const who = (ctx: any) => (ctx.caller?.kind === 'agent' ? String(ctx.caller.name ?? 'An agent') : 'You');
+const isAgent = (ctx: any) => ctx.caller?.kind === 'agent';
+
+/**
+ * Change an idea's board: `fn` changes the elements (and may say what changed),
+ * with what each touched element was before, so the change can be undone. Saved
+ * with its hash; tried again when the user's page saved meanwhile.
+ */
+async function change(ctx: any, args: any, kind: string, fn: (els: El[], idea: El, touch: (e: El) => void) => { summary: string; why?: string; result?: unknown; props?: Record<string, unknown> }) {
+  for (let attempt = 0; ; attempt++) {
+    const idea = await ideaFor(args, ctx);
+    if (idea.props.status === 'planned') fail(`“${idea.props.title}” is planned in its workspace now: its board is kept as it was decided`);
+    const els: El[] = JSON.parse(JSON.stringify(idea.props.elements ?? []));
+    const before: Record<string, El | null> = {};
+    const known = new Set(els.map((e) => e.id));
+    const touch = (e: El) => {
+      if (e.id in before) return;
+      before[e.id] = known.has(e.id) ? JSON.parse(JSON.stringify(e)) : null;
+    };
+    const out = fn(els, idea, touch);
+    // anything new is touched too (it did not exist before)
+    for (const e of els) if (!known.has(e.id) && !(e.id in before)) before[e.id] = null;
+    try {
+      const saved = await ctx.host.save({ collection: 'ideas', id: idea.id, props: { ...idea.props, ...(out.props ?? {}), elements: els }, ifHash: idea.hash });
+      const log = await ctx.host.save({ collection: 'idea_changes', props: { idea: idea.id, scope: `ideas/${idea.id}`, at: now(), by: who(ctx), kind, summary: cut(out.summary, 300), ...(out.why ? { why: cut(out.why, 500) } : {}), before } });
+      return { idea: saved.id, change: log.id, ...((out.result as object) ?? {}) };
+    } catch (e) {
+      if (attempt < 4 && /hash|changed|conflict/i.test(String((e as Error).message))) continue;
+      throw e;
+    }
+  }
+}
+
+function frameNamed(els: El[], ref: string): El | undefined {
+  return byId(els, ref)?.type === 'frame' ? byId(els, ref) : live(els).find((e) => e.type === 'frame' && String(e.name ?? '').toLowerCase() === ref.toLowerCase());
+}
+
+/** Add items (and links between them, new or old): each placed where it fits, near what it names or in a frame. */
+function addItems(els: El[], specs: any[], links: any[], author: string, touch: (e: El) => void): Record<string, string> {
+  const refs: Record<string, string> = {};
+  const find = (ref: string) => byId(els, refs[ref] ?? ref);
+  for (const spec of specs) {
+    const kind = str(spec?.kind) as Kind;
+    if (!KINDS.includes(kind)) fail(`kind must be one of ${KINDS.join(', ')}`);
+    const text = str(spec.text);
+    if (kind === 'frame') {
+      const name = text || str(spec.name) || fail('a frame needs a name (text)');
+      // a frame grows downward as things go in: it starts to the right of everything, where a column is free
+      const all = items(els).filter((e) => e.type !== 'arrow');
+      const at = all.length ? { x: Math.max(...all.map((e) => e.x + e.width)) + GAP * 3, y: Math.min(...all.map((e) => e.y)) } : { x: 0, y: 0 };
+      // as wide as its name, at least (the name sits above it)
+      const width = Math.max(360, Math.min(640, name.length * 9 + 40));
+      const f = base('frame', at.x, at.y, width, 420, { name, strokeColor: '#bbb', customData: { kind: 'frame', by: 'agent', author } });
+      els.push(f);
+      if (spec.ref) refs[String(spec.ref)] = f.id;
+      continue;
+    }
+    if (!text) fail(`each ${kind} needs its text`);
+    const frame = spec.in ? (frameNamed(els, refs[String(spec.in)] ?? String(spec.in)) ?? fail(`there is no frame ${spec.in}`)) : undefined;
+    if (frame) touch(frame);
+    const near = spec.near ? (find(String(spec.near)) ?? fail(`there is no item ${spec.near} to put it near`)) : undefined;
+    if (kind === 'text') {
+      const w = Math.min(420, Math.max(120, text.length * 10));
+      const h = heightFor(text, w, 20);
+      const at = place(els, w, h, near, frame);
+      const t = base('text', at.x, at.y, w, h, { text, originalText: text, fontSize: 20, fontFamily: 5, textAlign: 'left', verticalAlign: 'top', containerId: null, autoResize: true, lineHeight: 1.25, frameId: frame?.id ?? null, customData: { kind: 'text', by: 'agent', author } });
+      els.push(t);
+      if (spec.ref) refs[String(spec.ref)] = t.id;
+      continue;
+    }
+    const w = SIZES[kind];
+    const shown = kind === 'source' && spec.source ? `${text}\n— ${str(spec.source)}` : text;
+    const at = place(els, w, heightFor(shown, w, LOOK[kind].font), near, frame);
+    const made = makeBox(kind, text, author, at, w, { url: str(spec.url) || undefined, source: str(spec.source) || undefined, frameId: frame?.id ?? null });
+    els.push(...made);
+    if (spec.ref) refs[String(spec.ref)] = made[0].id;
+  }
+  for (const l of links) {
+    const a = find(String(l?.from ?? '')) ?? fail(`there is no item ${l?.from} to link from`);
+    const b = find(String(l?.to ?? '')) ?? fail(`there is no item ${l?.to} to link to`);
+    touch(a);
+    touch(b);
+    els.push(...makeArrow(els, a, b, author, str(l.label) || undefined));
+  }
+  return refs;
+}
+
+// ── tools ──
+
+export default {
+  hooks: {
+    // an agent talking an idea through is told what is on its board, and how to keep it
+    async 'agent.run.before'(payload: any, ctx: any) {
+      const session = await ctx.host.get('sessions', payload.session.id);
+      const scope = String(session?.props.scope ?? '');
+      if (!scope.startsWith('ideas/')) return;
+      const idea = await ctx.host.get('ideas', scope.slice('ideas/'.length));
+      if (!idea) return;
+      const head = `You are talking the idea “${idea.props.title}” through with the user, on its board: a whiteboard like one in a meeting room${idea.props.status === 'planned' ? '. It is planned in its workspace now: the board is kept as it was decided, and cannot change' : ''}.`;
+      const how = `Keep the board as the meeting's whiteboard while you talk: put on it what matters, as it comes (ideaboard.add: notes for what the user says, sources with their url for what you research on the web, options, risks, questions, points; frames to group them), link what belongs together (links in ideaboard.add, or ideaboard.connect), move or reword your own items (ideaboard.update), and take off what no longer holds, saying why (ideaboard.remove). Never change the user's items: add a note beside one instead. When the user decides something, record it with ideaboard.decide (and open questions with open: true). Keep your answer in the chat short: the board carries the detail. ideaboard.read shows the whole board.`;
+      const now = cut(board(idea), 2600);
+      return { value: { ...payload, context: [...payload.context, { source: 'ideaboard', text: `${head}\n\nThe board now (each item's id in brackets):\n${now}\n\n${how}` }] } };
+    },
+  },
+
+  tools: {
+    /** Start an idea: on Home, or in the workspace of the agent who starts it. */
+    async start(args: any, ctx: any) {
+      const title = cut(str(args?.title), 120) || fail('an idea needs a title');
+      const ws = isAgent(ctx) ? (ctx.caller?.workspace ?? null) : str(args?.workspace) || null;
+      if (ws && !(await ctx.host.get('workspaces', ws))) fail(`there is no workspace ${ws}`);
+      const els: El[] = [];
+      const question = str(args?.question);
+      if (question) els.push(...makeBox('question', question, who(ctx), { x: 0, y: 0 }, SIZES.question));
+      // started by the user, the question is theirs
+      if (!isAgent(ctx)) for (const e of els) if (e.customData) e.customData = { ...e.customData, by: 'user', author: 'You' };
+      const idea = await ctx.host.save({ collection: 'ideas', props: { title, ...(str(args?.summary) ? { summary: cut(str(args.summary), 500) } : {}), level: ws ? 'workspace' : 'home', status: 'open', ...(ws ? { workspace: ws } : {}), elements: els, decisions: [] } });
+      return { idea: idea.id, title, where: ws ? 'workspace' : 'home', link: `#/p/ideaboard/idea/${idea.id}`, ...(question ? { question: els[0].id } : {}) };
+    },
+
+    async read(args: any, ctx: any) {
+      const idea = await ideaFor(args, ctx);
+      const d = describe(idea.props.elements ?? []);
+      return { idea: idea.id, title: idea.props.title, status: idea.props.status, ...d, decisions: idea.props.decisions ?? [] };
+    },
+
+    /** The Markdown of what was settled (a new workspace's PM starts from it). */
+    async summary(args: any, ctx: any) {
+      const idea = await ideaFor(args, ctx);
+      return { idea: idea.id, title: idea.props.title, summary: idea.props.summary ?? '', markdown: summaryOf(idea) };
+    },
+
+    async add(args: any, ctx: any) {
+      const specs = Array.isArray(args?.items) ? args.items : [];
+      const links = Array.isArray(args?.links) ? args.links : [];
+      if (!specs.length && !links.length) fail('give items to add (and links between them)');
+      return change(ctx, args, 'add', (els, _idea, touch) => {
+        const refs = addItems(els, specs, links, who(ctx), touch);
+        const kinds = specs.map((s: any) => s.kind);
+        const count = (k: string) => kinds.filter((x: string) => x === k).length;
+        const said = [...new Set(kinds as string[])].map((k) => `${count(k)} ${k}${count(k) === 1 ? '' : 's'}`);
+        return { summary: `Added ${[...said, ...(links.length ? [`${links.length} link${links.length === 1 ? '' : 's'}`] : [])].join(', ')}`, result: { added: Object.keys(refs).length ? refs : undefined } };
+      });
+    },
+
+    /** Reword, recolour (another kind), move near an item or into a frame: the agent's own items only. */
+    async update(args: any, ctx: any) {
+      const specs = Array.isArray(args?.items) ? args.items : [];
+      if (!specs.length) fail('give the items to change');
+      return change(ctx, args, 'update', (els, _idea, touch) => {
+        for (const spec of specs) {
+          const e = byId(els, String(spec?.id ?? '')) ?? fail(`there is no item ${spec?.id}`);
+          if (isAgent(ctx) && !isAgents(e)) fail(`${e.id} is the user's: add a note beside it instead of changing it`);
+          const parts = withParts(els, e);
+          parts.forEach(touch);
+          const label = byId(els, (e.boundElements ?? []).find((b: El) => b.type === 'text')?.id ?? '');
+          const text = str(spec.text);
+          if (text && e.type === 'frame') e.name = text;
+          else if (text && label) Object.assign(label, { text, originalText: text });
+          else if (text && e.type === 'text') Object.assign(e, { text, originalText: text });
+          const kind = str(spec.kind);
+          if (kind && LOOK[kind]) {
+            Object.assign(e, { backgroundColor: LOOK[kind].bg, strokeColor: e.customData?.decided ? DECIDED : LOOK[kind].stroke, customData: { ...e.customData, kind } });
+            if (label) label.fontSize = LOOK[kind].font;
+          }
+          if (str(spec.url)) e.link = str(spec.url);
+          if (text && label) e.height = Math.max(e.height, heightFor(text, e.width, label.fontSize ?? 20));
+          const frame = spec.in ? (frameNamed(els, String(spec.in)) ?? fail(`there is no frame ${spec.in}`)) : undefined;
+          const near = spec.near ? (byId(els, String(spec.near)) ?? fail(`there is no item ${spec.near}`)) : undefined;
+          if (frame || near) {
+            if (frame) touch(frame);
+            const others = els.filter((x) => x !== e && x.containerId !== e.id);
+            const at = place(others, e.width, e.height, near, frame);
+            const dx = at.x - e.x;
+            const dy = at.y - e.y;
+            for (const p of [e, ...(label ? [label] : [])]) Object.assign(p, { x: p.x + dx, y: p.y + dy, frameId: frame ? frame.id : near ? (near.frameId ?? null) : p.frameId });
+          }
+          for (const p of parts) bump(p);
+          for (const a of parts.filter((p) => p.type === 'arrow')) lay(els, a);
+          if (label) bump(label);
+        }
+        return { summary: `Changed ${specs.length} item${specs.length === 1 ? '' : 's'}` };
+      });
+    },
+
+    async connect(args: any, ctx: any) {
+      const links = Array.isArray(args?.links) ? args.links : [];
+      if (!links.length) fail('give the links: from, to, and a label if it helps');
+      return change(ctx, args, 'connect', (els, _idea, touch) => {
+        addItems(els, [], links, who(ctx), touch);
+        return { summary: `Linked ${links.length} pair${links.length === 1 ? '' : 's'}` };
+      });
+    },
+
+    async disconnect(args: any, ctx: any) {
+      const ids: string[] = Array.isArray(args?.ids) ? args.ids.map(String) : [];
+      if (!ids.length) fail('give the links to take off (their ids)');
+      return change(ctx, args, 'disconnect', (els, _idea, touch) => {
+        for (const id of ids) {
+          const a = byId(els, id);
+          if (!a || a.type !== 'arrow') fail(`there is no link ${id}`);
+          if (isAgent(ctx) && !isAgents(a!)) fail(`${id} is the user's link`);
+          for (const p of withParts(els, a!)) {
+            touch(p);
+            Object.assign(p, { isDeleted: true });
+            bump(p);
+          }
+        }
+        return { summary: `Took off ${ids.length} link${ids.length === 1 ? '' : 's'}` };
+      });
+    },
+
+    /** Take items off, saying why (the board shows it, with Undo). The agent's own items only. */
+    async remove(args: any, ctx: any) {
+      const ids: string[] = Array.isArray(args?.ids) ? args.ids.map(String) : [];
+      const why = str(args?.why);
+      if (!ids.length) fail('give the items to take off (their ids)');
+      if (isAgent(ctx) && !why) fail('say why it comes off (why)');
+      return change(ctx, args, 'remove', (els, _idea, touch) => {
+        const names: string[] = [];
+        for (const id of ids) {
+          const e = byId(els, id) ?? fail(`there is no item ${id}`);
+          if (isAgent(ctx) && !isAgents(e)) fail(`${id} is the user's: an agent does not take the user's items off`);
+          names.push(cut(textOf(els, e).replace(/\s+/g, ' ') || String(e.name ?? e.type), 60));
+          for (const p of withParts(els, e)) {
+            touch(p);
+            p.isDeleted = true;
+            bump(p);
+          }
+        }
+        return { summary: `Removed ${names.map((n) => `“${n}”`).join(', ')}`, why };
+      });
+    },
+
+    /** Record a decision (marking the item it is about), an open question, or settle or drop one. */
+    async decide(args: any, ctx: any) {
+      return change(ctx, args, 'decide', (els, idea, touch) => {
+        const decisions: Decision[] = JSON.parse(JSON.stringify(idea.props.decisions ?? []));
+        const settle = str(args?.settle);
+        const drop = str(args?.drop);
+        if (drop) {
+          const i = decisions.findIndex((d) => d.id === drop);
+          if (i < 0) fail(`there is no decision ${drop}`);
+          const [gone] = decisions.splice(i, 1);
+          return { summary: `Dropped “${cut(gone.text, 80)}”`, props: { decisions } };
+        }
+        if (settle) {
+          const d = decisions.find((x) => x.id === settle) ?? fail(`there is no decision ${settle}`);
+          Object.assign(d, { status: 'decided', ...(str(args?.text) ? { text: str(args.text) } : {}), by: who(ctx), at: now() });
+          return { summary: `Decided: ${cut(d.text, 120)}`, props: { decisions }, result: { decision: d.id } };
+        }
+        const item = str(args?.item) ? (byId(els, str(args.item)) ?? fail(`there is no item ${args.item}`)) : undefined;
+        const text = str(args?.text) || (item ? textOf(els, item).replace(/\s+/g, ' ') : '') || fail('say what was decided (text), or name the item');
+        const open = args?.open === true;
+        if (item && !open) {
+          touch(item);
+          Object.assign(item, { strokeColor: DECIDED, strokeWidth: 4, customData: { ...(item.customData ?? {}), decided: true } });
+          bump(item);
+        }
+        const d: Decision = { id: uid().slice(0, 10), text: cut(text, 300), status: open ? 'open' : 'decided', ...(item ? { item: item.id } : {}), by: who(ctx), at: now() };
+        decisions.push(d);
+        return { summary: `${open ? 'Open question' : 'Decided'}: ${cut(text, 120)}`, props: { decisions }, result: { decision: d.id } };
+      });
+    },
+
+    /** Put back what a change did: what it added comes off, what it changed or removed comes back. */
+    async undo(args: any, ctx: any) {
+      const c = (await ctx.host.get('idea_changes', str(args?.change))) ?? fail('there is no such change');
+      if (c.props.undone) fail('that change is undone already');
+      if (isAgent(ctx) && c.props.by !== who(ctx)) fail('an agent undoes only its own changes');
+      const before: Record<string, El | null> = c.props.before ?? {};
+      const out = await change(ctx, { idea: c.props.idea }, 'undo', (els) => {
+        for (const [id, prev] of Object.entries(before)) {
+          const i = els.findIndex((e) => e.id === id);
+          const cur = i >= 0 ? els[i] : null;
+          if (prev === null) {
+            if (cur && !cur.isDeleted) {
+              cur.isDeleted = true;
+              bump(cur);
+            }
+          } else {
+            const back = { ...prev, version: Math.max(prev.version ?? 1, cur?.version ?? 1) + 1, versionNonce: rnd(), updated: Date.now() };
+            if (i >= 0) els[i] = back;
+            else els.push(back);
+          }
+        }
+        return { summary: `Undid: ${c.props.summary}` };
+      });
+      await ctx.host.save({ collection: 'idea_changes', id: c.id, props: { ...c.props, undone: true } });
+      return out;
+    },
+
+    /** Write what was settled as a note (Ideas/<title>), linked to the board. */
+    async wrap_up(args: any, ctx: any) {
+      const idea = await ideaFor(args, ctx);
+      const path = `Ideas/${String(idea.props.title).replace(/[\\/:*?"<>|#^[\]]+/g, ' ').trim().slice(0, 80) || idea.id}`;
+      const body = `${summaryOf(idea, str(args?.summary))}\n\n[Open the board](#/p/ideaboard/idea/${idea.id})\n`;
+      await ctx.host.save({ collection: 'notes', id: path, props: {}, body });
+      return { note: path };
+    },
+
+    /**
+     * The user takes an idea into a workspace: it is planned there (its board kept
+     * as decided) and the PM is told to turn it into work. `fresh`: a workspace just
+     * started from it, whose PM already starts from the idea.
+     */
+    async move(args: any, ctx: any) {
+      if (isAgent(ctx)) fail('the user moves an idea to a workspace, from its board');
+      const idea = (await ctx.host.get('ideas', str(args?.idea))) ?? fail('there is no such idea');
+      if (idea.props.status === 'planned') fail(`“${idea.props.title}” is planned already`);
+      const ws = (await ctx.host.get('workspaces', str(args?.workspace))) ?? fail('there is no such workspace');
+      const from = idea.props.level === 'home' ? 'home' : undefined;
+      const moved = await ctx.host.save({ collection: 'ideas', id: idea.id, props: { ...idea.props, workspace: ws.id, level: 'workspace', status: 'planned', plannedAt: now().slice(0, 10), ...(from ? { from } : {}) }, ifHash: idea.hash });
+      // its changes and files follow it into the workspace's folder
+      for (const c of ['idea_changes', 'idea_files']) for (const r of await ctx.host.query(c, { idea: idea.id }, { limit: 1000 })) await ctx.host.save({ collection: c, id: r.id, props: r.props, ifHash: r.hash });
+      if (args?.fresh !== true) {
+        const what = summaryOf(moved);
+        await ctx.host.post({
+          scope: `workspaces/${ws.id}`,
+          text: `${from ? `The idea “${idea.props.title}” moved here from Home` : `The idea “${idea.props.title}” is to be done here`}. [Its board](#/p/ideaboard/idea/${idea.id})`,
+          wake: `the user took the idea “${idea.props.title}” into this workspace to be done. What was settled on its board:\n\n${cut(what, 3000)}\n\nTake it in: add it to the Brief with write_brief, then post your approach in a few lines (how you would do it, and in what order). When the approach is clear, plan it as new phases with plan.propose (plan.revise while a plan is under way), each card with its acceptance criteria. If the idea is too thin to plan, ask the user first.`,
+        });
+      }
+      return { idea: idea.id, workspace: ws.id, status: 'planned' };
+    },
+  },
+};

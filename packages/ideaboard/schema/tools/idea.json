@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "idea": {
+      "type": "string",
+      "description": "The idea's id (by default the idea you are on)"
+    }
+  }
+}

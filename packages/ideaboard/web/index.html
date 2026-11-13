@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Idea</title>
+<script>
+  // Excalidraw loads its fonts from beside this page, not from a CDN
+  window.EXCALIDRAW_ASSET_PATH = new URL('./', location.href).href;
+</script>
+<style>
+  html, body, #root { margin: 0; height: 100%; }
+  body { background: var(--bg, #0a0a0a); color: var(--text, #e5e5e5); font: 14px/1.45 var(--font, system-ui, sans-serif); overflow: hidden; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="module" src="./src/main.tsx"></script>
+</body>
+</html>

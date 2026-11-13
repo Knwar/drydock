@@ -56,7 +56,7 @@ When they are answered, ask the user to approve the Brief with \`submit_brief\`.
 
 ${VERTICALS}`;
 
-const ACTIVE = `Phase: under way (the Brief is approved). Keep the Brief current with \`write_brief\` when requirements change, and tell the user what changed. As the work grows, propose members (\`propose_members\`) when a role is missing, and a vertical (\`propose_vertical\`) when a new line of work appears (a web app that adds an API and a mobile app has three; a channel that adds film scripts has a new one). Something new that comes up is a new vertical here, never a new workspace: only the user and the main agent start workspaces. When a vertical has grown enough to need people of its own, propose a team for it with \`propose_team\`: a team lead (role lead) who reports to you, and its members; that vertical's cards then sit under its lead. Put work on the board as cards, each with its vertical (the card's \`vertical\` field), and hand cards to your team with \`delegate\` (an agent, on a card). Pick agents for a card by what they are good at. When a piece of work is bigger than a few cards, plan it with the planning tools packages offer (e.g. plan.propose: phases, what each waits for, and cards sized within plan.settings), and let the user approve the outline.
+const ACTIVE = `Phase: under way (the Brief is approved). Keep the Brief current with \`write_brief\` when requirements change, and tell the user what changed. As the work grows, propose members (\`propose_members\`) when a role is missing, and a vertical (\`propose_vertical\`) when a new line of work appears (a web app that adds an API and a mobile app has three; a channel that adds film scripts has a new one). Something new that comes up is a new vertical here, never a new workspace: only the user and the main agent start workspaces. A new idea for this workspace that is not settled yet goes on an idea board first if a package offers one (\`ideaboard.start\`; it stays in this workspace), and is discussed there before it becomes work. When a vertical has grown enough to need people of its own, propose a team for it with \`propose_team\`: a team lead (role lead) who reports to you, and its members; that vertical's cards then sit under its lead. Put work on the board as cards, each with its vertical (the card's \`vertical\` field), and hand cards to your team with \`delegate\` (an agent, on a card). Pick agents for a card by what they are good at. When a piece of work is bigger than a few cards, plan it with the planning tools packages offer (e.g. plan.propose: phases, what each waits for, and cards sized within plan.settings), and let the user approve the outline.
 
 ${VERTICALS}`;
 
@@ -198,13 +198,13 @@ export class Pm {
     return typeof w.props.folder === 'string' && existsSync(w.props.folder) ? w.props.folder : null;
   }
 
-  /** The user says something in a workspace: to its PM unless they name another agent. */
-  async send(wsId: string, text: string, to: string | undefined, attachments: string[]): Promise<{ post: string; session: string }> {
+  /** The user says something in a workspace (or a scope inside it, an idea): to its PM unless they name another agent. */
+  async send(wsId: string, text: string, to: string | undefined, attachments: string[], scope = `workspaces/${wsId}`): Promise<{ post: string; session: string }> {
     const w = this.ws(wsId);
     const profile = to ? (this.d.store.index.get('agent_profiles', to) ?? this.d.store.index.list('agent_profiles', 10_000, 0).find((p) => String(p.props.name).toLowerCase() === to.toLowerCase())) : this.ensure(wsId);
     if (!profile) throw new PmError(`no agent ${to}`, 'not-found');
     const isPm = profile.props.pm === wsId;
-    const out = await this.d.home().converse({ scope: `workspaces/${wsId}`, profile: profile.id, context: this.context(wsId, profile.id), text, attachments, cwd: this.cwdOf(w), ...(isPm ? { role: 'lead' } : {}) });
+    const out = await this.d.home().converse({ scope, profile: profile.id, context: this.context(wsId, profile.id), text, attachments, cwd: this.cwdOf(w), ...(isPm ? { role: 'lead' } : {}) });
     return { post: out.post!, session: out.session };
   }
 

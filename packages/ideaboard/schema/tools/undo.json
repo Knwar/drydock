@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "required": [
+    "change"
+  ],
+  "properties": {
+    "change": {
+      "type": "string",
+      "description": "The change's id"
+    }
+  }
+}

@@ -76,6 +76,42 @@ agent({ name: 'fake' })
     await say(prompt);
     await say(`\ncontext blocks=${texts.length - 1} cwd=${cwd} key=${process.env.ANTHROPIC_API_KEY ? 'set' : 'unset'} mcp=${mcp ? 'drydock' : 'none'}`);
     await say(`\nsystem=${system ? system.slice(0, 60).replace(/\n/g, ' ') : 'none'} preamble=${texts.slice(0, -1).some((t) => t.includes('You are ')) ? 'yes' : 'no'} model=${model} mode=${mode}`);
+    // the Ideaboard: start an idea and fill it (idea-start:Title), what the board told it (board-brief), add more (board-add),
+    // try the user's items (board-touch-user:id), take one off without and with a reason (board-remove:id), record decisions (board-decide)
+    if (/(idea-start:|board-brief|board-add|board-touch-user:|board-remove:|board-decide)/.test(said)) {
+      const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
+      const show = (r: any) => r.error ?? JSON.stringify(r.result);
+      const st = /idea-start:(\S+)/.exec(said);
+      if (st) {
+        const r = await tool('ideaboard.start', { title: st[1].replace(/_/g, ' '), question: 'Is it worth doing?' });
+        const q = r.result?.question;
+        const a = r.result ? await tool('ideaboard.add', { idea: r.result.idea, items: [{ kind: 'note', text: 'Regulars ask for parts', ref: 'n' }, { kind: 'source', text: 'Online buyers can cancel within 14 days', url: 'https://www.gov.uk/', source: 'gov.uk', ref: 's' }, { kind: 'option', text: 'Click and collect', near: q, ref: 'o' }], links: [{ from: q, to: 'o', label: 'one way' }, { from: 's', to: 'o' }] }) : r;
+        await say(`\nStarted: ${show(r)} / ${show(a)}`);
+      }
+      if (said.includes('board-brief')) await say(`\nBoard: ${texts.slice(0, -1).find((t) => t.includes('on its board')) ?? 'none'}`);
+      if (said.includes('board-add')) {
+        const r = await tool('ideaboard.add', { items: [{ kind: 'risk', text: 'Stock ties up cash' }, { kind: 'frame', text: 'Research', ref: 'f' }, { kind: 'source', text: 'Chains deliver fast', in: 'f' }] });
+        await say(`\nAdded: ${show(r)}`);
+      }
+      for (const m of said.matchAll(/board-touch-user:(\S+)/g)) {
+        const u = await tool('ideaboard.update', { items: [{ id: m[1], text: 'Mine now' }] });
+        const r = await tool('ideaboard.remove', { ids: [m[1]], why: 'Not needed' });
+        await say(`\nTouched: ${show(u)} / ${show(r)}`);
+      }
+      for (const m of said.matchAll(/board-remove:(\S+)/g)) {
+        const bare = await tool('ideaboard.remove', { ids: [m[1]] });
+        const r = await tool('ideaboard.remove', { ids: [m[1]], why: 'Tyres are too bulky to post' });
+        await say(`\nRemoved: ${show(bare)} / ${show(r)}`);
+      }
+      if (said.includes('board-decide')) {
+        const board = (await tool('ideaboard.read', {})).result;
+        const option = board.items.find((i: any) => i.kind === 'option');
+        const a = await tool('ideaboard.decide', { item: option.id });
+        const b = await tool('ideaboard.decide', { text: 'Which supplier?', open: true });
+        await say(`\nDecided: ${show(a)} / ${show(b)}`);
+      }
+      return { stopReason: 'end_turn' };
+    }
     // on a card: what Board told it (card-brief), tick or untick criteria (check:2, uncheck:1), try to tick by saving the card, or finish it
     if (/(card-brief|check:\d|tick-by-save|finish-card)/.test(said)) {
       const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });

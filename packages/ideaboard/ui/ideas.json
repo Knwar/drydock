@@ -1,0 +1,28 @@
+{
+  "root": {
+    "type": "stack",
+    "children": [
+      { "type": "heading", "level": 1, "text": "Ideaboard" },
+      { "type": "text", "text": "Ideas you talk through with Drydock, each on a board of its own. When one makes sense, take it into a workspace from its board.", "muted": true },
+      { "type": "row", "children": [
+        { "type": "button", "label": "New idea", "variant": "primary",
+          "action": { "type": "tool", "tool": "ideaboard.start", "args": { "title": "New idea" },
+            "then": { "type": "navigate", "page": "idea", "params": ["{{result.idea}}"] } } }
+      ] },
+      { "type": "card", "title": "On Home", "children": [
+        { "type": "table",
+          "data": { "method": "entities.query", "params": { "collection": "ideas", "where": { "level": "home" } } },
+          "columns": [ { "label": "Idea", "value": "{{item.props.title}}" }, { "label": "", "value": "{{item.props.summary}}" } ],
+          "rowAction": { "type": "navigate", "page": "idea", "params": ["{{item.id}}"] },
+          "empty": "No ideas yet. Float one with Drydock on Home, or start one here." }
+      ] },
+      { "type": "card", "title": "In workspaces", "children": [
+        { "type": "table",
+          "data": { "method": "entities.query", "params": { "collection": "ideas", "where": { "level": "workspace" } } },
+          "columns": [ { "label": "Idea", "value": "{{item.props.title}}" }, { "label": "Status", "value": "{{item.props.status}}" } ],
+          "rowAction": { "type": "navigate", "page": "idea", "params": ["{{item.id}}"] },
+          "empty": "None yet." }
+      ] }
+    ]
+  }
+}

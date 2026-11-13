@@ -132,6 +132,13 @@ function workspaceCall<T>(fn: () => T): T {
 }
 
 /** Who called a package's tool, as the tool sees it: an agent with what it is where it works. */
+/** Where a scope's conversation is: the workspace it is in (its PM answers), or none (the main agent). The scope must exist. */
+function chatPlace(scope: string, s: Services): string | null {
+  if (scope === 'home') return null;
+  scopeCall(() => s.scopes.check(scope));
+  return s.scopes.workspaceOf(scope);
+}
+
 function toolCaller(p: Principal, s: Services): ToolCaller {
   const c = callerOf(p);
   if (c.kind !== 'agent') return { kind: c.kind };
@@ -597,6 +604,16 @@ Answer with one JSON object and nothing else:
   },
 
   'home.feed': ({ scope, limit }, p, s) => (readable(p, 'posts'), s.home.feed(scope, limit)),
+  'chat.send': ({ scope, text, to, attachments }, _p, s) => {
+    const ws = chatPlace(scope, s);
+    return ws ? pmCall(() => agentCall(() => s.pm.send(ws, text, to, attachments, scope))) : homeCall(() => agentCall(() => s.home.send(text, to, attachments, scope)));
+  },
+  'chat.agent': ({ scope }, _p, s) => {
+    const ws = chatPlace(scope, s);
+    const p = ws ? pmCall(() => s.pm.ensure(ws)) : s.store.index.get('agent_profiles', 'main');
+    if (!p) throw new Fault(ErrorCode.NotFound, 'no agent answers there');
+    return { profile: p.id, name: String(p.props.name) };
+  },
   'home.send': ({ text, to, attachments }, _p, s) => homeCall(() => agentCall(() => s.home.send(text, to, attachments))),
   'home.attach': ({ name, data }, _p, s) => ({ path: s.home.attach(name, data) }),
   'home.digest': (_params, _p, s) => ({ text: s.home.digest() }),

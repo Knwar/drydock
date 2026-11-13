@@ -1,0 +1,15 @@
+{
+  "name": "@drydock/ideaboard-web",
+  "private": true,
+  "type": "module",
+  "description": "The Ideaboard package's whiteboard (Excalidraw), built into ../ui/board. Only needed to change the board; the built files ship with the package.",
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "vite": "^6.4.5"
+  }
+}

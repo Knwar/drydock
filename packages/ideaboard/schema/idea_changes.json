@@ -1,0 +1,15 @@
+{
+  "name": "idea_changes",
+  "title": "Idea board changes",
+  "version": 1,
+  "fields": {
+    "idea": { "type": "relation", "collection": "ideas", "required": true, "description": "The idea" },
+    "scope": { "type": "text", "required": true, "description": "ideas/<id>: kept where the idea is" },
+    "at": { "type": "date", "required": true, "description": "When" },
+    "by": { "type": "text", "required": true, "description": "Who: an agent's name, or You" },
+    "kind": { "type": "select", "options": ["add", "update", "remove", "connect", "disconnect", "decide", "undo"], "required": true, "description": "What was done" },
+    "summary": { "type": "text", "required": true, "description": "What changed, in a line" },
+    "why": { "type": "text", "description": "Why (a removal says why)" },
+    "undone": { "type": "boolean", "description": "Undone since" }
+  }
+}

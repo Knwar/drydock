@@ -8,8 +8,10 @@
 //   frame → shell  { drydock: 'call', id, method, params }
 //                  { drydock: 'navigate', page, params }
 //                  { drydock: 'height', px }           fit the frame to the content
+//                  { drydock: 'newWorkspace', draft, then }  open the new-workspace form filled in; then call the tool with its id
 import { useEffect, useRef, useState } from 'react';
 import { onChange } from '../lib/api';
+import { setPendingWorkspace } from '../lib/pending';
 import { go } from '../lib/router';
 import { clientFor, findPage, pageRoute, useUi } from '../lib/ui';
 
@@ -21,7 +23,7 @@ function theme(): Record<string, string> {
   return Object.fromEntries(TOKENS.map((t) => [t, style.getPropertyValue(`--${t}`).trim()]));
 }
 
-export function Frame({ pkg, source, params, context }: { pkg: string; source: string; params: string[]; context: Record<string, unknown> }) {
+export function Frame({ pkg, source, params, context, fill = false }: { pkg: string; source: string; params: string[]; context: Record<string, unknown>; fill?: boolean }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const ui = useUi();
   const uiRef = useRef(ui.data);
@@ -49,6 +51,12 @@ export function Frame({ pkg, source, params, context }: { pkg: string; source: s
         if (page) go(...pageRoute(page.package, page.id, Array.isArray(m.params) ? m.params.map(String) : []));
       } else if (m.drydock === 'height' && typeof m.px === 'number') {
         setHeight(Math.max(200, Math.min(m.px, 4000)));
+      } else if (m.drydock === 'newWorkspace' && m.draft && typeof m.draft === 'object') {
+        const d = m.draft as Record<string, unknown>;
+        const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 20_000) : undefined);
+        const then = m.then && typeof m.then.tool === 'string' ? { tool: m.then.tool as string, args: (m.then.args && typeof m.then.args === 'object' ? m.then.args : {}) as Record<string, unknown> } : undefined;
+        setPendingWorkspace({ pkg, draft: { name: str(d.name), description: str(d.description), context: str(d.context) }, then });
+        go('workspaces', 'new');
       }
     };
     const onLoad = () => post({ drydock: 'init', ...init.current, scheme: document.documentElement.dataset.theme ?? 'dark', theme: theme() });
@@ -68,7 +76,7 @@ export function Frame({ pkg, source, params, context }: { pkg: string; source: s
       title={`${pkg} view`}
       src={`/pkg/${encodeURIComponent(pkg)}/${source.split('/').map(encodeURIComponent).join('/')}`}
       sandbox="allow-scripts allow-forms"
-      style={{ width: '100%', height, border: 0, display: 'block', background: 'transparent' }}
+      style={{ width: '100%', height: fill ? '100%' : height, border: 0, display: 'block', background: 'transparent' }}
     />
   );
 }

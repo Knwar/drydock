@@ -1,0 +1,51 @@
+{
+  "type": "object",
+  "required": [
+    "items"
+  ],
+  "properties": {
+    "idea": {
+      "type": "string",
+      "description": "The idea's id (by default the idea you are on)"
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "note",
+              "question",
+              "source",
+              "option",
+              "risk",
+              "point"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "near": {
+            "type": "string",
+            "description": "Move it beside this item"
+          },
+          "in": {
+            "type": "string",
+            "description": "Move it into this frame"
+          }
+        }
+      }
+    }
+  }
+}

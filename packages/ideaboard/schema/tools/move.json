@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "required": [
+    "idea",
+    "workspace"
+  ],
+  "properties": {
+    "idea": {
+      "type": "string"
+    },
+    "workspace": {
+      "type": "string"
+    },
+    "fresh": {
+      "type": "boolean",
+      "description": "A workspace just started from it: its PM already starts from the idea"
+    }
+  }
+}

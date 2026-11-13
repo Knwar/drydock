@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "properties": {
+    "idea": {
+      "type": "string",
+      "description": "The idea's id (by default the idea you are on)"
+    },
+    "summary": {
+      "type": "string",
+      "description": "A short opening paragraph for the note: where the discussion got to"
+    }
+  }
+}

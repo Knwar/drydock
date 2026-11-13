@@ -236,6 +236,9 @@
               ],
               "additionalProperties": false
             },
+            "chat": {
+              "type": "string"
+            },
             "package": {
               "type": "string"
             }

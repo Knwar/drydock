@@ -67,8 +67,10 @@ export const Contribution = z.object({
   view: ViewSpec.optional(),
   /** on a link: a + button beside it; on a command: what it does */
   action: Action.optional(),
-  /** on a sidebar link: items listed under it */
+  /** on a sidebar link: items listed under it; on a workspace section: shown only while it lists something ({{workspace}} is the workspace) */
   list: SidebarList.optional(),
+  /** on a page: the scope whose conversation shows beside it (a template over {{params.0}}…); the page then fills the window */
+  chat: z.string().optional(),
 });
 export type Contribution = z.infer<typeof Contribution>;
 

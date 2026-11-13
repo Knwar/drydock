@@ -193,8 +193,10 @@ export class ApiServer {
       'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
       'cache-control': 'no-cache',
       // a sandboxed page has an opaque origin, so 'self' names nothing for it in Chrome: its own ui/ folder is named outright (the gate checked the host)
-      'content-security-policy': `sandbox allow-scripts allow-forms; default-src 'self'; script-src 'self' 'unsafe-inline' ${own}; style-src 'self' 'unsafe-inline' ${own}; img-src 'self' ${own} data:; connect-src 'none'; frame-ancestors 'self'`,
+      'content-security-policy': `sandbox allow-scripts allow-forms; default-src 'self'; script-src 'self' 'unsafe-inline' ${own}; style-src 'self' 'unsafe-inline' ${own}; img-src 'self' ${own} data: blob:; font-src ${own} data:; connect-src 'none'; frame-ancestors 'self'`,
       'x-content-type-options': 'nosniff',
+      // fonts and module scripts are fetched with CORS, and the sandboxed page's origin is opaque: a package's own ui/ files are public to it (the gate let only script, style, image and font requests through)
+      ...(['.woff2', '.js', '.css'].includes(extname(file)) ? { 'access-control-allow-origin': '*' } : {}),
     });
     res.end(readFileSync(file));
   }

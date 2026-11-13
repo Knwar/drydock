@@ -1,0 +1,116 @@
+# Ideaboard: ideas talked through with an agent on a whiteboard, as in a
+# meeting room. On Home the main agent talks an idea through; in a workspace,
+# its PM. The agent keeps the board as it goes (adds, links, rewords, takes
+# off, with every change kept and undoable; never the user's own items),
+# records decisions and wraps up into a note. When an idea makes sense, the
+# user takes it into a workspace (one there is, or a new one), whose PM turns
+# it into phases. The board is Excalidraw (MIT), built into ui/board.
+name: ideaboard
+version: 0.1.0
+description: Ideas talked through with an agent on a whiteboard, then taken into a workspace.
+hostApi: ">=0.1 <1"
+
+collections:
+  - schema/ideas.json
+  - schema/idea_changes.json
+  - schema/idea_files.json
+
+capabilities:
+  collections:
+    read: [ideas, idea_changes, idea_files, sessions, workspaces]
+    write: [ideas, idea_changes, idea_files, notes]
+  post: true
+
+hooks:
+  # an agent on an idea is told what is on its board, and how to keep it
+  - point: agent.run.before
+
+provides:
+  scopes:
+    # an idea is a scope: its conversation is there; in a workspace, it sits under it
+    - collection: ideas
+      title: title
+      parent: { field: workspace, collection: workspaces }
+
+# the board is the meeting's whiteboard: agents keep it as they talk, without asking each time; every change can be undone
+tools:
+  - name: ideaboard.start
+    ask: false
+    schema: schema/tools/start.json
+    description: "Start an idea on the Ideaboard when the user floats one: its title and the question at its heart. Started by the main agent it is on Home; by an agent in a workspace, in that workspace. Returns its id and link."
+  - name: ideaboard.read
+    ask: false
+    schema: schema/tools/idea.json
+    description: "What is on an idea's board: its items (id, kind, text, who put it there, frame, url, decided), the links between them, and its decisions."
+  - name: ideaboard.summary
+    ask: false
+    schema: schema/tools/idea.json
+    description: "What was settled on an idea's board, as Markdown: decisions, open questions, options, risks, sources, notes."
+  - name: ideaboard.add
+    ask: false
+    schema: schema/tools/add.json
+    description: "Put things on an idea's board: notes, questions, sources (with url), options, risks, points, plain text, frames; near an item or in a frame (placed where they fit), with links between them."
+  - name: ideaboard.update
+    ask: false
+    schema: schema/tools/update.json
+    description: "Reword, change the kind of, or move (near an item, into a frame) your own items on the board. Never the user's."
+  - name: ideaboard.connect
+    ask: false
+    schema: schema/tools/connect.json
+    description: "Draw arrows between items on the board (any items), with a label if it helps."
+  - name: ideaboard.disconnect
+    ask: false
+    schema: schema/tools/ids.json
+    description: "Take your own arrows off the board."
+  - name: ideaboard.remove
+    ask: false
+    schema: schema/tools/ids.json
+    description: "Take your own items off the board, saying why (the board shows it, with Undo). Never the user's."
+  - name: ideaboard.decide
+    ask: false
+    schema: schema/tools/decide.json
+    description: "Record what the user decided (marking the item it is about), or an open question (open: true); settle an open question, or drop one."
+  - name: ideaboard.undo
+    ask: false
+    schema: schema/tools/undo.json
+    description: "Undo a change to a board (an agent: only its own)."
+  - name: ideaboard.wrap_up
+    ask: false
+    schema: schema/tools/wrap_up.json
+    description: "Write what was settled on the board as a note (Ideas/<title>): decisions, open questions, options, risks, sources, notes, with a link to the board."
+  - name: ideaboard.move
+    schema: schema/tools/move.json
+    description: "The user takes an idea into a workspace, from its board: it is planned there, and the workspace's PM turns it into phases."
+
+ui:
+  - slot: shell.sidebar
+    id: ideaboard
+    label: Ideaboard
+    order: 5
+    page: ideas
+    action: { type: navigate, page: ideas }
+    list:
+      data: { method: entities.query, params: { collection: ideas, where: { level: home, status: open } } }
+      label: "{{item.props.title}}"
+      page: idea
+      params: ["{{item.id}}"]
+  - slot: shell.pages
+    id: ideas
+    label: Ideaboard
+    view: { kind: catalog, source: ui/ideas.json }
+  - slot: shell.pages
+    id: idea
+    label: Idea
+    view: { kind: iframe, source: ui/board/index.html }
+    chat: "ideas/{{params.0}}"
+  # a workspace's ideas: the section shows once one is floated there
+  - slot: workspace.tabs
+    id: workspace-ideas
+    label: Ideas
+    order: 30
+    view: { kind: catalog, source: ui/ws-ideas.json }
+    list:
+      data: { method: entities.query, params: { collection: ideas, where: { workspace: "{{workspace}}" } } }
+      label: "{{item.props.title}}"
+      page: idea
+      params: ["{{item.id}}"]
