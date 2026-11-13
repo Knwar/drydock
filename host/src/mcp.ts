@@ -4,10 +4,10 @@
 // `drydock mcp add <name>`), so the daemon decides what the agent may do and
 // every hook runs as for anyone else.
 //
-// Tools: the core's (search; records; notes with folders, links and tags; the
-// hook catalog) and every tool of every started package the connection may
-// call, under its own name (board.move). When packages are turned on or
-// off, the client is told the list changed.
+// Tools: the core's (search; records; notes with folders, links and tags;
+// skills; the hook catalog) and every tool of every started package the
+// connection may call, under its own name (board.move). When packages are
+// turned on or off, the client is told the list changed.
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js';
@@ -60,6 +60,11 @@ const CORE: Tool[] = [
     name: 'package_guide',
     description: 'How to build a Drydock package: the package.yaml format, hooks, UI slots and views, tools, permissions, and how to check it. Read this before building one.',
     inputSchema: object({}),
+  },
+  {
+    name: 'skill',
+    description: 'A skill to follow, by name: its instructions and the names of its other files. Call it when a skill you were given applies, before you rely on it; pass file to read one of its other files (a template, a reference).',
+    inputSchema: object({ name: str('the skill’s name'), file: str('optional: one of its other files, as listed') }, ['name']),
   },
   {
     name: 'check_package',
@@ -123,6 +128,8 @@ async function core(api: Client, name: string, a: Record<string, any>): Promise<
       return api.call('entities.backlinks', { collection: a.collection, id: a.id });
     case 'package_guide':
       return { guide: readFileSync(GUIDE, 'utf8') };
+    case 'skill':
+      return api.call('skills.load', { name: String(a.name ?? ''), ...(a.file ? { file: String(a.file) } : {}) });
     case 'check_package':
       return api.call('packages.check', { source: a.path });
     case 'hook_points':

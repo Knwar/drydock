@@ -128,6 +128,13 @@ export function SessionView({ id }: { id: string }) {
   const [pending, setPending] = useState<PendingPermission[]>([]);
   const [prompt, setPrompt] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // the skill its agent was given, to say whether this session used it
+  const profileId = (rec.data as Entity | null | undefined)?.props.profile as string | undefined;
+  const assigned = useQuery(async () => {
+    const p = profileId ? await api.call('entities.get', { collection: 'agent_profiles', id: profileId }) : null;
+    const sk = p?.props.skill ? await api.call('entities.get', { collection: 'skills', id: String(p.props.skill) }) : null;
+    return sk ? String(sk.props.name) : null;
+  }, [profileId], ['agent_profiles']);
 
   useEffect(() => {
     let alive = true;
@@ -173,6 +180,10 @@ export function SessionView({ id }: { id: string }) {
         {s.props.worktree ? <span className="mono">branch {String(s.props.worktree)}</span> : null}
         {typeof s.props.contextTokens === 'number' && <span>{s.props.contextTokens.toLocaleString()} tokens in context</span>}
         {Number(s.props.contextChars) > 0 && <span title={(s.props.contextSources as string[] | undefined)?.join(', ')}>{Number(s.props.contextChars).toLocaleString()} characters of context from packages</span>}
+        {((s.props.skills as string[] | undefined) ?? []).length > 0 && <span>skill {(s.props.skills as string[]).join(', ')}</span>}
+        {assigned.data && !((s.props.skills as string[] | undefined) ?? []).includes(assigned.data) && Number(s.props.turns) > 0 && (
+          <span style={{ color: 'var(--a-fg)' }} title="Its agent was given this skill, but it has not opened it in this session">skill {assigned.data} not opened</span>
+        )}
       </div>
       <div className="stack">
         {entries.map((e, i) => <Entry key={i} e={e} />)}

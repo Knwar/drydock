@@ -35,7 +35,7 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
   name: 'sessions',
   title: 'Agent sessions',
   owner: 'core',
-  version: 4,
+  version: 5,
   views: [],
   fields: {
     title: { type: 'text', required: true, multiple: false, description: 'The first prompt, shortened' },
@@ -57,6 +57,7 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
     cost: { type: 'number', required: false, multiple: false, description: 'Cost so far in US dollars, when the agent reports it' },
     contextChars: { type: 'number', required: true, multiple: false, description: 'Characters packages added through agent.run.before' },
     contextSources: { type: 'text', required: false, multiple: true, description: 'Packages that added context' },
+    skills: { type: 'text', required: false, multiple: true, description: 'Skills it was given in its instructions or opened with the skill tool' },
     error: { type: 'text', required: false, multiple: false, description: 'Why it failed' },
   },
 };

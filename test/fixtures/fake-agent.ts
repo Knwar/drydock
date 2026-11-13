@@ -302,6 +302,12 @@ agent({ name: 'fake' })
       const out = await res.json();
       await say(`\nWrote: ${out.error ? out.error.message : out.result.id}`);
     }
+    // use-skill:<name>[:<file>]: open a skill with the skill tool, as the MCP server would
+    const useSkill = /use-skill:([\w-]+)(?::([\w./-]+))?/.exec(said);
+    if (useSkill) {
+      const r = await drydock('skills.load', { name: useSkill[1], ...(useSkill[2] ? { file: useSkill[2] } : {}) });
+      await say(`\nSkill: ${r.error ? `refused: ${r.error}` : `${r.name} [${r.files.join(',')}] ${r.text.slice(0, 40)}`}`);
+    }
     if (said.includes('slow')) {
       await new Promise<void>((r) => (cancelled = r));
       return { stopReason: 'cancelled' };

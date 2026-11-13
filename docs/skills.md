@@ -16,7 +16,8 @@
 - [x] **Install with a check first:** a folder, `owner/repo`, a GitHub folder URL or a git URL is fetched into `~/.drydock/skills-staging/`, every skill in it is checked, and only the ones the user picks are copied into Claude Code's, Codex's, Gemini CLI's or the shared folder, approved as checked; a skill that changed after its check is refused
 - [x] **AI review:** the default agent (or one named) reads the skill and answers safe, caution or dangerous with a summary and concerns. It runs with no Drydock tools and every permission refused, the skill's text is passed as data between markers with hidden characters made visible, and Drydock's own findings are included. The review is kept with the fingerprint it read, and marked stale when the skill changes. Verified with real Claude Code on `import-memory`
 - [x] **The tab** (built in, Settings › Skills): totals (skills, active, needing attention, breaking the spec), agent filter, needs-attention / not approved / breaks the spec / off, search, one row per skill with risk, spec, review state and a switch; a page per skill with its source, author, folder, fingerprint, findings with file, line and excerpt, the AI review, spec issues and its files. Skill text is shown as text, never as HTML
-- [x] Tests: `host/src/skill-checks.test.ts`, `test/skills.test.ts`
+- [x] **Serving skills to agents:** the `skill` tool (Drydock's MCP server; `skills.load`) returns a skill's instructions, or one of its files, by name, for every engine. Refused when the skill is off, changed since its check, or flagged high or critical risk without the user's approval. An agent's own skill is pasted into its instructions when short (`docs/agents.md`)
+- [x] Tests: `host/src/skill-checks.test.ts`, `test/skills.test.ts`, `test/profiles.test.ts` (the skill tool)
 
 ## Ideas for later
 

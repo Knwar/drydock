@@ -1,0 +1,44 @@
+{
+  "access": "granted",
+  "description": "A skill to follow, by name: its instructions (SKILL.md) and the names of its other files; with `file`, one of those files. Refused when the skill is off, changed since it was checked, or flagged high risk and not approved by the user.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "file": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string"
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "name",
+      "text",
+      "files"
+    ],
+    "additionalProperties": false
+  }
+}

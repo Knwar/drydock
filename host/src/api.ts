@@ -544,6 +544,11 @@ const HANDLERS: Handlers = {
     }),
   'skills.install': ({ stage, dirs, target }, _p, s) => skillCall(() => s.skills.install(stage, dirs, target)),
   'skills.discard': ({ stage }, _p, s) => (s.skills.discard(stage), { ok: true as const }),
+  'skills.load': ({ name, file }, p, s) => {
+    const out = skillCall(() => s.skills.load(name, file));
+    if (p.kind === 'agent' && p.id.startsWith('session:')) s.agents.usedSkill(p.id.slice('session:'.length), out.name);
+    return out;
+  },
 
   'skills.review': async ({ id, option }, _p, s) => {
     const skill = skillCall(() => s.skills.reviewText(id));

@@ -234,6 +234,12 @@ export const METHODS = {
   ),
   'skills.install': m('owner', 'Install staged skills into an agent’s skills folder, approved as they were checked.', z.object({ stage: z.string(), dirs: z.array(z.string()).min(1), target: z.enum(['claude', 'codex', 'gemini', 'shared']) }), z.object({ installed: z.array(z.string()) })),
   'skills.discard': m('owner', 'Throw a staging away.', z.object({ stage: z.string() }), z.object({ ok: z.literal(true) })),
+  'skills.load': m(
+    'granted',
+    'A skill to follow, by name: its instructions (SKILL.md) and the names of its other files; with `file`, one of those files. Refused when the skill is off, changed since it was checked, or flagged high risk and not approved by the user.',
+    z.object({ name: z.string().min(1), file: z.string().optional() }),
+    z.object({ name: z.string(), text: z.string(), files: z.array(z.string()) }),
+  ),
 
   'profiles.save': m('owner', 'Create or change an agent: its soul (written to Agents/<Name>/SOUL.md), engine, model, autonomy, skill, folder, budget and approval.', ProfileInput, Entity),
   'profiles.get': m(

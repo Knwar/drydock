@@ -380,6 +380,42 @@ export class Skills {
     return { text: f.text, size: f.size, binary: f.binary };
   }
 
+  /** The record of a skill an agent asks for, by id or name: an active one, the user's approved one first. */
+  find(nameOrId: string) {
+    const all = this.d.store.index.list('skills', 5000, 0);
+    const byId = all.find((r) => r.id === nameOrId);
+    if (byId) return byId;
+    const named = all.filter((r) => String(r.props.name).toLowerCase() === nameOrId.toLowerCase());
+    return named.find((r) => r.props.active && r.props.review === 'approved') ?? named.find((r) => r.props.active) ?? named[0] ?? null;
+  }
+
+  /**
+   * A skill for an agent to follow: its instructions (SKILL.md without the
+   * frontmatter) and the names of its other files, or one of those files.
+   * Refused when it is off, when it changed since it was checked (it is
+   * checked again), or when its checks found high risk the user has not
+   * approved.
+   */
+  load(nameOrId: string, file?: string): { name: string; text: string; files: string[] } {
+    const r = this.find(nameOrId);
+    if (!r) throw new SkillError(`there is no skill ${nameOrId}`, 'not-found');
+    const name = String(r.props.name);
+    if (!r.props.active) throw new SkillError(`the ${name} skill is turned off${r.props.inactiveReason ? `: ${r.props.inactiveReason}` : ''}`);
+    const dir = String(r.props.path);
+    const s = readSkill(dir);
+    if (s.hash !== r.props.hash) {
+      void this.scan();
+      throw new SkillError(`the ${name} skill changed since it was checked; it is being checked again, try in a moment`, 'conflict');
+    }
+    if ((r.props.risk === 'high' || r.props.risk === 'critical') && r.props.review !== 'approved') throw new SkillError(`the ${name} skill was flagged ${r.props.risk} risk and the user has not approved it`);
+    const files = s.files.filter((f) => f.rel !== 'SKILL.md' && !f.link).map((f) => f.rel);
+    if (!file) return { name, text: s.body.trim(), files };
+    const f = s.files.find((x) => x.rel === relative(dir, resolve(dir, file)));
+    if (!f || f.link) throw new SkillError(`${file} is not part of the ${name} skill`, 'not-found');
+    if (f.binary || f.text === null) throw new SkillError(`${file} is not a text file`);
+    return { name, text: f.text, files };
+  }
+
   /** Run Cisco's skill-scanner on one skill; its findings join Drydock's until the skill changes. */
   async deepScan(id: string): Promise<{ findings: number }> {
     const bin = findCisco(this.d.env);
