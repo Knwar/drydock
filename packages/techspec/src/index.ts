@@ -30,6 +30,30 @@ function missing(text: string, size: 'note' | 'full'): string[] {
   return HEADINGS[size].filter((group) => !heads.some((h) => group.some((g) => h.startsWith(g.toLowerCase())))).map((group) => group.join(' or '));
 }
 
+/** A spec longer than this is read a section at a time: an agent's tool results are capped, and a long one is cut or spilled to a file. */
+const WHOLE_TEXT = 12_000;
+
+/** The sections of a spec's text: each heading with where its section starts and ends (up to the next heading as high or higher). */
+function sections(text: string) {
+  const lines = text.split('\n');
+  const heads = lines.flatMap((l, i) => {
+    const m = /^(#{1,4})\s+(.+?)\s*#*\s*$/.exec(l);
+    return m ? [{ level: m[1].length, heading: m[2], line: i }] : [];
+  });
+  return heads.map((h, k) => {
+    const next = heads.slice(k + 1).find((x) => x.level <= h.level);
+    const end = next ? next.line : lines.length;
+    return { ...h, end, chars: lines.slice(h.line, end).join('\n').length };
+  });
+}
+
+/** The section a name means: its heading exactly, else the first that starts with it (case aside). */
+function sectionOf(text: string, name: string) {
+  const all = sections(text);
+  const want = name.replace(/^#+\s*/, '').trim().toLowerCase();
+  return all.find((x) => x.heading.toLowerCase() === want) ?? all.find((x) => x.heading.toLowerCase().startsWith(want)) ?? fail(`there is no section "${name}"; the sections are: ${all.map((x) => x.heading).join('; ')}`);
+}
+
 const userOnly = (ctx: any) => {
   if (ctx.caller?.kind === 'agent') fail('the user decides this, not an agent');
 };
@@ -109,7 +133,9 @@ async function specContext(ctx: any, spec: any, profile: string | null): Promise
   } else if (spec.props.status === 'in_review' && !mine) {
     lines.push('You are asked to review it. Read it with techspec.read, check it against the Brief and the code, then give your verdict with techspec.review (approve, or changes with what to change, blocking first). Follow the spec-review skill.');
   }
-  if (spec.props.text) lines.push(`Its text now:\n${cut(String(spec.props.text), 6000)}`);
+  const text = String(spec.props.text ?? '');
+  if (text.length > WHOLE_TEXT) lines.push(`Its text is long (${text.length.toLocaleString('en')} characters). Its sections: ${sections(text).map((x) => x.heading).join('; ')}. Read and revise it a section at a time (section, in techspec.read and techspec.write).`);
+  else if (text) lines.push(`Its text now:\n${text}`);
   return lines.join('\n');
 }
 
@@ -183,11 +209,19 @@ export default {
       const spec = await specFor(ctx, args?.spec);
       authorOnly(ctx, spec);
       if (!['draft', 'changes'].includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: it is written while it is a draft or sent back`);
-      const text = str(args?.text) || fail('give the whole spec, in Markdown');
+      let text = str(args?.text) || fail(str(args?.section) ? 'give the section’s new text' : 'give the whole spec, in Markdown');
+      // one section: its heading stays, its body is replaced
+      if (str(args?.section)) {
+        const whole = String(spec.props.text ?? '');
+        const sec = sectionOf(whole, str(args.section));
+        const lines = whole.split('\n');
+        const body = text.replace(/^#{1,4}\s+.*\n?/, '').replace(/\n+$/, '');
+        text = [...lines.slice(0, sec.line + 1), body, '', ...lines.slice(sec.end)].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      }
       const lacks = missing(text, spec.props.size);
       if (lacks.length) fail(`a ${spec.props.size === 'note' ? 'design note' : 'full spec'} needs these headings: ${lacks.join('; ')}`);
       const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, text, ...(str(args?.summary) ? { summary: str(args.summary) } : {}), ...(ctx.caller?.kind === 'agent' ? { by: ctx.caller.name, author: ctx.caller.profile } : {}) }, ifHash: spec.hash });
-      return { spec: saved.id, words: text.split(/\s+/).length };
+      return { spec: saved.id, words: text.split(/\s+/).length, ...(str(args?.section) ? { section: str(args.section) } : {}) };
     },
 
     async decide(args: any, ctx: any) {
@@ -258,6 +292,13 @@ export default {
         spec = newest(all.filter((s: any) => IN_PROGRESS.includes(s.props.status))) ?? newest(all.filter((s: any) => s.props.status === 'approved'));
       }
       if (!spec) fail('there is no tech spec here yet');
+      const text = String(spec.props.text ?? '');
+      if (str(args?.section)) {
+        const sec = sectionOf(text, str(args.section));
+        return { id: spec.id, title: spec.props.title, status: spec.props.status, section: sec.heading, text: text.split('\n').slice(sec.line, sec.end).join('\n').trim() };
+      }
+      // a long spec comes as its outline; its sections are read one at a time (the spec's page asks for it whole)
+      const long = text.length > WHOLE_TEXT && args?.whole !== true;
       const decisions = await decisionsOf(ctx, spec.props.workspace);
       return {
         id: spec.id,
@@ -267,7 +308,9 @@ export default {
         version: spec.props.version ?? 0,
         by: spec.props.by ?? null,
         summary: spec.props.summary ?? null,
-        text: spec.props.text ?? '',
+        ...(long
+          ? { outline: sections(text).map((x) => ({ heading: `${'#'.repeat(x.level)} ${x.heading}`, chars: x.chars })), note: `The text is ${text.length.toLocaleString('en')} characters: read it a section at a time with section, and revise one with techspec.write and section.` }
+          : { text }),
         review: spec.props.verdict ? { by: spec.props.reviewer, verdict: spec.props.verdict, comments: spec.props.reviewComments } : null,
         comments: spec.props.comments ?? null,
         decisions: decisions.map((d: any) => ({ number: d.props.number, title: d.props.title, status: d.props.status, context: d.props.context, options: d.props.options ?? [], decision: d.props.decision, consequences: d.props.consequences ?? null, ...(d.props.supersededBy ? { supersededBy: d.props.supersededBy } : {}), mine: d.props.spec === spec.id })),

@@ -19,7 +19,7 @@ let sending = false;
 async function load() {
   if (!specId) return;
   try {
-    render(await tool('read', { spec: specId }));
+    render(await tool('read', { spec: specId, whole: true }));
   } catch (e) {
     document.getElementById('root').replaceChildren(el('div', { class: 'muted' }, e.message));
   }

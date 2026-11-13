@@ -36,7 +36,7 @@ Record each choice that is costly to change, or that a builder might make differ
 
 ## Working
 
-- Write the whole text each time with `techspec.write`; the tool refuses a spec missing a heading its size needs.
+- Write the whole text with `techspec.write`; the tool refuses a spec missing a heading its size needs. To revise one part, pass `section` (its heading) and only that section's text. A long spec is read a section at a time too (`techspec.read` with `section`): never copy it into files to work on it.
 - When it is done, `techspec.submit` with a summary of what it decides. The reviewer looks first, then the user.
 - Sent back: answer every comment, in the text or by saying why not, and submit again.
 - Be concrete: names, shapes, numbers. Prefer the simplest design that meets the goals; say what you left out and why.

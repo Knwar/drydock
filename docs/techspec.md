@@ -11,7 +11,8 @@ The Tech spec package (`packages/techspec`) adds the step tech companies take be
 
   One spec is in progress per workspace at a time.
 - **The architect writes it.** A spec is a scope (`specs/<id>`, under its workspace). The PM delegates it to the team's architect there, an agent with the package's `architect` skill. With no architect, the PM proposes one (`propose_members`, role senior, skill architect) or writes the spec itself.
-  - The architect writes the whole text with `techspec.write`; the tool refuses a text missing a heading its size needs.
+  - The architect writes the whole text with `techspec.write`; the tool refuses a text missing a heading its size needs. It revises one section at a time by passing `section` (its heading).
+  - A spec over 12,000 characters is read as its outline, then a section at a time (`techspec.read` with `section`). Agents' tool results are capped: a real 53,000-character spec was spilled to a file, and the agents copied it into temporary files to work on it.
   - It records each costly choice as a numbered decision with `techspec.decide`: context, options with pros and cons, the decision and why, and consequences. A decision can replace an earlier one.
   - It submits with `techspec.submit`.
 - **The reviewer, then the user.**
@@ -55,4 +56,10 @@ The Tech spec package (`packages/techspec`) adds the step tech companies take be
     - a card's agent told the decisions;
     - the requirement turned off.
   - `test/package-skills.test.ts` and `test/profiles.test.ts` cover package skills and the skill tool.
-- **Not yet run with real Claude Code.**
+- **With real Claude Code** (a throwaway library, 13 Nov 2026; a Brief for a garage's booking site, approved):
+  - The PM, told by the package, proposed an Architect (with the `architect` skill) and a Reviewer, and set out the order: spec, the user's approval, then the plan.
+  - Once the team was added and the user said go ahead, it started the spec "Booking site" (full) and delegated it to the Architect in the spec's scope.
+  - The Architect, its skill pasted in its instructions, read the Brief and researched prices on the web. It wrote a 33,000-character spec with 8 decisions (Cloudflare Workers, Neon Postgres in London, double bookings prevented by a Postgres exclusion constraint, Brevo for email and SMS, staff login through Cloudflare Access, UTC times with a London-time cron, anonymising after 12 months), then submitted it.
+  - The PM handed it to the Reviewer, which opened the `spec-review` skill itself with the `skill` tool. It sent the spec back with four blocking items (stale reminders, late-night SMS, a rate limit the free plan cannot do, and inconsistencies). The PM handed it back; the Architect revised it and resubmitted, and the Reviewer sent version 2 back again.
+  - Found and fixed: the review was longer than a wake may carry, so it failed after it was saved; and a long spec was too big to read or rewrite whole (sections, above).
+  - Not run for real: the user's approval and the plan made from it. Those are covered by the tests.

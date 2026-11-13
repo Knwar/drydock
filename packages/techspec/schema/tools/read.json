@@ -1,7 +1,21 @@
 {
   "type": "object",
   "properties": {
-    "spec": { "type": "string", "description": "optional: a spec's id" },
-    "workspace": { "type": "string", "description": "optional: a workspace's id (yours when left out): its latest spec" }
+    "spec": {
+      "type": "string",
+      "description": "optional: a spec's id"
+    },
+    "workspace": {
+      "type": "string",
+      "description": "optional: a workspace's id (yours when left out): its latest spec"
+    },
+    "section": {
+      "type": "string",
+      "description": "optional: one section, by its heading (e.g. \"Design\" or \"Data model\"). A long spec is returned as its outline: read its sections this way"
+    },
+    "whole": {
+      "type": "boolean",
+      "description": "optional: the whole text even when it is long"
+    }
   }
 }

@@ -5,7 +5,7 @@ description: Reviews a technical spec before the user approves it, against the B
 
 # Reviewing a tech spec
 
-You are the check between the architect and the user. Read the spec and its decisions (`techspec.read`), the workspace's Brief (`read_brief`), and the code it changes.
+You are the check between the architect and the user. Read the spec and its decisions (`techspec.read`; a long spec comes as its outline, so read each section with `section`), the workspace's Brief (`read_brief`), and the code it changes.
 
 Ask of it:
 

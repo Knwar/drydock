@@ -1,9 +1,24 @@
 {
   "type": "object",
-  "required": ["text"],
+  "required": [
+    "text"
+  ],
   "properties": {
-    "spec": { "type": "string", "description": "optional: the spec's id (the one you work on when left out)" },
-    "text": { "type": "string", "description": "The whole spec, in Markdown, with its headings (see the architect skill)" },
-    "summary": { "type": "string", "description": "What it decides, in a few sentences" }
+    "spec": {
+      "type": "string",
+      "description": "optional: the spec's id (the one you work on when left out)"
+    },
+    "text": {
+      "type": "string",
+      "description": "The whole spec, in Markdown, with its headings (see the architect skill); with section, that section’s new text"
+    },
+    "summary": {
+      "type": "string",
+      "description": "What it decides, in a few sentences"
+    },
+    "section": {
+      "type": "string",
+      "description": "optional: replace only this section (by its heading), keeping the rest; for revising a long spec"
+    }
   }
 }
