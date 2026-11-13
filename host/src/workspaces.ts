@@ -7,12 +7,12 @@
 //
 // A folder comes from disk, is made new, or is cloned from a git link. Git is
 // set up by default; a remote can be added at any time. Drydock never pushes.
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type DirEntry, type Entity, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
+import { TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type DirEntry, type Entity, type FileContent, type FileEntry, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
 import { newId } from './files.js';
 import { git, isRepo } from './git.js';
 import type { HookBus } from './hook-bus.js';
@@ -173,6 +173,57 @@ export class Workspaces {
       }
     };
     return { path: folder, exists, git: repo, branch: repo ? quiet(['branch', '--show-current']) : null, remote: repo ? quiet(['remote', 'get-url', 'origin']) : null };
+  }
+
+  // ── its files (read-only) ──
+
+  /** A path inside the workspace's folder, or an error: nothing outside it is shown, through `..` or a link. */
+  private inFolder(id: string, path: string): { folder: string; abs: string; rel: string } {
+    const folder = this.get(id).props.folder;
+    if (typeof folder !== 'string' || !existsSync(folder)) throw new WorkspaceError('this workspace has no folder on disk', 'not-found');
+    const abs = resolve(folder, path.replace(/^\/+/, ''));
+    if (!isInside(folder, abs)) throw new WorkspaceError('that is outside the workspace’s folder');
+    if (!existsSync(abs)) throw new WorkspaceError(`there is no ${path}`, 'not-found');
+    return { folder, abs, rel: relative(folder, abs) };
+  }
+
+  files(id: string, path: string): { path: string; entries: FileEntry[] } {
+    const { folder, abs, rel } = this.inFolder(id, path);
+    if (!statSync(abs).isDirectory()) throw new WorkspaceError(`${path} is not a folder`);
+    const entries: FileEntry[] = [];
+    for (const d of readdirSync(abs, { withFileTypes: true })) {
+      if (d.name === '.git' || d.name === '.DS_Store') continue;
+      const p = rel ? `${rel}/${d.name}` : d.name;
+      let dir = d.isDirectory();
+      let size: number | undefined;
+      try {
+        const st = statSync(join(abs, d.name));
+        dir = st.isDirectory();
+        if (!dir) size = st.size;
+      } catch {
+        continue; // a broken link
+      }
+      entries.push({ name: d.name, path: p, dir, ignored: d.name === '.drydock', ...(size !== undefined ? { size } : {}) });
+    }
+    // what git ignores shows dimmed, as in an editor
+    if (isRepo(folder) && entries.length) {
+      const out = spawnSync('git', ['check-ignore', '--stdin'], { cwd: folder, input: entries.map((e) => e.path).join('\n'), encoding: 'utf8' });
+      const ignored = new Set((out.stdout ?? '').split('\n').filter(Boolean));
+      for (const e of entries) if (ignored.has(e.path)) e.ignored = true;
+    }
+    entries.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    return { path: rel, entries };
+  }
+
+  readFile(id: string, path: string): FileContent {
+    const { abs, rel } = this.inFolder(id, path);
+    const st = statSync(abs);
+    if (st.isDirectory()) throw new WorkspaceError(`${path} is a folder`);
+    if (st.size > 1_000_000) return { path: rel, size: st.size, text: null, binary: false, tooBig: true };
+    const buf = readFileSync(abs);
+    // a NUL byte in the first 8 KB: binary, as git decides
+    const binary = buf.subarray(0, 8000).includes(0);
+    return { path: rel, size: st.size, text: binary ? null : buf.toString('utf8'), binary, tooBig: false };
   }
 
   // ── the workspace itself ──

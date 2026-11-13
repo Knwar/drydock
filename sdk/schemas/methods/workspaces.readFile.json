@@ -1,0 +1,55 @@
+{
+  "access": "owner",
+  "description": "A file in a workspace’s folder, as text (nothing for a binary file or one over 1 MB). Read-only; changes to a workspace’s files go through review.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "path": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "id",
+      "path"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "size": {
+        "type": "number"
+      },
+      "text": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "binary": {
+        "type": "boolean"
+      },
+      "tooBig": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "path",
+      "size",
+      "text",
+      "binary",
+      "tooBig"
+    ],
+    "additionalProperties": false
+  }
+}

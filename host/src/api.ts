@@ -618,6 +618,8 @@ Answer with one JSON object and nothing else:
   'workspaces.folder': ({ id }, _p, s) => workspaceCall(() => s.workspaces.folderInfo(id)),
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
+  'workspaces.files': ({ id, path }, _p, s) => workspaceCall(() => s.workspaces.files(id, path)),
+  'workspaces.readFile': ({ id, path }, _p, s) => workspaceCall(() => s.workspaces.readFile(id, path)),
   'workspaces.state': ({ id }, _p, s) => pmCall(() => s.pm.state(id)),
   'workspaces.send': ({ id, text, to, attachments }, _p, s) => pmCall(() => s.pm.send(id, text, to, attachments)),
   'workspaces.setBrief': ({ id, text }, _p, s) => pmCall(() => (s.pm.setBrief(id, text), { ok: true as const })),

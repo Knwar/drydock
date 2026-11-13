@@ -1,0 +1,67 @@
+{
+  "access": "owner",
+  "description": "What is in a folder of a workspace (its top folder when `path` is empty): folders first, then files, each marked when git ignores it. Read-only.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "path": {
+        "default": "",
+        "type": "string",
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string"
+      },
+      "entries": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "boolean"
+            },
+            "ignored": {
+              "type": "boolean",
+              "description": "git ignores it"
+            },
+            "size": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "name",
+            "path",
+            "dir",
+            "ignored"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "path",
+      "entries"
+    ],
+    "additionalProperties": false
+  }
+}

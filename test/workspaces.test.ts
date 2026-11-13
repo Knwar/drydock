@@ -212,3 +212,36 @@ describe('the folder dialog', () => {
   });
 });
 
+
+describe('a workspace’s files', () => {
+  let id: string;
+  const folder = join(where, 'Shop');
+
+  before(async () => {
+    mkdirSync(join(folder, 'src'), { recursive: true });
+    writeFileSync(join(folder, 'README.md'), '# Shop\n');
+    writeFileSync(join(folder, 'src', 'main.ts'), 'export const x = 1;\n');
+    writeFileSync(join(folder, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]));
+    writeFileSync(join(folder, '.gitignore'), 'build/\n');
+    mkdirSync(join(folder, 'build'));
+    id = (await d.client.call('workspaces.create', { name: 'Shop', folder: { mode: 'existing', path: folder }, pm: false })).id;
+  });
+
+  it('lists a folder: folders first, what git ignores (and Drydock’s own) marked', async () => {
+    const top = await d.client.call('workspaces.files', { id, path: '' });
+    assert.deepEqual(top.entries.map((e) => [e.name, e.dir, e.ignored]), [['.drydock', true, true], ['build', true, true], ['src', true, false], ['.gitignore', false, false], ['logo.png', false, false], ['README.md', false, false]]);
+    assert.deepEqual((await d.client.call('workspaces.files', { id, path: 'src' })).entries.map((e) => e.path), ['src/main.ts']);
+  });
+
+  it('reads a file as text; a binary file is not shown', async () => {
+    assert.deepEqual(await d.client.call('workspaces.readFile', { id, path: 'src/main.ts' }), { path: 'src/main.ts', size: 20, text: 'export const x = 1;\n', binary: false, tooBig: false });
+    const png = await d.client.call('workspaces.readFile', { id, path: 'logo.png' });
+    assert.equal(png.binary, true);
+    assert.equal(png.text, null);
+  });
+
+  it('shows nothing outside its folder', async () => {
+    await assert.rejects(d.client.call('workspaces.readFile', { id, path: '../Kusic/pubspec.yaml' }), /outside the workspace’s folder/);
+    await assert.rejects(d.client.call('workspaces.files', { id, path: '/etc' }), /no \/etc|outside/);
+  });
+});

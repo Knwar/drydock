@@ -110,3 +110,11 @@ export type FolderInfo = z.infer<typeof FolderInfo>;
 /** One folder in the folder browser. */
 export const DirEntry = z.object({ name: z.string(), path: z.string(), git: z.boolean(), workspace: z.boolean() });
 export type DirEntry = z.infer<typeof DirEntry>;
+
+/** One entry in a workspace's file tree. `path` is relative to the workspace's folder. */
+export const FileEntry = z.object({ name: z.string(), path: z.string(), dir: z.boolean(), ignored: z.boolean().describe('git ignores it'), size: z.number().optional() });
+export type FileEntry = z.infer<typeof FileEntry>;
+
+/** A file in a workspace's folder, as text; `text` is null for a binary file or one too big to show. */
+export const FileContent = z.object({ path: z.string(), size: z.number(), text: z.string().nullable(), binary: z.boolean(), tooBig: z.boolean() });
+export type FileContent = z.infer<typeof FileContent>;

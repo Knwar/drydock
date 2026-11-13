@@ -12,13 +12,20 @@ import { Markdown } from '../components/Markdown';
 import { Composer, PostView, Sheet } from './HomeView';
 import { api, message, useQuery } from '../lib/api';
 import { go, href } from '../lib/router';
-import { inSlot, useUi } from '../lib/ui';
+import { inSlot, useUi, type Ui } from '../lib/ui';
+import { ChevronDown, ChevronRight, FileText, FolderTree, LayoutGrid, ListChecks, MessageSquare, Settings, SquareKanban } from 'lucide-react';
+import { WorkspaceFiles } from './WorkspaceFiles';
 
 const active = () => api.call('entities.query', { collection: 'workspaces', where: { status: 'active' }, limit: 100 });
 
 export function WorkspacesSection({ route }: { route: string[] }) {
   const list = useQuery(active, [], ['workspaces']);
-  const on = (id: string) => (route[0] === 'workspaces' && route[1] === id ? 'on' : undefined);
+  const ui = useUi();
+  const here = route[0] === 'workspaces' ? route[1] : undefined;
+  // the workspace being shown is open; others open and close by their arrow
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const isOpen = (id: string) => toggled[id] ?? id === here;
+  const section = route[2] === 'overview' ? 'settings' : (route[2] ?? 'chat');
   return (
     <section>
       <h4>
@@ -26,10 +33,33 @@ export function WorkspacesSection({ route }: { route: string[] }) {
         <button title="New workspace" onClick={() => go('workspaces', 'new')}>+</button>
       </h4>
       {list.data?.length === 0 && <div className="empty">None yet</div>}
-      {(list.data ?? []).map((w) => <a key={w.id} href={href('workspaces', w.id)} className={on(w.id)}>{String(w.props.name)}</a>)}
+      {(list.data ?? []).map((w) => (
+        <div key={w.id}>
+          <div className={`tree-row ws-side${w.id === here ? ' here' : ''}`}>
+            <button className="ws-side-caret" aria-label={isOpen(w.id) ? `Close ${String(w.props.name)}` : `Open ${String(w.props.name)}`} aria-expanded={isOpen(w.id)} onClick={() => setToggled((t) => ({ ...t, [w.id]: !isOpen(w.id) }))}>
+              {isOpen(w.id) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+            <a href={href('workspaces', w.id)}>{String(w.props.name)}</a>
+          </div>
+          {isOpen(w.id) && (
+            <div className="ws-side-items">
+              {workspaceSections(ui.data).map((t) => {
+                const Icon = SECTION_ICON[t.key] ?? LayoutGrid;
+                return (
+                  <a key={t.key} href={href('workspaces', w.id, ...(t.key === 'chat' ? [] : [t.key]))} className={w.id === here && section === t.key ? 'on' : undefined}>
+                    <Icon size={14} aria-hidden /> {t.label}
+                  </a>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ))}
     </section>
   );
 }
+
+const SECTION_ICON: Record<string, typeof LayoutGrid> = { chat: MessageSquare, brief: FileText, files: FolderTree, 'board.board': SquareKanban, 'plan.plan': ListChecks, settings: Settings };
 
 export function WorkspaceList() {
   const all = useQuery(() => api.call('entities.list', { collection: 'workspaces', limit: 500 }), [], ['workspaces']);
@@ -396,6 +426,17 @@ const PHASE: Record<string, [string, string]> = {
 };
 
 /** A workspace: its chat with the PM (Home's layout), the Brief, its modules as tabs (workspace.tabs), and its overview. */
+/** A workspace's sections, in the order the sidebar lists them: Chat, Brief, Files, what packages add (Board, Plan), Settings. */
+export function workspaceSections(ui: Ui | undefined): { key: string; label: string }[] {
+  return [
+    { key: 'chat', label: 'Chat' },
+    { key: 'brief', label: 'Brief' },
+    { key: 'files', label: 'Files' },
+    ...inSlot(ui, 'workspace.tabs').map((p) => ({ key: `${p.package}.${p.id}`, label: p.label ?? p.id })),
+    { key: 'settings', label: 'Settings' },
+  ];
+}
+
 export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: string; open?: string }) {
   const w = useQuery(() => api.call('entities.get', { collection: 'workspaces', id }), [id], ['workspaces']);
   const ui = useUi();
@@ -404,66 +445,88 @@ export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: st
   if (!w.data) return <div className="page muted">Loading…</div>;
   const ws = w.data;
   const placed = inSlot(ui.data, 'workspace.tabs');
-  const tabs = [
-    { key: 'chat', label: 'Chat' },
-    { key: 'brief', label: 'Brief' },
-    ...placed.map((p) => ({ key: `${p.package}.${p.id}`, label: p.label ?? p.id })),
-    { key: 'overview', label: 'Overview' },
-  ];
-  const current = tabs.find((t) => t.key === tab) ?? tabs[0];
+  const sections = workspaceSections(ui.data);
+  // Overview was the old name of Settings
+  const current = sections.find((t) => t.key === (tab === 'overview' ? 'settings' : tab)) ?? sections[0];
   const phase = PHASE[String(ws.props.phase ?? 'kickoff')] ?? PHASE.kickoff;
   const header = (
     <header className="ws-head">
       <div className="row" style={{ gap: 10 }}>
-        <h1 style={{ margin: 0, fontSize: 22 }}>{String(ws.props.name)}</h1>
+        <h1 style={{ margin: 0, fontSize: 20 }}>
+          <a href={href('workspaces', id)} style={{ color: 'inherit', textDecoration: 'none' }}>{String(ws.props.name)}</a>
+          {current.key !== 'chat' && <span className="ws-crumb"> / {current.label}</span>}
+        </h1>
         <span className={`pill ${ws.props.phase === 'active' ? 'g' : 'a'}`} title={phase[1]}>{phase[0]}</span>
         {ws.props.status !== 'active' && <span className="muted">{String(ws.props.status)}</span>}
       </div>
-      {ws.props.description ? <div className="muted" style={{ whiteSpace: 'pre-wrap' }}>{String(ws.props.description)}</div> : null}
-      <nav className="tabs" role="tablist" style={{ margin: '10px 0 0' }}>
-        {tabs.map((t) => (
-          <a key={t.key} role="tab" aria-selected={t === current} className={t === current ? 'on' : undefined} href={href('workspaces', id, t.key)}>{t.label}</a>
-        ))}
-      </nav>
+      {current.key === 'chat' && ws.props.description ? <div className="muted ws-desc">{String(ws.props.description)}</div> : null}
     </header>
   );
   const slotted = placed.find((p) => `${p.package}.${p.id}` === current.key);
   let body: ReactNode = null;
   if (current.key === 'brief') body = <BriefView id={id} />;
+  else if (current.key === 'files') body = <WorkspaceFiles id={id} file={open} />;
   else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
-  else if (current.key === 'overview') body = <Overview ws={ws} />;
-  return <WorkspaceFrame ws={ws} header={header} body={body} open={current.key === 'chat' ? open : undefined} />;
+  else if (current.key === 'settings') body = <WorkspaceSettings ws={ws} />;
+  return <WorkspaceFrame ws={ws} header={header} body={body} flush={current.key === 'files'} open={current.key === 'chat' ? open : undefined} />;
 }
 
-function Overview({ ws }: { ws: Entity }) {
+function WorkspaceSettings({ ws }: { ws: Entity }) {
   const ui = useUi();
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [name, setName] = useState(String(ws.props.name));
+  const [description, setDescription] = useState(String(ws.props.description ?? ''));
+  const [saved, setSaved] = useState(false);
+  const changed = name.trim() !== String(ws.props.name) || description.trim() !== String(ws.props.description ?? '');
+  const save = () =>
+    api.call('workspaces.update', { id: ws.id, name: name.trim(), description: description.trim() }).then(
+      () => (setError(null), setSaved(true)),
+      (e) => setError(message(e)),
+    );
   return (
-    <div className="stack">
+    <div className="stack ws-settings">
+      <section className="card stack">
+        <b>General</b>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="muted">Name</span>
+          <input className="input" value={name} onChange={(e) => (setName(e.target.value), setSaved(false))} />
+        </label>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="muted">What it is</span>
+          <textarea className="input" rows={3} value={description} onChange={(e) => (setDescription(e.target.value), setSaved(false))} />
+        </label>
+        <div className="row">
+          <button className="btn primary" disabled={!changed || !name.trim()} onClick={save}>Save</button>
+          {saved && !changed && <span className="muted">Saved</span>}
+        </div>
+      </section>
       <FolderPanel w={ws} />
       {inSlot(ui.data, 'workspace.overview.cards').map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={{ workspace: ws.id }} />)}
-      {ws.props.status !== 'archived' && (
-        <div className="row">
-          {asking && <span className="muted">Archive {String(ws.props.name)}?</span>}
-          <button className="btn danger" onClick={() => (asking ? api.call('workspaces.archive', { id: ws.id }).then(() => setAsking(false), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, archive' : 'Archive workspace'}</button>
-          {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
-        </div>
-      )}
-      {ws.props.status === 'archived' && (
-        <div className="row">
-          {asking && <span className="muted">Remove {String(ws.props.name)} from Drydock? Its PM and team go; its folder stays on disk, and you can open it again.</span>}
-          <button className="btn danger" onClick={() => (asking ? api.call('workspaces.remove', { id: ws.id }).then(() => go('workspaces'), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, remove it' : 'Remove from Drydock'}</button>
-          {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
-        </div>
-      )}
+      <section className="card stack">
+        <b>{ws.props.status === 'archived' ? 'Remove' : 'Archive'}</b>
+        {ws.props.status !== 'archived' && (
+          <div className="row">
+            <span className="muted" style={{ flex: 1 }}>{asking ? `Archive ${String(ws.props.name)}?` : 'An archived workspace leaves the sidebar; nothing in its folder changes.'}</span>
+            <button className="btn danger" onClick={() => (asking ? api.call('workspaces.archive', { id: ws.id }).then(() => setAsking(false), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, archive' : 'Archive workspace'}</button>
+            {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
+          </div>
+        )}
+        {ws.props.status === 'archived' && (
+          <div className="row">
+            <span className="muted" style={{ flex: 1 }}>{asking ? `Remove ${String(ws.props.name)} from Drydock? Its PM and team go; its folder stays on disk, and you can open it again.` : 'Remove it from Drydock. Its folder stays on disk.'}</span>
+            <button className="btn danger" onClick={() => (asking ? api.call('workspaces.remove', { id: ws.id }).then(() => go('workspaces'), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, remove it' : 'Remove from Drydock'}</button>
+            {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
+          </div>
+        )}
+      </section>
       {error && <div className="error">{error}</div>}
     </div>
   );
 }
 
 /** Every tab in one frame: the header and the rail (or an open post) stay where they are; the chat or the tab's page fills the middle. */
-function WorkspaceFrame({ ws, header, body, open }: { ws: Entity; header: ReactNode; body: ReactNode; open?: string }) {
+function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header: ReactNode; body: ReactNode; flush?: boolean; open?: string }) {
   const scope = `workspaces/${ws.id}`;
   const feed = useQuery(() => api.call('home.feed', { scope, limit: 200 }), [scope], ['posts']);
   const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 200 }), [], ['sessions']);
@@ -486,7 +549,7 @@ function WorkspaceFrame({ ws, header, body, open }: { ws: Entity; header: ReactN
       <div className="hm-main">
         <div className="ws-top">{header}</div>
         {body ? (
-          <div className="ws-body">{body}</div>
+          <div className={flush ? 'ws-body flush' : 'ws-body'}>{body}</div>
         ) : (
           <>
             <section className="hm-feed" aria-label="Conversation" aria-live="polite">
@@ -559,7 +622,7 @@ function WorkspaceRail({ ws, state, team, posts }: { ws: Entity; state: Workspac
       <section>
         <div className="row hm-rail-h"><b>Folder</b></div>
         <div className="card hm-rail-card" style={{ fontSize: 12 }}>
-          {ws.props.folder ? <span className="mono" style={{ wordBreak: 'break-all' }}>{String(ws.props.folder)}</span> : <span className="muted">None yet.</span>} <a href={href('workspaces', ws.id, 'overview')}>Overview</a>
+          {ws.props.folder ? <span className="mono" style={{ wordBreak: 'break-all' }}>{String(ws.props.folder)}</span> : <span className="muted">None yet.</span>} <a href={href('workspaces', ws.id, 'settings')}>Settings</a>
         </div>
       </section>
       {error && <div className="error">{error}</div>}

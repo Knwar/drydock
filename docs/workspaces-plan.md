@@ -80,6 +80,12 @@ Each milestone is usable on its own and ends with its own check.
 - [x] Two choices instead of three: a folder on this computer (the project, or a new one made with New Folder in the dialog; empty starts Kickoff, with work in it starts Discovery, and the form says which) or a clone. A folder inside a project offers the project itself; a new folder or clone inside a git repository is refused
 - [x] Remove from Drydock (`workspaces.remove`): an archived workspace's record, PM and team go; its folder stays on disk
 
+### Sections in the sidebar; Files; Settings (13 Nov 2026)
+- [x] Each workspace opens in the sidebar into its sections: Chat, Brief, Files, what packages place in `workspace.tabs` (Board, Plan), Settings. The page has no tab bar; its header and the rail stay in place on every section
+- [x] Files: the folder as a tree (opened as needed; what git ignores dimmed) and the file beside it, coloured by its language, with line numbers. Read-only (`workspaces.files`, `workspaces.readFile`; nothing outside the folder): files are changed by agents, through review. Tests: `test/workspaces.test.ts`
+- [x] Settings (was Overview): name and description, the folder and its remote, the packages' `workspace.overview.cards`, archive or remove
+- [x] Board 0.7.1: "New card" opens a form (title, requirements, vertical, size, lane) instead of a full-width input
+
 ## Not built yet
 
 - The Brief is a file, not a note: it has no links or backlinks.

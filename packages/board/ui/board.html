@@ -9,7 +9,16 @@
   body { margin: 0; background: transparent; color: var(--text); font: 14px/1.45 var(--font, system-ui, sans-serif); }
   button, input, textarea { font: inherit; color: inherit; }
   .bar { display: flex; gap: 8px; margin-bottom: 12px; }
-  .bar input { flex: 1; }
+  .bar .grow { flex: 1; }
+  dialog { border: 1px solid var(--border2); border-radius: 12px; background: var(--surface); color: var(--text); padding: 18px 20px; width: min(520px, calc(100vw - 32px)); box-shadow: 0 20px 50px rgba(0,0,0,.35); }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  .form { display: flex; flex-direction: column; gap: 12px; }
+  .form h2 { margin: 0; font-size: 16px; }
+  .form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  .form .input { color: var(--text); font-size: 14px; }
+  .form textarea { resize: vertical; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+  .row.end { justify-content: flex-end; }
   .input { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 6px 9px; }
   .btn { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
   .btn:hover { background: var(--hover); }
@@ -41,11 +50,27 @@
 </head>
 <body>
 <div class="bar">
-  <input id="new" class="input" placeholder="Add a card to the backlog…" aria-label="New card title" />
-  <button id="add" class="btn primary">Add</button>
+  <button id="add" class="btn primary">+ New card</button>
+  <span class="grow"></span>
   <select id="vf" class="input" aria-label="Show the cards of a vertical" hidden></select>
   <label id="gl" hidden><input type="checkbox" id="group" /> Group by vertical</label>
 </div>
+<dialog id="new" aria-labelledby="new-h">
+  <form id="new-form" method="dialog" class="form">
+    <h2 id="new-h">New card</h2>
+    <label>Title <input id="n-title" class="input" required maxlength="200" placeholder="What is to be done" /></label>
+    <label>Requirements <textarea id="n-req" class="input" rows="5" placeholder="What it must do, and how to tell it is done"></textarea></label>
+    <div class="cols">
+      <label id="n-vert-l">Vertical <select id="n-vert" class="input"></select></label>
+      <label>Size <select id="n-size" class="input"><option value="">Not sized</option><option>XS</option><option>S</option><option>M</option><option>L</option><option>XL</option></select></label>
+      <label>Lane <select id="n-lane" class="input"><option value="backlog">Backlog</option><option value="queued">Queued</option></select></label>
+    </div>
+    <div class="row end">
+      <button type="button" id="n-cancel" class="btn">Cancel</button>
+      <button type="submit" id="n-save" class="btn primary">Add card</button>
+    </div>
+  </form>
+</dialog>
 <div id="lanes" aria-live="polite"></div>
 <div id="toast" class="toast" hidden></div>
 <script>
@@ -202,20 +227,46 @@ function render() {
   }).filter(Boolean));
 }
 
-async function add() {
-  const input = document.getElementById('new');
-  const title = input.value.trim();
-  if (!title || !workspace) return;
+// a new card is filled in on a form; it belongs to the vertical being shown unless another is chosen
+const dialog = document.getElementById('new');
+function openNew() {
+  if (!workspace) return;
+  const vert = document.getElementById('n-vert');
+  vert.replaceChildren(el('option', { value: '' }, 'No vertical'), ...verticals.map((v) => el('option', { value: v }, v)));
+  document.getElementById('n-vert-l').hidden = verticals.length === 0;
+  document.getElementById('new-form').reset();
+  vert.value = only && only !== '-' ? only : '';
+  // the frame is as tall as the board: make room for the form
+  document.body.style.minHeight = '560px';
+  dialog.showModal();
+  document.getElementById('n-title').focus();
+}
+function closeNew() {
+  dialog.close();
+}
+dialog.addEventListener('close', () => (document.body.style.minHeight = ''));
+async function add(e) {
+  e.preventDefault();
+  const title = document.getElementById('n-title').value.trim();
+  if (!title) return;
+  const requirements = document.getElementById('n-req').value.trim();
+  const vertical = document.getElementById('n-vert').value;
+  const size = document.getElementById('n-size').value;
+  const lane = document.getElementById('n-lane').value;
+  const save = document.getElementById('n-save');
+  save.disabled = true;
   try {
-    // a new card belongs to the vertical being shown
-    await call('entities.save', { collection: 'cards', props: { title, workspace, lane: 'backlog', order: Date.now(), ...(only && only !== '-' ? { vertical: only } : {}) } });
-    input.value = '';
-  } catch (e) {
-    toast(e.message);
+    await call('entities.save', { collection: 'cards', props: { title, workspace, lane, order: Date.now(), ...(requirements ? { requirements } : {}), ...(vertical ? { vertical } : {}), ...(size ? { size } : {}) } });
+    closeNew();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    save.disabled = false;
   }
 }
-document.getElementById('add').addEventListener('click', add);
-document.getElementById('new').addEventListener('keydown', (e) => e.key === 'Enter' && add());
+document.getElementById('add').addEventListener('click', openNew);
+document.getElementById('n-cancel').addEventListener('click', closeNew);
+document.getElementById('new-form').addEventListener('submit', add);
 </script>
 </body>
 </html>
