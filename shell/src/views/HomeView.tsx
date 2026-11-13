@@ -3,6 +3,7 @@
 // updates and cards. A card opens in a sheet over the feed (the sidebar steps
 // aside). The Pulse sidebar shows what needs the user, who is working, what is
 // next, and how much of each plan is used.
+import { ArrowUp, FileText, Paperclip, X } from 'lucide-react';
 import type { AgentUsage, Entity, PendingPermission, Post } from '@drydock/sdk';
 import { useEffect, useRef, useState } from 'react';
 import { View } from '../components/Catalog';
@@ -328,23 +329,31 @@ export function Composer({ workspace, pm, team = [] }: { workspace?: string; pm?
   const week = u?.windows.find((w) => w.label === 'Weekly, all models') ?? u?.windows[0];
 
   return (
-    <form className="card hm-composer" aria-label="Message" onSubmit={(e) => (e.preventDefault(), send())}>
+    <form className="hm-composer" aria-label="Message" onSubmit={(e) => (e.preventDefault(), send())}>
       <label htmlFor="hm-text" className="sr-only">Message</label>
       <textarea id="hm-text" rows={2} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())} placeholder={to === 'main' ? 'Ask anything, or hand Drydock a task…' : workspace && to === pm ? `Talk to ${agent?.props.name ?? 'the PM'}: what you want, decisions, questions…` : `Message ${agent?.props.name ?? 'the agent'}…`} />
-      {files.length > 0 && <div className="row" style={{ marginTop: 4 }}>{files.map((f) => <span key={f.path} className="pill">📎 {f.name} <button type="button" className="hm-x" aria-label={`Remove ${f.name}`} onClick={() => setFiles((x) => x.filter((y) => y.path !== f.path))}>✕</button></span>)}</div>}
-      <div className="row" style={{ justifyContent: 'space-between', marginTop: 6 }}>
-        <div className="row">
-          <button type="button" className="btn quiet" aria-label="Attach files" onClick={() => fileInput.current?.click()}>📎</button>
-          <input ref={fileInput} type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ''))} />
-          <label htmlFor="hm-to" className="sr-only">Talk to</label>
-          <select id="hm-to" className="input" value={to} onChange={(e) => setTo(e.target.value)}>
-            {all.map((p) => <option key={p.id} value={p.id}>{String(p.props.name)}{p.props.main ? ' · main agent' : p.id === pm ? ' · PM' : team.includes(p.id) ? ' · team' : ''}</option>)}
-          </select>
-          {u?.label && <span className="muted" style={{ fontSize: 12 }}>{u.model ?? u.label.split(' · ')[0]}{u.plan ? ` · ${u.plan} plan` : ''}{week?.usedPercent != null ? ` · ${Math.round(week.usedPercent)}% of the week used` : ''}</span>}
+      {files.length > 0 && (
+        <div className="hm-files">
+          {files.map((f) => (
+            <span key={f.path} className="hm-file">
+              <FileText size={14} aria-hidden />
+              {f.name}
+              <button type="button" className="hm-x" aria-label={`Remove ${f.name}`} onClick={() => setFiles((x) => x.filter((y) => y.path !== f.path))}><X size={13} aria-hidden /></button>
+            </span>
+          ))}
         </div>
-        <button className="btn primary" type="submit" disabled={busy || !text.trim()}>{busy ? 'Sending…' : 'Send'}</button>
+      )}
+      <div className="hm-tools">
+        <button type="button" className="icon-btn" aria-label="Attach files" title="Attach files" onClick={() => fileInput.current?.click()}><Paperclip size={16} aria-hidden /></button>
+        <input ref={fileInput} type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ''))} />
+        <label htmlFor="hm-to" className="sr-only">Talk to</label>
+        <select id="hm-to" className="hm-to" value={to} onChange={(e) => setTo(e.target.value)}>
+          {all.map((p) => <option key={p.id} value={p.id}>{String(p.props.name)}{p.props.main ? ' · main agent' : p.id === pm ? ' · PM' : team.includes(p.id) ? ' · team' : ''}</option>)}
+        </select>
+        <span className="hm-usage">{u?.label ? `${u.model ?? u.label.split(' · ')[0]}${u.plan ? ` · ${u.plan} plan` : ''}${week?.usedPercent != null ? ` · ${Math.round(week.usedPercent)}% of the week used` : ''}` : ''}</span>
+        <button className="hm-send" type="submit" aria-label={busy ? 'Sending' : 'Send'} title="Send (Enter)" disabled={busy || !text.trim()}><ArrowUp size={16} aria-hidden /></button>
       </div>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error hm-error">{error}</div>}
     </form>
   );
 }

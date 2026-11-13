@@ -427,18 +427,12 @@ export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: st
       </nav>
     </header>
   );
-  if (current.key === 'chat') return <WorkspaceChat ws={ws} header={header} open={open} />;
   const slotted = placed.find((p) => `${p.package}.${p.id}` === current.key);
-  let body: ReactNode;
+  let body: ReactNode = null;
   if (current.key === 'brief') body = <BriefView id={id} />;
   else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
-  else body = <Overview ws={ws} />;
-  return (
-    <div className="page pkg">
-      {header}
-      <div className="tab-body" style={{ marginTop: 18 }}>{body}</div>
-    </div>
-  );
+  else if (current.key === 'overview') body = <Overview ws={ws} />;
+  return <WorkspaceFrame ws={ws} header={header} body={body} open={current.key === 'chat' ? open : undefined} />;
 }
 
 function Overview({ ws }: { ws: Entity }) {
@@ -468,7 +462,8 @@ function Overview({ ws }: { ws: Entity }) {
   );
 }
 
-function WorkspaceChat({ ws, header, open }: { ws: Entity; header: ReactNode; open?: string }) {
+/** Every tab in one frame: the header and the rail (or an open post) stay where they are; the chat or the tab's page fills the middle. */
+function WorkspaceFrame({ ws, header, body, open }: { ws: Entity; header: ReactNode; body: ReactNode; open?: string }) {
   const scope = `workspaces/${ws.id}`;
   const feed = useQuery(() => api.call('home.feed', { scope, limit: 200 }), [scope], ['posts']);
   const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 200 }), [], ['sessions']);
@@ -485,18 +480,24 @@ function WorkspaceChat({ ws, header, open }: { ws: Entity; header: ReactNode; op
   const opening = mine.find((s) => busy.has(s.id) && !answered.has(s.id) && !posts.some((p) => p.author === 'user' && p.session === s.id));
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });
-  }, [posts.length]);
+  }, [posts.length, !body]);
   return (
     <div className="hm">
       <div className="hm-main">
-        <div className="ws-chat-head">{header}</div>
-        <section className="hm-feed" aria-label="Conversation" aria-live="polite">
-          {feed.data && posts.length === 0 && !opening && <div className="muted hm-empty">{pm ? `Talk to ${pm.name}, this workspace’s PM: what you want, decisions, questions.` : 'This workspace has no PM.'}</div>}
-          {posts.map((p) => <PostView key={p.id} post={p} open={() => go('workspaces', ws.id, 'chat', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
-          {opening && <div className="muted hm-typing">{pm?.name ?? 'The PM'} is {posts.some((p) => p.author !== 'user') ? 'working' : ws.props.phase === 'discovery' ? 'reading the folder' : 'getting started'}…</div>}
-          <div ref={end} />
-        </section>
-        <Composer workspace={ws.id} pm={pm?.id ?? null} team={(team.data?.assignments ?? []).map((a) => a.profile)} />
+        <div className="ws-top">{header}</div>
+        {body ? (
+          <div className="ws-body">{body}</div>
+        ) : (
+          <>
+            <section className="hm-feed" aria-label="Conversation" aria-live="polite">
+              {feed.data && posts.length === 0 && !opening && <div className="muted hm-empty">{pm ? `Talk to ${pm.name}, this workspace’s PM: what you want, decisions, questions.` : 'This workspace has no PM.'}</div>}
+              {posts.map((p) => <PostView key={p.id} post={p} open={() => go('workspaces', ws.id, 'chat', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
+              {opening && <div className="muted hm-typing">{pm?.name ?? 'The PM'} is {posts.some((p) => p.author !== 'user') ? 'working' : ws.props.phase === 'discovery' ? 'reading the folder' : 'getting started'}…</div>}
+              <div ref={end} />
+            </section>
+            <Composer workspace={ws.id} pm={pm?.id ?? null} team={(team.data?.assignments ?? []).map((a) => a.profile)} />
+          </>
+        )}
       </div>
       {sheet ? <Sheet post={sheet} close={() => go('workspaces', ws.id, 'chat')} /> : <WorkspaceRail ws={ws} state={state.data} team={team.data} posts={posts} />}
     </div>

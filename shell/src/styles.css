@@ -277,9 +277,23 @@ span.wiki { text-decoration: none; border-bottom: 1px dashed var(--muted); curso
 .hm-wait{border-color:var(--a-fg);background:var(--a-bg)}
 .hm-cmd{margin:8px 0;padding:7px 10px;background:var(--hover);border-radius:8px;overflow-wrap:anywhere}
 .hm-result{margin:4px 0 6px;padding:7px 10px;border-radius:8px;background:var(--hover);font-size:13px}
-.hm-composer{margin:0 auto 20px;max-width:804px;width:calc(100% - 56px);box-sizing:border-box;border-radius:16px;padding:10px 12px}
-.hm-composer textarea{width:100%;box-sizing:border-box;border:0;resize:none;font:inherit;font-size:15px;outline:none;background:transparent;color:inherit}
-.hm-x{border:0;background:none;color:inherit;cursor:pointer;padding:0 2px}
+.hm-composer{margin:0 auto 20px;max-width:804px;width:calc(100% - 56px);box-sizing:border-box;border:1px solid var(--border2);border-radius:14px;background:var(--surface);box-shadow:var(--shadow);display:flex;flex-direction:column}
+.hm-composer:focus-within{border-color:var(--muted)}
+.hm-composer textarea{display:block;width:100%;box-sizing:border-box;border:0;resize:none;font:inherit;font-size:15px;line-height:1.5;outline:none;background:transparent;color:inherit;padding:12px 14px 4px;field-sizing:content;min-height:3.5em;max-height:240px}
+.hm-files{display:flex;flex-wrap:wrap;gap:6px;padding:4px 12px}
+.hm-file{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;padding:3px 4px 3px 8px;border:1px solid var(--border);border-radius:8px;background:var(--hover)}
+.hm-x{border:0;background:none;color:var(--muted);cursor:pointer;padding:2px;display:inline-flex;border-radius:4px}
+.hm-x:hover{color:var(--text)}
+.hm-tools{display:flex;align-items:center;gap:4px;padding:4px 8px 8px}
+.icon-btn{width:30px;height:30px;flex:none;border:0;border-radius:8px;background:none;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.icon-btn:hover{background:var(--hover);color:var(--text)}
+.hm-to{field-sizing:content;border:0;background:none;color:var(--muted);font:inherit;font-size:12.5px;padding:5px 6px;border-radius:8px;cursor:pointer;max-width:220px}
+.hm-to:hover{background:var(--hover);color:var(--text)}
+.hm-to:focus-visible,.icon-btn:focus-visible,.hm-send:focus-visible{outline:2px solid var(--ring)}
+.hm-usage{flex:1;min-width:0;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right;padding-right:4px}
+.hm-send{width:30px;height:30px;flex:none;border:0;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.hm-send:disabled{opacity:.35;cursor:default}
+.hm-error{padding:0 14px 10px}
 .hm-rail{flex:1 1 300px;max-width:330px;box-sizing:border-box;padding:18px 16px;border-left:1px solid var(--border);display:flex;flex-direction:column;gap:18px;max-height:100vh;overflow-y:auto}
 .hm-rail-h{justify-content:space-between;margin-bottom:6px}
 .hm-rail-card{padding:8px 12px}
@@ -345,7 +359,8 @@ kbd{font-family:ui-monospace,monospace;font-size:11px;border:1px solid var(--bor
 
 /* a workspace's page: header and tabs above its chat */
 .ws-head{padding:0 0 4px}
-.ws-chat-head{padding:18px 28px 0;max-width:860px;width:100%;box-sizing:border-box;margin:0 auto}
+.ws-top{padding:18px 28px 0;flex:none}
+.ws-body{flex:1;min-height:0;overflow-y:auto;padding:18px 28px 60px}
 .ws-member{border:1px solid var(--border);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}
 
 .md-table{overflow-x:auto;margin:6px 0}
