@@ -8,8 +8,8 @@ import type { CollectionSchema } from './entities.js';
 export const SkillAgent = z.enum(['claude', 'codex', 'gemini', 'shared', 'drydock']);
 export type SkillAgent = z.infer<typeof SkillAgent>;
 
-/** personal: the user's own folder; synced: from the user's claude.ai account; plugin: from a Claude Code plugin; system: shipped with the agent; drydock: Drydock's own */
-export const SkillScope = z.enum(['personal', 'synced', 'plugin', 'system', 'drydock']);
+/** personal: the user's own folder; synced: from the user's claude.ai account; plugin: from a Claude Code plugin; system: shipped with the agent; drydock: Drydock's own; package: shipped with a Drydock package that is on */
+export const SkillScope = z.enum(['personal', 'synced', 'plugin', 'system', 'drydock', 'package']);
 export type SkillScope = z.infer<typeof SkillScope>;
 
 export const Severity = z.enum(['info', 'low', 'medium', 'high', 'critical']);
@@ -46,7 +46,7 @@ export const SKILLS_SCHEMA: CollectionSchema = {
   name: 'skills',
   title: 'Agent skills',
   owner: 'core',
-  version: 1,
+  version: 2,
   views: [],
   fields: {
     name: { type: 'text', required: true, multiple: false, description: 'Its name' },
@@ -58,6 +58,7 @@ export const SKILLS_SCHEMA: CollectionSchema = {
     inactiveReason: { type: 'text', required: false, multiple: false, description: 'Why it is not active' },
     toggleable: { type: 'boolean', required: true, multiple: false, description: 'Drydock can turn it on and off (the user’s own folders only)' },
     source: { type: 'text', required: true, multiple: false, description: 'Where it was added from' },
+    package: { type: 'text', required: false, multiple: false, description: 'The Drydock package it ships with' },
     author: { type: 'text', required: false, multiple: false, description: 'Who wrote it' },
     version: { type: 'text', required: false, multiple: false, description: 'Its version' },
     license: { type: 'text', required: false, multiple: false, description: 'Its license' },
@@ -75,7 +76,7 @@ export const SKILLS_SCHEMA: CollectionSchema = {
   },
 };
 
-/** A skill found in something about to be installed, with its checks. */
+/** A skill found in something about to be installed (a skill, or a package's), with its checks. */
 export const StagedSkill = z.object({
   dir: z.string(),
   name: z.string(),

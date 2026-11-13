@@ -152,5 +152,12 @@ export const Manifest = z.object({
     })
     .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false }),
   activation: z.array(Activation).default([]),
+  /**
+   * Agent skills it ships: folders in the package, each holding a SKILL.md (the
+   * Agent Skills spec). Checked before the package is turned on (a skill that
+   * breaks the spec or is flagged high risk keeps it off), then listed in
+   * Settings › Skills while it is on, and served to agents by the skill tool.
+   */
+  skills: z.array(z.string()).default([]),
 });
 export type Manifest = z.infer<typeof Manifest>;

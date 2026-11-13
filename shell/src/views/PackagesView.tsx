@@ -4,6 +4,31 @@ import type { PackageInfo } from '@drydock/sdk';
 import { useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
 
+/** The skills a package ships, with what their checks found. */
+function PackageSkills({ skills }: { skills: PackageInfo['skills'] }) {
+  if (!skills.length) return null;
+  return (
+    <div style={{ margin: '6px 0' }}>
+      Skills it gives agents:
+      <ul style={{ margin: '4px 0', paddingLeft: 18 }}>
+        {skills.map((s) => (
+          <li key={s.dir}>
+            <b>{s.name}</b>
+            {s.description ? <span className="muted"> — {s.description}</span> : null}
+            {s.blocked ? <div className="error" style={{ margin: '4px 0' }}>Keeps it off: {s.blocked}</div> : s.risk !== 'none' || s.spec !== 'pass' ? (
+              <div className="muted">
+                Checks found: {[...(s.spec !== 'pass' ? s.specIssues : []), ...s.findings.map((f) => `${f.message} (${f.severity})`)].join('; ')}
+              </div>
+            ) : (
+              <span className="muted"> · checked, nothing found</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Capabilities({ caps }: { caps: any }) {
   if (!caps) return null;
   const list = (xs: string[]) => (xs.length ? xs.join(', ') : 'none');
@@ -95,8 +120,8 @@ function PackageCard({ p, reload }: { p: PackageInfo; reload: () => void }) {
         </div>
       )}
       {error && <div className="error">{error}</div>}
-      {!p.enabled && p.needsApproval && <div className="warn">Before enabling, check what it asks for:<Capabilities caps={p.capabilities} /></div>}
-      {p.enabled && <details><summary className="muted">What it may do</summary><Capabilities caps={p.capabilities} /></details>}
+      {!p.enabled && p.needsApproval && <div className="warn">Before enabling, check what it asks for:<Capabilities caps={p.capabilities} /><PackageSkills skills={p.skills} /></div>}
+      {p.enabled && <details><summary className="muted">What it may do</summary><Capabilities caps={p.capabilities} /><PackageSkills skills={p.skills} /></details>}
       {p.source && <div className="muted mono" style={{ marginTop: 6 }}>{p.source}</div>}
     </div>
   );

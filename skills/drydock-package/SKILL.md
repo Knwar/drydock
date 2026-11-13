@@ -25,6 +25,7 @@ Drydock is local library software. Everything beyond notes is a **package**: a f
   schema/<c>.json     one per collection it owns; also JSON Schemas for tool arguments
   hooks/<p>.json      JSON Schema of the payload of each hook point it provides
   ui/<v>.json         catalog views; ui/<v>.html for iframe views
+  skills/<s>/SKILL.md agent skills it ships (the Agent Skills spec)
 ```
 
 ## package.yaml
@@ -72,6 +73,9 @@ provides:                     # extension points for other packages
     - id: reading-list.book.panels           # <package>.<name>
       accepts: view                          # link | view | command
       description: A panel on a book's page. The view gets context.book.
+
+skills:                       # agent skills it ships: folders holding a SKILL.md (name matching the folder, a description saying when to use it)
+  - skills/book-reviewer      # checked before it is turned on: a skill that breaks the spec or is flagged high risk keeps it off; agents read it with the skill tool
 
 ui:                           # what it places into slots; ids unique within the package
   - slot: shell.sidebar

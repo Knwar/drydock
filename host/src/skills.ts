@@ -15,6 +15,7 @@
 //   Gemini CLI   ~/.gemini/skills/<name>
 //   shared       ~/.agents/skills/<name>                    the Agent Skills folder several agents read
 //   Drydock      <repo>/skills/<name>
+//   packages     <library>/packages/<package>/<folder>  each skill a package that is on ships
 import { execFile, execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -50,6 +51,8 @@ interface Found {
   repository: string | null;
   /** the folder it normally lives in (differs while Drydock keeps it turned off) */
   home: string;
+  /** the Drydock package it ships with */
+  package?: string;
 }
 
 const readJson = <T,>(file: string, fallback: T): T => {
@@ -85,6 +88,12 @@ function gitInfo(dir: string): { repository: string | null; author: string | nul
   return { repository: null, author: null };
 }
 
+/** A skill a package ships: the package and the skill's folder. */
+export interface PackageSkillDir {
+  package: string;
+  dir: string;
+}
+
 export interface SkillsPaths {
   /** the user's home folder (where agents keep their settings) */
   home: string;
@@ -93,7 +102,7 @@ export interface SkillsPaths {
 }
 
 /** Every skill on the machine, with where it came from and whether its agent loads it. */
-export function locate(p: SkillsPaths): Found[] {
+export function locate(p: SkillsPaths, packageSkills: PackageSkillDir[] = []): Found[] {
   const H = p.home;
   const out: Found[] = [];
   const installed = readJson<Record<string, { source: string; at: string }>>(join(p.drydock, 'skills-installed.json'), {});
@@ -149,6 +158,7 @@ export function locate(p: SkillsPaths): Found[] {
   for (const d of skillDirs(join(H, '.gemini', 'skills'))) out.push(personal(d, 'gemini', 'Gemini CLI skills'));
   for (const d of skillDirs(join(H, '.agents', 'skills'))) out.push(personal(d, 'shared', 'shared skills (~/.agents/skills)'));
   for (const d of skillDirs(DRYDOCK_SKILLS)) out.push({ ...base(d), agent: 'drydock', scope: 'drydock', source: 'Ships with Drydock; agents read it with the package_guide tool', author: 'Drydock' });
+  for (const ps of packageSkills) if (existsSync(join(ps.dir, 'SKILL.md'))) out.push({ ...base(ps.dir), agent: 'drydock', scope: 'package', package: ps.package, source: `Ships with the ${ps.package} package; on while the package is on`, author: null });
 
   // what Drydock has turned off: kept aside with a note of where it belongs
   const off = join(p.drydock, 'skills-off');
@@ -220,6 +230,21 @@ function checks(s: ReadSkill, cisco: CiscoResult | undefined) {
   return { spec, findings, risk: riskOf(findings) };
 }
 
+/** One skill folder's checks, as shown before installing it or turning on the package that ships it. */
+export function checkDir(dir: string): Omit<StagedSkill, 'dir'> {
+  const s = readSkill(dir);
+  const { spec, findings, risk } = checks(s, undefined);
+  return { name: typeof s.frontmatter?.name === 'string' ? s.frontmatter.name : basename(dir), description: typeof s.frontmatter?.description === 'string' ? s.frontmatter.description : null, spec: spec.spec, specIssues: spec.issues, risk, findings, hash: s.hash };
+}
+
+/** Why a package's skill keeps the package off: it breaks the spec, or it was flagged high or critical risk. */
+export function blockedReason(c: Pick<StagedSkill, 'name' | 'spec' | 'specIssues' | 'risk' | 'findings'>): string | null {
+  if (c.spec === 'fail') return `its skill ${c.name} breaks the Agent Skills spec: ${c.specIssues.join('; ')}`;
+  if (c.risk === 'high' || c.risk === 'critical')
+    return `its skill ${c.name} was flagged ${c.risk} risk: ${c.findings.filter((f) => f.severity === 'high' || f.severity === 'critical').map((f) => f.message).join('; ')}`;
+  return null;
+}
+
 interface Stage {
   id: string;
   dir: string;
@@ -233,6 +258,8 @@ export interface SkillsDeps {
   env: NodeJS.ProcessEnv;
   kick: () => void;
   log: (msg: string, data?: object) => void;
+  /** the skills of the packages that are on */
+  packageSkills?: () => PackageSkillDir[];
 }
 
 export class Skills {
@@ -281,7 +308,7 @@ export class Skills {
     const cisco = this.ciscoResults();
     const reviews = this.reviews();
     const seen = new Set<string>();
-    for (const f of locate(this.d.paths)) {
+    for (const f of locate(this.d.paths, this.d.packageSkills?.() ?? [])) {
       const id = skillId(f.agent, f.scope, f.home);
       if (seen.has(id)) continue;
       seen.add(id);
@@ -306,6 +333,7 @@ export class Skills {
         ...(f.inactiveReason ? { inactiveReason: f.inactiveReason } : {}),
         toggleable: f.toggleable,
         source: f.source,
+        ...(f.package ? { package: f.package } : {}),
         ...((authorOf(meta.author) ?? authorOf(fm.author) ?? f.author) ? { author: authorOf(meta.author) ?? authorOf(fm.author) ?? f.author } : {}),
         ...((typeof meta.version === 'string' ? meta.version : f.version) ? { version: typeof meta.version === 'string' ? meta.version : f.version } : {}),
         ...((typeof fm.license === 'string' ? fm.license : f.license) ? { license: typeof fm.license === 'string' ? fm.license : f.license } : {}),
@@ -339,6 +367,15 @@ export class Skills {
     return r;
   }
 
+  /** A package's skills, approved as they were checked when the user turned the package on. */
+  approvePackage(skills: { dir: string; hash: string }[]): void {
+    const at = new Date().toISOString();
+    const approvals = this.approvals();
+    for (const s of skills) approvals[skillId('drydock', 'package', s.dir)] = { hash: s.hash, at };
+    this.save('skills-approved.json', approvals);
+    this.scanNow();
+  }
+
   /** The user has looked at it: remember its fingerprint, so a later change is flagged. */
   approve(id: string): void {
     const r = this.record(id);
@@ -349,7 +386,10 @@ export class Skills {
   /** Turn a skill in the user's own folders off (moved aside into ~/.drydock/skills-off) or back on. */
   setEnabled(id: string, enabled: boolean): void {
     const r = this.record(id);
-    if (!r.props.toggleable) throw new SkillError(r.props.scope === 'plugin' ? 'a plugin’s skills go on and off with the plugin: use /plugin in Claude Code' : `Drydock does not turn ${r.props.scope} skills off: they belong to their agent`);
+    if (!r.props.toggleable)
+      throw new SkillError(
+        r.props.scope === 'plugin' ? 'a plugin’s skills go on and off with the plugin: use /plugin in Claude Code' : r.props.scope === 'package' ? `a package’s skills go on and off with the package: turn ${r.props.package} off in Settings › Packages` : `Drydock does not turn ${r.props.scope} skills off: they belong to their agent`,
+      );
     if (Boolean(r.props.active) === enabled) return;
     const off = join(this.d.paths.drydock, 'skills-off');
     const dir = String(r.props.path);

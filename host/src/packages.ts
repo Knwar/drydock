@@ -13,7 +13,7 @@
 // Installing, upgrades and migrations are the package manager's job.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { Ajv } from 'ajv';
 import { CatalogView, CollectionSchema, HOST_API_VERSION, Manifest, type Contribution, type Grant } from '@drydock/sdk';
 import semver from 'semver';
@@ -67,6 +67,12 @@ export function readManifest(dir: string): { manifest: Manifest; hash: string } 
     }
   const files = [m.main, ...m.collections, ...m.provides.cards.flatMap((c) => [c.schema, c.compact.kind !== 'collection' ? c.compact.source : undefined, c.expanded && c.expanded.kind !== 'collection' ? c.expanded.source : undefined].filter((x): x is string => !!x)), ...m.provides.hooks.flatMap((h) => (h.payload ? [h.payload] : [])), ...m.ui.flatMap((c) => (c.view && c.view.kind !== 'collection' ? [c.view.source] : []))];
   for (const rel of files) if (!isInside(dir, join(dir, rel))) throw new PackageError(`${rel} points outside the package`);
+  for (const rel of m.skills) {
+    if (!isInside(dir, join(dir, rel))) throw new PackageError(`skill ${rel} points outside the package`);
+    if (!existsSync(join(dir, rel, 'SKILL.md'))) throw new PackageError(`skill ${rel}: it has no SKILL.md`);
+  }
+  const skillNames = m.skills.map((rel) => basename(rel));
+  if (new Set(skillNames).size !== skillNames.length) throw new PackageError('two of its skills have the same folder name');
   return { manifest: m, hash: createHash('sha256').update(text).digest('hex') };
 }
 

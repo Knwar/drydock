@@ -105,8 +105,15 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const home: Home = new Home({ store, agents, profiles, packages, automated, log, scopes: () => scopes });
   const scopes: Scopes = new Scopes({ store, packages, agents, home: () => home, automated, env, log, changes: () => changes });
   const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log });
-  const skills = new Skills({ store, paths: { home: env.HOME ?? homedir(), drydock: drydockHome(env) }, env, kick, log });
-  const manager = new PackageManager(lib, store, packages, bus, ext, kick);
+  const skills = new Skills({
+    store,
+    paths: { home: env.HOME ?? homedir(), drydock: drydockHome(env) },
+    env,
+    kick,
+    log,
+    packageSkills: () => packages.list().filter((p) => packages.active(p.name)).flatMap((p) => p.manifest!.skills.map((rel) => ({ package: p.name, dir: join(p.dir, rel) }))),
+  });
+  const manager = new PackageManager(lib, store, packages, bus, ext, kick, skills);
   let watcher: Watcher | null = null;
   const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, log });
   const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log });

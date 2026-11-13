@@ -14,7 +14,7 @@ import type { PackageManager } from './package-manager.js';
 import type { Packages } from './packages.js';
 import { AgentError, type Agents } from './agents.js';
 import type { CliScanner } from './clis.js';
-import { SkillError, type Skills } from './skills.js';
+import { blockedReason, checkDir, SkillError, type Skills } from './skills.js';
 import { ProfileError, type Profiles } from './profiles.js';
 import { HomeError, type Home } from './home.js';
 import { ScopeError, type Scopes } from './scopes.js';
@@ -441,6 +441,11 @@ const HANDLERS: Handlers = {
   'packages.check': ({ source }, _p, s) => {
     if (!isAbsolute(source) || !existsSync(join(source, 'package.yaml'))) return { ok: false, problems: [`${source} is not a package folder (give the absolute path of the folder holding package.yaml)`], name: null, version: null, hooks: [], provides: { hooks: [], slots: [] }, tools: [], ui: [], capabilities: null };
     const { manifest: m, problems } = s.packages.check(source);
+    // a skill that would keep it off once installed is a problem now
+    if (m && !problems.length) for (const rel of m.skills) {
+      const why = blockedReason(checkDir(join(source, rel)));
+      if (why) problems.push(`${rel}: ${why.replace(/^its skill \S+ /, '')}`);
+    }
     return {
       ok: problems.length === 0,
       problems,

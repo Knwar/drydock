@@ -64,6 +64,131 @@
         },
         "hasUi": {
           "type": "boolean"
+        },
+        "skills": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dir": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "spec": {
+                "type": "string",
+                "enum": [
+                  "pass",
+                  "warn",
+                  "fail"
+                ]
+              },
+              "specIssues": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "risk": {
+                "type": "string"
+              },
+              "findings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "engine": {
+                      "type": "string",
+                      "enum": [
+                        "drydock",
+                        "cisco"
+                      ]
+                    },
+                    "rule": {
+                      "type": "string"
+                    },
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "info",
+                        "low",
+                        "medium",
+                        "high",
+                        "critical"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "file": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "line": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "excerpt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "engine",
+                    "rule",
+                    "severity",
+                    "message",
+                    "file",
+                    "line",
+                    "excerpt"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "hash": {
+                "type": "string"
+              },
+              "blocked": {
+                "description": "why it keeps the package off",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "dir",
+              "name",
+              "description",
+              "spec",
+              "specIssues",
+              "risk",
+              "findings",
+              "hash",
+              "blocked"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
@@ -78,7 +203,8 @@
         "error",
         "requires",
         "dependents",
-        "hasUi"
+        "hasUi",
+        "skills"
       ],
       "additionalProperties": false
     }

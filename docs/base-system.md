@@ -15,6 +15,7 @@
 | `provides.slots` | **New UI slots** others can fill. Named `<package>.<name>` | `<package>.tabs` |
 | `ui` | **UI contributions**: items placed into a slot (the core's or a required package's) | a "Board" tab on each workspace (`workspace.tabs`) |
 | `tools` | Functions its code exposes, callable by the UI and by agents | `board.move` |
+| `skills` | **Agent skills** it ships: folders holding a `SKILL.md` (the Agent Skills spec). Shown with Drydock's checks on the approval screen; one that breaks the spec or is flagged high or critical risk keeps the package off. While the package is on they are listed in Settings › Skills (scope `package`, approved as checked when it was turned on), and agents read them with the `skill` tool or get them in their instructions; turning it off takes them away. An upgrade that adds one asks for approval again | Tech spec ships `skills/architect` |
 | `capabilities` | What it may read and write, the secrets it may read by name (`secrets: [github-token]`), and `post` (it posts in workspaces' and cards' threads and wakes whoever leads there). The user approves this when enabling it, with the list of tools agents use without asking (`ask: false` on a tool) | Plan: `post: true`; `plan.propose` with `ask: false` |
 
 ## Hooks
@@ -59,6 +60,7 @@ A package's own slots (`provides.slots`) are rendered wherever its views place a
 - **Live update:** either change takes effect immediately in every open window (a `library.changed` notification).
 - **Remove** is refused while other installed packages require it.
 - **Data stays put:** turning a package off never touches its data.
+- **Skills follow it:** turning a package on checks the skills it ships and refuses if one fails; the skill records are rescanned whenever a package is turned on or off, upgraded or removed.
 
 ## Bundled packages
 

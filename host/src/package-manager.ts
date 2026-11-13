@@ -23,6 +23,7 @@ import { clone, commitAll, isGitUrl, isRepo, resetTo } from './git.js';
 const BUNDLED_DIR = join(import.meta.dirname, '..', '..', 'packages');
 import type { HookBus } from './hook-bus.js';
 import { readManifest, type Packages } from './packages.js';
+import { blockedReason, checkDir, type Skills } from './skills.js';
 import type { Store } from './store.js';
 import { readLibraryFile, writeLibraryFile, type LibraryPaths } from './library.js';
 
@@ -39,6 +40,8 @@ export const caps = (m: Manifest) => ({
   ...(m.capabilities.post ? { post: true } : {}),
   // tools agents may use without asking each time
   ...(m.tools.some((t) => !t.ask) ? { unasked: m.tools.filter((t) => !t.ask).map((t) => t.name).sort() } : {}),
+  // agent skills it ships, by folder name
+  ...(m.skills.length ? { skills: m.skills.map((s) => basename(s)).sort() } : {}),
 });
 
 /** Does `next` ask for anything `approved` did not grant? */
@@ -52,6 +55,7 @@ export function asksForMore(approved: unknown, next: ReturnType<typeof caps>): b
     missing(next.connectors, a.connectors) ||
     missing(next.tools, a.tools) ||
     missing(next.unasked ?? [], a.unasked) ||
+    missing(next.skills ?? [], a.skills) ||
     next.secrets.some((x) => !(a.secrets ?? []).includes(x)) ||
     (next.spawnAgents && !a.spawnAgents) ||
     (Boolean(next.post) && !a.post) ||
@@ -73,7 +77,27 @@ export class PackageManager {
     private bus: HookBus,
     private ext: ExtensionHost,
     private kick: () => void,
+    private skills: Skills,
   ) {}
+
+  /** The skills a package in `dir` ships, with their checks and whether one keeps it off. */
+  private skillChecks(dir: string, m: Manifest) {
+    return m.skills.map((rel) => {
+      const c = { ...checkDir(join(dir, rel)), dir: rel };
+      return { ...c, blocked: blockedReason(c) };
+    });
+  }
+
+  /** Refuse a package whose skills fail their checks. */
+  private refuseBadSkills(name: string, checks: ReturnType<PackageManager['skillChecks']>) {
+    const bad = checks.filter((c) => c.blocked);
+    if (bad.length) throw new Fault(ErrorCode.Forbidden, `${name} cannot be turned on: ${bad.map((c) => c.blocked).join('; ')}`, { skills: bad.map((c) => c.dir) });
+  }
+
+  /** The skill records follow the packages that are on. */
+  private rescanSkills() {
+    void this.skills.scan().catch(() => {});
+  }
 
   info(name: string): PackageInfo {
     const p = this.packages.get(name);
@@ -92,6 +116,7 @@ export class PackageManager {
       requires: p.manifest?.requires ?? {},
       dependents: this.packages.dependents(name),
       hasUi: Boolean(p.manifest?.ui.length),
+      skills: p.manifest ? this.skillChecks(p.dir, p.manifest) : [],
     };
   }
 
@@ -162,10 +187,14 @@ export class PackageManager {
       const missing = needs.filter((dep) => !this.packages.get(dep));
       throw new Fault(ErrorCode.Conflict, missing.length ? `${name} needs ${missing.join(', ')}, which ${missing.length > 1 ? 'are' : 'is'} not installed` : `${name} needs ${needs.join(', ')} turned on first`, { needs, missing });
     }
+    const skills = this.skillChecks(p.dir, p.manifest);
+    this.refuseBadSkills(name, skills);
     const file = readLibraryFile(this.lib);
     file.packages[name] = { ...file.packages[name], enabled: true, approved: caps(p.manifest) };
     writeLibraryFile(this.lib, file);
     this.packages.load();
+    // turning it on approves its skills as they were checked: a later change to them is flagged
+    this.skills.approvePackage(skills.map((s) => ({ dir: join(p.dir, s.dir), hash: s.hash })));
     this.store.libraryChanged();
     return this.info(name);
   }
@@ -183,6 +212,7 @@ export class PackageManager {
     }
     writeLibraryFile(this.lib, file);
     this.packages.load();
+    this.rescanSkills();
     this.store.libraryChanged();
     return { disabled };
   }
@@ -199,6 +229,9 @@ export class PackageManager {
       if (manifest.name !== name) throw new Fault(ErrorCode.InvalidParams, `that source is ${manifest.name}, not ${name}`);
       const veto = await this.bus.filter('package.upgrade.before', { package: name, from: current.manifest.version, to: manifest.version });
       if ('veto' in veto) throw new Fault(ErrorCode.Vetoed, veto.veto.message, veto.veto);
+      // a package that is on stays on only with skills that pass their checks
+      const skills = this.skillChecks(got.dir, manifest);
+      if (entry.enabled) this.refuseBadSkills(`${name} ${manifest.version}`, skills);
 
       // work out every change before writing any of it
       const plan = await this.planMigrations(name, got.dir, manifest);
@@ -223,6 +256,8 @@ export class PackageManager {
         throw new Fault(ErrorCode.Internal, `upgrade of ${name} failed and was rolled back: ${(e as Error).message}`);
       }
       this.packages.load();
+      if (readLibraryFile(this.lib).packages[name].enabled) this.skills.approvePackage(skills.map((s) => ({ dir: join(this.lib.packages, name, s.dir), hash: s.hash })));
+      else this.rescanSkills();
       this.kick();
       commitAll(this.lib.root, `Upgrade ${name} ${current.manifest.version} → ${manifest.version}`);
       return this.info(name);
@@ -293,6 +328,7 @@ export class PackageManager {
     delete file.packages[name];
     writeLibraryFile(this.lib, file);
     this.packages.load();
+    this.rescanSkills();
     this.store.loadSchemas();
     if (isRepo(this.lib.root)) commitAll(this.lib.root, `Uninstall ${name}${archived.length ? ` (archived ${archived.join(', ')})` : ''}`);
     return { archived };

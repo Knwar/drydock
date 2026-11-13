@@ -77,6 +77,8 @@ export const PackageInfo = z.object({
   dependents: z.array(z.string()),
   /** it draws its own UI (pages, tabs, links), so its collections need no generic listing */
   hasUi: z.boolean(),
+  /** the skills it ships, with their checks (dir: its folder in the package) */
+  skills: z.array(StagedSkill.extend({ blocked: z.string().nullable().describe('why it keeps the package off') })).default([]),
 });
 export type PackageInfo = z.infer<typeof PackageInfo>;
 

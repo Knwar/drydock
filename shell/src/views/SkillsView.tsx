@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
 
 const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', shared: 'Shared', drydock: 'Drydock' };
-const SCOPES: Record<string, string> = { personal: 'your folder', synced: 'claude.ai', plugin: 'plugin', system: 'built in', drydock: 'Drydock' };
+const SCOPES: Record<string, string> = { personal: 'your folder', synced: 'claude.ai', plugin: 'plugin', system: 'built in', drydock: 'Drydock', package: 'package' };
 const HIDDEN = /[​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
 const visible = (t: string) => t.replace(HIDDEN, (c) => `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`);
 const when = (iso: unknown) => (typeof iso === 'string' ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
@@ -43,7 +43,7 @@ const Review = ({ r }: { r: string }) => (r === 'approved' ? <span className="pi
 
 function Switch({ s, run }: { s: Skill; run: ReturnType<typeof useAction>['run'] }) {
   const on = Boolean(s.props.active);
-  const why = s.props.toggleable ? (on ? 'On: its agent loads it. Turn it off (Drydock moves it aside; nothing is deleted).' : 'Off. Turn it back on.') : (s.props.inactiveReason ?? `Drydock does not move ${SCOPES[s.props.scope]} skills`);
+  const why = s.props.toggleable ? (on ? 'On: its agent loads it. Turn it off (Drydock moves it aside; nothing is deleted).' : 'Off. Turn it back on.') : (s.props.inactiveReason ?? (s.props.scope === 'package' ? `On while the ${s.props.package} package is on: turn it off in Settings › Packages` : `Drydock does not move ${SCOPES[s.props.scope]} skills`));
   return (
     <button
       className="sk-switch"
