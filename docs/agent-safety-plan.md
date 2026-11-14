@@ -1,0 +1,167 @@
+# Agent safety: stopping dangerous commands before they run
+
+Drafted with the user on 13 Nov 2026. Agents that Drydock runs can run shell commands and edit files. Today nothing but the agent's own permission prompts stands between an agent and `rm -rf`. This plan adds walls in layers, each catching what the one before misses.
+
+## Where things stand
+
+- `agent.run.before` runs once per prompt: it never sees commands.
+- When an engine asks permission (ACP `requestPermission`), the request holds the command. Today only the agent's autonomy setting or the user answers it; **packages are not consulted**.
+- `agent.run.stream` sees each tool call as it happens, but cannot stop it.
+- `tool.call.before` sees Drydock's own package tools, and, through the vendor hook bridge (`bin/drydock-hook.mjs`, Claude Code's `PreToolUse`), every tool call of an agent CLI. The bridge is not installed: it needs the user's `~/.claude/settings.json`, and the user hasn't approved changing it.
+- The Claude ACP adapter accepts per-session options (`_meta.claudeCode.options`), including `settings` and `sandbox`. This is read from its code and not yet tried.
+
+## The layers
+
+| Layer | What it stops | Works natively | Works in Docker |
+|---|---|---|---|
+| 1. Command guard (a check before each call) | Known-dangerous commands, before they run | Yes | Yes |
+| 2. Per-session sandbox (the OS refuses) | Anything outside the agent's folder and allowed domains, however it is phrased | Yes | Claude Code: no (it needs user namespaces). Codex: to be checked |
+| 3. Docker install (a wall around everything) | Anything outside the mounted folders, for the daemon, agents and package code alike | — | Yes |
+| 4. Stream audit (a record) | Nothing; it notices and alerts | Yes | Yes |
+
+The command guard is the only layer that works in every setup, so it comes first. Pattern checks can be bypassed on purpose (a script written, then run); the sandbox and Docker are what stop that.
+
+## Phase A: the command guard
+
+1. **Packages answer permission requests.** In the permission handler (`host/src/agents.ts`), run `tool.call.before` with the tool, its input (the command) and the session, before autonomy or the user answers. A veto refuses the call, the reason goes into the transcript, and the agent is told why.
+   - Verify: a test package vetoes `rm -rf /` from the fake agent's permission request; `ls` still reaches the user.
+2. **A pre-command hook for each Drydock session, without touching the user's settings.**
+   - Check first, with real Claude Code: a `settings` value passed through `_meta.claudeCode.options` that registers `PreToolUse` → `drydock-hook.mjs`, with the session's own token, actually runs before every tool call, including commands the user has allowlisted.
+   - Then wire it in for every Claude Code session. The hook names the session, so `tool.call.before` knows the agent, its scope and its folder.
+   - Codex: find out whether `codex-acp` accepts per-session hook config (`-c`); Gemini CLI likewise. Until then they get step 1 only, and the session page says so.
+   - Verify: with the hook on, an allowlisted command that a package blocks never runs (real Claude Code, throwaway library).
+3. **The command guard**, built into the daemon and on by default:
+   - **Rules:**
+     - `rm -rf` outside the session's folder, or of `/`, `~` or `..`;
+     - `sudo`, `su`, `doas`;
+     - downloads piped into a shell (`curl … | sh`);
+     - `git push --force`, `git reset --hard`, `git clean -fdx` on a branch the agent did not make;
+     - writes to `~/.ssh`, `~/.claude`, `~/.codex`, `~/.drydock`, the keychain or shell profiles;
+     - `chmod -R 777`, `dd`, `mkfs`, `kill -9 -1`, `shutdown`;
+     - reading secret files (`.env`, `*.pem`, `id_*`) into the network.
+   - **Parsing, not just patterns:** split on `&&`, `;`, `|` and subshells; look inside `bash -c`, `sh -c`, `xargs` and `find -exec`; accept flags in any order (`rm -f -r`); tell running a command apart from quoting it as data (`grep "rm -rf"`).
+   - **File tools too:** Edit and Write to a path outside the session's folder are refused. This is also what keeps agents from touching each other's workspaces inside Docker.
+   - **Allowlist** per workspace (e.g. `rm -rf ./dist`), and a log of what was blocked, on the session's page and in a Settings › Command guard tab. Packages may add rules of their own (`tool.call.before`); they cannot turn the built-in rules off.
+   - **Prior art to study** (licences checked before reusing any rules): dcg, Destructive Command Guard (Rust); cc-safety-net (Node); claude-safety-guard; guardhook.
+   - Verify: a table of commands, each with blocked or allowed and why, as a unit test; an end-to-end test through the fake agent.
+4. **Stream audit.** Every `execute` tool call goes into the session's record. If a command the guard would have blocked ran anyway (a path the hook doesn't cover), the session is stopped (`session/cancel`) and the user is alerted on Home.
+
+## Phase B: the per-session sandbox (native install)
+
+1. **Check with real Claude Code** that the adapter's `sandbox` option turns on Claude Code's own sandbox (Anthropic's sandbox-runtime: Seatbelt on macOS, bubblewrap on Linux) for one session.
+2. **Each session's sandbox:**
+   - **Filesystem:** writes only in its folder or worktree; reads denied for `~/.ssh`, `~/.claude`, `~/.codex`, `~/.drydock`, the keychain and other workspaces.
+   - **Network:** only the domains its workspace allows (package registries, the model provider, what the user adds).
+3. **Settings:** a sandbox section on each workspace's Settings, for extra writable folders and allowed domains, with sensible defaults (npm, PyPI, GitHub).
+4. **Codex:** run it with `workspace-write` (no network by default), set through `codex-acp`.
+5. **Say when it's missing.** When a sandbox can't start (in Docker, or Linux without user namespaces), the session record says "not sandboxed" and its page shows it. The command guard still runs.
+6. **Known friction to check:** Docker commands, the keychain, and package installs that need the network. Each gets an allowed path or domain, or a documented way round.
+
+## Phase C: the Docker install
+
+1. **Listen address:** a `--host` option or `DRYDOCK_HOST`. The default stays `127.0.0.1`; the compose file publishes only to the Mac (`127.0.0.1:7800:7800`).
+2. **The secrets key without a keychain:** `DRYDOCK_SECRETS_KEY_FILE`, read from a Docker secret, not an environment variable that `docker inspect` shows.
+3. **The folder picker without Finder:** when no dialog is available, the form takes a typed path and says why. A path the container can't see is refused with "mount it first".
+4. **Same paths inside and out:** mount the library and each workspace folder at the path it has on the Mac, so existing workspaces keep working and the desktop app's paths match. Write `daemon.json` with the URL the Mac can reach.
+5. **The image:**
+   - Node, git, Claude Code and Codex, with `better-sqlite3` built for Linux;
+   - run as a user that isn't root;
+   - `cap_drop: ALL`, `no-new-privileges`, never `--privileged`, **never the Docker socket**.
+6. **Mounts:** the library, the chosen workspace folders, and a `drydock-agents` volume holding the agents' home folders (`~/.claude`, `~/.codex`) for sign-ins. Skill folders are read-only unless the user wants Settings › Skills to switch them. Nothing else from the Mac's home folder.
+7. **Signing in:** `docker compose exec drydock claude login` (and `codex login`), done once. The login lands in the `drydock-agents` volume, and every workspace container (Phase E) mounts the same volume, so there is no sign-in per workspace. The Mac's own Claude Code login can't be reused: on macOS it is in the Keychain, not a file. Drydock still never reads or touches the credentials; it only mounts the volume.
+8. **The rest of the settings check below:** the desktop app only attaches (`DRYDOCK_REMOTE`); `drydock service` explains that Docker restarts it; Settings › Skills says which agent folders aren't mounted.
+9. **File watching across the mount:** a periodic rescan backs up `fs.watch`, so an edit made on the Mac is never missed for long.
+10. **Network (optional):** an egress proxy with a domain allowlist, in the compose file, for users who want the network closed too.
+11. **Verify:**
+    - `rm -rf /` inside the container leaves the Mac untouched;
+    - an agent cannot read `~/.ssh`;
+    - a mounted project is still protected by the command guard;
+    - existing workspaces open at the same paths;
+    - the desktop app attaches.
+
+## The settings check: what assumes the Mac
+
+Every place Drydock touches the machine, and what it needs under Docker:
+
+| Where | What it does today | Under Docker |
+|---|---|---|
+| Daemon address (`host/src/server.ts`) | Listens on 127.0.0.1 | `DRYDOCK_HOST`; published to the Mac only (C1) |
+| Secrets key (`host/src/secrets.ts`) | The macOS keychain, or `secret-tool` on Linux, or `DRYDOCK_SECRETS_KEY` | `DRYDOCK_SECRETS_KEY_FILE` from a Docker secret (C2) |
+| Workspace folder (New workspace, workspace Settings › Folder, Choose…) | Finder's dialog (`osascript`), zenity or kdialog; typed paths are checked with `existsSync` | No dialog: a typed path, which must be a mounted folder. A path that isn't mounted is refused, and the form says to mount it (C3, C4) |
+| Agent working folder (Settings › Agents › folder) | Any absolute path | Must be a mounted folder; same check |
+| Install a package from a folder (Settings › Packages) | An absolute path on this machine | A path inside the container. Bundled packages and git URLs work as they are |
+| Skills (Settings › Skills) | Scans `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills`, `~/.agents/skills`, plugins; switching off moves the folder; Install copies into them | Sees only what is mounted; Switch and Install need those mounts writable. The page lists which folders are missing (it shows `exists` today) |
+| Providers and secrets (Settings › Providers) | Finds agent CLIs on PATH and in the usual folders; asks each whether it is signed in; reads Claude's and Codex's usage files | The CLIs come with the image; sign in once inside (`docker compose exec drydock claude login`); usage needs `~/.claude` and `~/.codex` mounted |
+| Background service (`drydock service install`) | launchd on macOS, systemd on Linux | Not used: the container's restart policy. The command says so |
+| `drydock hooks install` (agents run outside Drydock) | Writes the hook into the Mac's agent settings, pointing at `~/.drydock/daemon.json` | The hook runs on the Mac and must reach the container. `daemon.json` holds the URL the Mac can reach (C4) |
+| Desktop app (`desktop/main.mjs`) | Attaches to a running daemon, else starts one | Attaches to the container. It must never start a second daemon on the same library: a `DRYDOCK_REMOTE` setting makes it only attach, and say so when the container is down |
+| `DRYDOCK_HOME` (`~/.drydock`: token, `daemon.json`, approvals, secrets database) | On the Mac | A volume. The token and `daemon.json` are shared with the Mac, for the desktop app and the CLI |
+| File watching (`host/src/watcher.ts`) | `fs.watch`, recursive | Across the mount, events can be missed: a periodic rescan backs it up (C8) |
+| Ideaboard's attachments, notes, workspaces' git | Files in the library | No change: the library is mounted |
+| Theme, Planning, Tech spec and other package settings | Records in the library | No change |
+
+## Phase D: workspaces kept apart inside Docker
+
+1. **The command guard's path rule** (A3) is the first line: an agent edits and runs commands only in its own session's folder.
+2. **Then:** one container per workspace, with only that workspace mounted (Phase E). It is the strongest isolation, and it is also how a workspace's project runs.
+
+## Phase E: a container for each workspace
+
+When Drydock runs in Docker, a workspace's project needs somewhere to run: its dev server, its database, its tests. Each workspace gets its own dev container, and its agents run inside it.
+
+### How the pieces fit
+
+| Container | Holds | Can reach |
+|---|---|---|
+| `drydock` | The daemon, the shell, the library | The launcher; each workspace container's agents over stdio; the Mac only on port 7800 |
+| `drydock-launcher` | The only access to the Docker socket. Starts and stops workspace containers, and nothing else | Docker |
+| `dev-<workspace>` | That workspace's folder, its tools (from its devcontainer), its agents (Claude Code, Codex) | The daemon's MCP server and hook endpoint; its own services; the network its workspace allows |
+| The workspace's services (database, cache) | From its compose file or devcontainer | Only its own workspace's network |
+
+### The steps
+
+1. **The launcher.** A small service, the only thing given `/var/run/docker.sock`. The daemon asks it to start, stop or rebuild `dev-<workspace>`; it accepts only those requests, with the workspace's own folder as the only mount, and refuses anything else (`--privileged`, other mounts, host networking). The daemon itself still never sees the socket (C5).
+2. **What runs in the container.** The workspace's `.devcontainer/devcontainer.json` if it has one (image, features, ports, post-create command); otherwise Drydock's base image (Node, Python, git, Claude Code, Codex). A workspace's services come from its compose file. The workspace's Settings shows the container: running, stopped, rebuild, its log.
+3. **Agents run inside.** The ACP agent is started with `docker exec -i dev-<workspace> claude-code-acp` (or `codex-acp`), so stdio works as it does today. The MCP server and the per-session hook (A2) point at the daemon's address on the internal network, with the session's token as now. The command guard (A3) runs in the daemon, as before.
+4. **Same paths.** The workspace folder is mounted at the path it has on the Mac, so the file paths agents report, the shell shows and the Mac opens all match.
+5. **Worktrees move into the workspace.** Today they are in the library (`data/worktrees`, `host/src/agents.ts`, `host/src/changes.ts`), which the workspace container can't see. They move to `<workspace>/.drydock/worktrees/` (ignored by git), so a delegated agent's worktree is inside its container. Natively they stay where they are.
+6. **Signing in.** Every workspace container mounts the shared `drydock-agents` volume (C7). Signed in once, every workspace is signed in. Token refreshes write back to the volume, which every container sees.
+7. **Previews.** A dev server in `dev-kusic` on port 3000 is opened at `http://kusic.localhost:7800/`. The daemon proxies it (websockets too, for hot reload), so only port 7800 is published to the Mac, and a port clash between two workspaces doesn't matter. The session's page and the workspace's page list what is listening, with an Open link.
+8. **Workspaces kept apart.** Each workspace has its own Docker network with its services; the daemon joins each one. One workspace's container can't reach another's or its database. The network out follows the workspace's allowlist (C10), when that is on.
+9. **Starting and stopping.** A workspace's container starts when one of its agents does, or when the user opens a preview, and stops after it has been idle for a while (a setting). Its folder is on the Mac, so stopping loses nothing; packages installed outside the folder come back from the devcontainer's post-create command.
+10. **Apple workspaces stay native.** Xcode, the iOS simulator and Swift for Apple platforms need macOS, which no Linux container can run. A workspace can be marked "runs on the Mac": its agents then run natively, as today, with the command guard and the native sandbox (B) as its walls. The workspace's page says it isn't in a container.
+11. **Verify:**
+    - two workspaces, each with a dev server on port 3000, both open at their own `<workspace>.localhost:7800`;
+    - an agent in one workspace can't read the other's folder or reach its database;
+    - signed in once, an agent in a new workspace runs without signing in;
+    - hot reload works through the preview;
+    - the daemon's container has no Docker socket, and the launcher refuses a request for another mount;
+    - an Apple workspace runs its agents natively.
+
+### Signing in: the shared volume or a token
+
+The shared volume is the default: one sign-in, and Drydock never handles a credential. Its cost is that every workspace container holds the full login, so an agent in one could read it. That is no worse than a native install, where agents run as the user and can read `~/.claude`. The narrower option, a long-lived token per container (`claude setup-token`, passed as `CLAUDE_CODE_OAUTH_TOKEN`), means Drydock stores and passes a token, which breaks the rule above. It is for the user to decide, and is checked against their subscription first.
+
+## Order and why
+
+1. **A1, then A2's real check** (Claude Code and Codex): small, and they help every install at once.
+2. **A3, the command guard:** the actual protection, in every setup.
+3. **B1–B5:** the strong wall for native installs, the common case.
+4. **C:** the Docker install, for users who want everything contained.
+5. **A4 and B6:** audit and polish, once the walls exist.
+6. **E:** a container for each workspace, once the Docker install works. E1 (the launcher), E3 (agents inside) and E5 (worktrees) first; previews (E7) and idle stopping (E9) after.
+
+## Decided (13 Nov 2026)
+
+- **The command guard is built in and on by default**, like Skills and Providers: it isn't a package, so it can't be uninstalled or forgotten. Per workspace, it can be relaxed with an allowlist. Packages can still add their own rules through `tool.call.before`. Phase A3 below becomes a core feature, with a Settings › Command guard tab.
+- **Docker is an official way to install Drydock.** Every setting that assumes it runs on the Mac must work in the container too (the settings check below).
+- **The guard's rules start from dcg and cc-safety-net**, after checking on GitHub that their licences allow it (and crediting them); Drydock's own rules (the session's folder, `~/.drydock`) sit on top.
+- **Codex is installed here:** its hook (A2) and sandbox (B4) are checked for real. Gemini CLI and Antigravity: the user will check what they offer.
+- **In Docker, each workspace has its own container** (Phase E), started by a launcher that alone holds the Docker socket. Its project runs there, opened at `<workspace>.localhost:7800`. Apple workspaces run natively.
+- **One sign-in for all workspace containers**, through the shared `drydock-agents` volume.
+
+## Still to decide
+
+- Network: closed by default with an allowlist of domains, or open with the command guard only?
+- How long a workspace's container stays up when idle (E9).
+- A token per container instead of the shared sign-in (E, "Signing in"), only if the user wants it narrower.
