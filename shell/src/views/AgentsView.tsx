@@ -180,6 +180,7 @@ export function SessionView({ id }: { id: string }) {
         {s.props.worktree ? <span className="mono">branch {String(s.props.worktree)}</span> : null}
         {typeof s.props.contextTokens === 'number' && <span>{s.props.contextTokens.toLocaleString()} tokens in context</span>}
         {Number(s.props.contextChars) > 0 && <span title={(s.props.contextSources as string[] | undefined)?.join(', ')}>{Number(s.props.contextChars).toLocaleString()} characters of context from packages</span>}
+        {s.props.fresh === true && <span title="It ran with its soul and skill, without its memory and learnings">fresh</span>}
         {((s.props.skills as string[] | undefined) ?? []).length > 0 && <span>skill {(s.props.skills as string[]).join(', ')}</span>}
         {assigned.data && !((s.props.skills as string[] | undefined) ?? []).includes(assigned.data) && Number(s.props.turns) > 0 && (
           <span style={{ color: 'var(--a-fg)' }} title="Its agent was given this skill, but it has not opened it in this session">skill {assigned.data} not opened</span>

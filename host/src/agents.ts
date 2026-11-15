@@ -234,7 +234,8 @@ export interface AgentDeps {
   kick: () => void;
   log: (msg: string, data?: object) => void;
   /** an agent profile by id, ready to run */
-  profile: (id: string) => RunProfile | null;
+  /** fresh: its soul and skill, without its memory and learnings */
+  profile: (id: string, fresh?: boolean) => RunProfile | null;
   /** the started packages' tools that agents use without asking (ask: false in their manifests, approved with them) */
   unaskedTools?: () => string[];
 }
@@ -428,7 +429,7 @@ export class Agents {
   ): Promise<{ session: string; option: string }> {
     const tools = opts.tools ?? true;
     if (!owner && !automatedAllowed) throw new AgentError('automated runs need two separate providers (Settings › Providers and secrets); with one, Drydock is interactive only', 'forbidden');
-    const profile = input.profile ? this.d.profile(input.profile) : null;
+    const profile = input.profile ? this.d.profile(input.profile, opts.props?.fresh === true) : null;
     if (input.profile && !profile) throw new AgentError(`no agent ${input.profile}`, 'not-found');
     const options = this.options();
     const pick = input.option ?? profile?.engine ?? undefined;
@@ -475,7 +476,7 @@ export class Agents {
     });
 
     // the session's own token: it may read and write the library and call package tools, nothing more
-    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates || opts.delegates), secrets: [], post: false } }, { ttlMs: TOKEN_TTL_MS });
+    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates || opts.delegates), secrets: [], post: false, ask: false } }, { ttlMs: TOKEN_TTL_MS });
     const env: NodeJS.ProcessEnv = { ...this.d.env };
     for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
     delete env.DRYDOCK_TOKEN;
@@ -682,13 +683,13 @@ export class Agents {
   private turnEnded = new Map<string, () => void>();
 
   /** One prompt, no tools: the agent's answer as text. The session is closed after; its record stays. */
-  async ask(option: string | undefined, prompt: string, title: string, cwd: string): Promise<{ text: string; option: AgentOption }> {
+  async ask(option: string | undefined, prompt: string, title: string, cwd: string, timeoutMs = 5 * 60_000): Promise<{ text: string; option: AgentOption }> {
     const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false }, { kind: 'daemon' }, true, true, { tools: false, title });
     const l = this.live.get(session);
     try {
       if (l?.busy) {
         await new Promise<void>((done, fail) => {
-          const t = setTimeout(() => fail(new AgentError('the agent took more than 5 minutes')), 5 * 60_000);
+          const t = setTimeout(() => fail(new AgentError(`the agent took more than ${Math.round(timeoutMs / 60_000)} minutes`)), timeoutMs);
           this.turnEnded.set(session, () => (clearTimeout(t), done()));
         });
       }

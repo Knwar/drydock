@@ -161,7 +161,8 @@ export class Profiles {
     return { text: `## Your skill\nUse the \`${name}\` skill whenever it applies: ${r.props.description ?? ''}\nCall the \`skill\` tool with name "${name}" to read its instructions before you rely on it.`, pasted: null };
   }
 
-  private assemble(id: string): { context: ProfileContext; skills: string[] } {
+  /** fresh: the soul and skill only, for a run that should not lean on what the agent remembers (a review) */
+  private assemble(id: string, fresh = false): { context: ProfileContext; skills: string[] } {
     const p = this.get(id);
     const skill = this.skillPart(p);
     const memory = this.memory(p);
@@ -169,9 +170,13 @@ export class Profiles {
     const parts: { part: ProfileContext['parts'][number]['part']; text: string }[] = [
       { part: 'soul', text: `You are ${p.props.name}, an agent in Drydock.\n\n${this.soul(p) || '(No soul written yet.)'}` },
       ...(skill ? [{ part: 'skill' as const, text: skill.text }] : []),
-      { part: 'memory', text: `## Your memory\n${memory.length ? memory.map((m) => `- ${m.text}`).join('\n') : '(Nothing yet.)'}` },
-      { part: 'learnings', text: `## Your learnings\nLessons from your past work, approved by the user. Follow them.\n${learnings.length ? learnings.map((m) => `- ${m.text}`).join('\n') : '(Nothing yet.)'}` },
-      { part: 'guide', text: GUIDE },
+      ...(fresh
+        ? []
+        : [
+            { part: 'memory' as const, text: `## Your memory\n${memory.length ? memory.map((m) => `- ${m.text}`).join('\n') : '(Nothing yet.)'}` },
+            { part: 'learnings' as const, text: `## Your learnings\nLessons from your past work, approved by the user. Follow them.\n${learnings.length ? learnings.map((m) => `- ${m.text}`).join('\n') : '(Nothing yet.)'}` },
+            { part: 'guide' as const, text: GUIDE },
+          ]),
     ];
     const counted = parts.map((x) => ({ part: x.part, tokens: tokens(x.text) }));
     const remembered = counted.filter((x) => x.part === 'memory' || x.part === 'learnings').reduce((n, x) => n + x.tokens, 0);
@@ -187,10 +192,10 @@ export class Profiles {
   }
 
   /** What a session needs to run as this agent. */
-  forRun(id: string): RunProfile | null {
+  forRun(id: string, fresh = false): RunProfile | null {
     const p = this.d.store.index.get('agent_profiles', id);
     if (!p) return null;
-    const { context, skills } = this.assemble(id);
+    const { context, skills } = this.assemble(id, fresh);
     return {
       id: p.id,
       name: String(p.props.name),

@@ -1,8 +1,49 @@
 {
   "type": "object",
-  "required": ["summary"],
+  "required": [
+    "summary"
+  ],
   "properties": {
-    "spec": { "type": "string", "description": "optional: the spec's id (the one you work on when left out)" },
-    "summary": { "type": "string", "description": "What it decides, in a few sentences" }
+    "spec": {
+      "type": "string",
+      "description": "optional: the spec's id (the one you work on when left out)"
+    },
+    "summary": {
+      "type": "string",
+      "description": "What it decides, in a few sentences"
+    },
+    "answers": {
+      "type": "array",
+      "description": "Sent back with findings: answer each open one",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "outcome"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The finding's id, e.g. F2"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "contested"
+            ],
+            "description": "fixed: changed in the text; contested: you disagree, and it is settled"
+          },
+          "why": {
+            "type": "string",
+            "description": "What you changed, or why you disagree (needed to contest)"
+          }
+        }
+      }
+    },
+    "checked": {
+      "type": "boolean",
+      "description": "After a fresh reading: you compared it with what you meant, and it matches"
+    }
   }
 }

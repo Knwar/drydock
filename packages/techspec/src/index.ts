@@ -5,9 +5,23 @@
 // user or sends it back; the user approves it. While a spec is in progress
 // the plan waits, and a new plan is proposed only from an approved spec. A
 // card's agent is told the decisions in force.
+//
+// From Google's Elephant-Goldfish Model: the architect is the elephant, who
+// holds the context; a goldfish remembers nothing. On submit, a fresh reader
+// (a model with no tools, on another provider when there is one) reads the
+// spec alone and says what it would build, and the author compares that with
+// what it meant. Reviews are findings with IDs that settle, in a capped number
+// of rounds, by a reviewer handed the spec fresh (without its memory). When a
+// phase is done, a fresh reviewer lists where the code drifted from the spec.
 
-const IN_PROGRESS = ['draft', 'in_review', 'changes', 'awaiting_user'];
-const STATUS: Record<string, string> = { draft: 'being written', in_review: 'with the reviewer', changes: 'sent back for changes', awaiting_user: 'waiting for the user', approved: 'approved', dropped: 'dropped' };
+const IN_PROGRESS = ['draft', 'checking', 'checked', 'in_review', 'changes', 'awaiting_user'];
+const STATUS: Record<string, string> = { draft: 'being written', checking: 'with a fresh reader', checked: 'back with its author after a fresh reading', in_review: 'with the reviewer', changes: 'sent back for changes', awaiting_user: 'waiting for the user', approved: 'approved', dropped: 'dropped' };
+/** Review rounds before a spec goes to the user with its open findings, unless the workspace sets another number. */
+const ROUNDS = 3;
+/** A check that has not come back in this long is given up: the ask is capped at 4 minutes. */
+const CHECK_STALE_MS = 6 * 60_000;
+const BLOCKING = ['blocker', 'major'];
+const DRIFT_KINDS = ['missing', 'incomplete', 'shortcut', 'diverged'];
 
 /** The headings each size needs: one of the names in each group. */
 const HEADINGS: Record<'note' | 'full', string[][]> = {
@@ -54,6 +68,43 @@ function sectionOf(text: string, name: string) {
   return all.find((x) => x.heading.toLowerCase() === want) ?? all.find((x) => x.heading.toLowerCase().startsWith(want)) ?? fail(`there is no section "${name}"; the sections are: ${all.map((x) => x.heading).join('; ')}`);
 }
 
+/** A short fingerprint of a text: a reading counts for the text it read, not one edited since. */
+function hashOf(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return `${text.length}-${h.toString(16)}`;
+}
+
+/** What the fresh reader is asked: the spec alone, said back in its own words, with what it had to guess. */
+function readerPrompt(spec: any): string {
+  return `You are reading a technical design you have never seen, with nothing else: no conversation, no code, no other documents. Read only the text between BEGIN SPEC and END SPEC.
+
+Then answer with one JSON object and nothing else: {"paraphrase": "...", "guesses": ["..."]}
+- paraphrase: in your own words, what this builds: its parts, its data, and its main flow, in at most 300 words. Say only what the text says.
+- guesses: each point where you had to guess or assume because the text does not say (an interface, a data shape, the order of steps, an error case, a term it never defines). An empty list when there are none.
+
+BEGIN SPEC
+# ${spec.props.title}
+
+${spec.props.text}
+END SPEC`;
+}
+
+/** The reader's answer: its JSON, else its whole text as the paraphrase. */
+function parseReading(text: string): { paraphrase: string; guesses: string[] } {
+  try {
+    const j = JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] ?? '');
+    if (typeof j.paraphrase === 'string' && j.paraphrase.trim()) return { paraphrase: j.paraphrase.trim(), guesses: Array.isArray(j.guesses) ? j.guesses.map(String).map((g: string) => g.trim()).filter(Boolean) : [] };
+  } catch {
+    // not JSON: kept as it came
+  }
+  if (!text.trim()) fail('the reader answered nothing');
+  return { paraphrase: text.trim(), guesses: [] };
+}
+
+const findingLine = (f: any) => `${f.id} (${f.severity}) ${f.what}${f.where ? ` [${f.where}]` : ''}`;
+const openBlocking = (spec: any) => (spec.props.findings ?? []).filter((f: any) => f.status === 'open' && BLOCKING.includes(f.severity));
+
 const userOnly = (ctx: any) => {
   if (ctx.caller?.kind === 'agent') fail('the user decides this, not an agent');
 };
@@ -61,6 +112,12 @@ const userOnly = (ctx: any) => {
 /** Whether new work in a workspace waits for an approved spec (on unless the user turned it off there). */
 async function required(ctx: any, workspace: string): Promise<boolean> {
   return (await ctx.host.get('spec_settings', workspace))?.props.required !== false;
+}
+
+/** How many review rounds a spec gets in a workspace before it goes to the user with what is still open. */
+async function roundsOf(ctx: any, workspace: string): Promise<number> {
+  const n = Number((await ctx.host.get('spec_settings', workspace))?.props.rounds);
+  return Number.isInteger(n) && n > 0 ? n : ROUNDS;
 }
 
 const specsOf = (ctx: any, workspace: string) => ctx.host.query('specs', { workspace }, { limit: 500 });
@@ -127,11 +184,34 @@ async function specContext(ctx: any, spec: any, profile: string | null): Promise
   const lines = [`The tech spec: "${spec.props.title}" (${spec.props.size === 'note' ? 'a design note' : 'a full spec'}), ${STATUS[spec.props.status]}${spec.props.version ? `, version ${spec.props.version}` : ''}.`];
   lines.push(`The workspace: ${ws?.props.name ?? spec.props.workspace}. Read its Brief first, with read_brief.${spec.props.idea ? ` It comes from the idea ideas/${spec.props.idea}: read its board with ideaboard.read.` : ''}`);
   if (decisions.length) lines.push('Decisions in force (record new ones with techspec.decide; one may replace an earlier one):', ...decisions.map(adrLine));
-  if (['draft', 'changes'].includes(spec.props.status)) {
-    if (spec.props.status === 'changes') lines.push(`Sent back: ${spec.props.comments ?? spec.props.reviewComments ?? ''}`);
-    lines.push(`Write it with techspec.write (the whole text; ${spec.props.size === 'note' ? 'headings Approach and Risks' : 'headings Context, Goals and non-goals, Design, Alternatives, Risks, Testing, Rollout, Open questions'}), record each real choice with techspec.decide, then submit it with techspec.submit. Follow the architect skill.`);
+  const findings: any[] = spec.props.findings ?? [];
+  const reading = spec.props.comprehension;
+  if (['draft', 'changes', 'checked'].includes(spec.props.status)) {
+    if (spec.props.status === 'changes') {
+      if (spec.props.comments) lines.push(`The user sent it back: ${spec.props.comments}`);
+      else if (spec.props.reviewComments) lines.push(`Sent back by the reviewer: ${cut(String(spec.props.reviewComments), 1500)}`);
+      const open = findings.filter((f) => f.status === 'open');
+      if (open.length) lines.push('Open findings: answer each when you submit again (answers: fixed, or contested with why; a contested finding is settled):', ...open.map(findingLine));
+    }
+    if (spec.props.status === 'checked' && reading && !reading.failed) {
+      lines.push(`A fresh reader (${reading.by}), given the spec alone, read it as:\n${reading.paraphrase}`);
+      if (reading.guesses.length) lines.push('It had to guess:', ...reading.guesses.map((g: string) => `- ${g}`));
+      lines.push('Compare that with what you meant. Where it differs or had to guess, the spec does not say enough: revise it (techspec.write), then submit it again, and it is read again. If the reading matches, submit it with checked: true.');
+    } else {
+      lines.push(`Write it with techspec.write (the whole text; ${spec.props.size === 'note' ? 'headings Approach and Risks' : 'headings Context, Goals and non-goals, Design, Alternatives, Risks, Testing, Rollout, Open questions'}), record each real choice with techspec.decide, then submit it with techspec.submit: a fresh reader reads it first, and you compare its reading with what you meant. Follow the architect skill.`);
+    }
   } else if (spec.props.status === 'in_review' && !mine) {
-    lines.push('You are asked to review it. Read it with techspec.read, check it against the Brief and the code, then give your verdict with techspec.review (approve, or changes with what to change, blocking first). Follow the spec-review skill.');
+    const round = Number(spec.props.round ?? 0) + 1;
+    lines.push(`You are asked to review it (round ${round} of ${spec.props.rounds ?? ROUNDS}). Read it with techspec.read, check it against the Brief and the code, then give your verdict with techspec.review: findings, each with its severity (blocker, major or nit), what and where. Send it back (changes) only for a blocker or major; nits are suggestions. Follow the spec-review skill.`);
+    if (reading?.failed) lines.push(`It was not read by a fresh reader first (${reading.failed}).`);
+    else if (reading?.guesses?.length) lines.push('A fresh reader, given the spec alone, had to guess:', ...reading.guesses.map((g: string) => `- ${g}`));
+    const fixed = findings.filter((f) => f.status === 'fixed');
+    const settled = findings.filter((f) => f.status === 'contested');
+    if (fixed.length) lines.push('Its author says these earlier findings are fixed. Check each; one that is not goes in still, with why:', ...fixed.map((f) => `${findingLine(f)}. Author: ${f.answer?.why ?? 'fixed'}`));
+    if (settled.length) lines.push('Settled: its author contested these, and they are not raised again (the user may reopen one):', ...settled.map((f) => `${findingLine(f)}. Author: ${f.answer?.why ?? ''}`));
+  } else if (spec.props.status === 'approved' && !mine && spec.props.driftDue) {
+    const due = spec.props.driftDue;
+    lines.push(`You are asked for a drift check: the phase "${due.name}" is done. Read the spec and its decisions, then the code that phase changed (its cards: ${(due.cards ?? []).join('; ') || 'see the board'}). Record only where the code differs from the spec, with techspec.drift: missing (described, not built), incomplete (a data shape missing fields), shortcut (hard-coded where the spec asks for logic), diverged (another pattern or library than the spec chose). An empty list when nothing differs. Do not change the code or the spec.`);
   }
   const text = String(spec.props.text ?? '');
   if (text.length > WHOLE_TEXT) lines.push(`Its text is long (${text.length.toLocaleString('en')} characters). Its sections: ${sections(text).map((x) => x.heading).join('; ')}. Read and revise it a section at a time (section, in techspec.read and techspec.write).`);
@@ -145,6 +225,61 @@ async function cardContext(ctx: any, workspace: string): Promise<string | null> 
   if (!spec) return null;
   const decisions = (await decisionsOf(ctx, workspace)).filter((d: any) => d.props.status === 'accepted').slice(-12);
   return [`This work follows the approved tech spec "${spec.props.title}" (read it with techspec.read when your card touches its design; do not depart from it without saying so).`, ...(decisions.length ? ['Decisions in force:', ...decisions.map(adrLine)] : [])].join('\n');
+}
+
+/** Send a submitted spec on: to the team's reviewer (the PM hands it over, fresh), else to the user. */
+async function forward(ctx: any, spec: any, props: Record<string, unknown>, who: string): Promise<any> {
+  const reviewers = (await teamOf(ctx, spec.props.workspace)).filter((m) => m.role === 'reviewer' && m.profile !== spec.props.author);
+  const status = reviewers.length ? 'in_review' : 'awaiting_user';
+  const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, ...props, status, version: Number(spec.props.version ?? 0) + 1, verdict: undefined, reviewComments: undefined, comments: undefined, checkingSince: undefined }, ifHash: spec.hash });
+  const unread = saved.props.comprehension?.failed ? ' (not read by a fresh reader first)' : '';
+  if (reviewers.length)
+    await post(ctx, spec.props.workspace, `${who} submitted the tech spec "${spec.props.title}" for review${unread}`, {
+      card: saved.id,
+      wake: `The tech spec "${spec.props.title}" (specs/${spec.id}) is ready for review. Hand it to ${reviewers[0].name} with delegate (scope specs/${spec.id}, fresh: true), with the task "Review the tech spec" and nothing more: the reviewer judges the spec itself, not a summary of it, and gives findings with techspec.review.`,
+    });
+  else await post(ctx, spec.props.workspace, `${who} submitted the tech spec "${spec.props.title}": it waits for your approval${unread}`, { card: saved.id });
+  return { spec: saved.id, status, reviewer: reviewers[0]?.name ?? null, ...(unread ? { read: false } : {}) };
+}
+
+/** The fresh reading, after submit returns (a tool call may take 30 s; a reading takes minutes). Back to its author, or on unread when no reader could run. */
+async function check(ctx: any, id: string, avoid: string | undefined, who: string): Promise<void> {
+  const spec = await ctx.host.get('specs', id);
+  if (spec?.props.status !== 'checking') return;
+  const hash = hashOf(String(spec.props.text));
+  let comprehension: Record<string, unknown>;
+  try {
+    const r = await ctx.host.ask({ prompt: readerPrompt(spec), title: `A fresh reading of "${spec.props.title}"`, ...(avoid ? { avoid } : {}) });
+    comprehension = { ...parseReading(r.text), by: r.label, hash, at: now() };
+  } catch (e) {
+    comprehension = { failed: e instanceof Error ? e.message : String(e), hash, at: now() };
+  }
+  const cur = await ctx.host.get('specs', id);
+  if (cur?.props.status !== 'checking') return; // dropped, or submitted again, meanwhile
+  if (comprehension.failed) {
+    await forward(ctx, cur, { comprehension }, who);
+    return;
+  }
+  const guesses = (comprehension.guesses as string[]).length;
+  await ctx.host.save({ collection: 'specs', id, props: { ...cur.props, status: 'checked', comprehension, checkingSince: undefined }, ifHash: cur.hash });
+  await post(ctx, cur.props.workspace, `A fresh reader read the tech spec "${cur.props.title}"${guesses ? `, and had to guess ${guesses} point${guesses === 1 ? '' : 's'}` : ''}: back to its author to compare`, {
+    wake: `A fresh reader read the tech spec "${cur.props.title}" (specs/${id}) alone${guesses ? ` and had to guess ${guesses} point${guesses === 1 ? '' : 's'}` : ''}. Hand it back to its author${cur.props.by ? ` (${cur.props.by})` : ''} with delegate (scope specs/${id}) to compare the reading with what it meant: revise and submit again, or submit with checked: true. If you wrote it yourself, do that now.`,
+  });
+}
+
+/** A phase is done: have a fresh reviewer list where the code drifted from the spec it was planned from. */
+async function driftDue(ctx: any, phase: any): Promise<void> {
+  const ws = String(phase.props.workspace);
+  if (!(await required(ctx, ws))) return;
+  const planned = (await specsOf(ctx, ws)).filter((s: any) => s.props.status === 'approved' && s.props.planned);
+  const spec = planned.find((s: any) => s.props.planned === phase.props.plan) ?? newest(planned);
+  if (!spec) return;
+  const cards = (await ctx.host.query('cards', { phase: phase.id }, { limit: 200 })).map((c: any) => String(c.props.title));
+  const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, driftDue: { phase: phase.id, name: phase.props.name, cards } }, ifHash: spec.hash });
+  const reviewer = (await teamOf(ctx, ws)).find((m) => m.role === 'reviewer' && m.profile !== spec.props.author);
+  await post(ctx, ws, `${phase.props.name} is done: its code is checked against the tech spec "${spec.props.title}"`, {
+    wake: `${phase.props.name} is done. Have the code it changed checked against the tech spec "${spec.props.title}" (specs/${saved.id}): ${reviewer ? `delegate to ${reviewer.name}` : 'delegate to an agent of the team who did not write the spec'} (scope specs/${saved.id}, fresh: true) with the task "Drift check for ${phase.props.name}". It records what differs with techspec.drift.`,
+  });
 }
 
 export default {
@@ -185,9 +320,14 @@ export default {
     },
 
     async 'entity.save.after'(event: any, ctx: any) {
-      const plan = event.payload.entity;
-      if (plan.collection !== 'plans' || plan.props.status !== 'approved' || event.payload.previous?.props.status === 'approved') return;
-      for (const s of await specsOf(ctx, String(plan.props.workspace))) if (s.props.status === 'approved' && !s.props.planned) await ctx.host.save({ collection: 'specs', id: s.id, props: { ...s.props, planned: plan.id }, ifHash: s.hash });
+      const e = event.payload.entity;
+      const was = event.payload.previous?.props.status;
+      // an approved plan uses up the spec it was made from
+      if (e.collection === 'plans' && e.props.status === 'approved' && was !== 'approved') {
+        for (const s of await specsOf(ctx, String(e.props.workspace))) if (s.props.status === 'approved' && !s.props.planned) await ctx.host.save({ collection: 'specs', id: s.id, props: { ...s.props, planned: e.id }, ifHash: s.hash });
+      }
+      // a phase done: a fresh reviewer checks the code against the spec it was planned from
+      if (e.collection === 'phases' && e.props.status === 'done' && was !== 'done') await driftDue(ctx, e);
     },
   },
 
@@ -208,7 +348,7 @@ export default {
     async write(args: any, ctx: any) {
       const spec = await specFor(ctx, args?.spec);
       authorOnly(ctx, spec);
-      if (!['draft', 'changes'].includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: it is written while it is a draft or sent back`);
+      if (!['draft', 'changes', 'checked'].includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: it is written while it is a draft or sent back`);
       let text = str(args?.text) || fail(str(args?.section) ? 'give the section’s new text' : 'give the whole spec, in Markdown');
       // one section: its heading stays, its body is replaced
       if (str(args?.section)) {
@@ -220,7 +360,8 @@ export default {
       }
       const lacks = missing(text, spec.props.size);
       if (lacks.length) fail(`a ${spec.props.size === 'note' ? 'design note' : 'full spec'} needs these headings: ${lacks.join('; ')}`);
-      const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, text, ...(str(args?.summary) ? { summary: str(args.summary) } : {}), ...(ctx.caller?.kind === 'agent' ? { by: ctx.caller.name, author: ctx.caller.profile } : {}) }, ifHash: spec.hash });
+      // revised after a fresh reading: a draft again, read again on its next submit
+      const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, text, ...(spec.props.status === 'checked' ? { status: 'draft' } : {}), ...(str(args?.summary) ? { summary: str(args.summary) } : {}), ...(ctx.caller?.kind === 'agent' ? { by: ctx.caller.name, author: ctx.caller.profile } : {}) }, ifHash: spec.hash });
       return { spec: saved.id, words: text.split(/\s+/).length, ...(str(args?.section) ? { section: str(args.section) } : {}) };
     },
 
@@ -244,23 +385,37 @@ export default {
     async submit(args: any, ctx: any) {
       const spec = await specFor(ctx, args?.spec);
       authorOnly(ctx, spec);
-      if (!['draft', 'changes'].includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]} already`);
+      const stale = spec.props.status === 'checking' && Date.now() - Date.parse(String(spec.props.checkingSince ?? 0)) > CHECK_STALE_MS;
+      if (!['draft', 'changes', 'checked'].includes(spec.props.status) && !stale) fail(`the spec is ${STATUS[spec.props.status]} already`);
       if (!str(spec.props.text)) fail('write it first, with techspec.write');
       const lacks = missing(String(spec.props.text), spec.props.size);
       if (lacks.length) fail(`it still needs these headings: ${lacks.join('; ')}`);
       const summary = str(args?.summary) || str(spec.props.summary) || fail('say what it decides, in a few sentences');
+      // the author answers each open finding: fixed, or contested with why (a contested one is settled)
+      const findings: any[] = (spec.props.findings ?? []).map((f: any) => ({ ...f }));
+      for (const a of Array.isArray(args?.answers) ? args.answers : []) {
+        const f = findings.find((x) => x.id === str(a?.id)) ?? fail(`there is no finding ${str(a?.id)}: the open ones are ${findings.filter((x) => x.status === 'open').map((x) => x.id).join(', ') || 'none'}`);
+        if (f.status !== 'open') fail(`${f.id} is not open (it is ${f.status})`);
+        const outcome = a?.outcome === 'fixed' ? 'fixed' : a?.outcome === 'contested' ? 'contested' : fail(`answer ${f.id} with outcome fixed or contested`);
+        const why = str(a?.why) || (outcome === 'contested' ? fail(`say why you contest ${f.id}`) : 'fixed');
+        Object.assign(f, { status: outcome, answer: { outcome, why } });
+      }
+      const unanswered = findings.filter((f) => f.status === 'open' && BLOCKING.includes(f.severity));
+      if (unanswered.length) fail(`answer each open finding first, with answers (fixed, or contested with why): ${unanswered.map(findingLine).join('; ')}`);
       const author = ctx.caller?.kind === 'agent' ? ctx.caller.profile : spec.props.author;
-      const reviewers = (await teamOf(ctx, spec.props.workspace)).filter((m) => m.role === 'reviewer' && m.profile !== author);
-      const status = reviewers.length ? 'in_review' : 'awaiting_user';
-      const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, status, summary, version: Number(spec.props.version ?? 0) + 1, verdict: undefined, reviewComments: undefined, comments: undefined }, ifHash: spec.hash });
       const who = ctx.caller?.name ?? spec.props.by;
-      if (reviewers.length)
-        await post(ctx, spec.props.workspace, `${who} submitted the tech spec "${spec.props.title}" for review`, {
-          card: saved.id,
-          wake: `The tech spec "${spec.props.title}" (specs/${spec.id}) is ready for review. Hand it to ${reviewers[0].name} with delegate (scope specs/${spec.id}), asking for a review with techspec.review.`,
-        });
-      else await post(ctx, spec.props.workspace, `${who} submitted the tech spec "${spec.props.title}": it waits for your approval`, { card: saved.id });
-      return { spec: saved.id, status, reviewer: reviewers[0]?.name ?? null };
+      const props = { summary, findings, ...(author ? { author } : {}) };
+      // read by a fresh reader for this very text: the author has compared, and it goes on
+      const reading = spec.props.comprehension;
+      const read = reading && !reading.failed && reading.hash === hashOf(String(spec.props.text));
+      if (read) {
+        if (spec.props.status === 'checked' && args?.checked !== true) fail(`a fresh reader read it as: ${cut(reading.paraphrase, 600)}${reading.guesses.length ? ` It had to guess: ${reading.guesses.join('; ')}` : ''} Compare that with what you meant: revise it, or submit with checked: true.`);
+        return forward(ctx, { ...spec, props: { ...spec.props, ...props } }, {}, who);
+      }
+      const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, ...props, status: 'checking', checkingSince: now() }, ifHash: spec.hash });
+      // the reading runs after this call returns; another provider than the author's reads it, when there is one
+      void check(ctx, saved.id, ctx.caller?.option, who).catch((e) => ctx.log('the fresh reading failed', { error: String(e) }));
+      return { spec: saved.id, status: 'checking', next: 'A fresh reader, given the spec alone, reads it now. Its reading comes back to you (the PM hands it over) to compare with what you meant.' };
     },
 
     async review(args: any, ctx: any) {
@@ -272,15 +427,43 @@ export default {
         if (c.profile && c.profile === spec.props.author) fail('its author does not review their own spec');
       }
       const verdict = args?.verdict === 'approve' ? 'approve' : args?.verdict === 'changes' ? 'changes' : fail('verdict is approve or changes');
-      const comments = str(args?.comments) || fail(verdict === 'changes' ? 'say what to change, blocking first' : 'say what the user should know');
       const reviewer = c?.name ?? 'the reviewer';
-      const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, status: verdict === 'approve' ? 'awaiting_user' : 'changes', verdict, reviewer, reviewComments: comments }, ifHash: spec.hash });
+      const round = Number(spec.props.round ?? 0) + 1;
+      // earlier findings: one the author fixed closes, unless the reviewer says it still stands; a contested one is settled
+      const findings: any[] = (spec.props.findings ?? []).map((f: any) => ({ ...f }));
+      const still = new Map<string, string>();
+      for (const s of Array.isArray(args?.still) ? args.still : []) {
+        const f = findings.find((x) => x.id === str(s?.id)) ?? fail(`there is no finding ${str(s?.id)}`);
+        if (f.status === 'contested') fail(`${f.id} is settled: its author contested it (${f.answer?.why ?? ''}); only the user reopens it`);
+        if (f.status !== 'fixed') fail(`${f.id} is ${f.status}, not one its author says is fixed`);
+        still.set(f.id, str(s?.why) || fail(`say why ${f.id} still stands`));
+      }
+      for (const f of findings.filter((x) => x.status === 'fixed')) {
+        if (still.has(f.id)) Object.assign(f, { status: 'open', still: still.get(f.id), round });
+        else f.status = 'closed';
+      }
+      let n = findings.reduce((m, f) => Math.max(m, Number(String(f.id).slice(1)) || 0), 0);
+      for (const x of Array.isArray(args?.findings) ? args.findings : []) {
+        const severity = ['blocker', 'major', 'nit'].includes(x?.severity) ? x.severity : fail('each finding has a severity: blocker, major or nit');
+        const what = str(x?.what) || fail('say what each finding is');
+        findings.push({ id: `F${++n}`, severity, what, ...(str(x?.where) ? { where: str(x.where) } : {}), status: severity === 'nit' ? 'nit' : 'open', round, by: reviewer });
+      }
+      const blocking = findings.filter((f) => f.status === 'open' && BLOCKING.includes(f.severity));
+      if (verdict === 'changes' && !blocking.length) fail('send it back only for a blocker or major finding: nits alone are suggestions, so approve it with them');
+      if (verdict === 'approve' && blocking.length) fail(`a blocker or major finding is open (${blocking.map((f) => f.id).join(', ')}): send it back (changes)`);
+      const comments = str(args?.comments) || (verdict === 'changes' ? blocking.map(findingLine).join('; ') : fail('say what the user should know: the main decisions, the risks left, what you would watch'));
+      // at the cap, the user decides with what is still open
+      const rounds = Number(spec.props.rounds ?? (await roundsOf(ctx, spec.props.workspace)));
+      const capped = verdict === 'changes' && round >= rounds;
+      const status = verdict === 'approve' || capped ? 'awaiting_user' : 'changes';
+      const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, status, verdict, reviewer, reviewComments: comments, findings, round, rounds, capped: capped || undefined }, ifHash: spec.hash });
       if (verdict === 'approve') await post(ctx, spec.props.workspace, `${reviewer} reviewed the tech spec "${spec.props.title}": it waits for your approval`, { card: saved.id });
+      else if (capped) await post(ctx, spec.props.workspace, `${reviewer} still has ${blocking.length} open finding${blocking.length === 1 ? '' : 's'} on the tech spec "${spec.props.title}" after ${round} rounds: it waits for you to approve it as it is, or send it back for another round`, { card: saved.id });
       else
-        await post(ctx, spec.props.workspace, `${reviewer} sent the tech spec "${spec.props.title}" back: ${cut(comments, 300)}`, {
-          wake: `${reviewer} sent the tech spec "${spec.props.title}" (specs/${spec.id}) back: ${cut(comments, WAKE_QUOTE)}\nHand it back to its author${spec.props.by ? ` (${spec.props.by})` : ''} with delegate (scope specs/${spec.id}) to revise it and submit it again; the whole review is in techspec.read.`,
+        await post(ctx, spec.props.workspace, `${reviewer} sent the tech spec "${spec.props.title}" back: ${cut(blocking.map(findingLine).join('; '), 300)}`, {
+          wake: `${reviewer} sent the tech spec "${spec.props.title}" (specs/${spec.id}) back, round ${round} of ${rounds}: ${cut(blocking.map(findingLine).join('\n'), WAKE_QUOTE)}\nHand it back to its author${spec.props.by ? ` (${spec.props.by})` : ''} with delegate (scope specs/${spec.id}) to revise it, answer each finding, and submit it again; the whole review is in techspec.read.`,
         });
-      return { spec: saved.id, status: saved.props.status };
+      return { spec: saved.id, status: saved.props.status, round, open: blocking.map((f) => f.id), ...(capped ? { capped: true } : {}) };
     },
 
     async read(args: any, ctx: any) {
@@ -313,6 +496,12 @@ export default {
           : { text }),
         review: spec.props.verdict ? { by: spec.props.reviewer, verdict: spec.props.verdict, comments: spec.props.reviewComments } : null,
         comments: spec.props.comments ?? null,
+        reading: spec.props.comprehension ? { ...spec.props.comprehension, current: spec.props.comprehension.hash === hashOf(text) } : null,
+        findings: spec.props.findings ?? [],
+        round: Number(spec.props.round ?? 0),
+        rounds: Number(spec.props.rounds ?? (await roundsOf(ctx, spec.props.workspace))),
+        capped: Boolean(spec.props.capped),
+        drift: spec.props.drift ?? [],
         decisions: decisions.map((d: any) => ({ number: d.props.number, title: d.props.title, status: d.props.status, context: d.props.context, options: d.props.options ?? [], decision: d.props.decision, consequences: d.props.consequences ?? null, ...(d.props.supersededBy ? { supersededBy: d.props.supersededBy } : {}), mine: d.props.spec === spec.id })),
       };
     },
@@ -333,7 +522,10 @@ export default {
       const spec = (await ctx.host.get('specs', str(args?.spec))) ?? fail('there is no such spec');
       if (!['awaiting_user', 'in_review'].includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: only a submitted spec is sent back`);
       const comments = str(args?.comments) || fail('say what should change');
-      await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, status: 'changes', comments }, ifHash: spec.hash });
+      // sent back by the user, it gets another review round, even past the cap
+      const round = Number(spec.props.round ?? 0);
+      const rounds = Math.max(Number(spec.props.rounds ?? (await roundsOf(ctx, spec.props.workspace))), round + 1);
+      await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, status: 'changes', comments, rounds, capped: undefined }, ifHash: spec.hash });
       await post(ctx, spec.props.workspace, `Sent the tech spec "${spec.props.title}" back: ${cut(comments, 300)}`, {
         wake: `The user sent the tech spec "${spec.props.title}" (specs/${spec.id}) back: ${cut(comments, WAKE_QUOTE)}\nHand it back to its author${spec.props.by ? ` (${spec.props.by})` : ''} with delegate (scope specs/${spec.id}) to revise it and submit it again.`,
       });
@@ -349,13 +541,57 @@ export default {
       return { dropped: spec.id };
     },
 
+    async reopen(args: any, ctx: any) {
+      userOnly(ctx);
+      const spec = (await ctx.host.get('specs', str(args?.spec))) ?? fail('there is no such spec');
+      if (!IN_PROGRESS.includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: findings are reopened while it is in progress`);
+      const findings: any[] = (spec.props.findings ?? []).map((f: any) => ({ ...f }));
+      const f = findings.find((x) => x.id === str(args?.finding)) ?? fail(`there is no finding ${str(args?.finding)}`);
+      if (f.status !== 'contested') fail(`${f.id} is ${f.status}: only a contested finding is reopened`);
+      Object.assign(f, { status: 'open', reopened: true });
+      await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, findings }, ifHash: spec.hash });
+      return { reopened: f.id };
+    },
+
+    async drift(args: any, ctx: any) {
+      const c = ctx.caller;
+      const spec = await specFor(ctx, args?.spec);
+      if (spec.props.status !== 'approved') fail(`the spec is ${STATUS[spec.props.status]}: drift is checked on an approved spec`);
+      if (c?.kind === 'agent') {
+        if (c.workspace !== spec.props.workspace || !(c.scope === `specs/${spec.id}` || c.role === 'reviewer')) fail('only the agent asked for a drift check records it');
+        if (c.profile && c.profile === spec.props.author) fail('its author does not check its own spec');
+      }
+      const due = spec.props.driftDue;
+      const phase = str(args?.phase) || due?.phase || fail('which phase was checked?');
+      const name = due?.phase === phase ? due.name : ((await ctx.host.get('phases', phase))?.props.name ?? phase);
+      if (!Array.isArray(args?.differences)) fail('give differences: a list, empty when the code matches the spec');
+      const differences = args.differences.map((x: any) => ({
+        kind: DRIFT_KINDS.includes(x?.kind) ? x.kind : fail(`each difference has a kind: ${DRIFT_KINDS.join(', ')}`),
+        what: str(x?.what) || fail('say what differs'),
+        ...(str(x?.where) ? { where: str(x.where) } : {}),
+      }));
+      const by = c?.name ?? 'the user';
+      const report = { phase, name, by, at: now(), differences };
+      const drift = [...(spec.props.drift ?? []).filter((r: any) => r.phase !== phase), report];
+      await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, drift, driftDue: due?.phase === phase ? undefined : due }, ifHash: spec.hash });
+      if (differences.length)
+        await post(ctx, spec.props.workspace, `${by} checked ${name} against the tech spec "${spec.props.title}": ${differences.length} difference${differences.length === 1 ? '' : 's'}`, {
+          card: spec.id,
+          wake: `${by} found where ${name}'s code differs from the tech spec "${spec.props.title}" (specs/${spec.id}):\n${cut(differences.map((d: any) => `- ${d.kind}: ${d.what}${d.where ? ` [${d.where}]` : ''}`).join('\n'), WAKE_QUOTE)}\nFor each: propose a card to fix the code, or, if the code is right, a decision that replaces the spec's (with the user's approval, as usual).`,
+        });
+      else await post(ctx, spec.props.workspace, `${by} checked ${name} against the tech spec "${spec.props.title}": no drift`);
+      return { spec: spec.id, phase, differences: differences.length };
+    },
+
     async settings(args: any, ctx: any) {
       const workspace = str(args?.workspace) || ctx.caller?.workspace || fail('which workspace?');
-      if (typeof args?.required === 'boolean') {
+      const rec = (await ctx.host.get('spec_settings', workspace))?.props ?? {};
+      if (typeof args?.required === 'boolean' || args?.rounds !== undefined) {
         userOnly(ctx);
-        await ctx.host.save({ collection: 'spec_settings', id: workspace, props: { required: args.required } });
+        const rounds = args?.rounds === undefined ? rec.rounds : Number.isInteger(args.rounds) && args.rounds >= 1 && args.rounds <= 10 ? args.rounds : fail('rounds is a whole number from 1 to 10');
+        await ctx.host.save({ collection: 'spec_settings', id: workspace, props: { required: typeof args?.required === 'boolean' ? args.required : rec.required !== false, ...(rounds ? { rounds } : {}) } });
       }
-      return { workspace, required: await required(ctx, workspace) };
+      return { workspace, required: await required(ctx, workspace), rounds: await roundsOf(ctx, workspace) };
     },
   },
 };

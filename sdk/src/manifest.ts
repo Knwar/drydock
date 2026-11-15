@@ -149,8 +149,10 @@ export const Manifest = z.object({
       secrets: z.array(SecretName).default([]),
       /** post in the threads of workspaces and cards (its own card kinds, or text), and wake whoever leads there */
       post: z.boolean().default(false),
+      /** ask a model one question with no tools (ctx.host.ask): it reads only what the prompt holds, and each run shows under Agents */
+      ask: z.boolean().default(false),
     })
-    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false }),
+    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false, ask: false }),
   activation: z.array(Activation).default([]),
   /**
    * Agent skills it ships: folders in the package, each holding a SKILL.md (the

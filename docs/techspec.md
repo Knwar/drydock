@@ -39,9 +39,9 @@ The Tech spec package (`packages/techspec`) adds the step tech companies take be
 - **The `skill` tool:** an agent gets its assigned skill pasted into its instructions when the skill is short, and reads it with the `skill` tool when it is long. This works whatever engine runs it (`docs/agents.md`).
 - **`read_brief`** (`workspaces.brief`): an agent reads the Brief of the workspace it works in. Agents delegated into a scope work in their own git worktree, where the Brief file isn't present.
 
-## Next: Tech spec 0.2, reviews that start fresh and come to an end (planned)
+## Tech spec 0.2: reviews that start fresh and come to an end (steps 1, 2, 3 and 5 built; 4 planned)
 
-Agreed with the user on 14 Nov 2026. This is drawn from Google's Elephant–Goldfish Model (EGM): `google/elephant-goldfish-model`, Apache-2.0, from Dave Rensin's essay "Elephants, Goldfish and the New Golden Age of Software Engineering". In EGM, the **elephant** is the session that holds all the context and writes the design. A **goldfish** is a new session that remembers nothing, and is given only the design and a reading list. If a goldfish can't understand the design from the text alone, the design isn't finished.
+Agreed with the user on 14 Nov 2026. Built the same day: steps 1, 2, 3 and 5, in `packages/techspec` 0.2.0, with the core's `ask` capability and fresh delegation, and tested against the fake agent (`test/techspec.test.ts`). Step 4 (card reviews against the spec) and a run with real Claude Code and Codex are still to do. This is drawn from Google's Elephant–Goldfish Model (EGM): `google/elephant-goldfish-model`, Apache-2.0, from Dave Rensin's essay "Elephants, Goldfish and the New Golden Age of Software Engineering". In EGM, the **elephant** is the session that holds all the context and writes the design. A **goldfish** is a new session that remembers nothing, and is given only the design and a reading list. If a goldfish can't understand the design from the text alone, the design isn't finished.
 
 The architect is our elephant. The agents that build the cards are goldfish already: they get the spec, not the architect's conversation. EGM publishes no measurements, so each step below has a check of its own, and the parts we don't take wait for evidence.
 
@@ -126,11 +126,16 @@ The architect is our elephant. The agents that build the cards are goldfish alre
     - headings checked;
     - a decision numbered;
     - a plan refused while the spec is in progress;
-    - submit to the reviewer, who is told to review, reads the Brief, and sends it back;
-    - revised and approved by the reviewer;
+    - the `ask` capability shown, and refused to anyone else;
+    - on submit, a fresh reader (another provider, no tools) reads the spec alone and its reading goes back to the author, who must confirm with `checked: true`;
+    - the reviewer, handed it fresh, has no memory in its instructions; nits alone don't send a spec back; a blocker does, as F1;
+    - each open finding is answered before resubmitting; an edited spec is read again, and goes on marked unread when no reader answers;
+    - a fix that isn't one stays open under its ID; a contested finding is settled and can't be raised again;
+    - at the cap of 3 rounds, it goes to the user with what is open; the user reopens a contested finding and sends it back for a fourth round; the reviewer approves;
     - approved by the user;
     - planned once;
     - a card's agent told the decisions;
+    - a phase done asks for a drift check; the fresh reviewer records two differences; a second check replaces the report;
     - the requirement turned off.
   - `test/package-skills.test.ts` and `test/profiles.test.ts` cover package skills and the skill tool.
 - **With real Claude Code** (a throwaway library, 13 Nov 2026; a Brief for a garage's booking site, approved):

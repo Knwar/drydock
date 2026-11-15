@@ -32,7 +32,7 @@ const html = (cls, markup) => {
 };
 
 function actions(s) {
-  if (!['awaiting_user', 'in_review', 'draft', 'changes'].includes(s.status)) return null;
+  if (!['awaiting_user', 'in_review', 'draft', 'checking', 'checked', 'changes'].includes(s.status)) return null;
   const decide = ['awaiting_user', 'in_review'].includes(s.status);
   if (sending) {
     const box = el('textarea', { class: 'input', rows: '3', placeholder: 'What should change?', 'aria-label': 'What should change' });
@@ -57,6 +57,41 @@ function adr(d) {
       ...(d.consequences ? [el('dt', {}, 'Consequences'), el('dd', {}, d.consequences)] : [])));
 }
 
+const SEVERITY = { blocker: 'blocker', major: 'major', nit: 'nit' };
+const FINDING = { open: 'open', fixed: 'fixed, says its author', closed: 'closed', contested: 'contested by its author: settled', nit: 'suggestion' };
+
+// how a fresh reader, given the spec alone, understood it
+function reading(s) {
+  const r = s.reading;
+  if (!r) return null;
+  if (r.failed) return el('div', { class: 'box' }, el('b', {}, 'Not read by a fresh reader: '), r.failed);
+  return el('div', { class: 'box stack' },
+    el('div', { class: 'row' }, el('b', {}, 'How a fresh reader understood it'), el('span', { class: 'muted', style: 'font-size:12px' }, `${r.by}, given the spec alone${r.current ? '' : '; the text has changed since'}`)),
+    el('div', {}, r.paraphrase),
+    r.guesses.length ? el('div', {}, el('b', {}, 'It had to guess:'), el('ul', { style: 'margin:4px 0 0;padding-left:18px' }, ...r.guesses.map((g) => el('li', {}, g)))) : el('div', { class: 'muted' }, 'It guessed nothing.'));
+}
+
+function findings(s) {
+  const all = s.findings.filter((f) => f.status !== 'closed');
+  if (!all.length) return null;
+  const row = (f) => el('li', {},
+    el('b', {}, `${f.id} `), el('span', { class: `pill ${f.severity === 'nit' ? '' : 'a'}` }, SEVERITY[f.severity]), ' ', f.what, f.where ? el('span', { class: 'muted' }, ` (${f.where})`) : '',
+    el('div', { class: 'muted', style: 'font-size:12px' }, FINDING[f.status] || f.status, f.answer ? `: ${f.answer.why}` : '', f.still ? `. Still: ${f.still}` : '',
+      f.status === 'contested' ? el('button', { class: 'btn', style: 'margin-left:8px', onclick: async (e) => { e.target.disabled = true; try { await tool('reopen', { spec: s.id, finding: f.id }); load(); } catch (err) { toast(err.message); e.target.disabled = false; } } }, 'Reopen') : null));
+  return el('div', { class: 'box' },
+    el('div', { class: 'row' }, el('b', {}, 'Findings'), el('span', { class: 'muted', style: 'font-size:12px' }, `round ${s.round} of ${s.rounds}`)),
+    s.capped ? el('div', {}, `The rounds are used up with findings still open: approve it as it is, or send it back for another round.`) : null,
+    el('ul', { style: 'margin:6px 0 0;padding-left:18px' }, ...all.map(row)));
+}
+
+function drift(s) {
+  if (!s.drift.length) return null;
+  return el('div', { class: 'stack' }, el('h2', { style: 'font-size:17px;margin:18px 0 0' }, 'The code against the spec'),
+    ...s.drift.map((r) => el('div', { class: 'box' },
+      el('div', { class: 'row' }, el('b', {}, r.name), el('span', { class: 'muted', style: 'font-size:12px' }, `checked by ${r.by}`)),
+      r.differences.length ? el('ul', { style: 'margin:6px 0 0;padding-left:18px' }, ...r.differences.map((d) => el('li', {}, el('span', { class: 'pill' }, d.kind), ' ', d.what, d.where ? el('span', { class: 'muted' }, ` (${d.where})`) : ''))) : el('div', { class: 'muted' }, 'No drift.'))));
+}
+
 function render(s) {
   const parts = [
     el('h1', { style: 'margin:0;font-size:22px' }, s.title),
@@ -70,11 +105,17 @@ function render(s) {
   if (a) parts.push(a);
   if (s.summary) parts.push(el('div', { class: 'box' }, el('b', {}, 'What it decides: '), s.summary));
   if (s.review) parts.push(el('div', { class: 'box' }, el('div', {}, el('b', {}, `${s.review.by}: `), s.review.verdict === 'approve' ? 'ready for you' : 'changes needed'), html('md', md(s.review.comments || ''))));
+  const f = findings(s);
+  if (f) parts.push(f);
+  const r = reading(s);
+  if (r) parts.push(r);
   if (s.status === 'changes' && s.comments) parts.push(el('div', { class: 'box' }, el('b', {}, 'You sent it back: '), s.comments));
   parts.push(s.text ? html('md', md(s.text)) : el('p', { class: 'muted' }, 'Not written yet. The architect (or the PM) writes it; talk it through in the conversation beside this page.'));
   const mine = s.decisions.filter((d) => d.mine);
   const earlier = s.decisions.filter((d) => !d.mine && d.status === 'accepted');
   if (mine.length || earlier.length) parts.push(el('h2', { style: 'font-size:17px;margin:18px 0 0' }, 'Decisions'), ...mine.map(adr), ...earlier.map(adr));
+  const d = drift(s);
+  if (d) parts.push(d);
   document.getElementById('root').replaceChildren(...parts);
 }
 

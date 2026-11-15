@@ -9,6 +9,8 @@ export const Grant = z.object({
   secrets: z.array(z.string()).default([]),
   /** post in workspaces' and cards' threads (packages that ask for it) */
   post: z.boolean().default(false),
+  /** ask a model one question with no tools (packages that ask for it) */
+  ask: z.boolean().default(false),
 });
 export type Grant = z.infer<typeof Grant>;
 

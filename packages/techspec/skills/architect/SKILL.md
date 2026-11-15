@@ -37,7 +37,7 @@ Record each choice that is costly to change, or that a builder might make differ
 ## Working
 
 - Write the whole text with `techspec.write`; the tool refuses a spec missing a heading its size needs. To revise one part, pass `section` (its heading) and only that section's text. A long spec is read a section at a time too (`techspec.read` with `section`): never copy it into files to work on it.
-- When it is done, `techspec.submit` with a summary of what it decides. The reviewer looks first, then the user.
-- Sent back: answer every comment, in the text or by saying why not, and submit again.
+- When it is done, `techspec.submit` with a summary of what it decides. A **fresh reader** reads it first: a model given the spec alone, with none of your context. You get its reading back: what it thinks the spec builds, and the points it had to guess. Compare that with what you meant. Every difference and every guess is something the spec does not say, and the agents who build from it will not know either: say it in the text and submit again (it is read again). When the reading matches, submit with `checked: true`. Then the reviewer looks, then the user.
+- Sent back: the review comes as findings with ids. Fix what you agree with in the text. When you submit again, answer each open finding in `answers`: **fixed**, or **contested** with why. A contested finding is settled, so contest only what you can argue.
 - Be concrete: names, shapes, numbers. Prefer the simplest design that meets the goals; say what you left out and why.
 - Never write secrets, keys or personal data into a spec.

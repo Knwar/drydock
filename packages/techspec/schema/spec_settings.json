@@ -3,6 +3,14 @@
   "title": "Tech spec settings",
   "version": 1,
   "fields": {
-    "required": { "type": "boolean", "required": true, "description": "New work is planned only from an approved tech spec (per workspace; the record's id is the workspace's)" }
+    "required": {
+      "type": "boolean",
+      "required": true,
+      "description": "New work is planned only from an approved tech spec (per workspace; the record's id is the workspace's)"
+    },
+    "rounds": {
+      "type": "number",
+      "description": "Review rounds a spec gets before it goes to the user with what is still open (3 when not set)"
+    }
   }
 }

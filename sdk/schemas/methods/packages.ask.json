@@ -1,0 +1,48 @@
+{
+  "access": "granted",
+  "description": "For a package with the ask capability: ask a model one question, with no tools, and get its answer. It runs as a session shown under Agents; `avoid` names an agent option (as a tool caller’s `option`) whose provider should not answer, and another provider answers when one can. Needs automated runs (two providers); at most 4 minutes.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "prompt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200000
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "avoid": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "prompt",
+      "title"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string"
+      },
+      "option": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "text",
+      "option",
+      "label"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -48,6 +48,6 @@
   };
 })();
 
-window.STATUS = { draft: 'being written', in_review: 'with the reviewer', changes: 'sent back for changes', awaiting_user: 'waiting for you', approved: 'approved', dropped: 'dropped' };
-window.PILL = { draft: '', in_review: 'a', changes: 'a', awaiting_user: 'a', approved: 'g', dropped: '' };
+window.STATUS = { draft: 'being written', checking: 'with a fresh reader', checked: 'back with its author after a fresh reading', in_review: 'with the reviewer', changes: 'sent back for changes', awaiting_user: 'waiting for you', approved: 'approved', dropped: 'dropped' };
+window.PILL = { draft: '', checking: '', checked: '', in_review: 'a', changes: 'a', awaiting_user: 'a', approved: 'g', dropped: '' };
 window.go = (page, params) => parent.postMessage({ drydock: 'navigate', page, params }, '*');

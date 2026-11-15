@@ -1,9 +1,10 @@
 // The Tech spec package: new work is planned only from an approved spec. The
 // PM starts it, writes it (or has the architect write it in its scope) with
-// its decisions, submits it; the team's reviewer approves it or sends it
-// back; the user approves it; then the PM plans, and a card's agent is told
-// the decisions. A workspace can turn the requirement off. Against the fake
-// agent.
+// its decisions, submits it; a fresh reader reads it alone and its author
+// compares; the team's reviewer, handed it fresh, gives findings that settle,
+// in capped rounds; the user approves it; then the PM plans, a card's agent
+// is told the decisions, and a phase done has its code checked against the
+// spec. A workspace can turn the requirement off. Against the fake agent.
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -53,8 +54,14 @@ describe('the package', () => {
     assert.deepEqual(skills.map((s) => [s.props.name, s.props.review, s.props.risk]).sort(), [['architect', 'approved', 'none'], ['spec-review', 'approved', 'none']]);
   });
 
+  it('asks a model through its ask capability, which it shows; no one else asks that way', async () => {
+    const info = ((await d.client.call('packages.list')) as any[]).find((p) => p.name === 'techspec');
+    assert.equal(info.capabilities.ask, true);
+    await assert.rejects(d.client.call('packages.ask', { prompt: 'Hello', title: 'x' }), /only a package with the ask capability asks a model/);
+  });
+
   it('a workspace requires a spec unless the user turns it off', async () => {
-    assert.deepEqual(await tool('settings', { workspace: ws }), { workspace: ws, required: true });
+    assert.deepEqual(await tool('settings', { workspace: ws }), { workspace: ws, required: true, rounds: 3 });
   });
 });
 
@@ -110,36 +117,93 @@ describe('a long spec', () => {
   });
 });
 
-describe('the review', () => {
-  it('with a reviewer on the team, a submitted spec goes to them first', async () => {
+describe('the fresh reading', () => {
+  it('a submitted spec is read first by a fresh reader, on another provider, and comes back to its author', async () => {
     const rita = await d.client.call('profiles.save', { name: 'Rita', soul: 'Reviews designs.' });
     await d.client.call('scopes.assign', { scope: `workspaces/${ws}`, profile: rita.id, role: 'reviewer' });
     await pm('spec-submit');
-    await answered(/Spec submitted: \{"spec":"\S+","status":"in_review","reviewer":"Rita"\}/);
+    await answered(/Spec submitted: \{"spec":"\S+","status":"checking"/);
+    await until(async () => ((await specRec()).props.status === 'checked' ? true : null), 30_000, 'the fresh reading');
+    const reading = (await tool('read', { spec })).reading;
+    assert.deepEqual([reading.paraphrase, reading.guesses, reading.current], ['A fresh reading: a booking site. mcp=none', ['how a booking is stored'], true], 'it read the spec alone, with no tools');
+    const sessions = (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })) as Entity[];
+    const asked = sessions.find((x) => /A fresh reading of "Garage bookings"/.test(String(x.props.title)))!;
+    const submitted = sessions.find((x) => /spec-submit/.test(String(x.props.title)))!;
+    assert.notEqual(asked.props.option, submitted.props.option, 'another provider than the author’s read it');
+    await until(async () => (await feed()).find((p) => /A fresh reader read the tech spec "Garage bookings", and had to guess 1 point: back to its author/.test(p.text ?? '')) ?? null, 10_000, 'the reading posted');
+    await idle();
+  });
+
+  it('its author says it compared before it goes to the reviewer', async () => {
+    await assert.rejects(tool('submit', { spec, summary: 'A booking site on Postgres.' }), /a fresh reader read it as: A fresh reading: a booking site\. .*It had to guess: how a booking is stored/);
+    await pm('spec-confirm');
+    await answered(/Spec confirmed: \{"spec":"\S+","status":"in_review","reviewer":"Rita"\}/);
     const card = await until(async () => (await feed()).find((p) => p.card?.package === 'techspec' && p.card.kind === 'spec') ?? null, 10_000, 'the spec card');
-    assert.match(card.summary!, /submitted the tech spec "Garage bookings" for review/);
+    assert.match(card.summary!, /submitted the tech spec "Garage bookings" for review$/);
     await idle();
   });
+});
 
-  it('the reviewer, working in the spec, is told to review it, and sends it back', async () => {
+describe('the review', () => {
+  it('the reviewer, handed it fresh, works without its memory, and sends it back only for a blocker or major', async () => {
     await d.client.call('workspaces.setBrief', { id: ws, text: '# Garage\n\nOnline MOT bookings.\n' });
-    await pm(`delegate-to:Rita:specs/${spec} read-brief spec-context spec-review:changes-long`);
+    await pm(`delegate-fresh-to:Rita:specs/${spec} read-brief spec-context memory-check spec-review:nits spec-review:changes-long`);
     await answered(/Brief: of Garage, 31 characters/, `specs/${spec}`);
-    await answered(/Spec context: <context source="techspec"> The tech spec: "Garage bookings" .*with the reviewer.*Read its Brief first, with read_brief.*You are asked to review it/, `specs/${spec}`);
-    await answered(/Spec reviewed: \{"spec":"\S+","status":"changes"\}/, `specs/${spec}`);
-    assert.match(String((await specRec()).props.reviewComments), /^Say how double bookings are prevented\. Also check/, 'a review longer than a wake may quote is kept whole');
+    await answered(/Spec context: <context source="techspec"> The tech spec: "Garage bookings" .*with the reviewer.*Read its Brief first, with read_brief.*You are asked to review it \(round 1 of 3\).*A fresh reader, given the spec alone, had to guess: - how a booking is stored/, `specs/${spec}`);
+    await answered(/Memory: none/, `specs/${spec}`);
+    await answered(/Spec reviewed: send it back only for a blocker or major finding: nits alone are suggestions/, `specs/${spec}`);
+    await answered(/Spec reviewed: \{"spec":"\S+","status":"changes","round":1,"open":\["F1"\]\}/, `specs/${spec}`);
+    const s = (await specRec()).props;
+    assert.match(String(s.reviewComments), /^F1 \(blocker\) Say how double bookings are prevented\. Also check/, 'a review longer than a wake may quote is kept whole');
+    assert.deepEqual((s.findings as any[]).map((f) => [f.id, f.severity, f.status]), [['F1', 'blocker', 'open']]);
+    const fresh = ((await d.client.call('entities.list', { collection: 'sessions', limit: 500 })) as Entity[]).find((x) => x.props.scope === `specs/${spec}` && x.props.origin === 'delegate')!;
+    assert.equal(fresh.props.fresh, true);
     await idle();
   });
 
-  it('revised and submitted again, the reviewer approves it for the user; an agent cannot approve it', async () => {
-    await pm('spec-text:good spec-submit');
-    await answered(/Spec submitted: \{"spec":"\S+","status":"in_review"/);
+  it('its author answers each open finding; a spec edited after its reading is read again, and goes on unread when no reader answers', async () => {
+    await assert.rejects(tool('submit', { spec, summary: 'A booking site on Postgres.' }), /answer each open finding first, with answers \(fixed, or contested with why\): F1 \(blocker\) Say how double bookings/);
+    const text = String((await specRec()).props.text).replace('## Design\nAbout design.', '## Design\nAbout design. A unique slot per bay and hour prevents double bookings. READER-FAILS');
+    await tool('write', { spec, text });
+    await assert.rejects(tool('submit', { spec, summary: 'x', answers: [{ id: 'F1', outcome: 'contested' }] }), /say why you contest F1/);
+    assert.equal((await tool('submit', { spec, summary: 'A booking site on Postgres.', answers: [{ id: 'F1', outcome: 'fixed', why: 'Design says how.' }] })).status, 'checking');
+    await until(async () => ((await specRec()).props.status === 'in_review' ? true : null), 30_000, 'on to the reviewer, unread');
+    assert.match((await tool('read', { spec })).reading.failed, /the reader answered nothing/);
+    await until(async () => (await feed()).find((p) => /submitted the tech spec "Garage bookings" for review \(not read by a fresh reader first\)/.test(p.summary ?? '')) ?? null, 10_000, 'the unread card');
     await idle();
-    await pm(`delegate-to:Rita:specs/${spec} spec-review:approve`);
-    await answered(/Spec reviewed: \{"spec":"\S+","status":"awaiting_user"\}/, `specs/${spec}`);
+  });
+
+  it('round 2: a fix that is not one stays open, under its id; a contested finding is settled', async () => {
+    const r = await tool('review', { spec, verdict: 'changes', still: [{ id: 'F1', why: 'It does not say what happens when two book at once.' }], findings: [{ severity: 'major', what: 'Name the SMS provider.', where: 'Design' }, { severity: 'nit', what: 'Shorter Context.' }] });
+    assert.deepEqual([r.status, r.round, r.open], ['changes', 2, ['F1', 'F2']]);
+    await tool('submit', { spec, summary: 'A booking site on Postgres.', answers: [{ id: 'F1', outcome: 'fixed', why: 'The second booking is refused.' }, { id: 'F2', outcome: 'contested', why: 'ADR-1 leaves the provider to the first spike.' }] });
+    await until(async () => ((await specRec()).props.status === 'in_review' ? true : null), 30_000, 'back with the reviewer');
+    await assert.rejects(tool('review', { spec, verdict: 'changes', still: [{ id: 'F2', why: 'It must be named.' }] }), /F2 is settled: its author contested it \(ADR-1 leaves the provider to the first spike\.\); only the user reopens it/);
+    await idle();
+  });
+
+  it('at the cap, it goes to the user with what is still open', async () => {
+    const r = await tool('review', { spec, verdict: 'changes', still: [{ id: 'F1', why: 'Still no word on refunds.' }] });
+    assert.deepEqual([r.status, r.round, r.open, r.capped], ['awaiting_user', 3, ['F1'], true]);
+    const s = await tool('read', { spec });
+    assert.deepEqual(s.findings.map((f: any) => [f.id, f.status]), [['F1', 'open'], ['F2', 'contested'], ['F3', 'nit']]);
+    await until(async () => (await feed()).find((p) => p.card?.kind === 'spec' && /Rita|the reviewer/.test(p.summary ?? '') && /still has 1 open finding on the tech spec "Garage bookings" after 3 rounds/.test(p.summary ?? '')) ?? null, 10_000, 'the capped card');
+    await idle();
+  });
+
+  it('the user reopens a contested finding and sends it back for another round; reviewed, it waits for the user', async () => {
+    assert.deepEqual(await tool('reopen', { spec, finding: 'F2' }), { reopened: 'F2' });
+    await tool('send_back', { spec, comments: 'One more round, please.' });
+    assert.deepEqual([(await specRec()).props.status, (await specRec()).props.rounds], ['changes', 4]);
+    await idle();
+    await tool('submit', { spec, summary: 'A booking site on Postgres.', answers: [{ id: 'F1', outcome: 'fixed', why: 'Refunds are in Design.' }, { id: 'F2', outcome: 'fixed', why: 'Brevo, in Design.' }] });
+    await until(async () => ((await specRec()).props.status === 'in_review' ? true : null), 30_000, 'back with the reviewer');
+    await idle();
+    await pm(`delegate-fresh-to:Rita:specs/${spec} spec-review:approve`);
+    await answered(/Spec reviewed: \{"spec":"\S+","status":"awaiting_user","round":4,"open":\[\]\}/, `specs/${spec}`);
     await idle();
     const s = (await specRec()).props;
-    assert.deepEqual([s.status, s.version, s.reviewer, s.verdict], ['awaiting_user', 2, 'Rita', 'approve']);
+    assert.deepEqual([s.status, s.reviewer, s.verdict, (s.findings as any[]).map((f) => f.status)], ['awaiting_user', 'Rita', 'approve', ['closed', 'closed', 'nit']]);
     await until(async () => (await feed()).find((p) => p.card?.kind === 'spec' && /Rita reviewed the tech spec "Garage bookings": it waits for your approval/.test(p.summary ?? '')) ?? null, 10_000, 'the review card');
   });
 });
@@ -176,9 +240,30 @@ describe('approved', () => {
   });
 });
 
+describe('the drift check', () => {
+  it('a phase done has its code checked against the spec, by a reviewer handed it fresh', async () => {
+    const [phase] = (await d.client.call('entities.query', { collection: 'phases', where: { workspace: ws } })) as Entity[];
+    await d.client.call('entities.save', { collection: 'phases', id: phase.id, props: { ...phase.props, status: 'done' }, ifHash: phase.hash });
+    await until(async () => (await feed()).find((p) => /is done: its code is checked against the tech spec "Garage bookings"/.test(p.text ?? '')) ?? null, 10_000, 'the drift check asked for');
+    assert.equal(((await specRec()).props.driftDue as any).phase, phase.id);
+    await idle();
+    await pm(`delegate-fresh-to:Rita:specs/${spec} spec-context spec-drift:2`);
+    await answered(/Spec context: .*You are asked for a drift check: the phase ".+" is done/, `specs/${spec}`);
+    await answered(/Drifted: \{"spec":"\S+","phase":"\S+","differences":2\}/, `specs/${spec}`);
+    await idle();
+    const s = await tool('read', { spec });
+    assert.deepEqual(s.drift.map((r: any) => [r.phase, r.by, r.differences.map((x: any) => x.kind)]), [[phase.id, 'Rita', ['missing', 'shortcut']]]);
+    assert.equal((await specRec()).props.driftDue, undefined);
+    await until(async () => (await feed()).find((p) => /Rita checked .+ against the tech spec "Garage bookings": 2 differences/.test(p.summary ?? '')) ?? null, 10_000, 'the drift posted');
+    assert.equal((await tool('drift', { spec, phase: phase.id, differences: [] })).differences, 0, 'checked again, it replaces the report');
+    assert.deepEqual((await tool('read', { spec })).drift.map((r: any) => r.differences.length), [0]);
+    await idle();
+  });
+});
+
 describe('turned off for a workspace', () => {
   it('the PM plans without a spec', async () => {
-    assert.deepEqual(await tool('settings', { workspace: ws, required: false }), { workspace: ws, required: false });
+    assert.deepEqual(await tool('settings', { workspace: ws, required: false }), { workspace: ws, required: false, rounds: 3 });
     await pm('plan-it');
     await answeredTimes(/Planned: \{"plan"/, 2);
     await idle();

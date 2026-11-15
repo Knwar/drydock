@@ -6,8 +6,14 @@
 # the PM plan phases from it, and every agent on a card is told the decisions
 # it must follow. A small change gets a half-page design note through the same
 # gate. Each workspace can turn the requirement off on its Settings page.
+#
+# From Google's Elephant-Goldfish Model: on submit, a fresh reader (a model
+# with no tools, given the spec alone) says what it would build, and the
+# author compares; reviews are findings that settle, in capped rounds, by a
+# reviewer handed the spec without its memory; and when a phase is done, a
+# fresh reviewer lists where the code drifted from the spec.
 name: techspec
-version: 0.1.0
+version: 0.2.0
 description: Technical specs and their decisions, written by the architect, reviewed, and approved before work is planned.
 hostApi: ">=0.1 <1"
 
@@ -18,9 +24,11 @@ collections:
 
 capabilities:
   collections:
-    read: [specs, spec_decisions, spec_settings, workspaces, sessions, assignments, agent_profiles, skills, plans, cards]
+    read: [specs, spec_decisions, spec_settings, workspaces, sessions, assignments, agent_profiles, skills, plans, phases, cards]
     write: [specs, spec_decisions, spec_settings]
   post: true
+  # the fresh reading: the spec alone, to a model with no tools
+  ask: true
 
 skills:
   - skills/architect
@@ -31,7 +39,7 @@ hooks:
   - point: agent.run.before
   # a plan waits for the spec: proposed only from an approved one, revised only while none is in progress
   - point: tool.call.before
-  # an approved plan uses up the spec it was made from
+  # an approved plan uses up the spec it was made from; a phase done has its code checked against the spec
   - point: entity.save.after
 
 provides:
@@ -63,23 +71,29 @@ tools:
   - name: techspec.submit
     ask: false
     schema: schema/tools/submit.json
-    description: "As the spec's author: submit it for review. The team's reviewer looks first (the PM hands it over), then the user approves it."
+    description: "As the spec's author: submit it. A fresh reader, given the spec alone, reads it first and its reading comes back to you: revise, or submit with checked: true. Then the team's reviewer (the PM hands it over), then the user. Sent back with findings: answer each open one (fixed, or contested with why)."
   - name: techspec.review
     ask: false
     schema: schema/tools/review.json
-    description: "As the reviewer asked to review a spec: approve it for the user, or send it back to its author with what to change (blocking first)."
+    description: "As the reviewer asked to review a spec: findings (blocker, major or nit), and earlier ones still standing; approve it for the user, or send it back for a blocker or major. A contested finding is settled. After the workspace's rounds, it goes to the user with what is open."
   - name: techspec.read
     ask: false
     schema: schema/tools/read.json
     description: "A tech spec with its decisions: by id, or a workspace's latest (yours when left out). Read it before work that touches its design."
+  - name: techspec.drift
+    ask: false
+    schema: schema/tools/drift.json
+    description: "As the agent asked for a drift check when a phase is done: record where the code differs from the approved spec (missing, incomplete, shortcut, diverged), or an empty list."
   - name: techspec.approve
     description: The user approves a spec from its card or page; the PM then plans from it.
   - name: techspec.send_back
     description: The user sends a spec back to its author, with comments.
+  - name: techspec.reopen
+    description: "The user reopens a finding its author contested: { spec, finding }."
   - name: techspec.drop
     description: The user drops a spec that is no longer wanted.
   - name: techspec.settings
-    description: "The user turns the requirement on or off for a workspace: { workspace, required }. Read it with { workspace }."
+    description: "The user turns the requirement on or off for a workspace, and sets its review rounds: { workspace, required, rounds }. Read it with { workspace }."
 
 ui:
   # a workspace's specs: the section shows once one is started there

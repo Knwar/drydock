@@ -21,6 +21,8 @@ export interface HostApi extends ReadApi {
   secret(name: string): Promise<string>;
   /** Post in a workspace's or a card's thread (capability post): text, or a card of this package's kinds. `wake` also tells whoever leads that scope (its PM, team lead…) and wakes them. */
   post(input: { scope: string; text?: string; summary?: string; card?: { kind: string; data: unknown }; wake?: string }): Promise<{ post: string }>;
+  /** Ask a model one question with no tools (capability ask): it reads only the prompt. `avoid`: an agent option (a caller's `option`) whose provider should not answer, when another can. */
+  ask(input: { prompt: string; title: string; avoid?: string }): Promise<{ text: string; option: string; label: string }>;
   /** Fire the hook points this package provides (provides.hooks). */
   hooks: {
     /** Run the filters: the filtered payload, or the veto that stopped it. */
@@ -50,6 +52,8 @@ export interface ToolCaller {
   role?: string | null;
   workspace?: string | null;
   pm?: boolean;
+  /** an agent: the agent option its session runs on (an engine and sign-in) */
+  option?: string;
 }
 
 type FilterPoint = { [P in HookPoint]: P extends `${string}.before` | 'agent.select' ? P : never }[HookPoint];

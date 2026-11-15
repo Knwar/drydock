@@ -1,9 +1,73 @@
 {
   "type": "object",
-  "required": ["verdict", "comments"],
+  "required": [
+    "verdict"
+  ],
   "properties": {
-    "spec": { "type": "string", "description": "optional: the spec's id (the one under review in your workspace when left out)" },
-    "verdict": { "type": "string", "enum": ["approve", "changes"], "description": "approve: ready for the user; changes: back to its author" },
-    "comments": { "type": "string", "description": "What to change (blocking first), or what the user should know" }
+    "spec": {
+      "type": "string",
+      "description": "optional: the spec's id (the one under review in your workspace when left out)"
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "approve",
+        "changes"
+      ],
+      "description": "approve: ready for the user; changes: back to its author (only for a blocker or major finding)"
+    },
+    "findings": {
+      "type": "array",
+      "description": "New findings: each gets an id it keeps",
+      "items": {
+        "type": "object",
+        "required": [
+          "severity",
+          "what"
+        ],
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "blocker",
+              "major",
+              "nit"
+            ],
+            "description": "blocker: it cannot be built or is wrong; major: it should change before approval; nit: a suggestion"
+          },
+          "what": {
+            "type": "string",
+            "description": "What is wrong and what would fix it"
+          },
+          "where": {
+            "type": "string",
+            "description": "The section or decision"
+          }
+        }
+      }
+    },
+    "still": {
+      "type": "array",
+      "description": "Earlier findings its author says are fixed but are not",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "comments": {
+      "type": "string",
+      "description": "approve: what the user should know (the main decisions, the risks left, what you would watch); changes: optional"
+    }
   }
 }

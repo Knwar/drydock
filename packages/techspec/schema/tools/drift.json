@@ -1,0 +1,46 @@
+{
+  "type": "object",
+  "required": [
+    "differences"
+  ],
+  "properties": {
+    "spec": {
+      "type": "string",
+      "description": "optional: the spec's id (the one whose scope you work in when left out)"
+    },
+    "phase": {
+      "type": "string",
+      "description": "optional: the phase checked (the one you were asked about when left out)"
+    },
+    "differences": {
+      "type": "array",
+      "description": "Only where the code differs from the spec; empty when it matches",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "what"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "incomplete",
+              "shortcut",
+              "diverged"
+            ],
+            "description": "missing: described, not built; incomplete: a data shape missing fields; shortcut: hard-coded where the spec asks for logic; diverged: another pattern or library than the spec chose"
+          },
+          "what": {
+            "type": "string"
+          },
+          "where": {
+            "type": "string",
+            "description": "The file or module, and the spec's section"
+          }
+        }
+      }
+    }
+  }
+}

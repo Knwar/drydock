@@ -65,6 +65,11 @@ agent({ name: 'fake' })
       await say(`Reflected: ${r.error ?? r.status}`);
       return { stopReason: 'end_turn' };
     }
+    // Tech spec's fresh reading: the spec alone, said back; a spec saying READER-FAILS gets no answer
+    if (prompt.includes('BEGIN SPEC')) {
+      if (!prompt.includes('READER-FAILS')) await say(JSON.stringify({ paraphrase: `A fresh reading: a booking site. mcp=${mcp ? 'drydock' : 'none'}`, guesses: ['how a booking is stored'] }));
+      return { stopReason: 'end_turn' };
+    }
     // a skill review: answer in the form asked, saying whether it had tools
     if (prompt.includes('BEGIN SKILL')) {
       const skill = prompt.slice(prompt.indexOf('BEGIN SKILL'));
@@ -162,15 +167,16 @@ agent({ name: 'fake' })
       await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);
       return { stopReason: 'end_turn' };
     }
-    // Tech spec: spec-start:<note|full>, spec-text:<good|thin>, spec-decide, spec-submit, spec-review:<approve|changes>,
-    // spec-context (what Tech spec told it), read-brief, delegate-to:<Agent>:<scope> <task>
-    if (/(spec-start:|spec-text:|spec-decide|spec-submit|spec-review:|spec-context|delegate-to:|read-brief)/.test(said)) {
+    // Tech spec: spec-start:<note|full>, spec-text:<good|thin>, spec-decide, spec-submit, spec-confirm (submit, checked), spec-review:<approve|changes|changes-long|nits>,
+    // spec-drift:<n>, spec-context (what Tech spec told it), memory-check, read-brief, delegate-to:<Agent>:<scope> <task> (delegate-fresh-to: without its memory)
+    if (/(spec-start:|spec-text:|spec-decide|spec-submit|spec-confirm|spec-review:|spec-drift:|spec-context|memory-check|delegate-(fresh-)?to:|read-brief)/.test(said)) {
       const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
       const out = (label: string, r: any) => say(`\n${label}: ${r.error ?? JSON.stringify(r.result ?? r)}`);
       if (said.includes('read-brief')) {
         const r = await drydock('workspaces.brief', {});
         await say(`\nBrief: ${r.error ?? `of ${r.name}, ${r.text.length} characters`}`);
       }
+      if (said.includes('memory-check')) await say(`\nMemory: ${[system ?? '', ...texts.slice(0, -1)].some((t) => t.includes('## Your memory')) ? 'given' : 'none'}`);
       if (said.includes('spec-context')) await say(`\nSpec context: ${texts.slice(0, -1).find((t) => /Tech specs:|The tech spec:|follows the approved tech spec/.test(t))?.replace(/\n/g, ' ') ?? 'none'}`);
       const st = /spec-start:(\w+)/.exec(said);
       if (st) await out('Spec started', await tool('techspec.start', { title: 'Garage bookings', size: st[1] }));
@@ -181,13 +187,18 @@ agent({ name: 'fake' })
       }
       if (said.includes('spec-decide')) await out('Decided', await tool('techspec.decide', { title: 'Postgres for bookings', context: 'Bookings need transactions.', options: [{ name: 'Postgres', pros: 'transactions' }, { name: 'SQLite', cons: 'one writer' }], decision: 'Postgres: several staff book at once.', consequences: 'A database to run.' }));
       if (said.includes('spec-submit')) await out('Spec submitted', await tool('techspec.submit', { summary: 'A booking site on Postgres.' }));
-      const rv = /spec-review:([\w-]+)/.exec(said);
-      // changes-long: a review longer than a wake may quote
-      if (rv) await out('Spec reviewed', await tool('techspec.review', { verdict: rv[1] === 'approve' ? 'approve' : 'changes', comments: rv[1] === 'approve' ? 'Sound. Watch the slot rules.' : `Say how double bookings are prevented.${rv[1] === 'changes-long' ? ' Also check the clock change.'.repeat(200) : ''}` }));
-      const dl = /delegate-to:(\w+):(\S+)\s+([^\n]*)/.exec(said);
+      if (said.includes('spec-confirm')) await out('Spec confirmed', await tool('techspec.submit', { summary: 'A booking site on Postgres.', checked: true }));
+      // changes-long: a finding longer than a wake may quote; nits: a nit alone
+      for (const rv of said.matchAll(/spec-review:([\w-]+)/g)) {
+        const args = rv[1] === 'approve' ? { verdict: 'approve', comments: 'Sound. Watch the slot rules.' } : rv[1] === 'nits' ? { verdict: 'changes', findings: [{ severity: 'nit', what: 'Shorter Context.' }] } : { verdict: 'changes', findings: [{ severity: 'blocker', what: `Say how double bookings are prevented.${rv[1] === 'changes-long' ? ' Also check the clock change.'.repeat(200) : ''}`, where: 'Design' }] };
+        await out('Spec reviewed', await tool('techspec.review', args));
+      }
+      const dr = /spec-drift:(\d+)/.exec(said);
+      if (dr) await out('Drifted', await tool('techspec.drift', { differences: Array.from({ length: Number(dr[1]) }, (_, i) => ({ kind: i ? 'shortcut' : 'missing', what: i ? 'Opening hours are hard-coded.' : 'No reminder emails.', where: 'Design' })) }));
+      const dl = /delegate-(fresh-)?to:(\w+):(\S+)\s+([^\n]*)/.exec(said);
       if (dl) {
-        const r = await drydock('home.delegate', { agent: dl[1], task: dl[3], scope: dl[2] });
-        await say(`\nDelegated on ${dl[2]}: ${r.error ?? r.session}`);
+        const r = await drydock('home.delegate', { agent: dl[2], task: dl[4], scope: dl[3], ...(dl[1] ? { fresh: true } : {}) });
+        await say(`\nDelegated on ${dl[3]}: ${r.error ?? r.session}`);
       }
     }
     // a workspace's PM: the Brief, the team, verticals (words_with_underscores become spaces)

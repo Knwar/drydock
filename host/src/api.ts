@@ -146,7 +146,7 @@ function toolCaller(p: Principal, s: Services): ToolCaller {
   const prof = session?.props.profile ? s.store.index.get('agent_profiles', String(session.props.profile)) : null;
   const scope = typeof session?.props.scope === 'string' ? session.props.scope : null;
   const workspace = scope ? s.scopes.workspaceOf(scope) : null;
-  return { kind: 'agent', ...(prof ? { profile: prof.id, name: String(prof.props.name) } : {}), ...(scope ? { scope } : {}), role: typeof session?.props.role === 'string' ? session.props.role : null, workspace, pm: Boolean(workspace && prof?.props.pm === workspace) };
+  return { kind: 'agent', ...(prof ? { profile: prof.id, name: String(prof.props.name) } : {}), ...(scope ? { scope } : {}), role: typeof session?.props.role === 'string' ? session.props.role : null, workspace, pm: Boolean(workspace && prof?.props.pm === workspace), ...(typeof session?.props.option === 'string' ? { option: session.props.option } : {}) };
 }
 
 /** Run a PM call; its errors are the caller's to see. */
@@ -468,7 +468,7 @@ const HANDLERS: Handlers = {
 
   'connections.create': ({ name, readOnly }, _p, s) => {
     // an outside agent may read and write the library and call package tools, never manage packages or connections
-    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], post: false };
+    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], post: false, ask: false };
     try {
       return { name, token: s.auth.addConnection(name, grant), grant };
     } catch (e) {
@@ -631,12 +631,23 @@ Answer with one JSON object and nothing else:
     if (p.kind !== 'package' || !p.grant.post) throw new Fault(ErrorCode.Forbidden, 'only a package with the post capability posts in threads');
     return homeCall(() => ({ post: s.home.packagePost(p.id, input) }));
   },
+  'packages.ask': async ({ prompt, title, avoid }, p, s) => {
+    if (p.kind !== 'package' || !p.grant.ask) throw new Fault(ErrorCode.Forbidden, 'only a package with the ask capability asks a model');
+    if (!policyOf(s.providers.list(), s.clis.list().clis).automated) throw new Fault(ErrorCode.Forbidden, 'automated runs need two separate providers (Settings › Providers and secrets)');
+    // another provider than the one avoided, when one can run
+    const avoided = avoid ? s.agents.options().find((o) => o.id === avoid) : null;
+    const other = avoided ? s.agents.options().find((o) => o.available && o.vendor !== avoided.vendor) : null;
+    const dir = join(s.store.lib.data, 'asks');
+    mkdirSync(dir, { recursive: true });
+    const r = await agentCall(() => s.agents.ask(other?.id, prompt, `${p.id}: ${title}`, dir, 4 * 60_000));
+    return { text: r.text, option: r.option.id, label: r.option.label };
+  },
   'home.post': ({ text, line }, p, s) => ({ post: homeCall(() => s.home.agentPost(callerOf(p), text, line)) }),
   'home.showCard': (c, p, s) => ({ post: homeCall(() => s.home.showCard(callerOf(p), c)) }),
   'home.catalog': (_params, _p, s) => s.home.catalog(),
-  'home.delegate': ({ agent, task, scope }, p, s) => {
+  'home.delegate': ({ agent, task, scope, fresh }, p, s) => {
     if (!canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not hand work to other agents');
-    return homeCall(() => scopeCall(() => agentCall(() => s.home.delegate(callerOf(p), agent, task, scope))));
+    return homeCall(() => scopeCall(() => agentCall(() => s.home.delegate(callerOf(p), agent, task, scope, fresh))));
   },
   'workspaces.create': (input, p, s) => workspaceCall(() => s.workspaces.create(input, callerOf(p))),
   'workspaces.update': ({ id, name, description }, p, s) => workspaceCall(() => s.workspaces.update(id, { name, description }, callerOf(p))),

@@ -249,9 +249,9 @@ When the user floats a new idea, capture it on an idea board if a package offers
   }
 
   /** Give an agent a task. Its card, in the delegator's scope, follows the run. */
-  async delegate(caller: Caller, agent: string, task: string, scope?: string): Promise<{ session: string; post: string }> {
+  async delegate(caller: Caller, agent: string, task: string, scope?: string, fresh = false): Promise<{ session: string; post: string }> {
     const from = this.sessionOf(caller);
-    if (scope && scope !== String(from.props.scope ?? 'home')) return this.delegateBelow(caller, from, agent, task, scope);
+    if (scope && scope !== String(from.props.scope ?? 'home')) return this.delegateBelow(caller, from, agent, task, scope, fresh);
     const all = this.d.store.index.list('agent_profiles', 500, 0);
     const target = all.find((p) => p.id === agent) ?? all.find((p) => String(p.props.name).toLowerCase() === agent.toLowerCase());
     if (!target) throw new HomeError(`no agent ${agent}: the catalog lists them`, 'not-found');
@@ -259,13 +259,13 @@ When the user floats a new idea, capture it on an idea board if a package offers
     if (!this.d.automated()) throw new HomeError('automated runs need two separate providers (Settings › Providers and secrets)', 'forbidden');
     const fromName = this.nameOf(from);
     const prompt = `${fromName} gives you this task:\n${task}\n\nWhen you are done, end with a short paragraph: what you did, what you found, and anything that needs a decision.`;
-    const { session } = await this.d.agents.run({ prompt, profile: target.id, worktree: false }, caller, false, true, { title: cut(task.replace(/\s+/g, ' '), 80), props: { scope: String(from.props.scope ?? 'home'), origin: 'delegate', delegatedBy: from.id } });
+    const { session } = await this.d.agents.run({ prompt, profile: target.id, worktree: false }, caller, false, true, { title: cut(task.replace(/\s+/g, ' '), 80), props: { scope: String(from.props.scope ?? 'home'), origin: 'delegate', delegatedBy: from.id, ...(fresh ? { fresh: true } : {}) } });
     const post = this.post(String(from.props.scope ?? 'home'), { author: `agent:${from.props.profile}`, authorName: fromName, kind: 'card', summary: `${fromName} gave ${target.props.name} a task: ${cut(task, 200)}`, card: { package: null, kind: 'task', data: { agent: String(target.props.name), task: cut(task, 500) } }, follows: `sessions/${session}`, session });
     return { session, post };
   }
 
   /** Hand work to an agent on a scope below the delegator's: it is assigned there as a worker if it is not yet. */
-  private async delegateBelow(caller: Caller, from: Entity, agent: string, task: string, scope: string): Promise<{ session: string; post: string }> {
+  private async delegateBelow(caller: Caller, from: Entity, agent: string, task: string, scope: string, fresh: boolean): Promise<{ session: string; post: string }> {
     const scopes = this.d.scopes();
     scopes.check(scope);
     const mine = String(from.props.scope ?? 'home');
@@ -279,7 +279,7 @@ When the user floats a new idea, capture it on an idea board if a package offers
 ${task}
 
 You work on ${scopes.title(scope)}: post there with \`post\`. When you are done, \`report\` up: a one-line headline, a short summary, and any issues (blocking ones first).`;
-    const session = await scopes.run(scope, target.id, prompt, 'delegate', caller, task.replace(/\s+/g, ' ').slice(0, 80), { delegatedBy: from.id });
+    const session = await scopes.run(scope, target.id, prompt, 'delegate', caller, task.replace(/\s+/g, ' ').slice(0, 80), { delegatedBy: from.id, ...(fresh ? { fresh: true } : {}) });
     const post = this.post(mine, { author: `agent:${from.props.profile}`, authorName: fromName, kind: 'card', summary: `${fromName} gave ${target.props.name} a task on ${scopes.title(scope)}: ${task.slice(0, 200)}`, card: { package: null, kind: 'task', data: { agent: String(target.props.name), task: task.slice(0, 500), scope } }, follows: `sessions/${session}`, session });
     return { session, post };
   }

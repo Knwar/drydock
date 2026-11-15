@@ -79,6 +79,10 @@
           "post": {
             "default": false,
             "type": "boolean"
+          },
+          "ask": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "required": [
@@ -86,7 +90,8 @@
           "tools",
           "spawnAgents",
           "secrets",
-          "post"
+          "post",
+          "ask"
         ],
         "additionalProperties": false
       }

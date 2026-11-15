@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back.",
+  "description": "For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back. `fresh`: it runs with its soul and skill but without its memory and learnings (a review that should not lean on what it remembers).",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -15,6 +15,10 @@
       },
       "scope": {
         "type": "string"
+      },
+      "fresh": {
+        "default": false,
+        "type": "boolean"
       }
     },
     "required": [

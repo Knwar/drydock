@@ -34,6 +34,12 @@ function render(s) {
   const mine = s.decisions.filter((d) => d.mine && d.status === 'accepted');
   if (mine.length) parts.push(el('div', { class: 'muted', style: 'font-size:13px' }, `${mine.length} decision${mine.length === 1 ? '' : 's'}: ${mine.map((d) => d.title).join('; ')}`));
   if (s.review) parts.push(el('div', { class: 'muted', style: 'font-size:13px' }, `${s.review.by}: ${s.review.verdict === 'approve' ? 'ready for you. ' : 'changes needed. '}${s.review.comments}`));
+  const open = s.findings.filter((f) => f.status === 'open' && f.severity !== 'nit');
+  if (s.capped) parts.push(el('div', { style: 'font-size:13px' }, `After ${s.round} rounds, ${open.length} finding${open.length === 1 ? ' is' : 's are'} still open: approve it as it is, or send it back for another round.`));
+  if (s.reading && !s.reading.failed && s.reading.guesses.length) parts.push(el('div', { class: 'muted', style: 'font-size:13px' }, `A fresh reader had to guess ${s.reading.guesses.length} point${s.reading.guesses.length === 1 ? '' : 's'}.`));
+  if (s.reading && s.reading.failed) parts.push(el('div', { class: 'muted', style: 'font-size:13px' }, 'Not read by a fresh reader first.'));
+  const drifted = s.drift.filter((r) => r.differences.length);
+  if (drifted.length) parts.push(el('div', { style: 'font-size:13px' }, `The code differs from it in ${drifted.map((r) => `${r.name} (${r.differences.length})`).join(', ')}.`));
   const decide = ['awaiting_user', 'in_review'].includes(s.status);
   if (decide && sending) {
     const box = el('textarea', { class: 'input', rows: '2', placeholder: 'What should change?', 'aria-label': 'What should change' });

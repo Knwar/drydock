@@ -84,6 +84,7 @@ export function grantOf(m: Manifest): Grant {
     spawnAgents: m.capabilities.spawnAgents,
     secrets: [...m.capabilities.secrets],
     post: m.capabilities.post,
+    ask: m.capabilities.ask,
   };
 }
 

@@ -579,7 +579,8 @@
         "connectors": [],
         "spawnAgents": false,
         "secrets": [],
-        "post": false
+        "post": false,
+        "ask": false
       },
       "type": "object",
       "properties": {
@@ -652,6 +653,10 @@
           }
         },
         "post": {
+          "default": false,
+          "type": "boolean"
+        },
+        "ask": {
           "default": false,
           "type": "boolean"
         }

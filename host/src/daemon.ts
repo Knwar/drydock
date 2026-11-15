@@ -97,7 +97,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     env,
     kick,
     log,
-    profile: (id) => profiles.forRun(id),
+    profile: (id, fresh) => profiles.forRun(id, fresh),
     unaskedTools: () => packages.list().flatMap((p) => packages.active(p.name)?.manifest.tools.filter((t) => !t.ask).map((t) => t.name) ?? []),
   });
   const profiles: Profiles = new Profiles({ store, agents: () => agents, skills: () => skills, log, onProposed: (id) => home.proposed(id) });

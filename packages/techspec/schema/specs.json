@@ -3,21 +3,108 @@
   "title": "Tech specs",
   "version": 1,
   "fields": {
-    "workspace": { "type": "relation", "collection": "workspaces", "required": true, "description": "The workspace it is for" },
-    "title": { "type": "text", "required": true, "description": "The piece of work it designs" },
-    "size": { "type": "select", "options": ["note", "full"], "required": true, "description": "A half-page design note for a small change, or a full spec for a new system or a big change" },
-    "status": { "type": "select", "options": ["draft", "in_review", "changes", "awaiting_user", "approved", "dropped"], "required": true, "description": "Being written, with the reviewer, sent back for changes, waiting for the user, approved, or dropped" },
-    "text": { "type": "text", "description": "The spec, in Markdown" },
-    "summary": { "type": "text", "description": "What it decides, in a few sentences" },
-    "by": { "type": "text", "description": "Who wrote it" },
-    "author": { "type": "text", "description": "The agent profile that wrote it" },
-    "version": { "type": "number", "description": "Times it was submitted" },
-    "idea": { "type": "text", "description": "The Ideaboard idea it came from" },
-    "reviewer": { "type": "text", "description": "Who reviewed it" },
-    "verdict": { "type": "select", "options": ["approve", "changes"], "description": "The reviewer's verdict on the last version" },
-    "reviewComments": { "type": "text", "description": "What the reviewer said" },
-    "comments": { "type": "text", "description": "What the user said when sending it back" },
-    "approvedAt": { "type": "date", "description": "When the user approved it" },
-    "planned": { "type": "text", "description": "The approved plan made from it" }
+    "workspace": {
+      "type": "relation",
+      "collection": "workspaces",
+      "required": true,
+      "description": "The workspace it is for"
+    },
+    "title": {
+      "type": "text",
+      "required": true,
+      "description": "The piece of work it designs"
+    },
+    "size": {
+      "type": "select",
+      "options": [
+        "note",
+        "full"
+      ],
+      "required": true,
+      "description": "A half-page design note for a small change, or a full spec for a new system or a big change"
+    },
+    "status": {
+      "type": "select",
+      "options": [
+        "draft",
+        "checking",
+        "checked",
+        "in_review",
+        "changes",
+        "awaiting_user",
+        "approved",
+        "dropped"
+      ],
+      "required": true,
+      "description": "Being written, with a fresh reader, back with its author after the reading, with the reviewer, sent back for changes, waiting for the user, approved, or dropped"
+    },
+    "text": {
+      "type": "text",
+      "description": "The spec, in Markdown"
+    },
+    "summary": {
+      "type": "text",
+      "description": "What it decides, in a few sentences"
+    },
+    "by": {
+      "type": "text",
+      "description": "Who wrote it"
+    },
+    "author": {
+      "type": "text",
+      "description": "The agent profile that wrote it"
+    },
+    "version": {
+      "type": "number",
+      "description": "Times it was submitted"
+    },
+    "idea": {
+      "type": "text",
+      "description": "The Ideaboard idea it came from"
+    },
+    "reviewer": {
+      "type": "text",
+      "description": "Who reviewed it"
+    },
+    "verdict": {
+      "type": "select",
+      "options": [
+        "approve",
+        "changes"
+      ],
+      "description": "The reviewer's verdict on the last version"
+    },
+    "reviewComments": {
+      "type": "text",
+      "description": "What the reviewer said"
+    },
+    "comments": {
+      "type": "text",
+      "description": "What the user said when sending it back"
+    },
+    "approvedAt": {
+      "type": "date",
+      "description": "When the user approved it"
+    },
+    "planned": {
+      "type": "text",
+      "description": "The approved plan made from it"
+    },
+    "round": {
+      "type": "number",
+      "description": "Review rounds it has had"
+    },
+    "rounds": {
+      "type": "number",
+      "description": "Review rounds it may have before it goes to the user with what is still open"
+    },
+    "capped": {
+      "type": "boolean",
+      "description": "It reached the user at the cap on rounds, with findings still open"
+    },
+    "checkingSince": {
+      "type": "date",
+      "description": "When a fresh reader started reading it"
+    }
   }
 }

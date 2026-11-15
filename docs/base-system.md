@@ -16,7 +16,7 @@
 | `ui` | **UI contributions**: items placed into a slot (the core's or a required package's) | a "Board" tab on each workspace (`workspace.tabs`) |
 | `tools` | Functions its code exposes, callable by the UI and by agents | `board.move` |
 | `skills` | **Agent skills** it ships: folders holding a `SKILL.md` (the Agent Skills spec). Shown with Drydock's checks on the approval screen; one that breaks the spec or is flagged high or critical risk keeps the package off. While the package is on they are listed in Settings › Skills (scope `package`, approved as checked when it was turned on), and agents read them with the `skill` tool or get them in their instructions; turning it off takes them away. An upgrade that adds one asks for approval again | Tech spec ships `skills/architect` |
-| `capabilities` | What it may read and write, the secrets it may read by name (`secrets: [github-token]`), and `post` (it posts in workspaces' and cards' threads and wakes whoever leads there). The user approves this when enabling it, with the list of tools agents use without asking (`ask: false` on a tool) | Plan: `post: true`; `plan.propose` with `ask: false` |
+| `capabilities` | What it may read and write, the secrets it may read by name (`secrets: [github-token]`), `post` (it posts in workspaces' and cards' threads and wakes whoever leads there), and `ask` (it asks a model one question with no tools, `ctx.host.ask`, which reads only the prompt and runs as a session shown under Agents; another provider than the one named in `avoid` answers when one can). The user approves this when enabling it, with the list of tools agents use without asking (`ask: false` on a tool) | Plan: `post: true`; `plan.propose` with `ask: false`; Tech spec: `ask: true` |
 
 ## Hooks
 
