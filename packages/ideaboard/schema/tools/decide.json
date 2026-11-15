@@ -7,7 +7,7 @@
     },
     "text": {
       "type": "string",
-      "description": "What was decided, or the open question"
+      "description": "What was decided, or the open question; with choose, the user's own words beside the options picked"
     },
     "item": {
       "type": "string",
@@ -24,6 +24,13 @@
     "drop": {
       "type": "string",
       "description": "A decision's id: take it off the list"
+    },
+    "choose": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The options picked on a question (their ids; several only where the question takes several answers). text adds words of the user's own"
     }
   }
 }

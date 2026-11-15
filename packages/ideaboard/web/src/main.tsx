@@ -131,13 +131,16 @@ const host = (url: string | null) => {
     return '';
   }
 };
-function tagOf(box: any, decisions: Decision[]): string {
+function tagOf(box: any, decisions: Decision[], els: readonly any[]): string {
   const kind = box.customData.kind;
   // a question is open until answered; any other card, while an open question is recorded on it
   const open = kind === 'question' || decisions.some((d) => d.item === box.id && d.status === 'open');
   const state = box.customData.decided ? (kind === 'question' ? 'Answered' : kind === 'option' ? 'Chosen' : 'Decided') : open ? 'Open' : '';
   const by = box.customData.by === 'user' ? 'You' : box.customData.author;
-  return [KIND[kind].toUpperCase(), state && `${state.toUpperCase()} ✓`.replace('OPEN ✓', 'OPEN'), kind === 'source' && !box.customData.source ? host(box.link) : '', by].filter(Boolean).join('  ·  ');
+  // an open question with answers to pick from says how many; a follow-up says so
+  const options = kind === 'question' && !box.customData.decided && els.some((e) => !e.isDeleted && e.customData?.kind === 'option' && e.customData.about === box.id);
+  const pick = options ? (box.customData.multiple ? 'PICK ANY' : 'PICK ONE') : '';
+  return [KIND[kind].toUpperCase(), box.customData.follows ? 'FOLLOW-UP' : '', state && `${state.toUpperCase()} ✓`.replace('OPEN ✓', 'OPEN'), pick, kind === 'source' && !box.customData.source ? host(box.link) : '', by].filter(Boolean).join('  ·  ');
 }
 function dress(els: readonly any[], decisions: Decision[]): any[] | null {
   const out = [...els];
@@ -163,7 +166,7 @@ function dress(els: readonly any[], decisions: Decision[]): any[] | null {
       changed = true;
     }
     // the label: above the card, in its colour, grouped with it so they move together
-    const text = tagOf(b, decisions);
+    const text = tagOf(b, decisions, out);
     ruler ??= document.createElement('canvas').getContext('2d');
     ruler!.font = '12px Helvetica, sans-serif';
     const want = { x: b.x, y: b.y - TAG, width: Math.ceil(ruler!.measureText(text).width) + 2, height: 15, text, originalText: text, strokeColor: b.customData.decided ? DECIDED : b.strokeColor, frameId: b.frameId ?? null, groupIds: b.groupIds, isDeleted: !!b.isDeleted };

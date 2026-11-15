@@ -52,7 +52,7 @@ agent({ name: 'fake' })
     const texts = params.prompt.map((b) => (b.type === 'text' ? b.text : ''));
     const prompt = texts.at(-1)!;
     // cues come from what the user said, not from a digest of earlier posts around it
-    const said = prompt.includes('The user says:') ? prompt.slice(prompt.lastIndexOf('The user says:')) : prompt;
+    const said = prompt.includes('The user says:') ? prompt.slice(prompt.lastIndexOf('The user says:')) : prompt.includes('Ideaboard: the user answered') ? prompt.slice(prompt.indexOf('Ideaboard: the user answered')) : prompt;
     // compacting an agent's memory: one merged lesson, the first fact
     if (prompt.includes('BEGIN LEARNINGS')) {
       const facts = prompt.slice(prompt.indexOf('BEGIN MEMORY'), prompt.indexOf('END MEMORY')).split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2));
@@ -83,7 +83,7 @@ agent({ name: 'fake' })
     await say(`\nsystem=${system ? system.slice(0, 60).replace(/\n/g, ' ') : 'none'} preamble=${texts.slice(0, -1).some((t) => t.includes('You are ')) ? 'yes' : 'no'} model=${model} mode=${mode}`);
     // the Ideaboard: start an idea and fill it (idea-start:Title), what the board told it (board-brief), add more (board-add),
     // try the user's items (board-touch-user:id), take one off without and with a reason (board-remove:id), record decisions (board-decide)
-    if (/(idea-start:|board-brief|board-add|board-touch-user:|board-remove:|board-decide)/.test(said)) {
+    if (/(idea-start:|board-brief|board-add|board-touch-user:|board-remove:|board-decide|board-ask|the user answered on the board)/.test(said)) {
       const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
       const show = (r: any) => r.error ?? JSON.stringify(r.result);
       const st = /idea-start:(\S+)/.exec(said);
@@ -116,6 +116,17 @@ agent({ name: 'fake' })
         const a = await tool('ideaboard.decide', { item: option.id });
         const b = await tool('ideaboard.decide', { text: 'Which supplier?', open: true });
         await say(`\nDecided: ${show(a)} / ${show(b)}`);
+      }
+      if (said.includes('board-ask')) {
+        const r = await tool('ideaboard.ask', { question: 'How will customers pay?', options: ['Card', 'Invoice', 'Both'], multiple: true });
+        await say(`\nAsked: ${show(r)}`);
+      }
+      // told the user answered: a follow-up on the question answered, with answers to pick from
+      if (said.includes('the user answered on the board') && said.includes('How will customers pay?')) {
+        const board = (await tool('ideaboard.read', {})).result;
+        const q = board.items.find((i: any) => i.text === 'How will customers pay?');
+        const r = await tool('ideaboard.ask', { question: 'Which card provider?', options: ['Stripe', 'Square'], follows: q.id });
+        await say(`\nFollowed up: ${show(r)}`);
       }
       return { stopReason: 'end_turn' };
     }

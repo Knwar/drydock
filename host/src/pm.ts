@@ -216,6 +216,13 @@ export class Pm {
     return session;
   }
 
+  /** A package asks for the PM in a conversation beside a page in its workspace (an idea): it runs there with `words`. */
+  async nudge(wsId: string, scope: string, words: string, title: string): Promise<string> {
+    const w = this.ws(wsId);
+    const pm = this.ensure(wsId);
+    return (await this.d.home().converse({ scope, profile: pm.id, context: `${this.context(wsId, pm.id)}\n\n${words}`, text: null, cwd: this.cwdOf(w), role: 'lead', title })).session;
+  }
+
   begin(wsId: string): Promise<string> {
     const phase = this.phaseOf(this.ws(wsId));
     return this.prompt(

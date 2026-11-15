@@ -6,7 +6,7 @@
 # user takes it into a workspace (one there is, or a new one), whose PM turns
 # it into phases. The board is Excalidraw (MIT), built into ui/board.
 name: ideaboard
-version: 0.2.0
+version: 0.3.0
 description: Ideas talked through with an agent on a whiteboard, then taken into a workspace.
 hostApi: ">=0.1 <1"
 
@@ -66,10 +66,14 @@ tools:
     ask: false
     schema: schema/tools/ids.json
     description: "Take your own items off the board, saying why (the board shows it, with Undo). Never the user's."
+  - name: ideaboard.ask
+    ask: false
+    schema: schema/tools/ask.json
+    description: "Ask the user a question on the board: the question, the answers to pick from (options; multiple when several can apply), and the question it follows up, if any. The user answers on the board, picking or in their own words, and you are told the answer."
   - name: ideaboard.decide
     ask: false
     schema: schema/tools/decide.json
-    description: "Record what the user decided: the option chosen, or a question answered (item, text); an open question still to settle (open: true, a question card); settle or drop one."
+    description: "Record what the user decided: the options picked on a question (choose, with their own words in text), or a question answered (item, text); an open question still to settle (open: true, a question card); settle or drop one."
   - name: ideaboard.tidy
     schema: schema/tools/idea.json
     description: "The user lays the board out in columns, from its page: each question with its cards under it, then what is about the idea as a whole. Undone like any change."

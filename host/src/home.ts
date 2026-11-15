@@ -215,6 +215,11 @@ When the user floats a new idea, capture it on an idea board if a package offers
     return id;
   }
 
+  /** A package asks for the main agent in a conversation beside a page on Home (an idea): it runs there with `words`, and its answer is posted there. */
+  async nudge(scope: string, words: string, title: string): Promise<string> {
+    return (await this.converse({ scope, profile: MAIN, context: `${this.digest()}\n\n${words}`, text: null, title })).session;
+  }
+
   /** The main agent suggests a new workspace: a card in its conversation; the user fills it in and starts it, or not. */
   proposeWorkspace(caller: Caller, w: { name: string; description: string; folder?: { mode: string; path?: string; url?: string }; context: string }): string {
     const s = this.sessionOf(caller);

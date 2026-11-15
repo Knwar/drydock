@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "required": [
+    "question"
+  ],
+  "properties": {
+    "idea": {
+      "type": "string",
+      "description": "The idea's id (by default the idea you are on)"
+    },
+    "question": {
+      "type": "string",
+      "description": "What you ask the user"
+    },
+    "options": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 8,
+      "description": "The answers to pick from, when there are sensible ones (the user can always answer in their own words)"
+    },
+    "multiple": {
+      "type": "boolean",
+      "description": "true: several options can apply (the user picks any); otherwise one"
+    },
+    "follows": {
+      "type": "string",
+      "description": "The question this one follows up (its id), when an answer led to it"
+    }
+  }
+}

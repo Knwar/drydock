@@ -4,7 +4,7 @@
 // idea's record, the same elements the board shows; nothing is kept twice.
 import { useState, type FormEvent, type ReactNode } from 'react';
 
-export type Decision = { id: string; text: string; status: 'decided' | 'open'; answer?: string; item?: string; question?: string; by: string; at: string };
+export type Decision = { id: string; text: string; status: 'decided' | 'open'; answer?: string; item?: string; question?: string; chosen?: string[]; by: string; at: string };
 
 const KINDS = ['option', 'risk', 'source', 'point', 'note'] as const;
 const GROUP: Record<string, string> = { option: 'Options', risk: 'Risks', source: 'Sources', point: 'Points', note: 'Notes' };
@@ -148,19 +148,25 @@ function Section({ title, count, empty, children }: { title: string; count: numb
   );
 }
 
-/** A question: where it stands, what was decided, and its cards by kind. */
+/** A question: where it stands, what was decided, its cards by kind, and (while open) a form to answer it. */
 function Thread({ q, elements, decisions, readOnly, decide, show }: Omit<Props, 'decisions'> & { q: any; decisions: Decision[] }) {
   const done = isAnswered(q, decisions);
   const decided = decisions.filter((d) => d.status === 'decided' && settles(d, q));
   const col = columnOf(elements, q);
+  const options = col.filter((c) => c.customData.kind === 'option');
   const by = q.customData.by === 'user' ? 'You' : q.customData.author;
+  const parent = q.customData.follows ? cardsOf(elements).find((e) => e.id === q.customData.follows) : undefined;
+  const followUps = cardsOf(elements).filter((e) => e.customData?.follows === q.id);
   return (
-    <article className={`ob-q ${done ? 'answered' : 'open'}`}>
+    <article className={`ob-q ${done ? 'answered' : 'open'}`} id={`q-${q.id}`}>
       <div className="ob-q-head">
         <span className={`ob-state ${done ? 'done' : 'open'}`}>{done ? 'Answered ✓' : 'Open'}</span>
         <h3>{textOf(elements, q)}</h3>
       </div>
-      <div className="ob-meta">{by} · <button className="ob-link" onClick={() => show(col.map((e) => e.id))}>Show on board</button></div>
+      <div className="ob-meta">
+        {parent && <>Follows up <a className="ob-link" href={`#q-${parent.id}`} onClick={(e) => (e.preventDefault(), document.getElementById(`q-${parent.id}`)?.scrollIntoView({ behavior: 'smooth' }))}>{textOf(elements, parent)}</a> ·</>}
+        {by} · <button className="ob-link" onClick={() => show(col.map((e) => e.id))}>Show on board</button>
+      </div>
       {decided.map((d) => (
         <div key={d.id} className="ob-decision">
           <span className="ib-yes" aria-hidden>✓</span>
@@ -168,13 +174,56 @@ function Thread({ q, elements, decisions, readOnly, decide, show }: Omit<Props, 
           <span className="ob-meta">{d.by} · {when(d.at)}{!readOnly && <button className="ob-link quiet" aria-label={`Drop the decision ${d.answer ?? d.text}`} onClick={() => decide({ drop: d.id })}>Drop</button>}</span>
         </div>
       ))}
-      <Groups cards={col.slice(1)} elements={elements} readOnly={readOnly} decide={decide} show={show} answered={done} />
-      {!readOnly && !done && <Settle label="Record the decision" required onSave={(text) => decide({ item: q.id, ...(text ? { text } : {}) })} />}
+      {!readOnly && !done ? <Answer q={q} options={options} elements={elements} decide={decide} /> : null}
+      <Groups cards={done || readOnly ? col.slice(1) : col.slice(1).filter((c) => c.customData.kind !== 'option')} elements={elements} readOnly={readOnly} decide={decide} show={show} />
+      {followUps.length > 0 && (
+        <div className="ob-meta">Led to: {followUps.map((f, i) => <span key={f.id}>{i ? ' · ' : ''}<a className="ob-link" href={`#q-${f.id}`} onClick={(e) => (e.preventDefault(), document.getElementById(`q-${f.id}`)?.scrollIntoView({ behavior: 'smooth' }))}>{textOf(elements, f)}</a></span>)}</div>
+      )}
     </article>
   );
 }
 
-function Groups({ cards, elements, readOnly, decide, show, answered }: { cards: any[]; elements: readonly any[]; readOnly: boolean; decide: Props['decide']; show: Props['show']; answered?: boolean }) {
+/** Answer an open question: pick from its options (one, or any where several apply), and/or in your own words. */
+function Answer({ q, options, elements, decide }: { q: any; options: any[]; elements: readonly any[]; decide: Props['decide'] }) {
+  const multiple = !!q.customData.multiple;
+  const [picked, setPicked] = useState<string[]>([]);
+  const [words, setWords] = useState('');
+  const [busy, setBusy] = useState(false);
+  const toggle = (id: string) => setPicked((p) => (multiple ? (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]) : [id]));
+  const submit = (e: { preventDefault(): void }) => {
+    e.preventDefault();
+    setBusy(true);
+    const text = words.trim();
+    decide(picked.length ? { choose: picked, ...(text ? { text } : {}) } : { item: q.id, text })
+      .then(() => (setPicked([]), setWords('')))
+      .finally(() => setBusy(false));
+  };
+  const name = `a-${q.id}`;
+  return (
+    <form className="ob-answer" onSubmit={submit} aria-label={`Answer: ${textOf(elements, q)}`}>
+      {options.length > 0 && (
+        <fieldset>
+          <legend>{multiple ? 'Pick any that apply' : 'Pick one'}</legend>
+          {options.map((o) => (
+            <label key={o.id} className={`ob-choice${picked.includes(o.id) ? ' on' : ''}`}>
+              <input type={multiple ? 'checkbox' : 'radio'} name={name} checked={picked.includes(o.id)} onChange={() => toggle(o.id)} />
+              <span>{textOf(elements, o)}</span>
+              <span className="ob-meta">{o.customData.by === 'user' ? 'You' : o.customData.author}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <label className="sr-only" htmlFor={`${name}-w`}>{options.length ? 'Or in your own words' : 'Your answer'}</label>
+      <textarea id={`${name}-w`} className="ib-input" rows={options.length ? 1 : 2} placeholder={options.length ? 'Or add your own words…' : 'Your answer…'} value={words} onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (picked.length || words.trim()) && submit(e)} />
+      <div className="ob-acts">
+        <button className="ib-btn primary" disabled={busy || (!picked.length && !words.trim())}>{busy ? 'Saving…' : 'Answer'}</button>
+        <span className="ob-meta">Drydock is told your answer, and asks a follow-up if that area needs more.</span>
+      </div>
+    </form>
+  );
+}
+
+function Groups({ cards, elements, show }: { cards: any[]; elements: readonly any[]; readOnly: boolean; decide: Props['decide']; show: Props['show'] }) {
   if (!cards.length) return null;
   return (
     <div className="ob-groups">
@@ -193,7 +242,6 @@ function Groups({ cards, elements, readOnly, decide, show, answered }: { cards: 
                   <span className="ob-meta">
                     {k === 'source' && c.link ? `${c.customData.source ?? host(c.link)} · ` : ''}
                     {c.customData.by === 'user' ? 'You' : c.customData.author} · <button className="ob-link" onClick={() => show([c.id])}>Show</button>
-                    {!readOnly && k === 'option' && !c.customData.decided && !answered && <button className="ib-btn sm" onClick={() => decide({ item: c.id })}>Choose</button>}
                   </span>
                 </li>
               );
@@ -206,7 +254,7 @@ function Groups({ cards, elements, readOnly, decide, show, answered }: { cards: 
 }
 
 /** Record what was decided on a question, in words (optional), or drop it. */
-function Settle({ label, required, onSave, onDrop }: { label: string; required?: boolean; onSave: (text: string) => Promise<unknown>; onDrop?: () => void }) {
+function Settle({ label, onSave, onDrop }: { label: string; onSave: (text: string) => Promise<unknown>; onDrop?: () => void }) {
   const [on, setOn] = useState(false);
   const [text, setText] = useState('');
   if (!on)
@@ -220,7 +268,7 @@ function Settle({ label, required, onSave, onDrop }: { label: string; required?:
     <form className="ob-add" onSubmit={(e) => (e.preventDefault(), onSave(text.trim()).then(() => (setOn(false), setText(''))))}>
       <label className="sr-only">What was decided</label>
       <input className="ib-input" autoFocus placeholder="What was decided?" value={text} onChange={(e) => setText(e.target.value)} />
-      <button className="ib-btn primary" disabled={required && !text.trim()}>Save</button>
+      <button className="ib-btn primary">Save</button>
       <button type="button" className="ib-btn" onClick={() => setOn(false)}>Cancel</button>
     </form>
   );

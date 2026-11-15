@@ -13,6 +13,7 @@ Ideas you talk through with an agent, each on a board of its own, as on a whiteb
   - `update`: reword, change the kind of, or move its own items, including to another question
   - `connect` and `disconnect`
   - `remove`: its own items only, saying why; the board shows the removal with Undo
+  - `ask`: a question for the user, with the answers to pick from (one, or any with `multiple`), and the question it follows up, if any
   - `decide`: decisions and open questions
   - `tidy`: the user lays the board out in columns (agents can't)
   - `undo`
@@ -25,6 +26,13 @@ Ideas you talk through with an agent, each on a board of its own, as on a whiteb
   - Deciding a question (`item`: the question, `text`: what was decided) answers it. An open question recorded on it is settled with that `answer`, rather than a second decision being added.
   - A new open question (`open: true`) goes on the board as a question card in a column of its own.
   - Dropping a decision unmarks what it marked, unless another decision still says so.
+- **Asking and answering.**
+  - The agent asks with `ideaboard.ask`: a question card, with the answers to pick from as its options (pick one, or pick any with `multiple: true`), and `follows` for a follow-up.
+  - On the Outline, each open question has an answer form: radio buttons or checkboxes for its options, a box for your own words (the only field when there are no options), and *Answer*. That is `decide` with `choose` (the options picked) and `text` (your words). The decision keeps both: `chosen` and `answer`, e.g. "Invoice ready; Payment failed; plan changes only for annual plans". Picking more than one on a pick-one question is refused.
+  - On the board, an open question with options is labelled *PICK ONE* or *PICK ANY*, a follow-up *FOLLOW-UP*, and the options picked *CHOSEN ✓*.
+- **Answers go back to the agent.** When you answer on the board, Ideaboard posts it in the idea's conversation ("You answered on the board: …"). Answers given within 2.5 s of each other share one post. The post wakes whoever answers there (the workspace's PM, or the main agent on Home). The agent decides, for each answer, whether that area is settled, saying so in a line, or asks follow-up questions with `ideaboard.ask` (`follows`: the question answered).
+  - Follow-ups are placed in the columns right after the question they follow up (by Tidy up). They are listed with *Follows up …* on the Outline, and the question they follow shows *Led to: …*.
+  - Answers the agent records itself (when you answer in the chat) are not posted back to it.
 - **Your items are yours.** An agent never rewords, moves or removes what you put on the board; it adds a note beside it instead. Every agent change is listed in History and can be undone.
 - **Cards are set to be read.** Notes, questions, sources, options, risks and points are cards in a plain sans (Excalidraw's Helvetica), left-aligned, with crisp edges and a colour per kind. Above each card, the page puts a small label in its colour: its kind, its state (*Open*, *Answered ✓*, *Chosen ✓*, *Decided ✓*), the source's site, and who put it there. The label is grouped with the card so they move together. It is not an item: agents don't see it, and it goes with its card when the card is removed. Cards from before this style are restyled once when the board opens.
 - **When the page measures text.** The daemon places what an agent adds but can't measure text exactly. The page wraps each card's text with the real font, sizes the card to fit, moves the agent's cards below it down, and lays its arrows again.

@@ -169,6 +169,37 @@ describe('an idea on Home', () => {
     assert.match(note!.body!, /# Sell parts online[\s\S]*## Decisions\n- Which supplier\?: The local wholesaler\n\n## Open questions\n- Is it worth doing\?\n\n## Question by question\n\n### Is it worth doing\? \(open\)\n- Option: Click and collect\n- Source: \[Online buyers can cancel within 14 days — gov\.uk\]\(https:\/\/www\.gov\.uk\/\)\n\n### Which supplier\? \(answered\)\n- Decided: The local wholesaler\n- Note: Regulars ask for parts\n\n## About the idea as a whole\n- Risk: Stock ties up cash[\s\S]*## Other notes\n- Chains deliver fast[\s\S]*\[Open the board\]\(#\/p\/ideaboard\/idea\//);
   });
 
+  it('the agent asks with answers to pick from; the user picks on the board; the agent is told, and follows up', async () => {
+    await d.client.call('chat.send', { scope, text: 'board-ask' });
+    await answered(scope, /Asked:/);
+    await idle();
+    let i = await idea(id);
+    const q = live(i).find((e) => e.customData?.kind === 'question' && textOf(i, e.id) === 'How will customers pay?');
+    assert.equal(q.customData.multiple, true, 'several answers can apply');
+    const opts = live(i).filter((e) => e.customData?.kind === 'option' && e.customData.about === q.id);
+    assert.deepEqual(opts.map((o) => textOf(i, o.id)), ['Card', 'Invoice', 'Both']);
+    // the user picks two, with words of their own
+    await tool('decide', { idea: id, choose: [opts[0].id, opts[1].id], text: 'Invoice for trade only' });
+    i = await idea(id);
+    const settled = (i.props.decisions as any[]).find((x) => x.question === q.id);
+    assert.deepEqual([settled.status, settled.answer, settled.chosen], ['decided', 'Card; Invoice; Invoice for trade only', [opts[0].id, opts[1].id]]);
+    assert.deepEqual(live(i).filter((e) => [q.id, ...opts.map((o) => o.id)].includes(e.id)).map((e) => !!e.customData.decided), [true, true, true, false]);
+    // where one answer applies, one only
+    const worth = live(i).find((e) => e.customData?.kind === 'question' && textOf(i, e.id) === 'Is it worth doing?');
+    const two = await tool('ask', { idea: id, question: 'Open on Sundays?', options: ['Yes', 'No'] });
+    await assert.rejects(tool('decide', { idea: id, choose: two.options }), /takes one answer: choose one option/);
+    assert.ok(worth);
+    // the answer is told in the conversation, and its agent follows it up there
+    // (answers close together are told together: the supplier, answered above, may share this post)
+    await until(async () => (await feed(scope)).find((p) => p.authorName === 'Ideaboard' && /^You answered on the board:\n(- .*\n)*- “How will customers pay\?” → Card; Invoice; Invoice for trade only$/.test(p.text ?? '')) ?? null, 15_000, 'the answer told');
+    await answered(scope, /Followed up:/);
+    await idle();
+    i = await idea(id);
+    const follow = live(i).find((e) => e.customData?.kind === 'question' && textOf(i, e.id) === 'Which card provider?');
+    assert.equal(follow.customData.follows, q.id, 'it follows up the question answered');
+    assert.match((await tool('summary', { idea: id })).markdown, /### Which card provider\? \(open; follows up “How will customers pay\?”\)\n- Option: Stripe\n- Option: Square/);
+  });
+
   it('taken into a workspace, it is planned there (in its folder, read-only), and its PM is woken to plan it', async () => {
     const folder = join(box.dir, 'garage');
     const ws = (await d.client.call('workspaces.create', { name: 'Garage', folder: { mode: 'new', path: folder } })).id;

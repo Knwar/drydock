@@ -629,7 +629,16 @@ Answer with one JSON object and nothing else:
   'home.digest': (_params, _p, s) => ({ text: s.home.digest() }),
   'packages.post': (input, p, s) => {
     if (p.kind !== 'package' || !p.grant.post) throw new Fault(ErrorCode.Forbidden, 'only a package with the post capability posts in threads');
-    return homeCall(() => ({ post: s.home.packagePost(p.id, input) }));
+    // a scope no one is assigned to (an idea) is a conversation: a wake there goes to whoever answers in it, as chat.send would
+    const conversation = !!input.wake && input.scope !== 'home' && !input.scope.startsWith('workspaces/') && !s.scopes.assignmentsOf(input.scope).length;
+    const post = homeCall(() => s.home.packagePost(p.id, conversation ? { ...input, wake: undefined } : input));
+    if (conversation) {
+      const ws = chatPlace(input.scope, s);
+      const words = `${p.id.charAt(0).toUpperCase()}${p.id.slice(1)}: ${input.wake}`;
+      const title = `${p.id}: ${input.summary ?? input.text ?? 'update'}`.replace(/\s+/g, ' ').slice(0, 80);
+      void (ws ? s.pm.nudge(ws, input.scope, words, title) : s.home.nudge(input.scope, words, title)).catch(() => {});
+    }
+    return { post };
   },
   'packages.ask': async ({ prompt, title, avoid }, p, s) => {
     if (p.kind !== 'package' || !p.grant.ask) throw new Fault(ErrorCode.Forbidden, 'only a package with the ask capability asks a model');

@@ -73,3 +73,14 @@
 .ob-chip { margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--g-fg, #4ade80); white-space: nowrap; }
 .ob-acts { display: flex; gap: 6px; }
 @media (max-width: 640px) { .ib-head { flex-wrap: wrap; } .ob { padding: 14px 16px 40px; } }
+/* answering an open question */
+.ob-answer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px dashed var(--border2); border-radius: 8px; background: var(--bg); }
+.ob-answer fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ob-answer legend { padding: 0 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.ob-choice { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; cursor: pointer; background: var(--surface); }
+.ob-choice:hover { border-color: var(--border2); }
+.ob-choice.on { border-color: var(--g-fg, #4ade80); background: var(--g-bg, rgba(74,222,128,.08)); }
+.ob-choice input { margin: 0; accent-color: var(--g-fg, #4ade80); }
+.ob-choice > span:nth-of-type(1) { flex: 1; color: var(--text); }
+.ob-answer textarea { resize: vertical; min-height: 34px; }
+.ob-answer .ob-acts { align-items: center; flex-wrap: wrap; }

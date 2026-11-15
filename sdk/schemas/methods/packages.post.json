@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "For a package with the post capability: post in a workspace’s, team’s or card’s thread (text, or a card of its own kinds); `wake` also wakes whoever leads there.",
+  "description": "For a package with the post capability: post in a workspace’s, team’s or card’s thread (text, or a card of its own kinds); `wake` also wakes whoever leads there; in a conversation beside a page (a scope no one is assigned to, such as an idea), whoever answers in it runs with it.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",

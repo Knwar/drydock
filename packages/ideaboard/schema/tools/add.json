@@ -58,6 +58,14 @@
           "general": {
             "type": "boolean",
             "description": "true: the card is about the idea as a whole, not one question"
+          },
+          "multiple": {
+            "type": "boolean",
+            "description": "A question: several of its options can apply (the user picks any); otherwise one"
+          },
+          "follows": {
+            "type": "string",
+            "description": "A question: the question it follows up (its id or ref)"
           }
         }
       }
