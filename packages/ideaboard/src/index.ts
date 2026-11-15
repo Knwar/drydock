@@ -7,17 +7,21 @@
 // user's own items are never changed or removed by an agent. When the idea
 // makes sense, the user moves it to a workspace, whose PM turns it into work.
 
-const SIZES = { note: 220, question: 280, source: 260, option: 200, risk: 200, point: 220 } as const;
+const SIZES = { note: 260, question: 320, source: 280, option: 240, risk: 240, point: 240 } as const;
 type Kind = keyof typeof SIZES | 'text' | 'frame';
 const KINDS: Kind[] = ['note', 'question', 'source', 'option', 'risk', 'point', 'text', 'frame'];
 const LOOK: Record<string, { bg: string; stroke: string; font: number }> = {
-  note: { bg: '#ffec99', stroke: '#f08c00', font: 20 },
-  question: { bg: '#ffec99', stroke: '#e8590c', font: 24 },
-  source: { bg: '#a5d8ff', stroke: '#1971c2', font: 16 },
-  option: { bg: '#b2f2bb', stroke: '#2f9e44', font: 20 },
-  risk: { bg: '#ffd8a8', stroke: '#e8590c', font: 20 },
-  point: { bg: '#e5dbff', stroke: '#6741d9', font: 20 },
+  note: { bg: '#fff9db', stroke: '#f08c00', font: 16 },
+  question: { bg: '#fff4e6', stroke: '#e8590c', font: 18 },
+  source: { bg: '#e7f5ff', stroke: '#1971c2', font: 15 },
+  option: { bg: '#ebfbee', stroke: '#2f9e44', font: 16 },
+  risk: { bg: '#fff5f5', stroke: '#e03131', font: 16 },
+  point: { bg: '#f3f0ff', stroke: '#6741d9', font: 16 },
 };
+// cards are set in a plain sans (Excalidraw's Helvetica), left-aligned, with crisp edges: read, not sketched
+const SANS = 2;
+// the board page puts a small label above each card (its kind, who, decided): a tag, not an item
+const isTag = (e: El) => e.customData?.part === 'tag';
 const DECIDED = '#2f9e44';
 const GAP = 40;
 
@@ -50,8 +54,8 @@ const bump = (e: El) => Object.assign(e, { version: (e.version ?? 1) + 1, versio
 
 /** How tall a box must be for its text, roughly (the board measures it exactly when it shows it). */
 function heightFor(text: string, width: number, font: number): number {
-  // Excalifont runs wide: about 0.62 of its size per character
-  const perLine = Math.max(8, Math.floor((width - 24) / (font * 0.62)));
+  // a sans runs about 0.55 of its size per character
+  const perLine = Math.max(8, Math.floor((width - 24) / (font * 0.55)));
   const lines = text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
   return Math.round(lines * font * 1.25 + 28);
 }
@@ -61,9 +65,9 @@ const byId = (els: El[], id: string) => els.find((e) => e.id === id && !e.isDele
 const textOf = (els: El[], e: El) => (e.type === 'text' ? String(e.originalText ?? e.text ?? '') : String(byId(els, (e.boundElements ?? []).find((b: El) => b.type === 'text')?.id ?? '')?.originalText ?? byId(els, (e.boundElements ?? []).find((b: El) => b.type === 'text')?.id ?? '')?.text ?? ''));
 const isAgents = (e: El) => e.customData?.by === 'agent';
 /** The things on the board a person would point at: not the text inside a box, nor an arrow's label. */
-const items = (els: El[]) => live(els).filter((e) => !(e.type === 'text' && e.containerId));
+const items = (els: El[]) => live(els).filter((e) => !(e.type === 'text' && e.containerId) && !isTag(e));
 const rect = (e: El) => ({ x: Math.min(e.x, e.x + e.width), y: Math.min(e.y, e.y + e.height), w: Math.abs(e.width), h: Math.abs(e.height) });
-const overlaps = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }, m = 20) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
+const overlaps = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }, m = 32) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
 
 /** A free spot of w×h: near an item, inside a frame (which grows to fit), or around the middle of the board. */
 function place(els: El[], w: number, h: number, near?: El, frame?: El): { x: number; y: number } {
@@ -106,8 +110,8 @@ function makeBox(kind: keyof typeof LOOK, text: string, author: string, at: { x:
   const look = LOOK[kind];
   const shown = kind === 'source' && extra.source ? `${text}\n— ${extra.source}` : text;
   const h = heightFor(shown, w, look.font);
-  const box = base('rectangle', at.x, at.y, w, h, { backgroundColor: look.bg, strokeColor: look.stroke, roundness: { type: 3 }, frameId: extra.frameId ?? null, link: extra.url ?? null, customData: { kind, by: 'agent', author, ...(extra.source ? { source: extra.source } : {}) } });
-  const label = base('text', at.x + 12, at.y + 12, w - 24, h - 24, { text: shown, originalText: shown, fontSize: look.font, fontFamily: 5, textAlign: 'center', verticalAlign: 'middle', containerId: box.id, autoResize: true, lineHeight: 1.25, frameId: extra.frameId ?? null });
+  const box = base('rectangle', at.x, at.y, w, h, { backgroundColor: look.bg, strokeColor: look.stroke, strokeWidth: 1, roughness: 0, roundness: { type: 3 }, frameId: extra.frameId ?? null, link: extra.url ?? null, customData: { kind, by: 'agent', author, style: 2, ...(extra.source ? { source: extra.source } : {}) } });
+  const label = base('text', at.x + 12, at.y + 12, w - 24, h - 24, { text: shown, originalText: shown, fontSize: look.font, fontFamily: SANS, textAlign: 'left', verticalAlign: 'middle', roughness: 0, containerId: box.id, autoResize: true, lineHeight: 1.25, frameId: extra.frameId ?? null });
   box.boundElements = [{ id: label.id, type: 'text' }];
   return [box, label];
 }
@@ -139,10 +143,10 @@ function lay(els: El[], arrow: El): void {
 }
 
 function makeArrow(els: El[], from: El, to: El, author: string, label?: string): El[] {
-  const arrow = base('arrow', 0, 0, 0, 0, { strokeColor: '#868e96', roundness: { type: 2 }, points: [[0, 0], [1, 1]], startBinding: { elementId: from.id, focus: 0, gap: 6 }, endBinding: { elementId: to.id, focus: 0, gap: 6 }, startArrowhead: null, endArrowhead: 'arrow', elbowed: false, lastCommittedPoint: null, customData: { kind: 'link', by: 'agent', author } });
+  const arrow = base('arrow', 0, 0, 0, 0, { strokeColor: '#868e96', strokeWidth: 1.5, roughness: 0, roundness: { type: 2 }, points: [[0, 0], [1, 1]], startBinding: { elementId: from.id, focus: 0, gap: 6 }, endBinding: { elementId: to.id, focus: 0, gap: 6 }, startArrowhead: null, endArrowhead: 'arrow', elbowed: false, lastCommittedPoint: null, customData: { kind: 'link', by: 'agent', author } });
   const out = [arrow];
   if (label) {
-    const t = base('text', 0, 0, Math.min(200, label.length * 9 + 10), 22, { text: label, originalText: label, fontSize: 16, fontFamily: 5, textAlign: 'center', verticalAlign: 'middle', containerId: arrow.id, autoResize: true, lineHeight: 1.25 });
+    const t = base('text', 0, 0, Math.min(200, label.length * 8 + 10), 20, { text: label, originalText: label, fontSize: 14, fontFamily: SANS, textAlign: 'center', verticalAlign: 'middle', containerId: arrow.id, autoResize: true, lineHeight: 1.25 });
     arrow.boundElements = [{ id: t.id, type: 'text' }];
     out.push(t);
   }
@@ -162,7 +166,7 @@ function withParts(els: El[], e: El): El[] {
     if (x) parts.add(x);
   }
   for (const x of live(els)) {
-    if (x.containerId === e.id) parts.add(x);
+    if (x.containerId === e.id || x.customData?.of === e.id) parts.add(x);
     if (x.type === 'arrow' && (x.startBinding?.elementId === e.id || x.endBinding?.elementId === e.id)) {
       parts.add(x);
       for (const b of x.boundElements ?? []) {
@@ -313,9 +317,9 @@ function addItems(els: El[], specs: any[], links: any[], author: string, touch: 
     const near = spec.near ? (find(String(spec.near)) ?? fail(`there is no item ${spec.near} to put it near`)) : undefined;
     if (kind === 'text') {
       const w = Math.min(420, Math.max(120, text.length * 10));
-      const h = heightFor(text, w, 20);
+      const h = heightFor(text, w, 18);
       const at = place(els, w, h, near, frame);
-      const t = base('text', at.x, at.y, w, h, { text, originalText: text, fontSize: 20, fontFamily: 5, textAlign: 'left', verticalAlign: 'top', containerId: null, autoResize: true, lineHeight: 1.25, frameId: frame?.id ?? null, customData: { kind: 'text', by: 'agent', author } });
+      const t = base('text', at.x, at.y, w, h, { text, originalText: text, fontSize: 18, fontFamily: SANS, textAlign: 'left', verticalAlign: 'top', containerId: null, autoResize: true, lineHeight: 1.25, frameId: frame?.id ?? null, customData: { kind: 'text', by: 'agent', author } });
       els.push(t);
       if (spec.ref) refs[String(spec.ref)] = t.id;
       continue;
@@ -506,7 +510,7 @@ export default {
         const open = args?.open === true;
         if (item && !open) {
           touch(item);
-          Object.assign(item, { strokeColor: DECIDED, strokeWidth: 4, customData: { ...(item.customData ?? {}), decided: true } });
+          Object.assign(item, { strokeColor: DECIDED, strokeWidth: 2, customData: { ...(item.customData ?? {}), decided: true } });
           bump(item);
         }
         const d: Decision = { id: uid().slice(0, 10), text: cut(text, 300), status: open ? 'open' : 'decided', ...(item ? { item: item.id } : {}), by: who(ctx), at: now() };

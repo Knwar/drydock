@@ -12,7 +12,7 @@ import { call, newWorkspace, onChanged, ready, tool, type Init } from './bridge'
 import './board.css';
 
 type Entity = { id: string; hash: string; props: Record<string, any> };
-type Decision = { id: string; text: string; status: 'decided' | 'open'; by: string; at: string };
+type Decision = { id: string; text: string; status: 'decided' | 'open'; item?: string; by: string; at: string };
 
 const sig = (els: readonly any[]) => els.reduce((n, e) => n + e.version * 31 + (e.isDeleted ? 7 : 1), els.length);
 const when = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -42,8 +42,9 @@ function wrap(text: string, font: string, width: number): string[] {
 /** Boxes that grew to fit their text may now cover the agent's boxes below them: those move down (with their text), and their frame grows to hold them. */
 function settle(els: any[]): any[] {
   const out = els.map((e) => ({ ...e }));
-  const boxes = out.filter((e) => !e.isDeleted && e.customData?.by === 'agent' && e.type !== 'arrow' && e.type !== 'frame' && !(e.type === 'text' && e.containerId));
-  const hit = (a: any, b: any) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height + 12 && b.y < a.y + a.height + 12;
+  const boxes = out.filter((e) => !e.isDeleted && e.customData?.by === 'agent' && e.type !== 'arrow' && e.type !== 'frame' && !(e.type === 'text' && e.containerId) && e.customData?.part !== 'tag');
+  // room for the label above each card
+  const hit = (a: any, b: any) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height + 28 && b.y < a.y + a.height + 28;
   const bump = (e: any) => Object.assign(e, { version: e.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31) });
   for (let round = 0; round < 4; round++) {
     let moved = false;
@@ -53,7 +54,7 @@ function settle(els: any[]): any[] {
         const a = boxes[i];
         const b = boxes[j];
         if ((a.frameId ?? null) !== (b.frameId ?? null) || !hit(a, b) || b.y < a.y) continue;
-        const dy = a.y + a.height + 20 - b.y;
+        const dy = a.y + a.height + TAG + 16 - b.y;
         if (dy <= 0) continue;
         for (const p of out) if (p === b || p.containerId === b.id) bump(Object.assign(p, { y: p.y + dy }));
         moved = true;
@@ -81,12 +82,13 @@ function fit(els: readonly any[]): any[] | null {
     const lines = wrap(String(e.originalText ?? e.text), font, box.width - PAD * 2 - 8);
     const height = Math.ceil(lines.length * e.fontSize * (e.lineHeight ?? 1.25));
     const width = Math.ceil(Math.max(...lines.map((l) => ruler!.measureText(l).width)));
-    if (box.height < height + PAD * 4) {
-      byId.set(box.id, { ...box, height: height + PAD * 4, version: box.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31) });
+    if (box.height < height + PAD * 5) {
+      byId.set(box.id, { ...box, height: height + PAD * 5, version: box.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31) });
     }
     const b = byId.get(box.id);
     changed = true;
-    return { ...e, text: lines.join('\n'), width, height, x: b.x + (b.width - width) / 2, y: b.y + (b.height - height) / 2, version: e.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31), customData: { ...(e.customData ?? {}), fit: key } };
+    const x = e.textAlign === 'left' ? b.x + PAD : e.textAlign === 'right' ? b.x + b.width - PAD - width : b.x + (b.width - width) / 2;
+    return { ...e, text: lines.join('\n'), width, height, x, y: b.y + (b.height - height) / 2, version: e.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31), customData: { ...(e.customData ?? {}), fit: key } };
   });
   if (!changed) return null;
   const fitted = settle(out.map((e) => (e.type === 'text' ? e : (byId.get(e.id) ?? e))));
@@ -113,6 +115,67 @@ function fit(els: readonly any[]): any[] | null {
     if (label) now.set(label.id, { ...label, x: p.x + (q.x - p.x) / 2 - label.width / 2, y: p.y + (q.y - p.y) / 2 - label.height / 2, version: label.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31) });
   }
   return fitted.map((e) => now.get(e.id) ?? e);
+}
+
+// Cards are read, not sketched: a plain sans, left-aligned, crisp edges (cards from before are restyled
+// once), and above each a small label saying what it is, who put it there, and where it stands.
+const TAG = 20;
+const KIND: Record<string, string> = { note: 'Note', question: 'Question', source: 'Source', option: 'Option', risk: 'Risk', point: 'Point' };
+const FONT: Record<string, number> = { note: 16, question: 18, source: 15, option: 16, risk: 16, point: 16 };
+const DECIDED = '#2f9e44';
+const host = (url: string | null) => {
+  try {
+    return url ? new URL(url).hostname.replace(/^www\./, '') : '';
+  } catch {
+    return '';
+  }
+};
+function tagOf(box: any, decisions: Decision[]): string {
+  const kind = box.customData.kind;
+  const open = decisions.some((d) => d.item === box.id && d.status === 'open');
+  const state = box.customData.decided ? (kind === 'question' ? 'Answered' : kind === 'option' ? 'Chosen' : 'Decided') : open ? 'Open' : '';
+  const by = box.customData.by === 'user' ? 'You' : box.customData.author;
+  return [KIND[kind].toUpperCase(), state && `${state.toUpperCase()} ✓`.replace('OPEN ✓', 'OPEN'), kind === 'source' && !box.customData.source ? host(box.link) : '', by].filter(Boolean).join('  ·  ');
+}
+function dress(els: readonly any[], decisions: Decision[]): any[] | null {
+  const out = [...els];
+  const at = new Map(out.map((e, i) => [e.id, i]));
+  const bump = (e: any, extra: any) => ({ ...e, ...extra, version: e.version + 1, versionNonce: Math.floor(Math.random() * 2 ** 31), updated: Date.now() });
+  const put = (e: any) => (at.has(e.id) ? (out[at.get(e.id)!] = e) : (at.set(e.id, out.length), out.push(e)));
+  let changed = false;
+  for (const box of els) {
+    if (box.type !== 'rectangle' || !KIND[box.customData?.kind]) continue;
+    let b = box;
+    const label = out.find((t) => t.containerId === b.id && t.type === 'text');
+    if (b.customData.style !== 2 && !b.isDeleted) {
+      const g = b.groupIds?.length ? b.groupIds : [`${b.id}-g`];
+      // its height starts again from its text (the sketch font needed more), fitted below
+      b = bump(b, { roughness: 0, strokeWidth: b.customData.decided ? 2 : 1, groupIds: g, height: 40, customData: { ...b.customData, style: 2 } });
+      put(b);
+      if (label) put(bump(label, { fontFamily: 2, textAlign: 'left', roughness: 0, fontSize: FONT[b.customData.kind], customData: { ...(label.customData ?? {}), fit: null } }));
+      changed = true;
+    }
+    if (!b.groupIds?.length && !b.isDeleted) {
+      b = bump(b, { groupIds: [`${b.id}-g`] });
+      put(b);
+      changed = true;
+    }
+    // the label: above the card, in its colour, grouped with it so they move together
+    const text = tagOf(b, decisions);
+    ruler ??= document.createElement('canvas').getContext('2d');
+    ruler!.font = '12px Helvetica, sans-serif';
+    const want = { x: b.x, y: b.y - TAG, width: Math.ceil(ruler!.measureText(text).width) + 2, height: 15, text, originalText: text, strokeColor: b.customData.decided ? DECIDED : b.strokeColor, frameId: b.frameId ?? null, groupIds: b.groupIds, isDeleted: !!b.isDeleted };
+    const id = `${b.id}-tag`;
+    const cur = at.has(id) ? out[at.get(id)!] : null;
+    if (cur && Object.entries(want).every(([k, v]) => JSON.stringify(cur[k]) === JSON.stringify(v))) continue;
+    if (cur) put(bump(cur, want));
+    else if (!b.isDeleted) {
+      const [made] = restoreElements([{ id, type: 'text', angle: 0, backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 1, strokeStyle: 'solid', roughness: 0, opacity: 100, roundness: null, seed: 1, version: 1, versionNonce: 1, boundElements: [], link: null, locked: false, fontSize: 12, fontFamily: 2, textAlign: 'left', verticalAlign: 'top', containerId: null, autoResize: true, lineHeight: 1.25, customData: { part: 'tag', of: b.id }, ...want }] as any, null);
+      put(made);
+    } else continue;
+    changed = true;
+  }
+  return changed ? out : null;
 }
 
 function Board({ init }: { init: Init }) {
@@ -168,9 +231,16 @@ function Board({ init }: { init: Init }) {
       lastSig.current = sig(merged);
       api.updateScene({ elements: merged, captureUpdate: CaptureUpdateAction.NEVER });
       // the agent's new boxes, fitted to their text with the real font (saved back as the user's page saves)
-      document.fonts.load('20px Excalifont').then(() => {
+      document.fonts.load('16px Helvetica').then(() => {
         const fitted = fit(api.getSceneElementsIncludingDeleted());
         if (fitted) api.updateScene({ elements: fitted, captureUpdate: CaptureUpdateAction.NEVER });
+        // restyled cards are fitted again with their new font
+        const dressed = dress(api.getSceneElementsIncludingDeleted(), got.props.decisions ?? []);
+        if (dressed) {
+          api.updateScene({ elements: dressed, captureUpdate: CaptureUpdateAction.NEVER });
+          const refit = fit(api.getSceneElementsIncludingDeleted());
+          if (refit) api.updateScene({ elements: dress(refit, got.props.decisions ?? []) ?? refit, captureUpdate: CaptureUpdateAction.NEVER });
+        }
         // once the frame has its size: everything in view
         if (first) setTimeout(() => api.scrollToContent(undefined, { fitToContent: true, animate: false }), 500);
       });
@@ -241,6 +311,15 @@ function Board({ init }: { init: Init }) {
 
   const act = (fn: () => Promise<unknown>) => fn().then(() => setError(null), (e) => setError((e as Error).message));
   const decisions: Decision[] = idea?.props.decisions ?? [];
+  const open = decisions.filter((d) => d.status === 'open');
+  const decided = decisions.filter((d) => d.status === 'decided');
+  // the item a decision is about, in view and selected
+  const show = (id: string) => {
+    const el = api?.getSceneElements().find((e: any) => e.id === id);
+    if (!el) return flash('That item is no longer on the board');
+    api.updateScene({ appState: { selectedElementIds: { [id]: true } }, captureUpdate: CaptureUpdateAction.NEVER });
+    api.scrollToContent(el, { animate: true, fitToViewport: false });
+  };
   const lastRemoval = useMemo(() => changes.find((c) => c.props.kind === 'remove' && c.props.by !== 'You' && !c.props.undone && Date.now() - Date.parse(c.props.at) < 120_000), [changes]);
   const [question, setQuestion] = useState('');
   const [title, setTitle] = useState<string | null>(null);
@@ -255,7 +334,7 @@ function Board({ init }: { init: Init }) {
         <span className="ib-pill">{readOnly ? `Planned in ${ws?.props.name ?? 'its workspace'}` : ws ? `In ${ws.props.name}` : 'On Home'}</span>
         <span className="ib-grow" />
         <button className={`ib-btn${panel === 'history' ? ' on' : ''}`} onClick={() => setPanel(panel === 'history' ? null : 'history')}>History</button>
-        <button className={`ib-btn${panel === 'decisions' ? ' on' : ''}`} onClick={() => setPanel(panel === 'decisions' ? null : 'decisions')}>Decisions{decisions.length ? ` (${decisions.length})` : ''}</button>
+        <button className={`ib-btn${panel === 'decisions' ? ' on' : ''}`} onClick={() => setPanel(panel === 'decisions' ? null : 'decisions')}>Decisions{open.length ? <span className="ib-badge" title={`${open.length} open`}>{open.length} open</span> : decisions.length ? ` (${decisions.length})` : ''}</button>
         <button className="ib-btn" onClick={wrapUp} disabled={!idea}>Wrap up</button>
         {!readOnly && idea && <button className="ib-btn primary" onClick={() => setMoving(true)}>{idea.props.level === 'workspace' ? 'Plan it' : 'Move to a workspace'}</button>}
       </header>
@@ -279,34 +358,48 @@ function Board({ init }: { init: Init }) {
         </div>
         {panel === 'decisions' && (
           <aside className="ib-panel" aria-label="Decisions">
-            <b>Decisions</b>
-            {!decisions.length && <p className="ib-muted">None yet. As you decide, Drydock notes it here; or add an open question below.</p>}
-            {decisions.filter((d) => d.status === 'decided').map((d) => (
-              <div key={d.id} className="ib-dec">
-                <span className="ib-yes" aria-label="Decided">✓</span>
-                <span className="ib-grow">{d.text} <span className="ib-muted">· {d.by}, {when(d.at)}</span></span>
-                {!readOnly && <button className="ib-x" aria-label={`Drop ${d.text}`} onClick={() => act(() => tool('ideaboard.decide', { idea: ideaId, drop: d.id }))}>×</button>}
-              </div>
-            ))}
-            {decisions.filter((d) => d.status === 'open').map((d) => (
-              <div key={d.id} className="ib-dec">
-                <span className="ib-open" aria-label="Open">?</span>
-                <span className="ib-grow">{d.text}</span>
-                {!readOnly && <button className="ib-x" title="Decided" aria-label={`Mark decided: ${d.text}`} onClick={() => act(() => tool('ideaboard.decide', { idea: ideaId, settle: d.id }))}>✓</button>}
-                {!readOnly && <button className="ib-x" aria-label={`Drop ${d.text}`} onClick={() => act(() => tool('ideaboard.decide', { idea: ideaId, drop: d.id }))}>×</button>}
-              </div>
-            ))}
-            {!readOnly && (
-              <form onSubmit={(e) => (e.preventDefault(), question.trim() && act(async () => { await tool('ideaboard.decide', { idea: ideaId, text: question.trim(), open: true }); setQuestion(''); }))}>
-                <label className="sr-only" htmlFor="ib-q">Add an open question</label>
-                <input id="ib-q" className="ib-input" placeholder="Add an open question…" value={question} onChange={(e) => setQuestion(e.target.value)} />
-              </form>
-            )}
+            <div className="ib-panel-head"><b>Decisions</b><button className="ib-x" aria-label="Close" onClick={() => setPanel(null)}>×</button></div>
+            <section className="ib-sec" aria-labelledby="ib-open-h">
+              <h3 id="ib-open-h">Open questions <span className="ib-count">{open.length}</span></h3>
+              {!readOnly && (
+                <form className="ib-add" onSubmit={(e) => (e.preventDefault(), question.trim() && act(async () => { await tool('ideaboard.decide', { idea: ideaId, text: question.trim(), open: true }); setQuestion(''); }))}>
+                  <label className="sr-only" htmlFor="ib-q">Add an open question</label>
+                  <input id="ib-q" className="ib-input" placeholder="Add an open question…" value={question} onChange={(e) => setQuestion(e.target.value)} />
+                  <button className="ib-btn" disabled={!question.trim()}>Add</button>
+                </form>
+              )}
+              {!open.length && <p className="ib-muted">Nothing open. Questions still to settle show here.</p>}
+              {open.map((d) => (
+                <div key={d.id} className="ib-card open">
+                  <div className="ib-card-text">{d.text}</div>
+                  <div className="ib-card-meta">{d.by} · {when(d.at)}{d.item && <> · <button className="ib-link" onClick={() => show(d.item!)}>Show on board</button></>}</div>
+                  {!readOnly && (
+                    <div className="ib-card-acts">
+                      <button className="ib-btn sm primary" onClick={() => act(() => tool('ideaboard.decide', { idea: ideaId, settle: d.id }))}>Mark decided</button>
+                      <button className="ib-btn sm" onClick={() => act(() => tool('ideaboard.decide', { idea: ideaId, drop: d.id }))}>Drop</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </section>
+            <section className="ib-sec" aria-labelledby="ib-done-h">
+              <h3 id="ib-done-h">Decided <span className="ib-count">{decided.length}</span></h3>
+              {!decided.length && <p className="ib-muted">None yet. As you decide, Drydock records it here.</p>}
+              {decided.map((d) => (
+                <div key={d.id} className="ib-card done">
+                  <div className="ib-card-text"><span className="ib-yes" aria-label="Decided">✓</span>{d.text}</div>
+                  <div className="ib-card-meta">
+                    {d.by} · {when(d.at)}{d.item && <> · <button className="ib-link" onClick={() => show(d.item!)}>Show on board</button></>}
+                    {!readOnly && <button className="ib-link quiet" aria-label={`Drop ${d.text}`} onClick={() => act(() => tool('ideaboard.decide', { idea: ideaId, drop: d.id }))}>Drop</button>}
+                  </div>
+                </div>
+              ))}
+            </section>
           </aside>
         )}
         {panel === 'history' && (
           <aside className="ib-panel" aria-label="History">
-            <b>History</b>
+            <div className="ib-panel-head"><b>History</b><button className="ib-x" aria-label="Close" onClick={() => setPanel(null)}>×</button></div>
             {!changes.length && <p className="ib-muted">Nothing yet. Every change an agent makes is listed here, and can be undone.</p>}
             {changes.map((c) => (
               <div key={c.id} className={`ib-change${c.props.undone ? ' undone' : ''}`}>

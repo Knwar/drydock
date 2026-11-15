@@ -6,7 +6,7 @@
 # user takes it into a workspace (one there is, or a new one), whose PM turns
 # it into phases. The board is Excalidraw (MIT), built into ui/board.
 name: ideaboard
-version: 0.1.0
+version: 0.1.1
 description: Ideas talked through with an agent on a whiteboard, then taken into a workspace.
 hostApi: ">=0.1 <1"
 
