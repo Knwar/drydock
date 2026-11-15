@@ -39,6 +39,83 @@ The Tech spec package (`packages/techspec`) adds the step tech companies take be
 - **The `skill` tool:** an agent gets its assigned skill pasted into its instructions when the skill is short, and reads it with the `skill` tool when it is long. This works whatever engine runs it (`docs/agents.md`).
 - **`read_brief`** (`workspaces.brief`): an agent reads the Brief of the workspace it works in. Agents delegated into a scope work in their own git worktree, where the Brief file isn't present.
 
+## Next: Tech spec 0.2, reviews that start fresh and come to an end (planned)
+
+Agreed with the user on 14 Nov 2026. This is drawn from Google's Elephant–Goldfish Model (EGM): `google/elephant-goldfish-model`, Apache-2.0, from Dave Rensin's essay "Elephants, Goldfish and the New Golden Age of Software Engineering". In EGM, the **elephant** is the session that holds all the context and writes the design. A **goldfish** is a new session that remembers nothing, and is given only the design and a reading list. If a goldfish can't understand the design from the text alone, the design isn't finished.
+
+The architect is our elephant. The agents that build the cards are goldfish already: they get the spec, not the architect's conversation. EGM publishes no measurements, so each step below has a check of its own, and the parts we don't take wait for evidence.
+
+### What we take, and where
+
+| When | Check | Cost |
+|---|---|---|
+| A spec is submitted | **The comprehension check:** a goldfish reads the spec alone and writes back what it would build | 1 run with no tools, per submit |
+| The reviewer reviews | **Rounds that end:** findings with IDs and severities; settled findings stay settled; a cap on rounds. The reviewer starts fresh, without its memory | No extra run |
+| A card is in review | The card's reviewer also checks the change against the spec section it implements and the decisions in force | No extra run |
+| A phase is done | **The drift check:** the whole spec against the code, listing only the differences | 1 run per phase |
+
+**Not taken:**
+- **EGM's plugin as it is.** Its reviewers run inside Claude Code or Codex, out of Drydock's sight, without its records or its choice of provider.
+- **All five of EGM's review stages.** For a 33,000-character spec that is about 9 runs per round.
+- **Several reviewers with one lens each**, for full specs only, about 3× the cost. Added later only if steps 1–3 still let things through.
+- **EGM's brainstorm.** Ideaboard does that.
+
+### The steps
+
+1. **The comprehension check.**
+   - **What the core gains:** a package capability `ask` (`caps.ask: true`), so a package can run a single prompt with no tools (`ctx.host.ask({ prompt, title, avoid })`, built on `agents.ask`). It runs on a provider other than `avoid` when there is one, so a different model reads the spec from the one that wrote it.
+   - **Why it can't happen inside the tool call:** a package's tool call times out after 30 s (`CALL_TIMEOUT_MS`), so the check runs after the call returns.
+   - **The flow:** `techspec.submit` sets the status to `checking` and returns at once.
+     - The package asks with the spec's text alone: no Brief, no code, no conversation, no memory. The prompt: say in your own words what this builds, its parts, its data and its main flow; then list every point you had to guess.
+     - The answer is saved on the spec (`comprehension`: paraphrase, guesses, which engine).
+     - The PM is woken to hand it back to the author.
+     - The author compares the paraphrase with what it meant. It either revises the spec, or confirms with `techspec.submit` and `checked: true`, which sends it on to the reviewer (or to the user) as now.
+   - **Which version counts:** a spec edited after the check is checked again on its next submit.
+   - **Where it shows:** the spec's page shows the paraphrase and the guesses under "How a fresh reader understood it", so the user and the reviewer see them too.
+   - **When the check fails:** if no provider is set up, or the run fails, the spec goes on with "not checked" shown. It is never shown as passed.
+   - **Verify:** a fake-agent cue answers the check; submit → `checking` → the author is woken with the paraphrase → a confirmed submit reaches the reviewer. A spec saved after its check is checked again. When the run fails, the spec shows "not checked".
+2. **Review rounds that come to an end.**
+   - **Findings:**
+     - `techspec.review` takes `findings: [{ severity: blocker | major | nit, what, where }]` beside its verdict.
+     - Each finding gets an ID (`F1`, `F2`…) that it keeps across rounds.
+     - A verdict of `changes` needs at least one blocker or major. Nits alone are suggestions and don't send a spec back.
+   - **The author answers:** on resubmit, the author answers each open finding with `techspec.submit` and `answers: [{ id, outcome: fixed | contested, why }]`.
+   - **Settled and reopened:**
+     - A contested finding is settled, and the reviewer may not raise it again.
+     - A finding marked fixed closes when the next review doesn't raise it again.
+     - The user sees the contested ones and can reopen any of them.
+   - **What the reviewer is given:** each round, the open findings and the author's answers (`techspec.read`), not its earlier prose.
+   - **The cap:** a round with no open blocker or major approves the spec for the user. After a set number of rounds (3, set in the workspace's Tech spec card), the spec goes to the user with its open findings listed. The user can approve it, send it back, or allow another round.
+   - **Verify:**
+     - stable IDs across rounds;
+     - a contested finding can't come back;
+     - nits alone don't send a spec back;
+     - at the cap, it goes to the user with the open findings on its card and page.
+3. **The reviewer starts fresh.**
+   - **What the core gains:** `delegate` takes `fresh: true`. That session gets the agent's soul and skill, but not its memory or learnings, and is shown as fresh on its page.
+   - **The flow:** Tech spec's wake tells the PM to hand reviews over with `fresh: true`, and with a short task ("review spec X"), not its own summary of the spec.
+   - **Why:** an agent's memory may hold opinions about the project from earlier, and the PM's summary would steer the review.
+   - **Verify:** a fresh session's instructions have no memory part; a review handed over by the PM is fresh.
+4. **Card reviews check against the spec.**
+   - **The flow:** when the agent on a card is its reviewer (a `reviewer` or `senior` assignment, woken by a submit), `cardContext` also gives it the spec section that the card's description points at, and the decisions in force.
+   - **The reviewer is asked:** where does this change depart from that section or a decision? A departure that isn't explained is a reason to send the card back.
+   - **No section:** a card that names none gets the spec's outline instead.
+   - **Verify:** the reviewer on a card that points at "Design › Booking" is given that section; a worker on the same card is not given the reviewer's instructions.
+5. **The drift check at the end of a phase.**
+   - **The flow:** when Plan marks a phase done (Tech spec reads `phases`, `entity.save.after`), the PM is woken to hand a drift check to the team's reviewer, fresh, in the spec's scope.
+   - **The reviewer reads** the spec and the code the phase changed. It records only the differences with `techspec.drift`, in four kinds:
+     - missing (described but not built);
+     - incomplete (a data shape missing fields);
+     - shortcut (hard-coded where the spec asks for logic);
+     - diverged (a different pattern or library).
+   - **Where it shows:** on the spec's page, by phase, with "No drift" when there is none.
+   - **What happens to it:** the PM may turn each difference into a card, or a decision that replaces one, with the user's approval as usual.
+   - **Verify:** a phase marked done wakes the PM; a drift report with two differences shows on the page; "No drift" shows when there are none.
+
+### Order
+
+1, 2 and 3 first: they are cheap and aim at what the real run showed. A spec resting on research only its author saw. A reviewer that sent version 2 back again, with nothing to end the rounds. Then 4, which is small. Then 5, once phases are being finished for real. After that, a real run with Claude Code writing and Codex checking.
+
 ## Check
 
 - **Tests:**
