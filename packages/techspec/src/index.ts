@@ -220,11 +220,13 @@ async function specContext(ctx: any, spec: any, profile: string | null): Promise
 }
 
 /** What an agent on a card is told: the spec it implements and the decisions in force. */
-async function cardContext(ctx: any, workspace: string): Promise<string | null> {
+async function cardContext(ctx: any, workspace: string, role: string | null): Promise<string | null> {
   const spec = newest((await specsOf(ctx, workspace)).filter((s: any) => s.props.status === 'approved'));
   if (!spec) return null;
   const decisions = (await decisionsOf(ctx, workspace)).filter((d: any) => d.props.status === 'accepted').slice(-12);
-  return [`This work follows the approved tech spec "${spec.props.title}" (read it with techspec.read when your card touches its design; do not depart from it without saying so).`, ...(decisions.length ? ['Decisions in force:', ...decisions.map(adrLine)] : [])].join('\n');
+  // the card's reviewer (or senior, who reviews when there is no reviewer) checks the change against the spec
+  const review = ['reviewer', 'senior'].includes(String(role)) ? ['When you review a change on this card: read the spec section its description points at (techspec.read with section; the outline when it names none), and check the change against it and the decisions below. Send it back for a departure it does not explain.'] : [];
+  return [`This work follows the approved tech spec "${spec.props.title}" (read it with techspec.read when your card touches its design; do not depart from it without saying so).`, ...review, ...(decisions.length ? ['Decisions in force:', ...decisions.map(adrLine)] : [])].join('\n');
 }
 
 /** Send a submitted spec on: to the team's reviewer (the PM hands it over, fresh), else to the user. */
@@ -298,7 +300,7 @@ export default {
         if (p?.props.pm === ws) text = await pmContext(ctx, ws);
       } else if (scope.startsWith('cards/')) {
         const card = await ctx.host.get('cards', scope.slice('cards/'.length)).catch(() => null);
-        if (card?.props.workspace) text = await cardContext(ctx, String(card.props.workspace));
+        if (card?.props.workspace) text = await cardContext(ctx, String(card.props.workspace), session?.props.role ? String(session.props.role) : null);
       }
       if (!text) return;
       return { value: { ...payload, context: [...payload.context, { source: 'techspec', text }] } };

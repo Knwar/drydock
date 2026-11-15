@@ -228,7 +228,14 @@ describe('approved', () => {
   it('a card’s agent is told the spec it follows and the decisions in force', async () => {
     const [card] = (await d.client.call('entities.query', { collection: 'cards', where: { workspace: ws } })) as Entity[];
     await pm(`delegate-to:Rita:cards/${card.id} spec-context`);
-    await answered(/Spec context: <context source="techspec"> This work follows the approved tech spec "Garage bookings".*ADR-1 Postgres for bookings: Postgres: several staff book at once\./, `cards/${card.id}`);
+    const told = await answered(/Spec context: <context source="techspec"> This work follows the approved tech spec "Garage bookings".*ADR-1 Postgres for bookings: Postgres: several staff book at once\./, `cards/${card.id}`);
+    assert.doesNotMatch(told.text!, /When you review a change on this card/, 'a worker is not told how to review');
+    await idle();
+    // the card's reviewer checks a change against the section the card points at
+    const vic = await d.client.call('profiles.save', { name: 'Vic', soul: 'Reviews code.' });
+    await d.client.call('scopes.assign', { scope: `cards/${card.id}`, profile: vic.id, role: 'reviewer' });
+    await pm(`delegate-to:Vic:cards/${card.id} spec-context`);
+    await answered(/Spec context: .*follows the approved tech spec "Garage bookings".*When you review a change on this card: read the spec section its description points at .*Send it back for a departure it does not explain\..*ADR-1/, `cards/${card.id}`);
     await idle();
   });
 
