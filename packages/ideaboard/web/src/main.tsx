@@ -3,16 +3,17 @@
 // and the two are merged element by element (Excalidraw's own reconcile, as in
 // its live collaboration). Above the board: where the idea is, its History
 // (every agent change, with Undo), Wrap up, and taking it into a workspace.
-// Beside it: its decisions. The conversation is the shell's, next to this page.
+// Two views of it: the Outline (the board read question by question; the
+// default) and the Board itself. The conversation is the shell's, next to this page.
 import { CaptureUpdateAction, Excalidraw, reconcileElements, restoreElements } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { call, newWorkspace, onChanged, ready, tool, type Init } from './bridge';
+import { cardsOf, columnOf, openCount, Outline, type Decision } from './outline';
 import './board.css';
 
 type Entity = { id: string; hash: string; props: Record<string, any> };
-type Decision = { id: string; text: string; status: 'decided' | 'open'; item?: string; by: string; at: string };
 
 const sig = (els: readonly any[]) => els.reduce((n, e) => n + e.version * 31 + (e.isDeleted ? 7 : 1), els.length);
 const when = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -132,7 +133,8 @@ const host = (url: string | null) => {
 };
 function tagOf(box: any, decisions: Decision[]): string {
   const kind = box.customData.kind;
-  const open = decisions.some((d) => d.item === box.id && d.status === 'open');
+  // a question is open until answered; any other card, while an open question is recorded on it
+  const open = kind === 'question' || decisions.some((d) => d.item === box.id && d.status === 'open');
   const state = box.customData.decided ? (kind === 'question' ? 'Answered' : kind === 'option' ? 'Chosen' : 'Decided') : open ? 'Open' : '';
   const by = box.customData.by === 'user' ? 'You' : box.customData.author;
   return [KIND[kind].toUpperCase(), state && `${state.toUpperCase()} ✓`.replace('OPEN ✓', 'OPEN'), kind === 'source' && !box.customData.source ? host(box.link) : '', by].filter(Boolean).join('  ·  ');
@@ -178,18 +180,54 @@ function dress(els: readonly any[], decisions: Decision[]): any[] | null {
   return changed ? out : null;
 }
 
+/** The latest question's column: what was talked about last (or, with no questions, everything). */
+function latest(els: readonly any[]): any[] {
+  const qs = cardsOf(els).filter((e) => e.customData.kind === 'question');
+  return qs.length ? columnOf(els, qs[qs.length - 1]) : [];
+}
+/** These elements in view at a size that reads (never zoomed in past 100%, nor out below 50%). */
+function focus(api: any, els: readonly any[], animate: boolean) {
+  if (!api) return;
+  // clear of Excalidraw's toolbar above and its zoom controls below
+  const canvasOffsets = { top: 80, bottom: 60, left: 20, right: 20 };
+  if (!els.length) return api.scrollToContent(undefined, { fitToViewport: true, viewportZoomFactor: 0.9, minZoom: 0.5, maxZoom: 1, animate, canvasOffsets });
+  api.scrollToContent(els, { fitToViewport: true, viewportZoomFactor: 0.9, minZoom: 0.5, maxZoom: 1, animate, canvasOffsets });
+}
+/** On opening: the whole board when it reads at 60% or more; else the latest question's column. */
+function opening(api: any) {
+  const all = api.getSceneElements().filter((e: any) => e.type !== 'arrow');
+  if (!all.length) return;
+  const { width, height } = api.getAppState();
+  const w = Math.max(...all.map((e: any) => e.x + e.width)) - Math.min(...all.map((e: any) => e.x));
+  const h = Math.max(...all.map((e: any) => e.y + e.height)) - Math.min(...all.map((e: any) => e.y));
+  focus(api, Math.min((width - 40) / w, (height - 140) / h) * 0.9 >= 0.6 ? all : latest(all), false);
+}
+
 function Board({ init }: { init: Init }) {
   const ideaId = init.params[0];
   const [idea, setIdea] = useState<Entity | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [api, setApi] = useState<any>(null);
-  const [panel, setPanel] = useState<'decisions' | 'history' | null>(null);
+  const [panel, setPanel] = useState<'history' | null>(null);
+  // the view: the Outline unless this browser last chose the Board
+  const [view, setViewState] = useState<'outline' | 'board'>(() => {
+    try {
+      return localStorage.getItem('ideaboard.view') === 'board' ? 'board' : 'outline';
+    } catch {
+      return 'outline';
+    }
+  });
+  const setView = (v: 'outline' | 'board') => {
+    setViewState(v);
+    try {
+      localStorage.setItem('ideaboard.view', v);
+    } catch {}
+  };
   const [changes, setChanges] = useState<Entity[]>([]);
   const [ws, setWs] = useState<Entity | null>(null);
   const [moving, setMoving] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const lastSig = useRef(0);
-  const opened = useRef(false);
   const savedFiles = useRef(new Set<string>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ideaRef = useRef<Entity | null>(null);
@@ -207,11 +245,6 @@ function Board({ init }: { init: Init }) {
       const got: Entity | null = await call('entities.get', { collection: 'ideas', id: ideaId });
       if (!got) return setError('There is no such idea.');
       setIdea(got);
-      // its decisions show once there are some
-      if ((got.props.decisions ?? []).length && !opened.current) {
-        opened.current = true;
-        setPanel((p) => p ?? 'decisions');
-      }
       const [cs, w] = await Promise.all([call<Entity[]>('entities.query', { collection: 'idea_changes', where: { idea: ideaId }, limit: 500 }), got.props.workspace ? call<Entity>('entities.get', { collection: 'workspaces', id: got.props.workspace }) : null]);
       setChanges(cs.sort((a, b) => String(b.props.at).localeCompare(String(a.props.at))));
       setWs(w);
@@ -241,8 +274,8 @@ function Board({ init }: { init: Init }) {
           const refit = fit(api.getSceneElementsIncludingDeleted());
           if (refit) api.updateScene({ elements: dress(refit, got.props.decisions ?? []) ?? refit, captureUpdate: CaptureUpdateAction.NEVER });
         }
-        // once the frame has its size: everything in view
-        if (first) setTimeout(() => api.scrollToContent(undefined, { fitToContent: true, animate: false }), 500);
+        // once the frame has its size: in view at a size that reads
+        if (first) setTimeout(() => opening(api), 500);
       });
     },
     [api],
@@ -311,17 +344,16 @@ function Board({ init }: { init: Init }) {
 
   const act = (fn: () => Promise<unknown>) => fn().then(() => setError(null), (e) => setError((e as Error).message));
   const decisions: Decision[] = idea?.props.decisions ?? [];
-  const open = decisions.filter((d) => d.status === 'open');
-  const decided = decisions.filter((d) => d.status === 'decided');
-  // the item a decision is about, in view and selected
-  const show = (id: string) => {
-    const el = api?.getSceneElements().find((e: any) => e.id === id);
-    if (!el) return flash('That item is no longer on the board');
-    api.updateScene({ appState: { selectedElementIds: { [id]: true } }, captureUpdate: CaptureUpdateAction.NEVER });
-    api.scrollToContent(el, { animate: true, fitToViewport: false });
+  const open = openCount(idea?.props.elements ?? [], decisions);
+  // from the Outline: the Board, with these cards in view (one: selected)
+  const show = (ids: string[]) => {
+    const els = api?.getSceneElements().filter((e: any) => ids.includes(e.id)) ?? [];
+    if (!els.length) return flash('That is no longer on the board');
+    setView('board');
+    if (els.length === 1) api.updateScene({ appState: { selectedElementIds: { [els[0].id]: true } }, captureUpdate: CaptureUpdateAction.NEVER });
+    setTimeout(() => focus(api, els, true), 30);
   };
   const lastRemoval = useMemo(() => changes.find((c) => c.props.kind === 'remove' && c.props.by !== 'You' && !c.props.undone && Date.now() - Date.parse(c.props.at) < 120_000), [changes]);
-  const [question, setQuestion] = useState('');
   const [title, setTitle] = useState<string | null>(null);
 
   const wrapUp = () => act(async () => flash(`Written to the note ${(await tool<{ note: string }>('ideaboard.wrap_up', { idea: ideaId })).note}`));
@@ -333,8 +365,12 @@ function Board({ init }: { init: Init }) {
         <input id="ib-title" className="ib-title" value={title ?? idea?.props.title ?? ''} disabled={!idea || readOnly} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== null && title.trim() && idea && title.trim() !== idea.props.title && act(async () => { await call('entities.save', { collection: 'ideas', id: idea.id, props: { ...idea.props, title: title.trim() }, ifHash: idea.hash }); setTitle(null); })} />
         <span className="ib-pill">{readOnly ? `Planned in ${ws?.props.name ?? 'its workspace'}` : ws ? `In ${ws.props.name}` : 'On Home'}</span>
         <span className="ib-grow" />
+        <div className="ib-tabs" role="tablist" aria-label="View">
+          <button role="tab" aria-selected={view === 'outline'} className={view === 'outline' ? 'on' : ''} onClick={() => setView('outline')}>Outline{open ? <span className="ib-badge" title={`${open} open`}>{open} open</span> : null}</button>
+          <button role="tab" aria-selected={view === 'board'} className={view === 'board' ? 'on' : ''} onClick={() => setView('board')}>Board</button>
+        </div>
+        {view === 'board' && !readOnly && <button className="ib-btn" title="Lay the board out in columns: each question with its cards under it" onClick={() => act(async () => { await tool('ideaboard.tidy', { idea: ideaId }); flash('Tidied into columns. Undo it in History'); })}>Tidy up</button>}
         <button className={`ib-btn${panel === 'history' ? ' on' : ''}`} onClick={() => setPanel(panel === 'history' ? null : 'history')}>History</button>
-        <button className={`ib-btn${panel === 'decisions' ? ' on' : ''}`} onClick={() => setPanel(panel === 'decisions' ? null : 'decisions')}>Decisions{open.length ? <span className="ib-badge" title={`${open.length} open`}>{open.length} open</span> : decisions.length ? ` (${decisions.length})` : ''}</button>
         <button className="ib-btn" onClick={wrapUp} disabled={!idea}>Wrap up</button>
         {!readOnly && idea && <button className="ib-btn primary" onClick={() => setMoving(true)}>{idea.props.level === 'workspace' ? 'Plan it' : 'Move to a workspace'}</button>}
       </header>
@@ -348,6 +384,11 @@ function Board({ init }: { init: Init }) {
             onChange={onChange}
             UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, toggleTheme: false, export: false, saveAsImage: true } }}
           />
+          {view === 'outline' && (
+            <div className="ib-outline" role="tabpanel" aria-label="Outline">
+              <Outline elements={idea?.props.elements ?? []} decisions={decisions} readOnly={readOnly} show={show} decide={(args) => act(() => tool('ideaboard.decide', { idea: ideaId, ...args }))} />
+            </div>
+          )}
           {lastRemoval && (
             <div className="ib-toast" role="status">
               <span>{lastRemoval.props.by} {lastRemoval.props.summary.replace(/^Removed/, 'removed')}{lastRemoval.props.why ? `: ${lastRemoval.props.why}` : ''}</span>
@@ -356,47 +397,6 @@ function Board({ init }: { init: Init }) {
           )}
           {note && <div className="ib-toast" role="status">{note}</div>}
         </div>
-        {panel === 'decisions' && (
-          <aside className="ib-panel" aria-label="Decisions">
-            <div className="ib-panel-head"><b>Decisions</b><button className="ib-x" aria-label="Close" onClick={() => setPanel(null)}>×</button></div>
-            <section className="ib-sec" aria-labelledby="ib-open-h">
-              <h3 id="ib-open-h">Open questions <span className="ib-count">{open.length}</span></h3>
-              {!readOnly && (
-                <form className="ib-add" onSubmit={(e) => (e.preventDefault(), question.trim() && act(async () => { await tool('ideaboard.decide', { idea: ideaId, text: question.trim(), open: true }); setQuestion(''); }))}>
-                  <label className="sr-only" htmlFor="ib-q">Add an open question</label>
-                  <input id="ib-q" className="ib-input" placeholder="Add an open question…" value={question} onChange={(e) => setQuestion(e.target.value)} />
-                  <button className="ib-btn" disabled={!question.trim()}>Add</button>
-                </form>
-              )}
-              {!open.length && <p className="ib-muted">Nothing open. Questions still to settle show here.</p>}
-              {open.map((d) => (
-                <div key={d.id} className="ib-card open">
-                  <div className="ib-card-text">{d.text}</div>
-                  <div className="ib-card-meta">{d.by} · {when(d.at)}{d.item && <> · <button className="ib-link" onClick={() => show(d.item!)}>Show on board</button></>}</div>
-                  {!readOnly && (
-                    <div className="ib-card-acts">
-                      <button className="ib-btn sm primary" onClick={() => act(() => tool('ideaboard.decide', { idea: ideaId, settle: d.id }))}>Mark decided</button>
-                      <button className="ib-btn sm" onClick={() => act(() => tool('ideaboard.decide', { idea: ideaId, drop: d.id }))}>Drop</button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </section>
-            <section className="ib-sec" aria-labelledby="ib-done-h">
-              <h3 id="ib-done-h">Decided <span className="ib-count">{decided.length}</span></h3>
-              {!decided.length && <p className="ib-muted">None yet. As you decide, Drydock records it here.</p>}
-              {decided.map((d) => (
-                <div key={d.id} className="ib-card done">
-                  <div className="ib-card-text"><span className="ib-yes" aria-label="Decided">✓</span>{d.text}</div>
-                  <div className="ib-card-meta">
-                    {d.by} · {when(d.at)}{d.item && <> · <button className="ib-link" onClick={() => show(d.item!)}>Show on board</button></>}
-                    {!readOnly && <button className="ib-link quiet" aria-label={`Drop ${d.text}`} onClick={() => act(() => tool('ideaboard.decide', { idea: ideaId, drop: d.id }))}>Drop</button>}
-                  </div>
-                </div>
-              ))}
-            </section>
-          </aside>
-        )}
         {panel === 'history' && (
           <aside className="ib-panel" aria-label="History">
             <div className="ib-panel-head"><b>History</b><button className="ib-x" aria-label="Close" onClick={() => setPanel(null)}>×</button></div>

@@ -1,4 +1,6 @@
 // A page a package placed in shell.pages, at #/p/<package>/<id>/<params…>.
+import { MessageSquare, PanelRightClose } from 'lucide-react';
+import { useState } from 'react';
 import { View } from '../components/Catalog';
 import { inSlot, useUi } from '../lib/ui';
 import { text } from '../lib/template';
@@ -6,6 +8,7 @@ import { ScopeChat } from './HomeView';
 
 export function PackagePage({ pkg, id, params }: { pkg: string; id: string; params: string[] }) {
   const ui = useUi();
+  const [chat, setChat] = useChatShown();
   if (!ui.data) return <div className="page muted">Loading…</div>;
   const page = inSlot(ui.data, 'shell.pages').find((i) => i.package === pkg && i.id === id);
   if (!page) return <div className="page"><div className="error">There is no page “{id}” from {pkg}. It may be turned off.</div></div>;
@@ -17,7 +20,14 @@ export function PackagePage({ pkg, id, params }: { pkg: string; id: string; para
         <div className="pkg-chat-main">
           <View key={`${pkg}/${id}/${params.join('/')}`} pkg={pkg} view={page.view!} params={params} fill />
         </div>
-        {scope && <ScopeChat key={scope} scope={scope} />}
+        {scope && (chat ? (
+          <div className="chat-wrap">
+            <button className="chat-hide" title="Hide the conversation" aria-label="Hide the conversation" onClick={() => setChat(false)}><PanelRightClose size={16} aria-hidden /></button>
+            <ScopeChat key={scope} scope={scope} />
+          </div>
+        ) : (
+          <button className="chat-rail" title="Show the conversation" aria-label="Show the conversation" onClick={() => setChat(true)}><MessageSquare size={16} aria-hidden /><span>Chat</span></button>
+        ))}
       </div>
     );
   }
@@ -26,4 +36,22 @@ export function PackagePage({ pkg, id, params }: { pkg: string; id: string; para
       <View key={`${pkg}/${id}/${params.join('/')}`} pkg={pkg} view={page.view!} params={params} />
     </div>
   );
+}
+
+/** Whether the conversation beside a page shows: remembered in this browser. */
+function useChatShown(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => {
+    try {
+      return localStorage.getItem('drydock.pageChat') !== 'hidden';
+    } catch {
+      return true;
+    }
+  });
+  const set = (v: boolean) => {
+    setOn(v);
+    try {
+      localStorage.setItem('drydock.pageChat', v ? 'shown' : 'hidden');
+    } catch {}
+  };
+  return [on, set];
 }

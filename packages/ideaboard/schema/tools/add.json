@@ -41,7 +41,7 @@
           },
           "near": {
             "type": "string",
-            "description": "Put it beside this item (an id, or a ref given in this call)"
+            "description": "Put it beside this item (an id, or a ref given in this call); beside a question, it belongs to that question"
           },
           "in": {
             "type": "string",
@@ -50,6 +50,14 @@
           "ref": {
             "type": "string",
             "description": "A name for it within this call, to link to it or put things in it"
+          },
+          "about": {
+            "type": "string",
+            "description": "The question this card belongs to (its id, or the ref of a question added in this call): it goes in that question's column. Options, risks, sources, points and notes each belong to a question"
+          },
+          "general": {
+            "type": "boolean",
+            "description": "true: the card is about the idea as a whole, not one question"
           }
         }
       }

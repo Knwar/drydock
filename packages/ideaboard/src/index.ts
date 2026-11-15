@@ -6,8 +6,11 @@
 // wraps up into a note. Every agent change is kept and can be undone; the
 // user's own items are never changed or removed by an agent. When the idea
 // makes sense, the user moves it to a workspace, whose PM turns it into work.
+// Every card belongs to a question (`about`), or to the idea as a whole: each
+// question is a column on the board with its cards stacked under it, and the
+// page's Outline reads the board question by question.
 
-const SIZES = { note: 260, question: 320, source: 280, option: 240, risk: 240, point: 240 } as const;
+const SIZES = { note: 300, question: 320, source: 300, option: 300, risk: 300, point: 300 } as const;
 type Kind = keyof typeof SIZES | 'text' | 'frame';
 const KINDS: Kind[] = ['note', 'question', 'source', 'option', 'risk', 'point', 'text', 'frame'];
 const LOOK: Record<string, { bg: string; stroke: string; font: number }> = {
@@ -24,13 +27,22 @@ const SANS = 2;
 const isTag = (e: El) => e.customData?.part === 'tag';
 const DECIDED = '#2f9e44';
 const GAP = 40;
+// a column's cards: this far apart (room for the label above each), columns this far apart
+const ROW = 36;
+const COLGAP = 60;
+// in a column, a question's cards in this order
+const ORDER = ['option', 'risk', 'source', 'point', 'note'];
 
 type El = Record<string, any>;
 interface Decision {
   id: string;
   text: string;
   status: 'decided' | 'open';
+  /** what was decided, when an open question was settled with words */
+  answer?: string;
   item?: string;
+  /** the question card it settles */
+  question?: string;
   by: string;
   at: string;
 }
@@ -69,6 +81,44 @@ const items = (els: El[]) => live(els).filter((e) => !(e.type === 'text' && e.co
 const rect = (e: El) => ({ x: Math.min(e.x, e.x + e.width), y: Math.min(e.y, e.y + e.height), w: Math.abs(e.width), h: Math.abs(e.height) });
 const overlaps = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }, m = 32) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
 
+/** The cards (notes, questions, sources, options, risks, points), outside frames: what the columns hold. */
+const cards = (els: El[]) => items(els).filter((e) => e.type === 'rectangle' && LOOK[e.customData?.kind] && !e.frameId);
+const isQuestion = (e: El | undefined) => e?.customData?.kind === 'question';
+/** The question a card belongs to: the one it names, or else the only question an arrow joins it to (boards from before). */
+function aboutOf(els: El[], e: El): El | undefined {
+  if (isQuestion(e)) return undefined;
+  const named = e.customData?.about ? byId(els, e.customData.about) : undefined;
+  if (named) return isQuestion(named) ? named : undefined;
+  if (e.customData?.general) return undefined;
+  const joined = new Set<El>();
+  for (const a of live(els)) {
+    if (a.type !== 'arrow') continue;
+    const other = a.startBinding?.elementId === e.id ? a.endBinding?.elementId : a.endBinding?.elementId === e.id ? a.startBinding?.elementId : undefined;
+    const q = other ? byId(els, other) : undefined;
+    if (isQuestion(q)) joined.add(q!);
+  }
+  return joined.size === 1 ? [...joined][0] : undefined;
+}
+/** A question's column, top to bottom: the question, then its cards (options first); `null`: the cards about the idea as a whole. */
+function column(els: El[], q: El | null): El[] {
+  const mine = cards(els).filter((e) => !isQuestion(e) && (aboutOf(els, e) ?? null) === q);
+  mine.sort((a, b) => (ORDER.indexOf(a.customData.kind) + 1 || 9) - (ORDER.indexOf(b.customData.kind) + 1 || 9));
+  return q ? [q, ...mine] : mine;
+}
+/** Where a new column starts: right of everything on the board, level with the questions. */
+function newColumn(els: El[]): { x: number; y: number } {
+  const all = items(els).filter((e) => e.type !== 'arrow');
+  if (!all.length) return { x: 0, y: 0 };
+  const qs = cards(els).filter(isQuestion);
+  return { x: Math.max(...all.map((e) => e.x + Math.abs(e.width))) + COLGAP, y: Math.min(...(qs.length ? qs : all).map((e) => e.y)) };
+}
+/** A new card's spot: at the foot of its question's column, or of the column about the idea as a whole. */
+function placeIn(els: El[], q: El | null): { x: number; y: number } {
+  const col = column(els, q);
+  if (!col.length) return newColumn(els);
+  return { x: col[0].x, y: Math.max(...col.map((e) => e.y + e.height)) + ROW };
+}
+
 /** A free spot of w×h: near an item, inside a frame (which grows to fit), or around the middle of the board. */
 function place(els: El[], w: number, h: number, near?: El, frame?: El): { x: number; y: number } {
   const blocking = items(els).filter((e) => e.type !== 'arrow' && (frame ? e.frameId === frame.id : e.type === 'frame' || !e.frameId));
@@ -106,11 +156,11 @@ function place(els: El[], w: number, h: number, near?: El, frame?: El): { x: num
 }
 
 /** A box with its text: a note, question, source, option, risk or point. */
-function makeBox(kind: keyof typeof LOOK, text: string, author: string, at: { x: number; y: number }, w: number, extra: { url?: string; source?: string; frameId?: string | null } = {}): El[] {
+function makeBox(kind: keyof typeof LOOK, text: string, author: string, at: { x: number; y: number }, w: number, extra: { url?: string; source?: string; frameId?: string | null; about?: string; general?: boolean } = {}): El[] {
   const look = LOOK[kind];
   const shown = kind === 'source' && extra.source ? `${text}\n— ${extra.source}` : text;
   const h = heightFor(shown, w, look.font);
-  const box = base('rectangle', at.x, at.y, w, h, { backgroundColor: look.bg, strokeColor: look.stroke, strokeWidth: 1, roughness: 0, roundness: { type: 3 }, frameId: extra.frameId ?? null, link: extra.url ?? null, customData: { kind, by: 'agent', author, style: 2, ...(extra.source ? { source: extra.source } : {}) } });
+  const box = base('rectangle', at.x, at.y, w, h, { backgroundColor: look.bg, strokeColor: look.stroke, strokeWidth: 1, roughness: 0, roundness: { type: 3 }, frameId: extra.frameId ?? null, link: extra.url ?? null, customData: { kind, by: 'agent', author, style: 2, ...(extra.source ? { source: extra.source } : {}), ...(extra.about ? { about: extra.about } : {}), ...(extra.general ? { general: true } : {}) } });
   const label = base('text', at.x + 12, at.y + 12, w - 24, h - 24, { text: shown, originalText: shown, fontSize: look.font, fontFamily: SANS, textAlign: 'left', verticalAlign: 'middle', roughness: 0, containerId: box.id, autoResize: true, lineHeight: 1.25, frameId: extra.frameId ?? null });
   box.boundElements = [{ id: label.id, type: 'text' }];
   return [box, label];
@@ -203,6 +253,7 @@ function describe(els: El[]): { items: Record<string, unknown>[]; links: Record<
       ...(e.frameId && frames.has(e.frameId) ? { in: frames.get(e.frameId) } : {}),
       ...(e.link ? { url: e.link } : {}),
       ...(e.customData?.decided ? { decided: true } : {}),
+      ...(aboutOf(els, e) ? { about: aboutOf(els, e)!.id } : {}),
     });
   }
   return { items: out, links, drawings };
@@ -212,35 +263,51 @@ function board(idea: El): string {
   const els: El[] = idea.props.elements ?? [];
   const d = describe(els);
   const decisions: Decision[] = idea.props.decisions ?? [];
-  const line = (i: Record<string, unknown>) => `- [${i.id}] ${i.kind}${i.by === 'user' ? ' (the user’s)' : ''}: ${i.kind === 'frame' ? i.name : cut(String(i.text ?? '').replace(/\s+/g, ' '), 160)}${i.in ? ` · in ${i.in}` : ''}${i.url ? ` · ${i.url}` : ''}${i.decided ? ' · decided' : ''}`;
+  const line = (i: Record<string, unknown>) => `- [${i.id}] ${i.kind}${i.by === 'user' ? ' (the user’s)' : ''}: ${i.kind === 'frame' ? i.name : cut(String(i.text ?? '').replace(/\s+/g, ' '), 160)}${i.in ? ` · in ${i.in}` : ''}${i.url ? ` · ${i.url}` : ''}${i.decided ? ' · decided' : ''}${i.about ? ` · about [${i.about}]` : ''}`;
   return [
     d.items.length ? d.items.map(line).join('\n') : '(the board is empty)',
     d.links.length ? `Links:\n${d.links.map((l) => `- [${l.id}] ${l.from} → ${l.to}${l.label ? ` (${l.label})` : ''}`).join('\n')}` : '',
     d.drawings ? `${d.drawings} freehand drawing${d.drawings === 1 ? '' : 's'} by the user` : '',
-    decisions.length ? `Decisions:\n${decisions.map((x) => `- [${x.id}] ${x.status === 'decided' ? 'decided' : 'open'}: ${x.text}`).join('\n')}` : 'Decisions: none yet',
+    decisions.length ? `Decisions:\n${decisions.map((x) => `- [${x.id}] ${x.status === 'decided' ? 'decided' : 'open'}: ${x.text}${x.answer ? ` → ${x.answer}` : ''}${x.item ? ` (on [${x.item}])` : ''}`).join('\n')}` : 'Decisions: none yet',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-/** What was settled on an idea's board, as Markdown: for its note, and for the PM it goes to. */
+/** Whether a question is answered: marked so, or a decision settles it. */
+const answered = (q: El, decisions: Decision[]) => !!q.customData?.decided || decisions.some((d) => d.status === 'decided' && (d.item === q.id || d.question === q.id));
+const said = (d: Decision) => (d.answer ? `${d.text}: ${d.answer}` : d.text);
+
+/** What was settled on an idea's board, as Markdown, question by question: for its note, and for the PM it goes to. */
 function summaryOf(idea: El, intro?: string): string {
   const els: El[] = idea.props.elements ?? [];
-  const d = describe(els);
   const decisions: Decision[] = idea.props.decisions ?? [];
-  const of = (kind: string) => d.items.filter((i) => i.kind === kind);
-  const list = (xs: string[]) => xs.map((x) => `- ${x}`).join('\n');
-  const section = (title: string, xs: string[]) => (xs.length ? `## ${title}\n${list(xs)}` : '');
   const flat = (s: unknown) => String(s ?? '').replace(/\s*\n+\s*/g, ' ').trim();
+  const KIND: Record<string, string> = { option: 'Option', risk: 'Risk', source: 'Source', point: 'Point', note: 'Note' };
+  const line = (e: El) => {
+    const t = flat(textOf(els, e));
+    const shown = e.customData.kind === 'source' && e.link ? `[${t}](${e.link})` : t;
+    return `- ${KIND[e.customData.kind]}: ${shown}${e.customData.kind === 'option' && e.customData.decided ? ' (chosen)' : ''}${e.customData.by === 'user' ? ' (you)' : ''}`;
+  };
+  const qs = cards(els).filter(isQuestion);
+  const open = [...qs.filter((q) => !answered(q, decisions)).map((q) => flat(textOf(els, q))), ...decisions.filter((d) => d.status === 'open' && !(d.item && byId(els, d.item))).map((d) => d.text)];
+  const section = (title: string, xs: string[]) => (xs.length ? `## ${title}\n${xs.join('\n')}` : '');
+  const thread = (q: El) => {
+    const settled = decisions.filter((d) => d.status === 'decided' && (d.item === q.id || d.question === q.id)).map((d) => `Decided: ${d.answer ?? d.text}`);
+    return [`### ${flat(textOf(els, q))} (${answered(q, decisions) ? 'answered' : 'open'})`, ...settled.map((x) => `- ${x}`), ...column(els, q).slice(1).map(line)].join('\n');
+  };
+  const general = column(els, null);
+  // text on the board outside the columns: plain text, cards in frames, the user's own shapes with words
+  const inColumns = new Set(cards(els));
+  const others = items(els).filter((e) => e.type !== 'arrow' && e.type !== 'frame' && !inColumns.has(e) && textOf(els, e).trim()).map((e) => `- ${flat(textOf(els, e))}${e.customData?.by === 'agent' ? '' : ' (you)'}`);
   return [
     `# ${idea.props.title}`,
     intro?.trim() || str(idea.props.summary),
-    section('Decisions', decisions.filter((x) => x.status === 'decided').map((x) => x.text)),
-    section('Open questions', [...decisions.filter((x) => x.status === 'open').map((x) => x.text), ...of('question').filter((q) => !q.decided).map((q) => flat(q.text))]),
-    section('Options', of('option').map((o) => `${flat(o.text)}${o.decided ? ' (chosen)' : ''}`)),
-    section('Risks', of('risk').map((r) => flat(r.text))),
-    section('Sources', of('source').map((s) => (s.url ? `[${flat(s.text)}](${s.url})` : flat(s.text)))),
-    section('Notes', [...of('note'), ...of('point'), ...of('text')].map((n) => `${flat(n.text)}${n.by === 'user' ? ' (you)' : ''}`)),
+    section('Decisions', decisions.filter((x) => x.status === 'decided').map((x) => `- ${said(x)}`)),
+    section('Open questions', open.map((x) => `- ${x}`)),
+    qs.length ? `## Question by question\n\n${qs.map(thread).join('\n\n')}` : '',
+    section('About the idea as a whole', general.map(line)),
+    section('Other notes', others),
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -315,6 +382,11 @@ function addItems(els: El[], specs: any[], links: any[], author: string, touch: 
     const frame = spec.in ? (frameNamed(els, refs[String(spec.in)] ?? String(spec.in)) ?? fail(`there is no frame ${spec.in}`)) : undefined;
     if (frame) touch(frame);
     const near = spec.near ? (find(String(spec.near)) ?? fail(`there is no item ${spec.near} to put it near`)) : undefined;
+    // the question it belongs to: named, or the one it is put beside (or that one's)
+    const about = kind === 'question' || kind === 'text' ? undefined : spec.about ? (find(String(spec.about)) ?? fail(`there is no question ${spec.about}`)) : near ? (isQuestion(near) ? near : aboutOf(els, near)) : undefined;
+    if (about && !isQuestion(about)) fail(`${spec.about} is not a question: about names the question a card belongs to`);
+    const general = spec.general === true;
+    if (kind !== 'question' && kind !== 'text' && !about && !general && !frame && !near && cards(els).some(isQuestion)) fail(`say which question the ${kind} “${cut(text, 40)}” is about (about: the question's id or ref), or general: true when it is about the idea as a whole`);
     if (kind === 'text') {
       const w = Math.min(420, Math.max(120, text.length * 10));
       const h = heightFor(text, w, 18);
@@ -326,8 +398,9 @@ function addItems(els: El[], specs: any[], links: any[], author: string, touch: 
     }
     const w = SIZES[kind];
     const shown = kind === 'source' && spec.source ? `${text}\n— ${str(spec.source)}` : text;
-    const at = place(els, w, heightFor(shown, w, LOOK[kind].font), near, frame);
-    const made = makeBox(kind, text, author, at, w, { url: str(spec.url) || undefined, source: str(spec.source) || undefined, frameId: frame?.id ?? null });
+    // a frame or a spot beside a card that is not in a column: placed as asked; otherwise in its column
+    const at = frame || (near && !about) ? place(els, w, heightFor(shown, w, LOOK[kind].font), near, frame) : kind === 'question' ? newColumn(els) : placeIn(els, about ?? null);
+    const made = makeBox(kind, text, author, at, w, { url: str(spec.url) || undefined, source: str(spec.source) || undefined, frameId: frame?.id ?? null, about: about?.id, general });
     els.push(...made);
     if (spec.ref) refs[String(spec.ref)] = made[0].id;
   }
@@ -353,7 +426,7 @@ export default {
       const idea = await ctx.host.get('ideas', scope.slice('ideas/'.length));
       if (!idea) return;
       const head = `You are talking the idea “${idea.props.title}” through with the user, on its board: a whiteboard like one in a meeting room${idea.props.status === 'planned' ? '. It is planned in its workspace now: the board is kept as it was decided, and cannot change' : ''}.`;
-      const how = `Keep the board as the meeting's whiteboard while you talk: put on it what matters, as it comes (ideaboard.add: notes for what the user says, sources with their url for what you research on the web, options, risks, questions, points; frames to group them), link what belongs together (links in ideaboard.add, or ideaboard.connect), move or reword your own items (ideaboard.update), and take off what no longer holds, saying why (ideaboard.remove). Never change the user's items: add a note beside one instead. When the user decides something, record it with ideaboard.decide (and open questions with open: true). Keep your answer in the chat short: the board carries the detail. ideaboard.read shows the whole board.`;
+      const how = `Keep the board as the meeting's whiteboard while you talk: put on it what matters, as it comes (ideaboard.add: notes for what the user says, sources with their url for what you research on the web, options, risks, questions, points). The board is organised by question: each question is a column, and every other card belongs to one, so give each option, risk, source, point and note its question (about: the question's id, or the ref of a question added in the same call), or general: true when it is about the idea as a whole. Its column shows where it belongs, so do not link a card to its own question; link only what connects across questions (ideaboard.connect). Move a card to another question, or reword your own cards, with ideaboard.update; take off what no longer holds, saying why (ideaboard.remove). Never change the user's items: add a note beside one instead. When the user decides, record it with ideaboard.decide: the option chosen (item), or the question with what was decided (item and text). A question still to settle is open: true (it goes on the board as a question card). Keep your answer in the chat short: the board carries the detail. ideaboard.read shows the whole board.`;
       const now = cut(board(idea), 2600);
       return { value: { ...payload, context: [...payload.context, { source: 'ideaboard', text: `${head}\n\nThe board now (each item's id in brackets):\n${now}\n\n${how}` }] } };
     },
@@ -423,10 +496,16 @@ export default {
           if (text && label) e.height = Math.max(e.height, heightFor(text, e.width, label.fontSize ?? 20));
           const frame = spec.in ? (frameNamed(els, String(spec.in)) ?? fail(`there is no frame ${spec.in}`)) : undefined;
           const near = spec.near ? (byId(els, String(spec.near)) ?? fail(`there is no item ${spec.near}`)) : undefined;
-          if (frame || near) {
+          // another question (or the idea as a whole): it goes to the foot of that column
+          const about = spec.about ? (byId(els, String(spec.about)) ?? fail(`there is no question ${spec.about}`)) : undefined;
+          if (about && !isQuestion(about)) fail(`${spec.about} is not a question: about names the question a card belongs to`);
+          const regroup = !!about || spec.general === true;
+          if (regroup && (!LOOK[e.customData?.kind] || isQuestion(e))) fail(`${e.id} is not a card that belongs to a question`);
+          if (regroup) e.customData = { ...e.customData, about: about?.id, general: !about || undefined };
+          if (frame || near || regroup) {
             if (frame) touch(frame);
             const others = els.filter((x) => x !== e && x.containerId !== e.id);
-            const at = place(others, e.width, e.height, near, frame);
+            const at = frame || near ? place(others, e.width, e.height, near, frame) : placeIn(others, about ?? null);
             const dx = at.x - e.x;
             const dy = at.y - e.y;
             for (const p of [e, ...(label ? [label] : [])]) Object.assign(p, { x: p.x + dx, y: p.y + dy, frameId: frame ? frame.id : near ? (near.frameId ?? null) : p.frameId });
@@ -488,34 +567,108 @@ export default {
       });
     },
 
-    /** Record a decision (marking the item it is about), an open question, or settle or drop one. */
+    /**
+     * Record a decision or an open question, or settle or drop one. A decision on a
+     * card marks it (an option: chosen) and answers its question; an open question
+     * is a question card on the board (made here when it is new).
+     */
     async decide(args: any, ctx: any) {
       return change(ctx, args, 'decide', (els, idea, touch) => {
         const decisions: Decision[] = JSON.parse(JSON.stringify(idea.props.decisions ?? []));
+        const mark = (e: El | undefined, on: boolean) => {
+          if (!e) return;
+          touch(e);
+          Object.assign(e, on ? { strokeColor: DECIDED, strokeWidth: 2, customData: { ...e.customData, decided: true } } : { strokeColor: LOOK[e.customData?.kind]?.stroke ?? e.strokeColor, strokeWidth: 1, customData: { ...e.customData, decided: false } });
+          bump(e);
+        };
         const settle = str(args?.settle);
         const drop = str(args?.drop);
         if (drop) {
           const i = decisions.findIndex((d) => d.id === drop);
           if (i < 0) fail(`there is no decision ${drop}`);
           const [gone] = decisions.splice(i, 1);
+          // what it marked is no longer decided, unless another decision still says so
+          const still = (id?: string) => decisions.some((d) => d.status === 'decided' && (d.item === id || d.question === id));
+          if (gone.status === 'decided') for (const id of [gone.item, gone.question]) if (id && !still(id)) mark(byId(els, id), false);
           return { summary: `Dropped “${cut(gone.text, 80)}”`, props: { decisions } };
         }
         if (settle) {
           const d = decisions.find((x) => x.id === settle) ?? fail(`there is no decision ${settle}`);
-          Object.assign(d, { status: 'decided', ...(str(args?.text) ? { text: str(args.text) } : {}), by: who(ctx), at: now() });
-          return { summary: `Decided: ${cut(d.text, 120)}`, props: { decisions }, result: { decision: d.id } };
+          Object.assign(d, { status: 'decided', ...(str(args?.text) ? { answer: str(args.text) } : {}), by: who(ctx), at: now() });
+          mark(d.item ? byId(els, d.item) : undefined, true);
+          return { summary: `Decided: ${cut(said(d), 120)}`, props: { decisions }, result: { decision: d.id } };
         }
-        const item = str(args?.item) ? (byId(els, str(args.item)) ?? fail(`there is no item ${args.item}`)) : undefined;
-        const text = str(args?.text) || (item ? textOf(els, item).replace(/\s+/g, ' ') : '') || fail('say what was decided (text), or name the item');
+        let item = str(args?.item) ? (byId(els, str(args.item)) ?? fail(`there is no item ${args.item}`)) : undefined;
         const open = args?.open === true;
-        if (item && !open) {
-          touch(item);
-          Object.assign(item, { strokeColor: DECIDED, strokeWidth: 2, customData: { ...(item.customData ?? {}), decided: true } });
-          bump(item);
+        if (open) {
+          const text = str(args?.text) || (item ? textOf(els, item).replace(/\s+/g, ' ') : '') || fail('say what the open question is (text)');
+          // a new open question goes on the board as a question card, in a column of its own
+          if (!item) {
+            const refs = addItems(els, [{ kind: 'question', text, ref: 'q' }], [], who(ctx), touch);
+            item = byId(els, refs.q)!;
+            if (!isAgent(ctx)) for (const e of [item, ...withParts(els, item)]) if (e.customData) e.customData = { ...e.customData, by: 'user', author: 'You' };
+          }
+          const q = isQuestion(item) ? item : aboutOf(els, item);
+          const d: Decision = { id: uid().slice(0, 10), text: cut(text, 300), status: 'open', item: item.id, ...(q ? { question: q.id } : {}), by: who(ctx), at: now() };
+          decisions.push(d);
+          return { summary: `Open question: ${cut(text, 120)}`, props: { decisions }, result: { decision: d.id, item: item.id } };
         }
-        const d: Decision = { id: uid().slice(0, 10), text: cut(text, 300), status: open ? 'open' : 'decided', ...(item ? { item: item.id } : {}), by: who(ctx), at: now() };
+        const text = str(args?.text) || (item ? textOf(els, item).replace(/\s+/g, ' ') : '') || fail('say what was decided (text), or name the item');
+        // the question it answers: the item, or the question the item belongs to
+        const q = item ? (isQuestion(item) ? item : aboutOf(els, item)) : undefined;
+        mark(item, true);
+        if (q && q !== item) mark(q, true);
+        // an open question on it is settled by this
+        const pending = q ? decisions.find((d) => d.status === 'open' && (d.item === q.id || d.question === q.id)) : undefined;
+        if (pending) {
+          Object.assign(pending, { status: 'decided', answer: cut(text, 300), by: who(ctx), at: now(), ...(item && item !== q ? { item: item.id, question: q!.id } : {}) });
+          return { summary: `Decided: ${cut(said(pending), 120)}`, props: { decisions }, result: { decision: pending.id } };
+        }
+        const d: Decision = { id: uid().slice(0, 10), text: cut(text, 300), status: 'decided', ...(item ? { item: item.id } : {}), ...(q ? { question: q.id } : {}), by: who(ctx), at: now() };
         decisions.push(d);
-        return { summary: `${open ? 'Open question' : 'Decided'}: ${cut(text, 120)}`, props: { decisions }, result: { decision: d.id } };
+        return { summary: `Decided: ${cut(text, 120)}`, props: { decisions }, result: { decision: d.id } };
+      });
+    },
+
+    /**
+     * Lay the board out in columns: each question with its cards under it (options
+     * first), left to right in the order they were asked, then the cards about the idea
+     * as a whole. The user tidies, from the board; it is undone like any change.
+     */
+    async tidy(args: any, ctx: any) {
+      if (isAgent(ctx)) fail('the user tidies the board, from its page');
+      return change(ctx, args, 'tidy', (els, _idea, touch) => {
+        const all = cards(els);
+        if (!all.length) return { summary: 'Nothing to tidy' };
+        const cols = [...all.filter(isQuestion).map((q) => column(els, q)), column(els, null)].filter((c) => c.length);
+        let x = Math.min(...all.map((e) => e.x));
+        const top = Math.min(...all.map((e) => e.y));
+        const moved = new Set<El>();
+        for (const col of cols) {
+          let y = top;
+          for (const e of col) {
+            const label = byId(els, (e.boundElements ?? []).find((b: El) => b.type === 'text')?.id ?? '');
+            const dx = x - e.x;
+            const dy = y - e.y;
+            for (const p of [e, ...(label ? [label] : [])]) {
+              touch(p);
+              Object.assign(p, { x: p.x + dx, y: p.y + dy });
+              bump(p);
+            }
+            moved.add(e);
+            y += e.height + ROW;
+          }
+          x += Math.max(...col.map((e) => e.width)) + COLGAP;
+        }
+        for (const a of live(els).filter((a) => a.type === 'arrow' && (moved.has(byId(els, a.startBinding?.elementId ?? '')!) || moved.has(byId(els, a.endBinding?.elementId ?? '')!)))) {
+          touch(a);
+          for (const b of a.boundElements ?? []) {
+            const t = byId(els, b.id);
+            if (t) touch(t);
+          }
+          lay(els, a);
+        }
+        return { summary: `Tidied the board into ${cols.length} column${cols.length === 1 ? '' : 's'}` };
       });
     },
 

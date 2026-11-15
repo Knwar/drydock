@@ -57,6 +57,11 @@ describe('an idea on Home', () => {
     assert.deepEqual(boxes.map((b) => b.customData.kind).sort(), ['note', 'option', 'question', 'source']);
     assert.equal(boxes.find((b) => b.customData.kind === 'source').link, 'https://www.gov.uk/');
     assert.match(textOf(i, boxes.find((b) => b.customData.kind === 'source').id), /14 days\n— gov\.uk/);
+    // each card in its question's column: under the question, at its left edge, options first
+    const q = boxes.find((b) => b.customData.kind === 'question');
+    const under = boxes.filter((b) => b !== q);
+    assert.ok(under.every((b) => b.customData.about === q.id && b.x === q.x && b.y > q.y), 'the cards stack under their question');
+    assert.deepEqual([...under].sort((a, b) => a.y - b.y).map((b) => b.customData.kind), ['note', 'source', 'option'], 'in the order they came (Tidy up puts options first)');
     const arrows = els.filter((e) => e.type === 'arrow');
     assert.equal(arrows.length, 2);
     assert.ok(arrows.every((a) => a.startBinding?.elementId && a.endBinding?.elementId), 'its links are bound to what they join');
@@ -80,7 +85,8 @@ describe('an idea on Home', () => {
 
   it('the agent adds in frames, takes off its own items only with a reason, and never touches the user’s', async () => {
     await d.client.call('chat.send', { scope, text: 'board-add' });
-    await answered(scope, /Added:/);
+    const added = await answered(scope, /Added:/);
+    assert.match(added.text!, /Loose: .*say which question the point “Loose” is about \(about: the question's id or ref\), or general: true/);
     await idle();
     let i = await idea(id);
     const frame = live(i).find((e) => e.type === 'frame');
@@ -114,12 +120,53 @@ describe('an idea on Home', () => {
     assert.deepEqual((i.props.decisions as any[]).map((x) => [x.status, x.text, x.by]), [['decided', 'Click and collect', 'Drydock'], ['open', 'Which supplier?', 'Drydock']]);
     const option = live(i).find((e) => e.customData?.kind === 'option');
     assert.deepEqual([option.customData.decided, option.strokeColor], [true, '#2f9e44']);
+    // choosing an option answers its question; an open question is a question card of its own
+    const [worth, supplier] = live(i).filter((e) => e.customData?.kind === 'question');
+    assert.equal(worth.customData.decided, true, 'Is it worth doing? is answered');
+    assert.equal(textOf(i, supplier.id), 'Which supplier?');
+    assert.deepEqual([(i.props.decisions as any[])[0].question, (i.props.decisions as any[])[1].item], [worth.id, supplier.id]);
+    assert.ok(supplier.x > worth.x, 'in a column of its own, to the right');
+  });
+
+  it('the user settles a question with words, drops a decision, moves a card to another question, and tidies the board into columns', async () => {
+    let i = await idea(id);
+    const [worth, supplier] = live(i).filter((e) => e.customData?.kind === 'question');
+    await tool('decide', { idea: id, item: supplier.id, text: 'The local wholesaler' });
+    i = await idea(id);
+    const settled = (i.props.decisions as any[]).find((x) => x.item === supplier.id);
+    assert.deepEqual([settled.status, settled.text, settled.answer, settled.by], ['decided', 'Which supplier?', 'The local wholesaler', 'You']);
+    assert.equal((i.props.decisions as any[]).length, 2, 'the open question was settled, not added to');
+    // dropping the option's decision: neither it nor its question is marked any more
+    await tool('decide', { idea: id, drop: (i.props.decisions as any[])[0].id });
+    i = await idea(id);
+    assert.deepEqual(live(i).filter((e) => e.id === worth.id || e.customData?.kind === 'option').map((e) => e.customData.decided), [false, false]);
+    // a card moves to the other question: to the foot of its column
+    const note = live(i).find((e) => e.customData?.kind === 'note');
+    await tool('update', { idea: id, items: [{ id: note.id, about: supplier.id }] });
+    i = await idea(id);
+    const moved = live(i).find((e) => e.id === note.id);
+    assert.deepEqual([moved.customData.about, moved.x], [supplier.id, supplier.x]);
+    // the user tidies: one column per question, then the idea as a whole
+    const t = await tool('tidy', { idea: id });
+    i = await idea(id);
+    const cards = live(i).filter((e) => e.type === 'rectangle' && e.customData?.kind && !e.frameId);
+    const xs = [...new Set(cards.map((e) => e.x))].sort((a, b) => a - b);
+    assert.equal(xs.length, 3, 'two questions and the idea as a whole');
+    const colOf = (e: any) => xs.indexOf(e.x);
+    assert.deepEqual(cards.filter((e) => e.customData.kind === 'question').map(colOf), [0, 1]);
+    assert.equal(colOf(cards.find((e) => e.customData.kind === 'risk')), 2, 'the general risk is last');
+    assert.deepEqual(cards.filter((e) => colOf(e) === 0).sort((a, b) => a.y - b.y).map((e) => e.customData.kind), ['question', 'option', 'source'], 'options first under their question');
+    const r = (e: any) => [e.x, e.y, e.x + e.width, e.y + e.height];
+    for (const a of cards) for (const b of cards) if (a !== b) assert.ok(r(a)[2] <= r(b)[0] || r(b)[2] <= r(a)[0] || r(a)[3] <= r(b)[1] || r(b)[3] <= r(a)[1], 'cards do not overlap');
+    // undone like any change
+    await tool('undo', { change: t.change });
+    assert.equal(live(await idea(id)).find((e) => e.id === worth.id).x, worth.x);
   });
 
   it('wrapping up writes a note of what was settled', async () => {
     assert.deepEqual(await tool('wrap_up', { idea: id }), { note: 'Ideas/Sell parts online' });
     const note = await d.client.call('entities.get', { collection: 'notes', id: 'Ideas/Sell parts online' });
-    assert.match(note!.body!, /# Sell parts online[\s\S]*## Decisions\n- Click and collect[\s\S]*## Open questions\n- Which supplier\?\n- Is it worth doing\?[\s\S]*## Options\n- Click and collect \(chosen\)[\s\S]*## Sources\n- \[Online buyers can cancel within 14 days — gov\.uk\]\(https:\/\/www\.gov\.uk\/\)[\s\S]*\[Open the board\]\(#\/p\/ideaboard\/idea\//);
+    assert.match(note!.body!, /# Sell parts online[\s\S]*## Decisions\n- Which supplier\?: The local wholesaler\n\n## Open questions\n- Is it worth doing\?\n\n## Question by question\n\n### Is it worth doing\? \(open\)\n- Option: Click and collect\n- Source: \[Online buyers can cancel within 14 days — gov\.uk\]\(https:\/\/www\.gov\.uk\/\)\n\n### Which supplier\? \(answered\)\n- Decided: The local wholesaler\n- Note: Regulars ask for parts\n\n## About the idea as a whole\n- Risk: Stock ties up cash[\s\S]*## Other notes\n- Chains deliver fast[\s\S]*\[Open the board\]\(#\/p\/ideaboard\/idea\//);
   });
 
   it('taken into a workspace, it is planned there (in its folder, read-only), and its PM is woken to plan it', async () => {

@@ -429,3 +429,10 @@ kbd{font-family:ui-monospace,monospace;font-size:11px;border:1px solid var(--bor
 .chat-side { flex: 1 1 340px; max-width: 440px; min-width: 300px; height: 100vh; border-left: 1px solid var(--border); display: flex; flex-direction: column; }
 .chat-side .hm-feed { padding: 14px 16px; }
 .chat-side .hm-composer { width: calc(100% - 24px); margin-bottom: 12px; }
+.chat-wrap { position: relative; display: flex; flex: 1 1 340px; max-width: 440px; min-width: 300px; }
+.chat-wrap .chat-side { flex: 1; max-width: none; min-width: 0; }
+.chat-hide { position: absolute; top: 10px; right: 10px; z-index: 2; border: 1px solid var(--border2); background: var(--surface); color: var(--muted); border-radius: 6px; padding: 4px; cursor: pointer; display: flex; }
+.chat-hide:hover { color: var(--text); background: var(--hover); }
+.chat-rail { flex: none; width: 40px; height: 100vh; border: 0; border-left: 1px solid var(--border); background: var(--side); color: var(--muted); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 14px; font: inherit; font-size: 11px; }
+.chat-rail:hover { color: var(--text); background: var(--hover); }
+.chat-rail span { writing-mode: vertical-rl; }

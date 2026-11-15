@@ -1,0 +1,227 @@
+// The board read question by question: open questions first, each with what
+// belongs to it (options, risks, sources, points, notes) and what was decided,
+// then the answered ones, then what is about the idea as a whole. Built from the
+// idea's record, the same elements the board shows; nothing is kept twice.
+import { useState, type FormEvent, type ReactNode } from 'react';
+
+export type Decision = { id: string; text: string; status: 'decided' | 'open'; answer?: string; item?: string; question?: string; by: string; at: string };
+
+const KINDS = ['option', 'risk', 'source', 'point', 'note'] as const;
+const GROUP: Record<string, string> = { option: 'Options', risk: 'Risks', source: 'Sources', point: 'Points', note: 'Notes' };
+const CARD = new Set(['question', ...KINDS]);
+const when = (iso: string) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const host = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+};
+
+// the same reading of the board as the daemon's (src/index.ts): cards, the question each belongs to, its column
+const live = (els: readonly any[]) => els.filter((e) => !e.isDeleted);
+export const textOf = (els: readonly any[], e: any): string => (e.type === 'text' ? String(e.originalText ?? e.text ?? '') : String(live(els).find((t) => t.containerId === e.id && t.type === 'text')?.originalText ?? ''));
+export const cardsOf = (els: readonly any[]) => live(els).filter((e) => e.type === 'rectangle' && CARD.has(e.customData?.kind) && !e.frameId);
+const isQuestion = (e: any) => e?.customData?.kind === 'question';
+export function aboutOf(els: readonly any[], e: any): any {
+  if (isQuestion(e)) return undefined;
+  const byId = (id: string) => els.find((x) => x.id === id && !x.isDeleted);
+  const named = e.customData?.about ? byId(e.customData.about) : undefined;
+  if (named) return isQuestion(named) ? named : undefined;
+  if (e.customData?.general) return undefined;
+  const joined = new Set<any>();
+  for (const a of live(els)) {
+    if (a.type !== 'arrow') continue;
+    const other = a.startBinding?.elementId === e.id ? a.endBinding?.elementId : a.endBinding?.elementId === e.id ? a.startBinding?.elementId : undefined;
+    const q = other ? byId(other) : undefined;
+    if (isQuestion(q)) joined.add(q);
+  }
+  return joined.size === 1 ? [...joined][0] : undefined;
+}
+/** A question and its cards (or, for null, the cards about the idea as a whole). */
+export function columnOf(els: readonly any[], q: any | null): any[] {
+  const mine = cardsOf(els).filter((e) => !isQuestion(e) && (aboutOf(els, e) ?? null) === q);
+  return q ? [q, ...mine] : mine;
+}
+const settles = (d: Decision, q: any) => d.item === q.id || d.question === q.id;
+export const isAnswered = (q: any, decisions: Decision[]) => !!q.customData?.decided || decisions.some((d) => d.status === 'decided' && settles(d, q));
+export const openCount = (els: readonly any[], decisions: Decision[]) =>
+  cardsOf(els).filter((q) => isQuestion(q) && !isAnswered(q, decisions)).length + decisions.filter((d) => d.status === 'open' && !(d.item && els.some((e) => e.id === d.item && !e.isDeleted))).length;
+
+interface Props {
+  elements: readonly any[];
+  decisions: Decision[];
+  readOnly: boolean;
+  decide: (args: Record<string, unknown>) => Promise<unknown>;
+  show: (ids: string[]) => void;
+}
+
+export function Outline({ elements, decisions, readOnly, decide, show }: Props) {
+  const [question, setQuestion] = useState('');
+  const cards = cardsOf(elements);
+  const questions = cards.filter(isQuestion);
+  const open = questions.filter((q) => !isAnswered(q, decisions));
+  const answered = questions.filter((q) => isAnswered(q, decisions));
+  const general = columnOf(elements, null);
+  // decisions recorded without a card (before questions were cards, or about the idea as a whole)
+  const loose = decisions.filter((d) => !(d.item && elements.some((e) => e.id === d.item && !e.isDeleted)) && !(d.question && elements.some((e) => e.id === d.question && !e.isDeleted)));
+  const inColumns = new Set(cards);
+  const others = live(elements).filter((e) => e.type !== 'arrow' && e.type !== 'frame' && !(e.type === 'text' && e.containerId) && e.customData?.part !== 'tag' && !inColumns.has(e) && textOf(elements, e).trim());
+  const sketches = live(elements).filter((e) => e.type === 'freedraw' || e.type === 'image').length;
+  const add = (e: FormEvent) => {
+    e.preventDefault();
+    if (question.trim()) decide({ text: question.trim(), open: true }).then(() => setQuestion(''));
+  };
+
+  if (!cards.length && !decisions.length && !others.length)
+    return (
+      <div className="ob">
+        {!readOnly && <AddQuestion value={question} set={setQuestion} add={add} />}
+        <p className="ob-empty">Nothing here yet. Talk the idea through with Drydock in the chat: what you discuss goes on the board, and reads here question by question.</p>
+      </div>
+    );
+
+  return (
+    <div className="ob">
+      {!readOnly && <AddQuestion value={question} set={setQuestion} add={add} />}
+      <Section title="Open questions" count={open.length + loose.filter((d) => d.status === 'open').length} empty="Nothing open: every question is answered.">
+        {open.map((q) => <Thread key={q.id} q={q} {...{ elements, decisions, readOnly, decide, show }} />)}
+        {loose.filter((d) => d.status === 'open').map((d) => (
+          <article key={d.id} className="ob-q open">
+            <div className="ob-q-head"><span className="ob-state open">Open</span><h3>{d.text}</h3></div>
+            <div className="ob-meta">{d.by} · {when(d.at)}</div>
+            {!readOnly && <Settle label="Record the decision" onSave={(text) => decide({ settle: d.id, ...(text ? { text } : {}) })} onDrop={() => decide({ drop: d.id })} />}
+          </article>
+        ))}
+      </Section>
+      {(answered.length > 0 || loose.some((d) => d.status === 'decided')) && (
+        <Section title="Answered" count={answered.length + loose.filter((d) => d.status === 'decided').length}>
+          {answered.map((q) => <Thread key={q.id} q={q} {...{ elements, decisions, readOnly, decide, show }} />)}
+          {loose.filter((d) => d.status === 'decided').map((d) => (
+            <article key={d.id} className="ob-q answered">
+              <div className="ob-q-head"><span className="ob-state done">Decided ✓</span><h3>{d.answer ? `${d.text}: ${d.answer}` : d.text}</h3></div>
+              <div className="ob-meta">{d.by} · {when(d.at)}{!readOnly && <button className="ob-link quiet" onClick={() => decide({ drop: d.id })}>Drop</button>}</div>
+            </article>
+          ))}
+        </Section>
+      )}
+      {general.length > 0 && (
+        <Section title="About the idea as a whole" count={general.length}>
+          <article className="ob-q plain"><Groups cards={general} elements={elements} readOnly={readOnly} decide={decide} show={show} /></article>
+        </Section>
+      )}
+      {(others.length > 0 || sketches > 0) && (
+        <Section title="Elsewhere on the board" count={others.length}>
+          <article className="ob-q plain">
+            <ul className="ob-list">
+              {others.map((e) => (
+                <li key={e.id}>
+                  <span className="ob-text">{textOf(elements, e)}</span>
+                  <span className="ob-meta">{e.customData?.by === 'agent' ? e.customData.author : 'You'} · <button className="ob-link" onClick={() => show([e.id])}>Show on board</button></span>
+                </li>
+              ))}
+            </ul>
+            {sketches > 0 && <p className="ob-meta">{sketches} drawing{sketches === 1 ? '' : 's'} or image{sketches === 1 ? '' : 's'}: see the board.</p>}
+          </article>
+        </Section>
+      )}
+    </div>
+  );
+}
+
+function AddQuestion({ value, set, add }: { value: string; set: (v: string) => void; add: (e: FormEvent) => void }) {
+  return (
+    <form className="ob-add" onSubmit={add}>
+      <label className="sr-only" htmlFor="ob-q">Add a question</label>
+      <input id="ob-q" className="ib-input" placeholder="Add a question to settle…" value={value} onChange={(e) => set(e.target.value)} />
+      <button className="ib-btn" disabled={!value.trim()}>Add</button>
+    </form>
+  );
+}
+
+function Section({ title, count, empty, children }: { title: string; count: number; empty?: string; children: ReactNode }) {
+  return (
+    <section className="ob-sec" aria-label={title}>
+      <h2>{title} <span className="ib-count">{count}</span></h2>
+      {count === 0 && empty ? <p className="ob-meta">{empty}</p> : children}
+    </section>
+  );
+}
+
+/** A question: where it stands, what was decided, and its cards by kind. */
+function Thread({ q, elements, decisions, readOnly, decide, show }: Omit<Props, 'decisions'> & { q: any; decisions: Decision[] }) {
+  const done = isAnswered(q, decisions);
+  const decided = decisions.filter((d) => d.status === 'decided' && settles(d, q));
+  const col = columnOf(elements, q);
+  const by = q.customData.by === 'user' ? 'You' : q.customData.author;
+  return (
+    <article className={`ob-q ${done ? 'answered' : 'open'}`}>
+      <div className="ob-q-head">
+        <span className={`ob-state ${done ? 'done' : 'open'}`}>{done ? 'Answered ✓' : 'Open'}</span>
+        <h3>{textOf(elements, q)}</h3>
+      </div>
+      <div className="ob-meta">{by} · <button className="ob-link" onClick={() => show(col.map((e) => e.id))}>Show on board</button></div>
+      {decided.map((d) => (
+        <div key={d.id} className="ob-decision">
+          <span className="ib-yes" aria-hidden>✓</span>
+          <span className="ob-text">{d.answer ?? d.text}</span>
+          <span className="ob-meta">{d.by} · {when(d.at)}{!readOnly && <button className="ob-link quiet" aria-label={`Drop the decision ${d.answer ?? d.text}`} onClick={() => decide({ drop: d.id })}>Drop</button>}</span>
+        </div>
+      ))}
+      <Groups cards={col.slice(1)} elements={elements} readOnly={readOnly} decide={decide} show={show} answered={done} />
+      {!readOnly && !done && <Settle label="Record the decision" required onSave={(text) => decide({ item: q.id, ...(text ? { text } : {}) })} />}
+    </article>
+  );
+}
+
+function Groups({ cards, elements, readOnly, decide, show, answered }: { cards: any[]; elements: readonly any[]; readOnly: boolean; decide: Props['decide']; show: Props['show']; answered?: boolean }) {
+  if (!cards.length) return null;
+  return (
+    <div className="ob-groups">
+      {KINDS.filter((k) => cards.some((c) => c.customData.kind === k)).map((k) => (
+        <div key={k} className={`ob-group k-${k}`}>
+          <h4>{GROUP[k]}</h4>
+          <ul className="ob-list">
+            {cards.filter((c) => c.customData.kind === k).map((c) => {
+              const text = textOf(elements, c).replace(/\n— [^\n]+$/, '');
+              return (
+                <li key={c.id} className={c.customData.decided ? 'chosen' : ''}>
+                  <span className="ob-text">
+                    {k === 'source' && c.link ? <a href={c.link} target="_blank" rel="noreferrer noopener">{text}</a> : text}
+                    {c.customData.decided && <span className="ob-chip">{k === 'option' ? 'Chosen ✓' : 'Decided ✓'}</span>}
+                  </span>
+                  <span className="ob-meta">
+                    {k === 'source' && c.link ? `${c.customData.source ?? host(c.link)} · ` : ''}
+                    {c.customData.by === 'user' ? 'You' : c.customData.author} · <button className="ob-link" onClick={() => show([c.id])}>Show</button>
+                    {!readOnly && k === 'option' && !c.customData.decided && !answered && <button className="ib-btn sm" onClick={() => decide({ item: c.id })}>Choose</button>}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Record what was decided on a question, in words (optional), or drop it. */
+function Settle({ label, required, onSave, onDrop }: { label: string; required?: boolean; onSave: (text: string) => Promise<unknown>; onDrop?: () => void }) {
+  const [on, setOn] = useState(false);
+  const [text, setText] = useState('');
+  if (!on)
+    return (
+      <div className="ob-acts">
+        <button className="ib-btn sm" onClick={() => setOn(true)}>{label}</button>
+        {onDrop && <button className="ib-btn sm" onClick={onDrop}>Drop</button>}
+      </div>
+    );
+  return (
+    <form className="ob-add" onSubmit={(e) => (e.preventDefault(), onSave(text.trim()).then(() => (setOn(false), setText(''))))}>
+      <label className="sr-only">What was decided</label>
+      <input className="ib-input" autoFocus placeholder="What was decided?" value={text} onChange={(e) => setText(e.target.value)} />
+      <button className="ib-btn primary" disabled={required && !text.trim()}>Save</button>
+      <button type="button" className="ib-btn" onClick={() => setOn(false)}>Cancel</button>
+    </form>
+  );
+}

@@ -90,12 +90,14 @@ agent({ name: 'fake' })
       if (st) {
         const r = await tool('ideaboard.start', { title: st[1].replace(/_/g, ' '), question: 'Is it worth doing?' });
         const q = r.result?.question;
-        const a = r.result ? await tool('ideaboard.add', { idea: r.result.idea, items: [{ kind: 'note', text: 'Regulars ask for parts', ref: 'n' }, { kind: 'source', text: 'Online buyers can cancel within 14 days', url: 'https://www.gov.uk/', source: 'gov.uk', ref: 's' }, { kind: 'option', text: 'Click and collect', near: q, ref: 'o' }], links: [{ from: q, to: 'o', label: 'one way' }, { from: 's', to: 'o' }] }) : r;
+        const a = r.result ? await tool('ideaboard.add', { idea: r.result.idea, items: [{ kind: 'note', text: 'Regulars ask for parts', about: q, ref: 'n' }, { kind: 'source', text: 'Online buyers can cancel within 14 days', url: 'https://www.gov.uk/', source: 'gov.uk', about: q, ref: 's' }, { kind: 'option', text: 'Click and collect', near: q, ref: 'o' }], links: [{ from: q, to: 'o', label: 'one way' }, { from: 's', to: 'o' }] }) : r;
         await say(`\nStarted: ${show(r)} / ${show(a)}`);
       }
       if (said.includes('board-brief')) await say(`\nBoard: ${texts.slice(0, -1).find((t) => t.includes('on its board')) ?? 'none'}`);
       if (said.includes('board-add')) {
-        const r = await tool('ideaboard.add', { items: [{ kind: 'risk', text: 'Stock ties up cash' }, { kind: 'frame', text: 'Research', ref: 'f' }, { kind: 'source', text: 'Chains deliver fast', in: 'f' }] });
+        const loose = await tool('ideaboard.add', { items: [{ kind: 'point', text: 'Loose' }] });
+        await say(`\nLoose: ${show(loose)}`);
+        const r = await tool('ideaboard.add', { items: [{ kind: 'risk', text: 'Stock ties up cash', general: true }, { kind: 'frame', text: 'Research', ref: 'f' }, { kind: 'source', text: 'Chains deliver fast', in: 'f' }] });
         await say(`\nAdded: ${show(r)}`);
       }
       for (const m of said.matchAll(/board-touch-user:(\S+)/g)) {

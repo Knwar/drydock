@@ -11,15 +11,15 @@
     },
     "item": {
       "type": "string",
-      "description": "The item it is about (marked decided)"
+      "description": "The card it is about: an option (chosen), or a question (answered, with text saying what was decided). The question the card belongs to is answered too"
     },
     "open": {
       "type": "boolean",
-      "description": "true: an open question, not a decision"
+      "description": "true: an open question, still to settle (new: it goes on the board as a question card)"
     },
     "settle": {
       "type": "string",
-      "description": "An open question's id: it is decided now"
+      "description": "An open question's id: it is decided now (text: what was decided)"
     },
     "drop": {
       "type": "string",

@@ -9,17 +9,35 @@ Ideas you talk through with an agent, each on a board of its own, as on a whiteb
 - **The board** is Excalidraw (MIT), kept in the idea's record (`ideas.elements`). What you draw is saved as you go; what the agent changes arrives as the record changes. The two are merged element by element, with Excalidraw's own reconcile. Files you drop on the board are kept in `idea_files`.
 - **What the agent does on the board** (tools; agents use them without asking each time):
   - `start`, `read`, `summary`
-  - `add`: notes, questions, sources (with their link), options, risks, points, text and frames, placed where they fit, near an item or in a frame, with links
-  - `update`: reword, change the kind of, or move its own items
+  - `add`: questions, and the options, risks, sources (with their link), points and notes that belong to one; plain text and frames; links across questions
+  - `update`: reword, change the kind of, or move its own items, including to another question
   - `connect` and `disconnect`
   - `remove`: its own items only, saying why; the board shows the removal with Undo
   - `decide`: decisions and open questions
+  - `tidy`: the user lays the board out in columns (agents can't)
   - `undo`
   - `wrap_up`: writes the note `Ideas/<title>`
+- **The board is organised by question.** Every option, risk, source, point and note belongs to a question (`about`: the question's id, or the ref of one added in the same call), or to the idea as a whole (`general: true`). Put beside a question (`near`), a card belongs to it. While the board has questions, an agent's card with neither is refused and told to say which. Cards in a frame are exempt. On boards made before this, a card with no `about` belongs to the one question an arrow joins it to, if there is exactly one.
+  - **Columns.** Each question is a column, left to right in the order the questions were asked, with its cards stacked under it. A new card goes to the foot of its question's column; a new question starts a column to the right of everything. Cards about the idea as a whole have a column of their own. Agents don't link a card to its own question, since the column shows it; links are for what connects across questions.
+  - **Tidy up** (the board's button, `ideaboard.tidy`) lays every card outside a frame out again: one column per question, options first, then risks, sources, points and notes; the idea-as-a-whole column last. The user's free drawings stay where they are. It is undone in History like any change.
+- **Decisions answer questions.**
+  - Choosing an option (`decide` with the option as `item`) marks it chosen and its question answered.
+  - Deciding a question (`item`: the question, `text`: what was decided) answers it. An open question recorded on it is settled with that `answer`, rather than a second decision being added.
+  - A new open question (`open: true`) goes on the board as a question card in a column of its own.
+  - Dropping a decision unmarks what it marked, unless another decision still says so.
 - **Your items are yours.** An agent never rewords, moves or removes what you put on the board; it adds a note beside it instead. Every agent change is listed in History and can be undone.
 - **Cards are set to be read.** Notes, questions, sources, options, risks and points are cards in a plain sans (Excalidraw's Helvetica), left-aligned, with crisp edges and a colour per kind. Above each card, the page puts a small label in its colour: its kind, its state (*Open*, *Answered ✓*, *Chosen ✓*, *Decided ✓*), the source's site, and who put it there. The label is grouped with the card so they move together. It is not an item: agents don't see it, and it goes with its card when the card is removed. Cards from before this style are restyled once when the board opens.
 - **When the page measures text.** The daemon places what an agent adds but can't measure text exactly. The page wraps each card's text with the real font, sizes the card to fit, moves the agent's cards below it down, and lays its arrows again.
-- **Decisions panel.** Open questions come first, each with *Mark decided* and *Drop*, and a box to add one. Decided items follow. A decision about an item has *Show on board*, which scrolls to the card and selects it. The header's Decisions button shows how many questions are open.
+- **Two views: Outline and Board.** The Outline is the default; the browser remembers which one you last chose. The header's Outline tab shows how many questions are open.
+  - **The Outline** reads the board as a page that scrolls, built from the same record as the board:
+    - a box to add a question;
+    - the open questions, then the answered ones, each with its decisions and its cards grouped by kind (chosen options marked, sources with their site and link);
+    - what is about the idea as a whole;
+    - anything else with words on the board (plain text, cards in frames, your own shapes).
+
+    From it you choose an option, record what was decided on a question, drop a decision, or *Show on board*, which switches to the Board with that question's column, or that card, in view.
+  - **The Board** opens showing the whole board if it reads at 60% zoom or more; otherwise it shows the latest question's column. It never zooms in past 100%, and keeps clear of Excalidraw's toolbar.
+- **The conversation beside the page can be hidden** (the button at its top right), leaving a slim *Chat* rail to bring it back. The browser remembers it for every page with a conversation beside it.
 - **Taking an idea into a workspace.** The board's button asks where:
   - **a workspace there is:** the idea is planned there (`ideaboard.move`). It moves into that workspace's folder, its board becomes read-only, and the PM is woken with what was settled. The PM adds it to the Brief, posts its approach, then plans it as new phases with Plan (`plan.propose`, or `plan.revise` while a plan is under way), asking first if the idea is thin.
   - **a new one:** the new-workspace form opens, filled in from the idea. Its PM starts Kickoff from what was settled: it drafts the Brief from it, asks only what it leaves open, and plans phases once the Brief is approved.

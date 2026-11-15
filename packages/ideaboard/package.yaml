@@ -6,7 +6,7 @@
 # user takes it into a workspace (one there is, or a new one), whose PM turns
 # it into phases. The board is Excalidraw (MIT), built into ui/board.
 name: ideaboard
-version: 0.1.1
+version: 0.2.0
 description: Ideas talked through with an agent on a whiteboard, then taken into a workspace.
 hostApi: ">=0.1 <1"
 
@@ -49,7 +49,7 @@ tools:
   - name: ideaboard.add
     ask: false
     schema: schema/tools/add.json
-    description: "Put things on an idea's board: notes, questions, sources (with url), options, risks, points, plain text, frames; near an item or in a frame (placed where they fit), with links between them."
+    description: "Put things on an idea's board: questions, and the options, risks, sources (with url), points and notes that belong to one (about; general: true for the idea as a whole), each in its question's column; plain text and frames; links across questions."
   - name: ideaboard.update
     ask: false
     schema: schema/tools/update.json
@@ -69,7 +69,10 @@ tools:
   - name: ideaboard.decide
     ask: false
     schema: schema/tools/decide.json
-    description: "Record what the user decided (marking the item it is about), or an open question (open: true); settle an open question, or drop one."
+    description: "Record what the user decided: the option chosen, or a question answered (item, text); an open question still to settle (open: true, a question card); settle or drop one."
+  - name: ideaboard.tidy
+    schema: schema/tools/idea.json
+    description: "The user lays the board out in columns, from its page: each question with its cards under it, then what is about the idea as a whole. Undone like any change."
   - name: ideaboard.undo
     ask: false
     schema: schema/tools/undo.json
