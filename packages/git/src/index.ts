@@ -46,13 +46,13 @@ const hostOf = (url: string) => {
 };
 
 async function global(ctx: any): Promise<{ giteaServers: string[]; githubApi: string }> {
-  const g = await ctx.host.get('forge_settings', 'global');
+  const g = await ctx.host.get('git_settings', 'global');
   return { giteaServers: ((g?.props.giteaServers as string[] | undefined) ?? []).map(strip), githubApi: strip(str(g?.props.githubApi)) };
 }
 
 /** A workspace's settings as saved (what is not set is found from its remote). */
 async function saved(ctx: any, workspace: string): Promise<{ kind: Kind | ''; server: string; repo: string; ci: 'show' | 'block' }> {
-  const s = await ctx.host.get('forge_settings', workspace);
+  const s = await ctx.host.get('git_settings', workspace);
   return { kind: (s?.props.kind as Kind | undefined) ?? '', server: strip(str(s?.props.server)), repo: str(s?.props.repo), ci: s?.props.ci === 'block' ? 'block' : 'show' };
 }
 
@@ -75,7 +75,7 @@ async function whereOf(ctx: any, workspace: string, remote: string): Promise<Whe
 async function call(ctx: any, kind: Kind, api: string, method: string, path: string, body?: unknown): Promise<any> {
   const token = await ctx.host.secret(kind === 'github' ? 'github-token' : 'gitea-token');
   const auth = kind === 'github' ? { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' } : { authorization: `token ${token}`, accept: 'application/json' };
-  const r = await fetch(`${api}${path}`, { method, headers: { ...auth, 'user-agent': 'drydock-forges', ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const r = await fetch(`${api}${path}`, { method, headers: { ...auth, 'user-agent': 'drydock-git', ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
   if (!r.ok) throw new Error(`${NAME[kind]} ${method} ${path}: ${r.status} ${(await r.text()).slice(0, 200)}`);
   return r.status === 204 ? null : r.json();
 }
@@ -129,24 +129,24 @@ async function publish(ctx: any, cs: any): Promise<void> {
   if (!workspace || !cs.props.branch || !cs.props.target) return;
   const pushed = await push(ctx, workspace, String(cs.props.branch));
   if (!pushed) return;
-  const known = await ctx.host.get('forge_prs', cs.id);
+  const known = await ctx.host.get('git_prs', cs.id);
   const body = `${String(cs.props.summary ?? '').trim()}\n\n---\nFrom Drydock: ${cs.props.pr ? 'a pull request' : `the card ${cs.props.scope}`}, version ${cs.props.version}.`;
   if (known) {
     await call(ctx, known.props.kind, known.props.api, 'PATCH', `/repos/${known.props.repo}/pulls/${known.props.number}`, { body });
-    await ctx.host.save({ collection: 'forge_prs', id: cs.id, props: { ...known.props, head: pushed.commit }, ifHash: known.hash });
+    await ctx.host.save({ collection: 'git_prs', id: cs.id, props: { ...known.props, head: pushed.commit }, ifHash: known.hash });
     return;
   }
   const where = await whereOf(ctx, workspace, pushed.remote);
   if (!where) return;
   const pr = await call(ctx, where.kind, where.api, 'POST', `/repos/${where.repo}/pulls`, { title: await titleOf(ctx, cs), head: String(cs.props.branch), base: String(cs.props.target), body });
-  await ctx.host.save({ collection: 'forge_prs', id: cs.id, props: { changeset: cs.id, kind: where.kind, api: where.api, repo: where.repo, number: pr.number, url: pr.html_url, state: 'open', head: pushed.commit } });
+  await ctx.host.save({ collection: 'git_prs', id: cs.id, props: { changeset: cs.id, kind: where.kind, api: where.api, repo: where.repo, number: pr.number, url: pr.html_url, state: 'open', head: pushed.commit } });
   await ctx.host.post({ scope: String(cs.props.scope), text: `Opened pull request #${pr.number} on ${NAME[where.kind]}: ${pr.html_url}` }).catch(() => {});
 }
 
 /** Landed in Drydock: the target pushed, and the pull request closed with a link to the commit (merged, when the server sees it so). */
 async function landed(ctx: any, cs: any): Promise<void> {
   const workspace = workspaceOf(cs);
-  const known = await ctx.host.get('forge_prs', cs.id);
+  const known = await ctx.host.get('git_prs', cs.id);
   if (!workspace || !known) return;
   const { kind, api, repo, number } = known.props;
   const commit = String(cs.props.undo?.merge ?? '');
@@ -157,17 +157,17 @@ async function landed(ctx: any, cs: any): Promise<void> {
   await call(ctx, kind, api, 'POST', `/repos/${repo}/issues/${number}/comments`, { body: `Landed in Drydock as ${commit.slice(0, 12)} on \`${cs.props.target}\`${pushed ? '' : ' (not pushed yet)'}.` });
   const pr = await call(ctx, kind, api, 'GET', `/repos/${repo}/pulls/${number}`);
   if (!pr.merged && pr.state === 'open') await call(ctx, kind, api, 'PATCH', `/repos/${repo}/pulls/${number}`, { state: 'closed' });
-  await ctx.host.save({ collection: 'forge_prs', id: cs.id, props: { ...known.props, state: pr.merged ? 'merged' : 'closed' }, ifHash: known.hash });
+  await ctx.host.save({ collection: 'git_prs', id: cs.id, props: { ...known.props, state: pr.merged ? 'merged' : 'closed' }, ifHash: known.hash });
 }
 
 /** Turned down in Drydock: its pull request is closed, saying so. */
 async function turnedDown(ctx: any, cs: any): Promise<void> {
-  const known = await ctx.host.get('forge_prs', cs.id);
+  const known = await ctx.host.get('git_prs', cs.id);
   if (!known || known.props.state !== 'open') return;
   const { kind, api, repo, number } = known.props;
   await call(ctx, kind, api, 'POST', `/repos/${repo}/issues/${number}/comments`, { body: 'Turned down in Drydock.' });
   await call(ctx, kind, api, 'PATCH', `/repos/${repo}/pulls/${number}`, { state: 'closed' });
-  await ctx.host.save({ collection: 'forge_prs', id: cs.id, props: { ...known.props, state: 'closed' }, ifHash: known.hash });
+  await ctx.host.save({ collection: 'git_prs', id: cs.id, props: { ...known.props, state: 'closed' }, ifHash: known.hash });
 }
 
 const BAD = ['failure', 'cancelled', 'timed_out', 'action_required'];
@@ -197,7 +197,7 @@ export default {
     async 'changeset.approve.before'(payload: any, ctx: any) {
       const cs = payload.changeset;
       const workspace = workspaceOf(cs);
-      const known = await ctx.host.get('forge_prs', cs.id);
+      const known = await ctx.host.get('git_prs', cs.id);
       if (!workspace || !known?.props.head || (await saved(ctx, workspace)).ci !== 'block') return;
       const where = NAME[known.props.kind as Kind];
       let checks: Check[];
@@ -216,7 +216,7 @@ export default {
   tools: {
     /** What the pull-request page shows: the pull request on its server, its CI, its reviews and review comments. */
     async status(args: any, ctx: any) {
-      const known = await ctx.host.get('forge_prs', str(args?.changeset));
+      const known = await ctx.host.get('git_prs', str(args?.changeset));
       if (!known) return { onServer: false };
       const { kind, api, repo, number, head } = known.props;
       const [pr, reviews] = await Promise.all([call(ctx, kind, api, 'GET', `/repos/${repo}/pulls/${number}`), call(ctx, kind, api, 'GET', `/repos/${repo}/pulls/${number}/reviews`)]);
@@ -242,16 +242,16 @@ export default {
       if ('giteaServers' in a || 'githubApi' in a) {
         const servers: string[] = Array.isArray(a.giteaServers) ? a.giteaServers.map(str).filter(Boolean).map(strip) : [];
         for (const s of servers) if (!/^https?:\/\/[^/\s]+/.test(s)) fail(`${s} is not a server address (https://git.example.com)`);
-        const g = await ctx.host.get('forge_settings', 'global');
-        await ctx.host.save({ collection: 'forge_settings', id: 'global', props: { ...(g?.props ?? {}), ...('giteaServers' in a ? { giteaServers: servers } : {}), ...('githubApi' in a ? { githubApi: strip(str(a.githubApi)) } : {}) }, ...(g ? { ifHash: g.hash } : {}) });
+        const g = await ctx.host.get('git_settings', 'global');
+        await ctx.host.save({ collection: 'git_settings', id: 'global', props: { ...(g?.props ?? {}), ...('giteaServers' in a ? { giteaServers: servers } : {}), ...('githubApi' in a ? { githubApi: strip(str(a.githubApi)) } : {}) }, ...(g ? { ifHash: g.hash } : {}) });
       }
       const workspace = str(a.workspace);
       if (workspace) {
         if (a.repo && !/^[\w.-]+\/[\w.-]+$/.test(str(a.repo))) fail('the repository is owner/name, e.g. acme/shop');
         if (a.server && !/^https?:\/\/[^/\s]+/.test(str(a.server))) fail('the server is an address, e.g. https://git.example.com');
-        const cur = await ctx.host.get('forge_settings', workspace);
+        const cur = await ctx.host.get('git_settings', workspace);
         const props = { ...(cur?.props ?? {}), ...('kind' in a ? { kind: a.kind || undefined } : {}), ...('server' in a ? { server: strip(str(a.server)) } : {}), ...('repo' in a ? { repo: str(a.repo) } : {}), ...(a.ci ? { ci: a.ci } : {}) };
-        await ctx.host.save({ collection: 'forge_settings', id: workspace, props, ...(cur ? { ifHash: cur.hash } : {}) });
+        await ctx.host.save({ collection: 'git_settings', id: workspace, props, ...(cur ? { ifHash: cur.hash } : {}) });
       }
       return { ...(workspace ? await saved(ctx, workspace) : {}), ...(await global(ctx)) };
     },

@@ -1,5 +1,5 @@
 {
-  "name": "forge_prs",
+  "name": "git_prs",
   "title": "Pull requests on GitHub and Gitea",
   "version": 1,
   "fields": {

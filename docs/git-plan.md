@@ -26,7 +26,7 @@ Agreed with the user on 16 Nov 2026; all six steps built the same day. Drydock a
    - If your uncommitted edits touch the same files, nothing lands: you are told which files, to commit or stash first.
    - If you are on another branch, the target moves and your folder is untouched.
 3. **Checks block approval when they fail**, with a per-workspace switch to "warn only". Drydock runs only commands you saved in the workspace's settings. It suggests them from the project (package.json scripts, Makefile, pyproject, Cargo, go.mod), but never runs a suggestion you did not accept.
-4. **GitHub and Gitea through one package (`forges`), each signed in with a token you enter** (`github-token`, `gitea-token`) (Settings › Providers and secrets, the existing `secrets` capability). Packages run no programs, so a package cannot use the `gh` CLI. Pushing uses the machine's own git sign-in, through a core capability.
+4. **GitHub and Gitea through one package (`git`), each signed in with a token you enter** (`github-token`, `gitea-token`) (Settings › Providers and secrets, the existing `secrets` capability). Packages run no programs, so a package cannot use the `gh` CLI. Pushing uses the machine's own git sign-in, through a core capability.
 5. **Pushing only through a package you approved with the `push` capability, and only for workspaces where you turned it on.** The core still never pushes on its own.
 
 ## Problems this fixes (found 16 Nov 2026)
@@ -120,12 +120,12 @@ Agreed with the user on 16 Nov 2026; all six steps built the same day. Drydock a
 ### Step 5 (G6): the GitHub and Gitea package (built)
 
 - [x] Core: the `push` capability (`packages.push`: a workspace's branch to its `origin`, with the machine's git sign-in, only for workspaces with pushing on) and a `review.panels` slot in the pull-request page.
-- [x] `packages/forges` (GitHub and Gitea, added 16 Nov 2026 for projects on both). Each workspace's server is found from its remote (github.com, or a Gitea server listed once for all) or set on its Settings tab, with the server's address (Gitea, or GitHub Enterprise's API) and repository. It signs in with `github-token` (Bearer) or `gitea-token` (token). CI is GitHub's check runs or Gitea's commit statuses (the latest per context). Line comments are GitHub's on the pull request, or Gitea's under each review. With CI set to block, CI that cannot be read holds landing too. For each workspace:
+- [x] `packages/git` (GitHub and Gitea, added 16 Nov 2026 for projects on both). Each workspace's server is found from its remote (github.com, or a Gitea server listed once for all) or set on its Settings tab, with the server's address (Gitea, or GitHub Enterprise's API) and repository. It signs in with `github-token` (Bearer) or `gitea-token` (token). CI is GitHub's check runs or Gitea's commit statuses (the latest per context). Line comments are GitHub's on the pull request, or Gitea's under each review. With CI set to block, CI that cannot be read holds landing too. For each workspace:
   - on submit, push the card's branch and open or update a pull request (title, brief, link back);
   - its panel on the pull-request page shows the GitHub pull request, its CI checks and its review comments;
   - when Drydock lands it, push the target and close the GitHub pull request with a link to the commit (a merge-mode landing shows as merged);
   - `changeset.approve.before` waits for CI that is still running, when the workspace asks it to.
-- Verified (`test/forges.test.ts`, against a fake GitHub and a fake Gitea, with pushes going to bare repositories through git's `pushInsteadOf`):
+- Verified (`test/git.test.ts`, against a fake GitHub and a fake Gitea, with pushes going to bare repositories through git's `pushInsteadOf`):
   - the package asks for push, both tokens and the internet, so it is approved when turned on;
   - on Gitea, found from the listed server: opened with its token, statuses and review comments shown; running, failing and unreadable CI each hold landing; landed and closed;
   - on GitHub, found from its github.com remote:
@@ -161,5 +161,5 @@ Agreed with the user on 16 Nov 2026; all six steps built the same day. Drydock a
 | `host/src/agents.ts` | Ad-hoc worktrees through `git.ts` |
 | `sdk/src/hooks.ts`, `rpc.ts`, `changes.ts` | `changeset.approve.before`; new methods; the change set's new fields |
 | `shell` | The pull-request page, the Code tab, the workspace's git settings |
-| `packages/forges` | Step 5: GitHub and Gitea |
+| `packages/git` | Step 5: GitHub and Gitea |
 | `packages/techspec` | Step 6's drift range |

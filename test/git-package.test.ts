@@ -76,7 +76,7 @@ const folder = (n: 'shop' | 'garage') => join(box.dir, n);
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=K', '-c', 'user.email=k@x', ...args], { encoding: 'utf8' }).trim();
 const feed = async (scope: string) => (await d.client.call('home.feed', { scope, limit: 200 })) as Post[];
 const idle = () => until(async () => ((await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).every((s) => ['closed', 'failed', 'ready'].includes(String(s.props.status))) ? true : null), 30_000, 'agents idle');
-const tool = async (t: string, args: object) => ((await d.client.call('tools.call', { tool: `forges.${t}`, args })) as any).result;
+const tool = async (t: string, args: object) => ((await d.client.call('tools.call', { tool: `git.${t}`, args })) as any).result;
 const setOf = async (card: string) => (await d.client.call('entities.query', { collection: 'changesets', where: { scope: `cards/${card}` } })).at(-1)!;
 const work = async (where: 'shop' | 'garage', title: string, file: string) => {
   const card = (await d.client.call('entities.save', { collection: 'cards', props: { title, workspace: ws[where], lane: 'queued' } })).id;
@@ -97,7 +97,7 @@ before(async () => {
   d = await box.start();
   await d.client.call('providers.scan');
   await d.client.call('providers.save', { name: 'openai', kind: 'openai', key: 'sk-test-0000000000' });
-  for (const source of ['bundled:board', 'bundled:forges']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
+  for (const source of ['bundled:board', 'bundled:git']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
   // each workspace's remote as its server names it; pushes go to a bare repository instead
   const remotes = { shop: 'https://github.com/acme/shop.git', garage: `${gt.url}/acme/garage.git` };
   for (const n of ['shop', 'garage'] as const) {
@@ -127,7 +127,7 @@ after(async () => {
 
 describe('GitHub and Gitea', () => {
   it('asks to push, to read both tokens and for the internet: the user approves that when turning it on', async () => {
-    const caps = (await d.client.call('packages.list')).find((p) => p.name === 'forges')!.capabilities as { push: boolean; secrets: string[]; network: string };
+    const caps = (await d.client.call('packages.list')).find((p) => p.name === 'git')!.capabilities as { push: boolean; secrets: string[]; network: string };
     assert.deepEqual([caps.push, [...caps.secrets].sort(), caps.network], [true, ['gitea-token', 'github-token'], 'internet']);
     await assert.rejects(tool('settings', { giteaServers: ['git.example.com'] }), /is not a server address/);
   });

@@ -24,10 +24,10 @@ after(async () => {
 describe('packages that ship with Drydock', () => {
   it('those not in the library yet are offered; installed, they are not', async () => {
     const names = async () => (await d.client.call('packages.available', {})).map((p) => p.name);
-    assert.ok((await names()).includes('forges') && (await names()).includes('board'));
-    assert.match((await d.client.call('packages.available', {})).find((p) => p.name === 'forges')!.description, /GitHub or Gitea/);
-    await d.client.call('packages.install', { source: 'bundled:forges' });
-    assert.ok(!(await names()).includes('forges'));
+    assert.ok((await names()).includes('git') && (await names()).includes('board'));
+    assert.match((await d.client.call('packages.available', {})).find((p) => p.name === 'git')!.description, /GitHub or Gitea/);
+    await d.client.call('packages.install', { source: 'bundled:git' });
+    assert.ok(!(await names()).includes('git'));
   });
 });
 

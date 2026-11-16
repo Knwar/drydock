@@ -8,7 +8,7 @@
     parent.postMessage({ drydock: 'call', id, method, params }, '*');
     return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
   };
-  window.tool = async (name, args) => (await call('tools.call', { tool: `forges.${name}`, args })).result;
+  window.tool = async (name, args) => (await call('tools.call', { tool: `git.${name}`, args })).result;
   addEventListener('message', (e) => {
     if (e.source !== parent) return;
     const m = e.data;

@@ -30,7 +30,7 @@ async function load() {
   }
 }
 window.onInit = (context) => { id = context.changeset; load(); };
-window.onChanged = (c) => { if (['forge_prs', 'changesets', '*'].includes(c.collection)) load(); };
+window.onChanged = (c) => { if (['git_prs', 'changesets', '*'].includes(c.collection)) load(); };
 </script>
 </body>
 </html>
