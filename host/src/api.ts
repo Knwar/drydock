@@ -665,6 +665,7 @@ Answer with one JSON object and nothing else:
   'workspaces.folder': ({ id }, _p, s) => workspaceCall(() => s.workspaces.folderInfo(id)),
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
+  'workspaces.setGit': ({ id, target, landing }, _p, s) => workspaceCall(() => s.workspaces.setGit(id, { target, landing })),
   'workspaces.files': ({ id, path }, _p, s) => workspaceCall(() => s.workspaces.files(id, path)),
   'workspaces.readFile': ({ id, path }, _p, s) => workspaceCall(() => s.workspaces.readFile(id, path)),
   'workspaces.brief': ({ id }, p, s) => {
@@ -698,7 +699,16 @@ Answer with one JSON object and nothing else:
   'changes.diff': ({ id, path, since }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.diff(id, path, since))),
   'changes.file': ({ id, path }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.file(id, path))),
   'changes.comment': ({ id, text, anchor }, _p, s) => (changeCall(() => s.changes.comment(id, text, anchor)), { ok: true as const }),
-  'changes.approve': ({ ids }, _p, s) => ({ applied: changeCall(() => s.changes.approve(ids)) }),
+  'changes.approve': async ({ ids }, p, s) => {
+    // a package may hold one back (a check still running, a pull request still open)
+    for (const id of ids) {
+      const changeset = s.store.index.get('changesets', id);
+      if (!changeset) continue;
+      const out = await s.bus.filter('changeset.approve.before', { changeset, caller: callerOf(p) });
+      if ('veto' in out) throw new Fault(ErrorCode.Vetoed, out.veto.message, out.veto);
+    }
+    return { applied: changeCall(() => s.changes.approve(ids)) };
+  },
   'changes.reject': ({ ids }, _p, s) => ({ rejected: changeCall(() => s.changes.reject(ids)) }),
   'changes.undo': ({ id }, _p, s) => (changeCall(() => s.changes.undo(id)), { ok: true as const }),
   'changes.undoAuto': ({ post }, _p, s) => (changeCall(() => s.changes.undoAuto(post)), { ok: true as const }),

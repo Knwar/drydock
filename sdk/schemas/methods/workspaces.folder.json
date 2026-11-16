@@ -41,6 +41,21 @@
           "string",
           "null"
         ]
+      },
+      "target": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "landing": {
+        "default": "squash",
+        "type": "string",
+        "enum": [
+          "squash",
+          "merge"
+        ]
       }
     },
     "required": [
@@ -48,7 +63,9 @@
       "exists",
       "git",
       "branch",
-      "remote"
+      "remote",
+      "target",
+      "landing"
     ],
     "additionalProperties": false
   }

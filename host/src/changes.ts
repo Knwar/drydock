@@ -1,7 +1,9 @@
 // Changes held for review. An agent working on a card changes nothing live:
 //   - code: the card's workspace folder is a git repository; the card gets its own
-//     branch in its own worktree (<library>/.drydock/worktrees/card-<id>),
-//     merged into the repository only when the user approves;
+//     branch, from the workspace's target branch, in its own worktree
+//     (<library>/data/worktrees/<scope>), landed on the target only when the user
+//     approves: squashed or merged, without touching the user's working tree
+//     (git.ts land);
 //   - notes and records: by the collection's review rule (the package's, else
 //     the core's: a new note is made at once, with undo; edits and deletions are
 //     held), a held change is kept beside the live version until approved.
@@ -14,6 +16,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type Entity } from '@drydock/sdk';
 import { newId } from './files.js';
+import { defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
 import type { Home } from './home.js';
 import type { Packages } from './packages.js';
 import type { Scopes } from './scopes.js';
@@ -48,16 +51,25 @@ interface Comment {
   version: number;
 }
 interface Undo {
+  /** the commit that landed it on the target (before 16 Nov 2026: a merge made in the folder) */
   merge: string | null;
+  target?: string;
   records: { collection: string; id: string; props: Record<string, unknown> | null; body: string | null }[];
 }
+
+/** A workspace's git settings (workspaces.setGit): the branch cards land on, and how. */
+export interface GitSettings {
+  target?: string;
+  landing?: 'squash' | 'merge';
+}
+
+// closed change sets keep their branch this long, then housekeeping deletes it
+const KEEP_BRANCH_MS = 7 * 24 * 3600_000;
 
 const MEDIA = /\.(png|jpe?g|gif|webp|svg|ico|bmp|avif|mp4|mov|webm|mp3|wav|pdf)$/i;
 const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.avif': 'image/avif', '.pdf': 'application/pdf' };
 
-function git(dir: string, args: string[]): string {
-  return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 << 20 }).trim();
-}
+const git = (dir: string, args: string[]) => run(dir, args);
 
 export interface ChangesDeps {
   store: Store;
@@ -137,12 +149,36 @@ export class Changes {
       } catch {
         git(repo, ['commit', '-q', '--allow-empty', '-m', 'Start']);
       }
-      const base = String(cs.props.base ?? git(repo, ['rev-parse', 'HEAD']));
+      // from the branch it will land on, not whatever is checked out
+      const target = this.targetOf(scope, repo);
+      const base = String(cs.props.base ?? revOf(repo, target) ?? git(repo, ['rev-parse', 'HEAD']));
       const exists = git(repo, ['branch', '--list', branch]);
       git(repo, exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, base]);
-      this.save(cs, { repo, branch, base, worker });
+      this.save(cs, { repo, branch, base, target, worker });
     }
     return dir;
+  }
+
+  /** A scope's workspace and its git settings. */
+  private workspaceOf(scope: string): Entity | null {
+    const ws = this.d.scopes().workspaceOf(scope);
+    return ws ? (this.d.store.index.get('workspaces', ws) ?? null) : null;
+  }
+
+  /** The branch a scope's cards land on: the workspace's, else set now from the repository (and kept, so it stays the same). */
+  private targetOf(scope: string, repo: string): string {
+    const ws = this.workspaceOf(scope);
+    const set = (ws?.props.git as GitSettings | undefined)?.target;
+    if (set) return set;
+    const target = defaultTarget(repo);
+    if (ws) this.d.store.write('workspaces', ws.id, { ...ws.props, git: { ...((ws.props.git as GitSettings) ?? {}), target } }, ws.body ?? null, { kind: 'daemon' });
+    return target;
+  }
+
+  /** Who an agent is in git: its name, marked as Drydock's, at an address that names it. */
+  private agentWho(profile: string): Who {
+    const name = this.name(profile);
+    return { name: `${name} (Drydock)`, email: `agent+${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'agent'}@drydock.local` };
   }
 
   /** An agent on a scope saves or deletes: held when the rule says review (the would-be entity is returned), else null (go on as usual). */
@@ -202,7 +238,8 @@ export class Changes {
     let head: string | null = null;
     if (dir) {
       git(dir, ['add', '-A']);
-      if (git(dir, ['status', '--porcelain'])) git(dir, ['-c', 'user.name=Drydock agent', '-c', 'user.email=agent@drydock.local', 'commit', '-q', '-m', `v${Number(cs.props.version) + 1}: ${summary.split('\n')[0].slice(0, 70)}`]);
+      // the agent's own commit, saying which card and session it is for
+      if (git(dir, ['status', '--porcelain'])) run(dir, ['commit', '-q', '-m', `v${Number(cs.props.version) + 1}: ${summary.split('\n')[0].slice(0, 70)}`, '-m', summary, '-m', `Drydock-Card: ${scope}\nDrydock-Session: ${s!.id}`], { author: this.agentWho(String(s!.props.profile)) });
       head = git(dir, ['rev-parse', 'HEAD']);
     }
     const items = this.gather(cs, head);
@@ -352,21 +389,18 @@ export class Changes {
       const repo = cs.props.repo as string | undefined;
       const head = ((cs.props.versions as Version[]) ?? []).at(-1)?.commit;
       if (repo && head && head !== cs.props.base) {
+        // landed on the workspace's target, squashed (or merged), without touching anyone's working tree
+        const scope = String(cs.props.scope);
+        const target = String(cs.props.target ?? this.targetOf(scope, repo));
+        const mode = ((this.workspaceOf(scope)?.props.git as GitSettings | undefined)?.landing ?? 'squash') as 'squash' | 'merge';
         try {
-          git(repo, ['-c', 'user.name=Drydock', '-c', 'user.email=drydock@drydock.local', 'merge', '--no-ff', '-q', '-m', `Drydock: ${this.d.scopes().title(String(cs.props.scope))} (v${cs.props.version})`, String(cs.props.branch)]);
-          undo.merge = git(repo, ['rev-parse', 'HEAD']);
+          const done = land(repo, { target, head, mode, message: this.landing(cs, mode), author: this.agentWho(String(cs.props.worker ?? '')), committer: this.you(repo) });
+          undo.merge = done.commit;
+          undo.target = target;
         } catch (e) {
-          try {
-            git(repo, ['merge', '--abort']);
-          } catch {}
-          throw new ChangeError(`could not merge ${cs.props.branch}: ${(e as Error).message.split('\n')[0]}`, 'conflict');
+          throw new ChangeError(`${this.d.scopes().title(scope)} was not applied: ${(e as Error).message}`, e instanceof GitError && e.kind === 'conflict' ? 'conflict' : 'invalid');
         }
-        const wt = this.worktree(cs);
-        if (wt) {
-          try {
-            git(repo, ['worktree', 'remove', '--force', wt]);
-          } catch {}
-        }
+        removeWorktree(repo, this.worktree(cs));
       }
       for (const h of (cs.props.held as Held[]) ?? []) {
         const live = this.d.store.index.get(h.collection, h.id);
@@ -383,22 +417,72 @@ export class Changes {
   }
 
   reject(ids: string[]): string[] {
-    for (const id of ids) this.save(this.get(id), { status: 'rejected', held: [] });
+    for (const id of ids) {
+      const cs = this.get(id);
+      // its worktree goes; its branch is kept a while (housekeeping deletes it after a week)
+      if (cs.props.repo) removeWorktree(String(cs.props.repo), this.worktree(cs));
+      this.save(cs, { status: 'rejected', held: [], closedAt: new Date().toISOString() });
+    }
     return ids;
+  }
+
+  /** You, in git: the repository's own identity, else Drydock. */
+  private you(repo: string): Who {
+    return identityOf(repo) ?? { name: 'Drydock', email: 'drydock@drydock.local' };
+  }
+
+  /** The landing commit's message: the card, what it does, its versions and review, and trailers to find it by. */
+  private landing(cs: Entity, mode: 'squash' | 'merge'): string {
+    const scope = String(cs.props.scope);
+    const title = this.d.scopes().title(scope);
+    const versions = (cs.props.versions as Version[]) ?? [];
+    const reviewer = this.d.scopes().assignmentsOf(scope).find((a) => a.props.role === 'reviewer' || a.props.role === 'senior');
+    const body = [
+      String(cs.props.summary ?? versions.at(-1)?.summary ?? '').trim(),
+      `${versions.length} version${versions.length === 1 ? '' : 's'}${cs.props.worker ? ` by ${this.name(String(cs.props.worker))}` : ''}${reviewer ? `, reviewed by ${this.name(String(reviewer.props.profile))}` : ''}.`,
+    ].filter(Boolean);
+    return [mode === 'merge' ? `Merge ${cs.props.branch}: ${title}` : title, ...body, `Drydock-Card: ${scope}\nApproved-By: ${this.you(String(cs.props.repo)).name}`].join('\n\n');
+  }
+
+  /**
+   * Tidy what work left behind: the worktrees of closed change sets, and their
+   * branches a week after they closed; worktrees git no longer finds are pruned.
+   */
+  housekeep(): void {
+    const repos = new Set<string>();
+    for (const cs of this.d.store.index.list('changesets', 10_000, 0)) {
+      const repo = cs.props.repo as string | undefined;
+      if (!repo || !existsSync(repo)) continue;
+      repos.add(repo);
+      if (!['applied', 'rejected', 'reverted'].includes(String(cs.props.status))) continue;
+      const closed = Date.parse(String(cs.props.closedAt ?? cs.props.appliedAt ?? '')) || cs.updatedAt;
+      const old = Date.now() - closed > KEEP_BRANCH_MS;
+      removeWorktree(repo, this.worktree(cs), old && cs.props.branch && cs.props.status !== 'reverted' ? String(cs.props.branch) : null);
+    }
+    for (const repo of repos) removeWorktree(repo, null);
   }
 
   undo(id: string): void {
     const cs = this.get(id);
     if (cs.props.status !== 'applied') throw new ChangeError('only an applied change set can be undone', 'conflict');
     const u = cs.props.undo as Undo;
-    if (u.merge && cs.props.repo) git(String(cs.props.repo), ['-c', 'user.name=Drydock', '-c', 'user.email=drydock@drydock.local', 'revert', '--no-edit', '-m', '1', u.merge]);
+    if (u.merge && cs.props.repo) {
+      // the reverse of what it changed, landed the same way: no working tree touched
+      const repo = String(cs.props.repo);
+      const target = u.target ?? String(cs.props.target ?? this.targetOf(String(cs.props.scope), repo));
+      try {
+        unland(repo, { target, commit: u.merge, message: `Undo: ${this.d.scopes().title(String(cs.props.scope))}\n\nDrydock-Card: ${cs.props.scope}\nReverts: ${u.merge}`, committer: this.you(repo) });
+      } catch (e) {
+        throw new ChangeError(`it was not undone: ${(e as Error).message}`, e instanceof GitError && e.kind === 'conflict' ? 'conflict' : 'invalid');
+      }
+    }
     for (const r of u.records) {
       const live = this.d.store.index.get(r.collection, r.id);
       if (r.props === null) {
         if (live) this.d.store.delete(live, { kind: 'user' });
       } else this.d.store.write(r.collection, r.id, r.props, r.body, { kind: 'user' });
     }
-    this.save(cs, { status: 'reverted' });
+    this.save(cs, { status: 'reverted', closedAt: new Date().toISOString() });
   }
 
   /** Undo a note an agent created without review. */

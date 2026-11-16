@@ -104,6 +104,9 @@ export const FolderInfo = z.object({
   git: z.boolean(),
   branch: z.string().nullable(),
   remote: z.string().nullable(),
+  /** the branch cards land on, and how (squash: one commit per card; merge: a merge commit) */
+  target: z.string().nullable().default(null),
+  landing: z.enum(['squash', 'merge']).default('squash'),
 });
 export type FolderInfo = z.infer<typeof FolderInfo>;
 

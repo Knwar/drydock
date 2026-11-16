@@ -12,7 +12,8 @@
 //      transcript and agent.run.stream, and agent.run.after follows.
 // A subscription is used only by running the vendor's own CLI or SDK, which
 // signs in by itself; Drydock never touches its credentials.
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { attempt, run } from './git.js';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isAbsolute, join } from 'node:path';
@@ -446,15 +447,11 @@ export class Agents {
     if (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) throw new AgentError(`${cwd} is not a folder (give an absolute path)`);
     let branch: string | null = null;
     if (input.worktree) {
-      let top: string;
-      try {
-        top = execFileSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      } catch {
-        throw new AgentError(`${cwd} is not in a git repository, so it cannot have a worktree`);
-      }
+      const top = attempt(cwd, ['rev-parse', '--show-toplevel']);
+      if (!top.ok) throw new AgentError(`${cwd} is not in a git repository, so it cannot have a worktree`);
       branch = `drydock/${id}`;
       const path = join(this.d.store.lib.data, 'worktrees', id);
-      execFileSync('git', ['-C', top, 'worktree', 'add', '-b', branch, path], { stdio: 'ignore' });
+      run(top.out, ['worktree', 'add', '-b', branch, path]);
       cwd = path;
     }
 

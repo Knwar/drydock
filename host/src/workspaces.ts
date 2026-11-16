@@ -14,7 +14,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type DirEntry, type Entity, type FileContent, type FileEntry, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
 import { newId } from './files.js';
-import { git, isRepo } from './git.js';
+import { defaultTarget, git, isRepo, revOf } from './git.js';
 import type { HookBus } from './hook-bus.js';
 import { isInside } from './library.js';
 import type { PackageManager } from './package-manager.js';
@@ -162,7 +162,9 @@ export class Workspaces {
 
   folderInfo(id: string): FolderInfo {
     const folder = this.get(id).props.folder;
-    if (typeof folder !== 'string') return { path: null, exists: false, git: false, branch: null, remote: null };
+    const settings = (this.get(id).props.git ?? {}) as { target?: string; landing?: 'squash' | 'merge' };
+    const landing = settings.landing ?? 'squash';
+    if (typeof folder !== 'string') return { path: null, exists: false, git: false, branch: null, remote: null, target: null, landing };
     const exists = existsSync(folder);
     const repo = exists && isRepo(folder);
     const quiet = (args: string[]) => {
@@ -172,7 +174,19 @@ export class Workspaces {
         return null;
       }
     };
-    return { path: folder, exists, git: repo, branch: repo ? quiet(['branch', '--show-current']) : null, remote: repo ? quiet(['remote', 'get-url', 'origin']) : null };
+    return { path: folder, exists, git: repo, branch: repo ? quiet(['branch', '--show-current']) : null, remote: repo ? quiet(['remote', 'get-url', 'origin']) : null, target: settings.target ?? (repo ? defaultTarget(folder) : null), landing };
+  }
+
+  /** The branch a workspace's cards land on, and how: squashed into one commit per card, or merged. */
+  setGit(id: string, s: { target?: string; landing?: 'squash' | 'merge' }): FolderInfo {
+    const w = this.get(id);
+    const folder = w.props.folder;
+    if (s.target !== undefined) {
+      if (typeof folder !== 'string' || !isRepo(folder)) throw new WorkspaceError('this workspace has no git repository yet', 'conflict');
+      if (!revOf(folder, s.target) || s.target.startsWith('-')) throw new WorkspaceError(`there is no branch ${s.target} in ${folder}`, 'not-found');
+    }
+    this.d.store.write('workspaces', w.id, { ...w.props, git: { ...((w.props.git as object) ?? {}), ...(s.target ? { target: s.target } : {}), ...(s.landing ? { landing: s.landing } : {}) } }, w.body ?? null, { kind: 'user' });
+    return this.folderInfo(id);
   }
 
   // ── its files (read-only) ──

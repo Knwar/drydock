@@ -1,0 +1,84 @@
+{
+  "access": "owner",
+  "description": "A workspace’s git settings: the branch its cards land on (target), and how (landing: squash, one commit per card; merge, a merge commit).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "target": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 250
+      },
+      "landing": {
+        "type": "string",
+        "enum": [
+          "squash",
+          "merge"
+        ]
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "exists": {
+        "type": "boolean"
+      },
+      "git": {
+        "type": "boolean"
+      },
+      "branch": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "remote": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "target": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "landing": {
+        "default": "squash",
+        "type": "string",
+        "enum": [
+          "squash",
+          "merge"
+        ]
+      }
+    },
+    "required": [
+      "path",
+      "exists",
+      "git",
+      "branch",
+      "remote",
+      "target",
+      "landing"
+    ],
+    "additionalProperties": false
+  }
+}

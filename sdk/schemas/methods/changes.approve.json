@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "Approve change sets: code merged into the repository, held notes and records applied. Each can be undone.",
+  "description": "Approve change sets: code landed on the workspace’s target branch (squashed or merged, without touching your working tree; a checkout of the target is fast-forwarded), held notes and records applied. Runs changeset.approve.before (a package may veto). Each can be undone.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",

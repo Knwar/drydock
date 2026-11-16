@@ -113,8 +113,68 @@ describe('a phase is approved together', () => {
     assert.equal(data.counts, '2 code files +2 −0');
     await d.client.call('changes.approve', { ids: data.ids });
     assert.ok(existsSync(join(repo, 'header.txt')) && existsSync(join(repo, 'footer.txt')));
-    assert.match(git('log', '--oneline', '-3'), /Drydock: Footer \(v1\)/);
+    // squashed: one commit per card on main, authored by the agent, with the card it was for
+    assert.deepEqual(git('log', '--format=%s|%an', '-2').split('\n').sort(), ['Footer|Dev (Drydock)', 'Header|Dev (Drydock)']);
+    assert.match(git('log', '-1', '--format=%B'), /Drydock-Card: cards\/[\w]+\nApproved-By: /);
     await idle();
+  });
+});
+
+describe('landing spares your checkout', () => {
+  // a card worked on and submitted (no reviewer): its change set, ready for the user
+  const work = async (title: string, file: string, text: string) => {
+    const c = await cardIn(title);
+    await d.client.call('scopes.assign', { scope: `cards/${c}`, profile: ids.Dev, role: 'worker' });
+    await d.client.call('scopes.say', { scope: `cards/${c}`, to: ids.Dev, text: `write:${file}=${text} submit: ${title}` });
+    await until(async () => ((await setOf(c))?.props.status === 'ready' ? true : null), 30_000, `${title} ready`);
+    await idle();
+    return (await setOf(c))!.id;
+  };
+  const worktrees = () => git('worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length;
+
+  it('lands on main while you are on another branch: your folder is untouched', async () => {
+    const cs = await work('Prices', 'prices.txt', 'Prices');
+    git('switch', '-q', '-c', 'mine');
+    await d.client.call('changes.approve', { ids: [cs] });
+    assert.equal(git('branch', '--show-current'), 'mine');
+    assert.ok(!existsSync(join(repo, 'prices.txt')), 'nothing written into your folder');
+    assert.equal(git('show', 'main:prices.txt'), 'Prices');
+    assert.equal(worktrees(), 1, 'the card’s worktree is gone');
+    git('switch', '-q', 'main');
+  });
+
+  it('with main checked out, your folder is brought along and your other edits kept; edits to the same file refuse it', async () => {
+    const a = await work('Hours', 'hours.txt', 'Hours');
+    writeFileSync(join(repo, 'README.md'), 'Punjab Garage, edited\n');
+    await d.client.call('changes.approve', { ids: [a] });
+    assert.equal(readFileSync(join(repo, 'hours.txt'), 'utf8'), 'Hours\n');
+    assert.equal(readFileSync(join(repo, 'README.md'), 'utf8'), 'Punjab Garage, edited\n', 'your edit is kept');
+    const b = await work('Readme', 'README.md', 'New_readme');
+    await assert.rejects(d.client.call('changes.approve', { ids: [b] }), /main is checked out in .* with uncommitted changes to README\.md: commit or stash them/);
+    assert.equal((await d.client.call('changes.get', { id: b })).changeset.props.status, 'ready', 'still waiting');
+    git('checkout', '-q', '--', 'README.md');
+    await d.client.call('changes.approve', { ids: [b] });
+    assert.equal(readFileSync(join(repo, 'README.md'), 'utf8'), 'New readme\n');
+    // undone the same way: a commit that reverses it, and your folder brought along
+    await d.client.call('changes.undo', { id: b });
+    assert.equal(readFileSync(join(repo, 'README.md'), 'utf8'), 'Punjab Garage\n');
+    assert.match(git('log', '-1', '--format=%s'), /^Undo: Readme/);
+  });
+
+  it('a workspace can land with merge commits instead; turning work down removes its worktree', async () => {
+    const info = await d.client.call('workspaces.setGit', { id: project, landing: 'merge' });
+    assert.deepEqual([info.target, info.landing], ['main', 'merge']);
+    await assert.rejects(d.client.call('workspaces.setGit', { id: project, target: 'nope' }), /there is no branch nope/);
+    const cs = await work('Map', 'map.txt', 'Map');
+    await d.client.call('changes.approve', { ids: [cs] });
+    assert.equal(git('log', '-1', '--format=%p').split(' ').length, 2, 'a merge commit');
+    assert.match(git('log', '-1', '--format=%s'), /^Merge drydock\/cards-\w+: Map$/);
+    await d.client.call('workspaces.setGit', { id: project, landing: 'squash' });
+    const no = await work('Logo', 'logo.txt', 'Logo');
+    assert.equal(worktrees(), 2);
+    await d.client.call('changes.reject', { ids: [no] });
+    assert.equal(worktrees(), 1);
+    assert.ok(git('branch', '--list', 'drydock/*').includes('drydock/cards-'), 'its branch is kept a while');
   });
 });
 

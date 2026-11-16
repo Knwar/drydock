@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "Undo an applied change set: the merge reverted, the records put back as they were.",
+  "description": "Undo an applied change set: a commit reversing it landed on the target the same way, the records put back as they were.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",

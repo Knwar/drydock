@@ -45,7 +45,7 @@ describe('starting a workspace', () => {
     assert.ok(existsSync(join(folder, '.git')));
     assert.match(readFileSync(join(folder, '.git', 'info', 'exclude'), 'utf8'), /^\.drydock\/$/m);
     assert.deepEqual(JSON.parse(readFileSync(join(folder, '.drydock', 'workspace.json'), 'utf8')), { id, name: 'Punjab Garage' });
-    assert.deepEqual(await d.client.call('workspaces.folder', { id }), { path: folder, exists: true, git: true, branch: 'main', remote: null });
+    assert.deepEqual(await d.client.call('workspaces.folder', { id }), { path: folder, exists: true, git: true, branch: 'main', remote: null, target: 'main', landing: 'squash' });
   });
 
   it('what belongs to it is kept in its folder: its cards, its feed', async () => {

@@ -100,7 +100,7 @@ describe('Phase 0 guarantees', () => {
 
   it('the catalog is readable at runtime, with schemas', async () => {
     const cat = await d.client.call('hooks.list');
-    assert.equal(cat.length, 20);
+    assert.equal(cat.length, 21);
     assert.equal(cat.find((h) => h.point === 'entity.save.before')!.kind, 'filter');
   });
 

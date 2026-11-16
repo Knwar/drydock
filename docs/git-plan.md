@@ -41,20 +41,20 @@ Agreed with the user on 16 Nov 2026. Drydock already holds an agent's code on it
 
 ## Steps
 
-### Step 1 (G1, G2, G8): one git module, landing that spares your checkout, housekeeping
+### Step 1 (G1, G2, G8): one git module, landing that spares your checkout, housekeeping (built)
 
-- [ ] `host/src/git.ts` holds every git call: no prompts (`GIT_TERMINAL_PROMPT=0`), a timeout, readable errors. It provides:
+- [x] `host/src/git.ts` holds every git call: no prompts (`GIT_TERMINAL_PROMPT=0`), a timeout, readable errors. It provides:
   - `land` and `unland` (through `git merge-tree --write-tree`, `commit-tree`, and a checked `update-ref`, or a fast-forward of the checkout that has the target);
   - `conflicts`, the target branch, and who has a branch checked out.
 
   `changes.ts` and `agents.ts` use it.
-- [ ] Each workspace has a **target branch** (default: the branch checked out when the first card starts, else `main`) and a **landing** setting (`squash` or `merge`): `workspaces.setGit`. A card's branch starts from the target, not from `HEAD`.
-- [ ] Approve lands as above. A new filter point, `changeset.approve.before`, lets a package veto it (checks, a pull request still open). Undo lands the reverse of the change the same way.
-- [ ] Housekeeping:
+- [x] Each workspace has a **target branch** (default: the branch checked out when the first card starts, else `main`) and a **landing** setting (`squash` or `merge`): `workspaces.setGit`. A card's branch starts from the target, not from `HEAD`.
+- [x] Approve lands as above. A new filter point, `changeset.approve.before`, lets a package veto it (checks, a pull request still open). Undo lands the reverse of the change the same way.
+- [x] Housekeeping:
   - landing, turning down, or undoing removes the card's worktree;
   - landed and turned-down cards' branches are deleted after 7 days;
   - `git worktree prune` runs on start.
-- Verify (`test/changes.test.ts`):
+- Verified (`test/changes.test.ts`, 9 tests):
   - a card lands on `main` while the folder is checked out on another branch, and the folder is untouched;
   - with `main` checked out and an unrelated edit, the folder is fast-forwarded and the edit kept;
   - an edit to the same file refuses, saying which file;

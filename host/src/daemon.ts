@@ -126,6 +126,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   watcher.start();
   workspaces.mountAll();
   scopes.prune();
+  // worktrees and branches that closed work left behind
+  try {
+    changes.housekeep();
+  } catch (e) {
+    log('git housekeeping failed', { error: String(e) });
+  }
 
   const server = new ApiServer(auth, services, join(lib.data, 'log'), log, opts.webPort);
   const port = await server.listen(opts.port ?? readConfig(env).port ?? DEFAULT_PORT);

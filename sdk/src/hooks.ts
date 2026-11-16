@@ -74,6 +74,8 @@ export const HOOK_POINTS = {
     z.object({ session: z.string(), agent: z.string(), ok: z.boolean(), usage: z.object({ inputTokens: z.number(), outputTokens: z.number() }).optional() }),
   ),
 
+  'changeset.approve.before': point('filter', 'Before a change set the user approved is applied (its code landed, its held records written). Veto to keep it waiting, saying why (a check still running, a pull request still open).', z.object({ changeset: Entity, caller: Caller })),
+
   'tool.call.before': point('filter', 'Before a tool is called, by a package or an agent. Return changed args or veto.', z.object({ tool: z.string(), args: z.unknown(), caller: Caller })),
   'tool.call.after': point('event', 'A tool was called.', z.object({ tool: z.string(), args: z.unknown(), ok: z.boolean(), error: z.string().optional(), caller: Caller })),
 

@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "Turn change sets down: held edits dropped, the branch kept.",
+  "description": "Turn change sets down: held edits dropped, the worktree removed, the branch kept for a week.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
