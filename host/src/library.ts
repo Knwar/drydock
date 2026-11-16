@@ -126,7 +126,7 @@ export function setupLibrary(folder: string, env: NodeJS.ProcessEnv = process.en
   for (const dir of LAYOUT) mkdirSync(join(root, dir), { recursive: true });
   const lib = libraryPaths(root);
 
-  if (!existsSync(lib.file)) writeLibraryFile(lib, { id: randomUUID(), name: basename(root), hostApi: HOST_API_VERSION, packages: {}, theme: null, schemaVersions: {} });
+  if (!existsSync(lib.file)) writeLibraryFile(lib, { id: randomUUID(), name: basename(root), hostApi: HOST_API_VERSION, packages: {}, theme: null, schemaVersions: {}, backup: { remote: null, daily: false, last: null } });
   const gitignore = join(root, '.gitignore');
   if (!existsSync(gitignore)) writeFileSync(gitignore, '# derived data and logs; rebuilt from the files\n.drydock/\n');
   if (!isRepo(root) && hasGit()) {

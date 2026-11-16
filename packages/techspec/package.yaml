@@ -13,7 +13,7 @@
 # reviewer handed the spec without its memory; and when a phase is done, a
 # fresh reviewer lists where the code drifted from the spec.
 name: techspec
-version: 0.2.0
+version: 0.2.1
 description: Technical specs and their decisions, written by the architect, reviewed, and approved before work is planned.
 hostApi: ">=0.1 <1"
 
@@ -24,7 +24,7 @@ collections:
 
 capabilities:
   collections:
-    read: [specs, spec_decisions, spec_settings, workspaces, sessions, assignments, agent_profiles, skills, plans, phases, cards]
+    read: [specs, spec_decisions, spec_settings, workspaces, sessions, assignments, agent_profiles, skills, plans, phases, cards, changesets]
     write: [specs, spec_decisions, spec_settings]
   post: true
   # the fresh reading: the spec alone, to a model with no tools

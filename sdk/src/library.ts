@@ -26,5 +26,15 @@ export const LibraryFile = z.object({
   theme: z.string().nullable().default(null),
   /** schema version per collection, after migrations */
   schemaVersions: z.record(z.string(), z.number().int()).default({}),
+  /** the library backed up to a remote of the user's (with the machine's git sign-in): where, whether daily, and how the last one went */
+  backup: z
+    .object({
+      remote: z.string().nullable().default(null),
+      daily: z.boolean().default(false),
+      last: z.object({ at: z.string(), ok: z.boolean(), message: z.string(), commit: z.string().nullable() }).nullable().default(null),
+    })
+    .default({ remote: null, daily: false, last: null }),
 });
 export type LibraryFile = z.infer<typeof LibraryFile>;
+export const BackupInfo = LibraryFile.shape.backup.unwrap();
+export type BackupInfo = z.infer<typeof BackupInfo>;

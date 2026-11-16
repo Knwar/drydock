@@ -25,6 +25,7 @@ import { policyOf, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
 import { readLibraryFile, writeConfig, writeLibraryFile } from './library.js';
+import { BackupError, type Backup } from './backup.js';
 
 export interface Services {
   store: Store;
@@ -45,6 +46,7 @@ export interface Services {
   changes: Changes;
   workspaces: Workspaces;
   pm: Pm;
+  backup: Backup;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -670,6 +672,21 @@ Answer with one JSON object and nothing else:
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
   'workspaces.setGit': ({ id, target, landing, push }, _p, s) => workspaceCall(() => s.workspaces.setGit(id, { target, landing, push })),
+  'library.backup': (_params, _p, s) => s.backup.info(),
+  'library.setBackup': ({ remote, daily }, _p, s) => {
+    try {
+      return s.backup.set(remote, daily);
+    } catch (e) {
+      throw e instanceof BackupError ? new Fault(ErrorCode.InvalidParams, e.message) : e;
+    }
+  },
+  'library.backupNow': (_params, _p, s) => {
+    try {
+      return s.backup.now();
+    } catch (e) {
+      throw e instanceof BackupError ? new Fault(ErrorCode.Conflict, e.message) : e;
+    }
+  },
   'workspaces.code': ({ id }, _p, s) => workspaceCall(() => s.workspaces.code(id)),
   'workspaces.checks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.checks(id)),
   'workspaces.setChecks': ({ id, ...c }, _p, s) => workspaceCall(() => s.workspaces.setChecks(id, c)),

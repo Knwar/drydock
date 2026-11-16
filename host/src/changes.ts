@@ -586,6 +586,8 @@ export class Changes {
       const marks = ((ws?.props.git as { milestones?: Record<string, unknown> } | undefined)?.milestones ?? {}) as Record<string, unknown>;
       if (!ws || marks[phase]) continue;
       const scopes = this.d.scopes();
+      // a card's phase is often a record's id (Plan's phases): its name is what people read
+      const label = String(this.d.store.index.get('phases', phase)?.props.name ?? phase);
       const commits = all.map((c) => (c.props.undo as Undo | undefined)?.merge).filter(Boolean) as string[];
       const repo = all.find((c) => c.props.repo)?.props.repo as string | undefined;
       let tag: string | null = null;
@@ -593,15 +595,15 @@ export class Changes {
       if (repo && commits.length) {
         const order = commits.map((c) => ({ c, n: Number(attempt(repo, ['rev-list', '--count', c])) })).sort((a, b) => a.n - b.n);
         range = `${order[0].c.slice(0, 9)}^..${order.at(-1)!.c.slice(0, 9)}`;
-        tag = `phase/${phase.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'phase'}`;
-        const t = attempt(repo, ['-c', `user.name=${this.you(repo).name}`, '-c', `user.email=${this.you(repo).email}`, 'tag', '-a', tag, order.at(-1)!.c, '-m', `${phase}: ${all.length} card${all.length === 1 ? '' : 's'}`]);
+        tag = `phase/${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'phase'}`;
+        const t = attempt(repo, ['-c', `user.name=${this.you(repo).name}`, '-c', `user.email=${this.you(repo).email}`, 'tag', '-a', tag, order.at(-1)!.c, '-m', `${label}: ${all.length} card${all.length === 1 ? '' : 's'}`]);
         if (!t.ok) tag = null;
       }
       const lines = all.map((c) => `- **${scopes.title(String(c.props.scope))}**: ${String(c.props.summary ?? '').split('\n')[0]}`);
       const name = String(ws.props.name);
-      const note = `Releases/${name.replace(/[\\/:*?"<>|#^[\]]+/g, ' ').trim()}/${phase.replace(/[\\/:*?"<>|#^[\]]+/g, ' ').trim()}`;
-      this.d.store.write('notes', note, {}, `# ${name}: ${phase}\n\n${lines.join('\n')}\n${range ? `\nCommits: \`${range}\`${tag ? ` · tag \`${tag}\`` : ''}\n` : ''}`, { kind: 'daemon' });
-      this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `${phase} landed: ${all.length} card${all.length === 1 ? '' : 's'}`, card: { package: null, kind: 'text', data: { title: `${phase} landed`, body: `${lines.join('\n')}\n\n${range ? `Commits \`${range}\`${tag ? `, tagged \`${tag}\`` : ''}. ` : ''}Release notes: [[${note}]]` } } });
+      const note = `Releases/${name.replace(/[\\/:*?"<>|#^[\]]+/g, ' ').trim()}/${label.replace(/[\\/:*?"<>|#^[\]]+/g, ' ').trim()}`;
+      this.d.store.write('notes', note, {}, `# ${name}: ${label}\n\n${lines.join('\n')}\n${range ? `\nCommits: \`${range}\`${tag ? ` · tag \`${tag}\`` : ''}\n` : ''}`, { kind: 'daemon' });
+      this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `${label} landed: ${all.length} card${all.length === 1 ? '' : 's'}`, card: { package: null, kind: 'text', data: { title: `${label} landed`, body: `${lines.join('\n')}\n\n${range ? `Commits \`${range}\`${tag ? `, tagged \`${tag}\`` : ''}. ` : ''}Release notes: [[${note}]]` } } });
       this.d.store.write('workspaces', ws.id, { ...ws.props, git: { ...((ws.props.git as object) ?? {}), milestones: { ...marks, [phase]: { tag, range, note, at: new Date().toISOString() } } } }, ws.body ?? null, { kind: 'daemon' });
     }
   }

@@ -11,6 +11,7 @@ import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
 import { ChangeItem, ChecksSettings } from './changes.js';
+import { BackupInfo } from './library.js';
 import { CodeInfo, DirEntry, FileContent, FileEntry, FolderChoice, FolderInfo, FolderSuggestion, ProposedMember, WorkspaceState } from './workspaces.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
@@ -326,6 +327,9 @@ export const METHODS = {
   'workspaces.folder': m('owner', 'A workspace’s folder: whether it is there, and its git branch and remote.', z.object({ id: EntityId }), FolderInfo),
   'workspaces.setFolder': m('owner', 'Give a workspace a folder, or point it at where its folder moved. What it holds moves with it.', z.object({ id: EntityId, path: z.string().min(1), create: z.boolean().default(false) }), Entity),
   'workspaces.setGit': m('owner', 'A workspace’s git settings: the branch its cards land on (target), how (landing: squash, one commit per card; merge, a merge commit), and whether a package you approved with the push capability may push its branches (push).', z.object({ id: EntityId, target: z.string().min(1).max(250).optional(), landing: z.enum(['squash', 'merge']).optional(), push: z.boolean().optional() }), FolderInfo),
+  'library.backup': m('owner', 'Where the library is backed up (a git remote of yours), whether daily, and how the last backup went.', z.object({}).default({}), BackupInfo),
+  'library.setBackup': m('owner', 'Back the library up to a git remote of yours (null: nowhere), on demand and, with daily, every day. Your notes and records go there: use a private repository.', z.object({ remote: z.string().max(2000).nullable(), daily: z.boolean().default(false) }), BackupInfo),
+  'library.backupNow': m('owner', 'Commit the library’s history and push it to the backup remote now (the machine’s git sign-in; never forced).', z.object({}).default({}), BackupInfo),
   'workspaces.code': m('owner', 'A workspace’s code, for its Code tab: the target and landing, your folder’s branch and uncommitted files, every branch (its card or pull request, ahead/behind, conflicts), and the target’s last 40 commits with the cards they came from.', z.object({ id: EntityId }), CodeInfo),
   'workspaces.checks': m('owner', 'The checks a workspace runs on each version of a card (setup once per worktree, then each check), and whether a failure blocks approval.', z.object({ id: EntityId }), ChecksSettings),
   'workspaces.setChecks': m('owner', 'Save a workspace’s checks. Only saved checks ever run.', z.object({ id: EntityId }).merge(ChecksSettings), ChecksSettings),

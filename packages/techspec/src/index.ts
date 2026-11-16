@@ -211,7 +211,9 @@ async function specContext(ctx: any, spec: any, profile: string | null): Promise
     if (settled.length) lines.push('Settled: its author contested these, and they are not raised again (the user may reopen one):', ...settled.map((f) => `${findingLine(f)}. Author: ${f.answer?.why ?? ''}`));
   } else if (spec.props.status === 'approved' && !mine && spec.props.driftDue) {
     const due = spec.props.driftDue;
-    lines.push(`You are asked for a drift check: the phase "${due.name}" is done. Read the spec and its decisions, then the code that phase changed (its cards: ${(due.cards ?? []).join('; ') || 'see the board'}). Record only where the code differs from the spec, with techspec.drift: missing (described, not built), incomplete (a data shape missing fields), shortcut (hard-coded where the spec asks for logic), diverged (another pattern or library than the spec chose). An empty list when nothing differs. Do not change the code or the spec.`);
+    const commits: string[] = due.commits ?? [];
+    const where = commits.length ? ` Its commits on ${due.target ?? 'the target'}, one per card as they landed: ${commits.join(', ')} (\`git show <commit>\` for each, or \`git diff ${commits[0]}^..${commits.at(-1)}\` for them all when nothing else landed between).` : '';
+    lines.push(`You are asked for a drift check: the phase "${due.name}" is done. Read the spec and its decisions, then the code that phase changed (its cards: ${(due.cards ?? []).join('; ') || 'see the board'}).${where} Record only where the code differs from the spec, with techspec.drift: missing (described, not built), incomplete (a data shape missing fields), shortcut (hard-coded where the spec asks for logic), diverged (another pattern or library than the spec chose). An empty list when nothing differs. Do not change the code or the spec.`);
   }
   const text = String(spec.props.text ?? '');
   if (text.length > WHOLE_TEXT) lines.push(`Its text is long (${text.length.toLocaleString('en')} characters). Its sections: ${sections(text).map((x) => x.heading).join('; ')}. Read and revise it a section at a time (section, in techspec.read and techspec.write).`);
@@ -277,7 +279,13 @@ async function driftDue(ctx: any, phase: any): Promise<void> {
   const spec = planned.find((s: any) => s.props.planned === phase.props.plan) ?? newest(planned);
   if (!spec) return;
   const cards = (await ctx.host.query('cards', { phase: phase.id }, { limit: 200 })).map((c: any) => String(c.props.title));
-  const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, driftDue: { phase: phase.id, name: phase.props.name, cards } }, ifHash: spec.hash });
+  // the phase's own commits, as they landed on the target: the checker reads exactly those, not a search
+  const landed = (await ctx.host.query('changesets', { phase: phase.id }, { limit: 200 }))
+    .filter((c: any) => c.props.status === 'applied' && c.props.undo?.merge)
+    .sort((a: any, b: any) => String(a.props.appliedAt ?? '').localeCompare(String(b.props.appliedAt ?? '')));
+  const commits = landed.map((c: any) => String(c.props.undo.merge).slice(0, 12));
+  const target = landed[0]?.props.target ? String(landed[0].props.target) : null;
+  const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, driftDue: { phase: phase.id, name: phase.props.name, cards, ...(commits.length ? { commits, target } : {}) } }, ifHash: spec.hash });
   const reviewer = (await teamOf(ctx, ws)).find((m) => m.role === 'reviewer' && m.profile !== spec.props.author);
   await post(ctx, ws, `${phase.props.name} is done: its code is checked against the tech spec "${spec.props.title}"`, {
     wake: `${phase.props.name} is done. Have the code it changed checked against the tech spec "${spec.props.title}" (specs/${saved.id}): ${reviewer ? `delegate to ${reviewer.name}` : 'delegate to an agent of the team who did not write the spec'} (scope specs/${saved.id}, fresh: true) with the task "Drift check for ${phase.props.name}". It records what differs with techspec.drift.`,

@@ -1,0 +1,86 @@
+{
+  "access": "owner",
+  "description": "Back the library up to a git remote of yours (null: nowhere), on demand and, with daily, every day. Your notes and records go there: use a private repository.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "remote": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 2000
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "daily": {
+        "default": false,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "remote"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "remote": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "daily": {
+        "default": false,
+        "type": "boolean"
+      },
+      "last": {
+        "default": null,
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "message": {
+                "type": "string"
+              },
+              "commit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "at",
+              "ok",
+              "message",
+              "commit"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "remote",
+      "daily",
+      "last"
+    ],
+    "additionalProperties": false
+  }
+}

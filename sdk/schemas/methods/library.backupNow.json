@@ -1,0 +1,68 @@
+{
+  "access": "owner",
+  "description": "Commit the library’s history and push it to the backup remote now (the machine’s git sign-in; never forced).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "remote": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "daily": {
+        "default": false,
+        "type": "boolean"
+      },
+      "last": {
+        "default": null,
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "message": {
+                "type": "string"
+              },
+              "commit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "at",
+              "ok",
+              "message",
+              "commit"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "remote",
+      "daily",
+      "last"
+    ],
+    "additionalProperties": false
+  }
+}

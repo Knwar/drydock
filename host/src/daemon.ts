@@ -20,6 +20,7 @@ import { Skills } from './skills.js';
 import { Profiles } from './profiles.js';
 import { Home } from './home.js';
 import { Scopes } from './scopes.js';
+import { Backup } from './backup.js';
 import { Changes } from './changes.js';
 import { policyOf } from './providers.js';
 import { ApiServer } from './server.js';
@@ -117,7 +118,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   let watcher: Watcher | null = null;
   const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, log });
   const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log });
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, pm, startedAt: Date.now(), kick };
+  // the library backed up to the user's remote, daily when they ask
+  const backup = new Backup(lib, log);
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();
@@ -127,6 +130,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   workspaces.mountAll();
   scopes.prune();
   // worktrees and branches that closed work left behind
+  backup.start();
   try {
     changes.housekeep();
   } catch (e) {
@@ -166,6 +170,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       stopping ??= (async () => {
         clearInterval(tick);
         clearInterval(rescan);
+        backup.stop();
         agents.stopAll();
         watcher?.stop();
         ext.stop();

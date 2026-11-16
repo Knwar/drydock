@@ -1,6 +1,6 @@
 # Git: changes you can see, review and trust
 
-Agreed with the user on 16 Nov 2026. Drydock already holds an agent's code on its own branch until you approve it (`host/src/changes.ts`, see `docs/home-plan.md` H4). This plan makes that safe for a developer's own checkout and easy to follow. It adds a pull-request review inside Drydock, checks on every submit, early conflicts, readable history, a GitHub package, and milestones as tags.
+Agreed with the user on 16 Nov 2026; all six steps built the same day. Drydock already holds an agent's code on its own branch until you approve it (`host/src/changes.ts`, see `docs/home-plan.md` H4). This plan makes that safe for a developer's own checkout and easy to follow. It adds a pull-request review inside Drydock, checks on every submit, early conflicts, readable history, a GitHub package, and milestones as tags.
 
 ## What you see, and when
 
@@ -140,11 +140,14 @@ Agreed with the user on 16 Nov 2026. Drydock already holds an agent's code on it
   - at `drydock init`, a bundled package that pushes or reads a secret is installed but off, for the user to approve;
   - the package's settings card on a workspace's Settings tab: its repository and whether CI blocks landing.
 
-### Step 6 (G9, G10): milestones for Tech spec, and the library backed up
+### Step 6 (G9, G10): milestones for Tech spec, and the library backed up (built)
 
-- [ ] Tech spec's drift check gets the exact commits of the phase (the range from the milestone digest), not a search.
-- [ ] Settings › Library: back up the library to a private remote of your choice (the machine's git sign-in). *Back up now*, and daily when on. The library's history is committed first.
-- Verify: the drift wake names the range; a backup reaches a bare remote, and nothing is pushed with backup off.
+- [x] Tech spec's drift check gets the exact commits of the phase (the range from the milestone digest), not a search.
+- [x] Settings › Library: back up the library to a private remote of your choice (the machine's git sign-in). *Back up now*, and daily when on. The library's history is committed first.
+- Verified:
+  - `test/backup.test.ts`: nothing is pushed until a remote is set; a dash-led remote is refused; the library's history, with a new note, reaches a bare remote, and the outcome is kept; cleared, the remote is removed and daily turned off.
+  - Tech spec's commits in the drift check are **not covered by a test**. Change sets are written only by Drydock, so a test would need a card run through a git workspace inside the Tech spec suite. Built (0.2.1, which now also reads `changesets`, so it needs approval again): `driftDue` keeps the phase's landed commits and target, and the checker is told them, with `git show` and `git diff` to read them.
+- Milestones name a phase by its record's name (Plan's `phases`) when a card's phase is an id.
 
 ## Where it lives
 
