@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "required": ["source"],
+  "properties": {
+    "source": { "type": "string", "description": "A source's id, from git.sources: github, or gitea:<server>" },
+    "query": { "type": "string", "description": "Only repositories whose name has this in it" }
+  }
+}

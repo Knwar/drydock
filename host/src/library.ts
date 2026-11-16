@@ -14,6 +14,8 @@ export interface HomeConfig {
   port?: number;
   /** the agent option runs use unless told otherwise */
   defaultAgent?: string | null;
+  /** where new workspaces' folders are made (and repositories cloned), on this machine: chosen once, at onboarding */
+  projects?: string;
 }
 
 export interface LibraryPaths {

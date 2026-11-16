@@ -1,0 +1,50 @@
+{
+  "access": "owner",
+  "description": "Where a new workspace’s folder would be made: in the workspaces folder, named after it (or after the repository, or folderName), with -2, -3 when the name is taken.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "name": {
+        "default": "",
+        "type": "string",
+        "maxLength": 200
+      },
+      "folderName": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "url": {
+        "type": "string",
+        "maxLength": 2000
+      }
+    }
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projects": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "folderName": {
+        "type": "string"
+      },
+      "path": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "projects",
+      "folderName",
+      "path"
+    ],
+    "additionalProperties": false
+  }
+}

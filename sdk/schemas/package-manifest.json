@@ -79,7 +79,8 @@
         "scopes": [],
         "review": [],
         "cards": [],
-        "credentials": []
+        "credentials": [],
+        "repositories": []
       },
       "type": "object",
       "properties": {
@@ -402,6 +403,25 @@
               "id",
               "title",
               "secrets"
+            ]
+          }
+        },
+        "repositories": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sources": {
+                "type": "string"
+              },
+              "list": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sources",
+              "list"
             ]
           }
         }

@@ -139,8 +139,15 @@ export const Manifest = z.object({
           }),
         )
         .default([]),
+      /**
+       * repositories the user can clone a new workspace from: \`sources\` (a tool) lists where
+       * (an account on a server: { id, label, ready, reason? }), \`list\` (a tool, given
+       * { source, query }) lists the repositories there: { name, fullName, description,
+       * private, httpUrl, sshUrl, updatedAt }
+       */
+      repositories: z.array(z.object({ sources: z.string(), list: z.string() })).default([]),
     })
-    .default({ hooks: [], slots: [], scopes: [], review: [], cards: [], credentials: [] }),
+    .default({ hooks: [], slots: [], scopes: [], review: [], cards: [], credentials: [], repositories: [] }),
   /** what it places into slots: the core's or a required package's */
   ui: z.array(Contribution).default([]),
   tools: z

@@ -28,7 +28,7 @@ import { Store } from './store.js';
 import { Watcher } from './watcher.js';
 import { Workspaces } from './workspaces.js';
 import { Pm } from './pm.js';
-import { currentLibrary, drydockHome, readConfig, setupLibrary } from './library.js';
+import { currentLibrary, drydockHome, readConfig, setupLibrary, writeConfig } from './library.js';
 
 export const DEFAULT_PORT = 7800;
 const TICK_MS = 250;
@@ -117,7 +117,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const manager = new PackageManager(lib, store, packages, bus, ext, kick, skills);
   let watcher: Watcher | null = null;
   const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, log });
-  const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log });
+  const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
   // the library backed up to the user's remote, daily when they ask
   const backup = new Backup(lib, log);
   const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, startedAt: Date.now(), kick };

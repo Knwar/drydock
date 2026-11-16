@@ -51,6 +51,7 @@ export function readManifest(dir: string): { manifest: Manifest; hash: string } 
   for (const h of m.provides.hooks) if (!h.point.startsWith(`${m.name}.`)) throw new PackageError(`provided hook ${h.point} must be named ${m.name}.<name>`);
   for (const sl of m.provides.slots) if (!sl.id.startsWith(`${m.name}.`)) throw new PackageError(`provided slot ${sl.id} must be named ${m.name}.<name>`);
   for (const c of m.provides.credentials) for (const sec of c.secrets) if (!m.capabilities.secrets.includes(sec.name)) throw new PackageError(`credentials ${c.id} lists the secret ${sec.name}, which capabilities.secrets does not`);
+  for (const r of m.provides.repositories) for (const t of [r.sources, r.list]) if (!m.tools.some((x) => x.name === t)) throw new PackageError(`repositories names the tool ${t}, which it does not have`);
   const ids = new Set<string>();
   for (const c of m.ui) {
     if (ids.has(c.id)) throw new PackageError(`two ui entries are named "${c.id}"`);
@@ -376,17 +377,19 @@ export class Packages {
   }
 
   /** Every slot that exists now, and what the started packages placed in them, in order. */
-  ui(): { slots: Slot[]; items: PlacedContribution[]; cards: (Manifest['provides']['cards'][number] & { package: string })[]; credentials: (Manifest['provides']['credentials'][number] & { package: string })[] } {
+  ui(): { slots: Slot[]; items: PlacedContribution[]; cards: (Manifest['provides']['cards'][number] & { package: string })[]; credentials: (Manifest['provides']['credentials'][number] & { package: string })[]; repositories: (Manifest['provides']['repositories'][number] & { package: string })[] } {
     const items: PlacedContribution[] = [];
     const cards: (Manifest['provides']['cards'][number] & { package: string })[] = [];
     const credentials: (Manifest['provides']['credentials'][number] & { package: string })[] = [];
+    const repositories: (Manifest['provides']['repositories'][number] & { package: string })[] = [];
     for (const p of this.loaded.values())
       if (this.active(p.name)) {
         for (const c of p.manifest!.ui) items.push({ ...c, package: p.name });
         for (const c of p.manifest!.provides.cards) cards.push({ ...c, package: p.name });
         for (const c of p.manifest!.provides.credentials) credentials.push({ ...c, package: p.name });
+        for (const r of p.manifest!.provides.repositories) repositories.push({ ...r, package: p.name });
       }
     items.sort((a, b) => a.order - b.order || a.package.localeCompare(b.package) || a.id.localeCompare(b.id));
-    return { slots: [...this.slots.values()], items, cards, credentials };
+    return { slots: [...this.slots.values()], items, cards, credentials, repositories };
   }
 }

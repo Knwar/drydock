@@ -12,7 +12,7 @@ import { Catalog, Post } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
 import { ChangeItem, ChecksSettings } from './changes.js';
 import { BackupInfo } from './library.js';
-import { CodeInfo, DirEntry, FileContent, FileEntry, FolderChoice, FolderInfo, FolderSuggestion, ProposedMember, WorkspaceState } from './workspaces.js';
+import { CodeInfo, DirEntry, FileContent, FileEntry, FolderChoice, FolderInfo, PlannedFolder, SetupStatus, FolderSuggestion, ProposedMember, WorkspaceState } from './workspaces.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -166,6 +166,8 @@ export const METHODS = {
       cards: z.array(z.object({ package: z.string(), kind: z.string(), description: z.string().optional(), schema: z.string().optional(), compact: ViewSpec, expanded: ViewSpec.optional() })),
       /** sections started packages add to Settings › Providers and secrets, for the secrets they read */
       credentials: z.array(z.object({ package: z.string(), id: z.string(), title: z.string(), description: z.string().optional(), secrets: z.array(z.object({ name: z.string(), label: z.string(), hint: z.string().optional() })) })).default([]),
+      /** where started packages offer repositories to clone a new workspace from (tools: sources, list) */
+      repositories: z.array(z.object({ package: z.string(), sources: z.string(), list: z.string() })).default([]),
     }),
   ),
   'ui.catalog': m('granted', 'The JSON of a started package’s catalog view.', z.object({ package: z.string(), source: z.string() }), z.unknown()),
@@ -324,6 +326,9 @@ export const METHODS = {
     z.object({ name: z.string().min(1).max(200), description: z.string().max(4000).optional(), folder: FolderChoice.optional(), git: z.boolean().default(true), pm: z.boolean().default(true).describe('give it a PM, who opens its first phase (Kickoff, or Discovery for a folder with things in it)'), context: z.string().max(20_000).optional().describe('what is already known (from a conversation), handed to its PM') }),
     Entity,
   ),
+  'setup.status': m('owner', 'Where new workspaces go on this machine (null until chosen at onboarding), and a suggestion.', z.object({}).default({}), SetupStatus),
+  'setup.setProjects': m('owner', 'Choose this machine’s workspaces folder: new workspaces get a folder there, and repositories are cloned there. Made if it is not there; not /, your home folder, inside the library, or inside a git repository.', z.object({ path: z.string().min(1).max(4000) }), SetupStatus),
+  'workspaces.planFolder': m('owner', 'Where a new workspace’s folder would be made: in the workspaces folder, named after it (or after the repository, or folderName), with -2, -3 when the name is taken.', z.object({ name: z.string().max(200).default(''), folderName: z.string().max(120).optional(), url: z.string().max(2000).optional() }), PlannedFolder),
   'workspaces.update': m('owner', 'Rename a workspace or change what it is.', z.object({ id: EntityId, name: z.string().min(1).max(200).optional(), description: z.string().max(4000).optional() }), Entity),
   'workspaces.archive': m('owner', 'Archive a workspace. Runs workspace.archive.before (a package may veto), then emits workspace.archive.after.', z.object({ id: EntityId }), Entity),
   'workspaces.remove': m('owner', 'Remove an archived workspace from Drydock: its record, its PM and its team go; its folder (and what is in it) stays on disk, so it can be opened again. Agents never remove workspaces.', z.object({ id: EntityId }), z.object({ removed: z.literal(true), folder: z.string().nullable() })),

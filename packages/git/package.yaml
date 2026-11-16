@@ -7,7 +7,7 @@
 # pushed and the pull request closed with a link to the commit. Signs in with
 # the github-token and gitea-token secrets you set. See docs/git-plan.md (step 5).
 name: git
-version: 0.1.1
+version: 0.2.0
 description: Pull requests on GitHub or Gitea for a workspace's work, with their CI and review comments shown in Drydock.
 hostApi: ">=0.1 <1"
 
@@ -34,6 +34,10 @@ provides:
         - { name: github-token, label: GitHub, hint: "A fine-grained token with Pull requests: read and write, Checks and Contents: read" }
         - { name: gitea-token, label: Gitea, hint: "An access token (Settings › Applications) with repository read and write" }
 
+  # new workspaces can be cloned from your repositories on GitHub and on each Gitea server you listed
+  repositories:
+    - { sources: git.sources, list: git.repos }
+
 hooks:
   # a new version is pushed and its pull request opened or updated; landed or turned down, it is closed
   - point: entity.save.after
@@ -45,6 +49,14 @@ tools:
     ask: false
     schema: schema/tools/status.json
     description: "A change set's pull request on GitHub or Gitea: where, its number, link and state, its CI checks, its reviews and review comments."
+  - name: git.sources
+    ask: false
+    schema: schema/tools/sources.json
+    description: "Where repositories can be cloned from: GitHub, and each Gitea server listed, with whether its token is set."
+  - name: git.repos
+    ask: false
+    schema: schema/tools/repos.json
+    description: "The repositories you can reach on a source (git.sources), newest first, matching query when given: name, owner/name, description, private, and the https and ssh addresses to clone."
   - name: git.settings
     schema: schema/tools/settings.json
     description: "The user's settings: for a workspace, its server (GitHub or Gitea, and the address), its repository (owner/name) and whether CI blocks landing; for all, the Gitea servers whose remotes are recognised, and GitHub Enterprise's API address."

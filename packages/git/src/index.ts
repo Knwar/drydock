@@ -172,6 +172,23 @@ async function turnedDown(ctx: any, cs: any): Promise<void> {
 
 const BAD = ['failure', 'cancelled', 'timed_out', 'action_required'];
 
+/** A source's server: GitHub's API, or a listed Gitea server's. */
+async function sourceOf(ctx: any, source: string): Promise<{ kind: Kind; api: string; label: string }> {
+  const g = await global(ctx);
+  if (source === 'github') return { kind: 'github', api: g.githubApi || 'https://api.github.com', label: 'GitHub' };
+  const server = strip(source.replace(/^gitea:/, ''));
+  if (!source.startsWith('gitea:') || !g.giteaServers.includes(server)) fail(`there is no source ${source}`);
+  return { kind: 'gitea', api: `${server}/api/v1`, label: `Gitea · ${hostOf(server)}` };
+}
+
+const hasSecret = async (ctx: any, name: string) => {
+  try {
+    return !!(await ctx.host.secret(name));
+  } catch {
+    return false;
+  }
+};
+
 export default {
   hooks: {
     async 'entity.save.after'(event: any, ctx: any) {
@@ -214,6 +231,32 @@ export default {
   },
 
   tools: {
+    /** Where a new workspace can be cloned from: GitHub, and each Gitea server listed; ready when its token is set. */
+    async sources(_args: any, ctx: any) {
+      const g = await global(ctx);
+      const gh = await hasSecret(ctx, 'github-token');
+      const gt = await hasSecret(ctx, 'gitea-token');
+      const why = (label: string) => `add the ${label} token under Settings › Providers and secrets › Git integration`;
+      return [
+        { id: 'github', label: 'GitHub', ready: gh, ...(gh ? {} : { reason: why('GitHub') }) },
+        ...g.giteaServers.map((s) => ({ id: `gitea:${s}`, label: `Gitea · ${hostOf(s)}`, ready: gt, ...(gt ? {} : { reason: why('Gitea') }) })),
+      ];
+    },
+
+    /** The repositories you can reach on a source, newest first: what the new-workspace form lists to clone from. */
+    async repos(args: any, ctx: any) {
+      const src = await sourceOf(ctx, str(args?.source));
+      const query = str(args?.query).toLowerCase();
+      const raw: any[] =
+        src.kind === 'github'
+          ? await call(ctx, 'github', src.api, 'GET', '/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member')
+          : ((await call(ctx, 'gitea', src.api, 'GET', `/repos/search?limit=50&sort=updated&order=desc${query ? `&q=${encodeURIComponent(query)}` : ''}`))?.data ?? []);
+      return raw
+        .filter((r) => !query || String(r.full_name ?? r.name).toLowerCase().includes(query))
+        .slice(0, 100)
+        .map((r) => ({ name: String(r.name), fullName: String(r.full_name ?? r.name), description: String(r.description ?? ''), private: !!r.private, httpUrl: String(r.clone_url ?? ''), sshUrl: String(r.ssh_url ?? ''), updatedAt: String(r.updated_at ?? '') }));
+    },
+
     /** What the pull-request page shows: the pull request on its server, its CI, its reviews and review comments. */
     async status(args: any, ctx: any) {
       const known = await ctx.host.get('git_prs', str(args?.changeset));

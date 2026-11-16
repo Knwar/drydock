@@ -2,6 +2,7 @@
 // daily. Your notes and records go there, so it should be a private repository.
 import { useEffect, useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
+import { ProjectsFolder } from './WorkspaceStart';
 
 export function LibraryBackup() {
   const info = useQuery(() => api.call('library.backup', {}), [], []);
@@ -20,7 +21,8 @@ export function LibraryBackup() {
   const act = (fn: () => Promise<unknown>) => (setBusy(true), fn().then(() => (setError(null), info.reload()), (e) => setError(message(e))).finally(() => setBusy(false)));
   const last = info.data.last;
   return (
-    <div className="page">
+    <div className="page stack" style={{ gap: 16 }}>
+      <ProjectsFolder />
       <section className="card stack" style={{ maxWidth: 720 }}>
         <b>Back up the library</b>
         <span className="muted" style={{ fontSize: 13 }}>Your notes, records and boards, with their history, pushed to a git remote of yours with this computer’s own git sign-in. Use a private repository. Drydock never forces a push.</span>

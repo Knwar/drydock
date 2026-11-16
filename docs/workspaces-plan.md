@@ -89,3 +89,36 @@ Each milestone is usable on its own and ends with its own check.
 ## Not built yet
 
 - The Brief is a file, not a note: it has no links or backlinks.
+
+## The workspaces folder, and starting a workspace (16 Nov 2026)
+
+Asked for by the user: as in the previous Drydock, a folder is chosen once and new workspaces are made inside it, with no folder dialog. That works the same when Drydock runs on another computer.
+
+- **Onboarding.** On first run, before anything else, Drydock asks *Where should your workspaces live?*
+  - The suggestion is `~/Projects` when it exists, else `~/Drydock Projects`.
+  - Browsing goes through the daemon, so it is the computer Drydock runs on.
+  - Kept per machine, in Drydock's home config (`projects`), not in the library, since folders are a machine's.
+  - Changed under Settings › Library.
+  - It is made if missing. It is refused when it is `/`, the home folder, inside the library, or inside a git repository (`setup.status`, `setup.setProjects`).
+- **Starting a workspace: the source first, then its details**, since the source can fill the details in.
+  - **Start fresh:** a folder is made in the workspaces folder, named after the workspace (`punjab-garage`, then `-2` when taken). Its name can be changed with *Rename* before starting. git is on by default. Its PM starts with Kickoff.
+  - **Clone a repository:**
+    - From a source a package offers (`provides.repositories`; the git package offers GitHub and each Gitea server listed, ready once its token is set): a searchable list of your repositories, newest first, with private ones marked.
+    - Or **a git address**.
+    - Over HTTPS or SSH, remembered in the browser. Cloning uses the computer's own git sign-in.
+    - Picking a repository fills the name (`punjab-garage` → *Punjab Garage*) and the description from the repository. Anything you have typed yourself is kept.
+    - It goes into the workspaces folder, named after the repository. Its PM starts with Discovery.
+  - **A folder on this computer:** tucked away, for a project already there. It uses the in-page browser, never a system dialog.
+  - **Name** is required. **What it is** is optional ("leave it empty and the PM asks you").
+  - The folder each choice will use is shown before starting (`workspaces.planFolder`).
+  - `workspaces.create` takes `new` and `clone` without a path (then in the workspaces folder, optionally `folderName`), and is refused until a workspaces folder is chosen.
+  - The main agent's suggested-workspace card uses the same choices.
+- **No system folder dialogs** anywhere in the shell now. A moved folder is pointed at with the in-page browser too. (`fs.pick` stays in the API, unused.)
+- Tested (`test/workspaces.test.ts`, `test/git-package.test.ts`, `host/src/packages.test.ts`):
+  - refused before a folder is chosen; the library and relative paths refused;
+  - fresh, `-2` and a renamed folder;
+  - a clone named after its repository;
+  - your repositories listed from a fake GitHub and a fake Gitea, with search and an unknown source refused;
+  - a manifest naming a tool it lacks refused.
+
+  In the browser, on a scratch daemon: onboarding, then *Clone a repository* from GitHub. Picking `kanwar/punjab-garage` filled in *Punjab Garage* and its description.

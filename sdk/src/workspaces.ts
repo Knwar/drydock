@@ -91,11 +91,19 @@ export type WorkspaceDraft = z.infer<typeof WorkspaceDraft>;
 export const FolderChoice = z.discriminatedUnion('mode', [
   /** a folder that is already there */
   z.object({ mode: z.literal('existing'), path: z.string().min(1) }),
-  /** a new folder, made at path */
-  z.object({ mode: z.literal('new'), path: z.string().min(1) }),
-  /** a git repository cloned into path (which must not exist yet) */
-  z.object({ mode: z.literal('clone'), path: z.string().min(1), url: z.string().min(1).max(2000) }),
+  /** a new folder, made at path; without one, in the workspaces folder, named folderName (else after the workspace) */
+  z.object({ mode: z.literal('new'), path: z.string().min(1).optional(), folderName: z.string().min(1).max(120).optional() }),
+  /** a git repository cloned into path (which must not exist yet); without one, into the workspaces folder, named folderName (else after the repository) */
+  z.object({ mode: z.literal('clone'), path: z.string().min(1).optional(), folderName: z.string().min(1).max(120).optional(), url: z.string().min(1).max(2000) }),
 ]);
+
+/** Where new workspaces go on this machine (chosen at onboarding), and a suggestion when none is chosen yet. */
+export const SetupStatus = z.object({ projects: z.string().nullable(), suggested: z.string() });
+export type SetupStatus = z.infer<typeof SetupStatus>;
+
+/** Where a new workspace's folder would be made: its path, inside the workspaces folder, named so it is free. */
+export const PlannedFolder = z.object({ projects: z.string().nullable(), folderName: z.string(), path: z.string().nullable() });
+export type PlannedFolder = z.infer<typeof PlannedFolder>;
 export type FolderChoice = z.infer<typeof FolderChoice>;
 
 export const FolderInfo = z.object({

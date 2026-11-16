@@ -140,6 +140,39 @@ describe('other folders', () => {
   });
 });
 
+describe('the workspaces folder', () => {
+  it('is chosen once (onboarding); new workspaces get a folder there, named after them and free, fresh or cloned', async () => {
+    assert.equal((await d.client.call('setup.status', {})).projects, null);
+    await assert.rejects(d.client.call('workspaces.create', { name: 'Early', folder: { mode: 'new' } }), /choose where workspaces go first/);
+    await assert.rejects(d.client.call('setup.setProjects', { path: box.library }), /cannot sit inside the Drydock library/);
+    await assert.rejects(d.client.call('setup.setProjects', { path: 'relative/place' }), /full path/);
+    const projects = join(box.dir, 'Drydock Projects');
+    assert.deepEqual((await d.client.call('setup.setProjects', { path: projects })).projects, projects);
+    assert.ok(existsSync(projects), 'made');
+    assert.deepEqual(await d.client.call('workspaces.planFolder', { name: 'Punjab Garage' }), { projects, folderName: 'punjab-garage', path: join(projects, 'punjab-garage') });
+    // fresh: no folder given, one is made, and a second of the same name gets -2
+    const a = await d.client.call('workspaces.create', { name: 'Punjab Garage', folder: { mode: 'new' } });
+    assert.equal(a.props.folder, join(projects, 'punjab-garage'));
+    assert.equal(git(join(projects, 'punjab-garage'), 'branch', '--show-current'), 'main', 'git set up');
+    assert.equal((await d.client.call('workspaces.planFolder', { name: 'Punjab Garage' })).folderName, 'punjab-garage-2');
+    const b = await d.client.call('workspaces.create', { name: 'Punjab Garage', folder: { mode: 'new', folderName: 'Garage Two' } });
+    assert.equal(b.props.folder, join(projects, 'garage-two'));
+    // cloned: named after the repository
+    const origin = join(box.dir, 'shop-api.git');
+    git(box.dir, 'init', '-q', '--bare', origin);
+    const seed = join(box.dir, 'seed');
+    mkdirSync(seed);
+    git(seed, 'init', '-q', '-b', 'main');
+    writeFileSync(join(seed, 'README.md'), '# Shop API\n');
+    git(seed, 'add', '-A');
+    git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'start');
+    git(seed, 'push', '-q', origin, 'main');
+    const c = await d.client.call('workspaces.create', { name: 'Shop API', folder: { mode: 'clone', url: origin } });
+    assert.equal(c.props.folder, join(projects, 'shop-api'));
+    assert.equal(readFileSync(join(projects, 'shop-api', 'README.md'), 'utf8'), '# Shop API\n');
+  });
+});
+
 describe('projects from before', () => {
   const old = new Sandbox();
   after(() => old.cleanup());

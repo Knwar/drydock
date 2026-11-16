@@ -439,13 +439,38 @@
           ],
           "additionalProperties": false
         }
+      },
+      "repositories": {
+        "default": [],
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "package": {
+              "type": "string"
+            },
+            "sources": {
+              "type": "string"
+            },
+            "list": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "package",
+            "sources",
+            "list"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "required": [
       "slots",
       "items",
       "cards",
-      "credentials"
+      "credentials",
+      "repositories"
     ],
     "additionalProperties": false
   }

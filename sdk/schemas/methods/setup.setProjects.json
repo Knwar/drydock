@@ -1,0 +1,38 @@
+{
+  "access": "owner",
+  "description": "Choose this machine’s workspaces folder: new workspaces get a folder there, and repositories are cloned there. Made if it is not there; not /, your home folder, inside the library, or inside a git repository.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "path"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projects": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "suggested": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "projects",
+      "suggested"
+    ],
+    "additionalProperties": false
+  }
+}

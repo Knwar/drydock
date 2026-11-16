@@ -17,6 +17,7 @@ import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
 import { ChevronDown, ChevronRight, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, Settings, SquareKanban } from 'lucide-react';
 import { fill } from '../lib/template';
 import { WorkspaceCode } from './WorkspaceCode';
+import { useWorkspaceSource } from './WorkspaceStart';
 import { WorkspaceFiles } from './WorkspaceFiles';
 
 const active = () => api.call('entities.query', { collection: 'workspaces', where: { status: 'active' }, limit: 100 });
@@ -162,116 +163,6 @@ export function FolderPicker({ start, onPick, pickLabel, note }: { start?: strin
   );
 }
 
-const slug = (s: string) => s.trim().replace(/[/\\:]+/g, '-').replace(/\s+/g, ' ');
-const repoName = (url: string) => url.replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).pop() ?? '';
-
-/** This computer's own folder dialog (Finder), run by the daemon; null when cancelled, undefined where there is none. */
-async function pickNative(prompt: string, start?: string | null): Promise<string | null | undefined> {
-  const r = await api.call('fs.pick', { prompt, ...(start ? { start } : {}) });
-  return r.supported ? r.path : undefined;
-}
-
-/**
- * Where a new workspace's folder comes from: a folder on this computer (the
- * user's project, or a new one made in the dialog), or a git repository cloned
- * into one. Chosen with the computer's own folder dialog; the in-page browser
- * where there is none.
- */
-function useFolderChoice(name: string, initial?: FolderSuggestion) {
-  const id = useId();
-  const [mode, setMode] = useState<'folder' | 'clone'>(initial?.mode === 'clone' ? 'clone' : 'folder');
-  const [folder, setFolder] = useState<string | null>(initial?.mode !== 'clone' && initial?.path ? initial.path : null);
-  const [parent, setParent] = useState<string | null>(initial?.mode === 'clone' && initial.path ? initial.path : null);
-  const [folderName, setFolderName] = useState('');
-  const [url, setUrl] = useState(initial?.url ?? '');
-  const [gitOn, setGitOn] = useState(true);
-  const [browsing, setBrowsing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const fname = folderName || repoName(url);
-  const target = mode === 'folder' ? folder : parent;
-  // what is there: inside a project already? empty?
-  const info = useQuery(() => (target ? api.call('fs.list', { path: target }) : Promise.resolve(null)), [target]).data ?? null;
-  const path = mode === 'folder' ? folder : parent && fname ? `${parent}/${fname}` : null;
-  // a folder inside a project: the project itself is almost always what is meant
-  const inside = mode === 'folder' && info?.repo && info.repo !== folder ? info.repo : null;
-  const inRepo = mode === 'clone' ? (info?.repo ?? null) : null;
-  const choice: FolderChoice | null = !path || inRepo || (mode === 'clone' && !url.trim()) ? null : mode === 'clone' ? { mode: 'clone', path, url: url.trim() } : { mode: 'existing', path };
-  const choose = async () => {
-    setError(null);
-    try {
-      const got = await pickNative(mode === 'folder' ? 'Choose the workspace’s folder: your project, or a new one (New Folder)' : 'Choose where to clone it', target);
-      if (got === undefined) return setBrowsing(true);
-      if (got) (mode === 'folder' ? setFolder : setParent)(got);
-    } catch (e) {
-      setError(message(e));
-    }
-  };
-  const fields = (
-    <fieldset className="stack ws-folder" style={{ gap: 10 }}>
-      <legend><b>Folder</b></legend>
-      <div className="row" role="radiogroup" aria-label="Where its folder comes from">
-        {(
-          [
-            ['folder', 'A folder on this computer'],
-            ['clone', 'Clone from git'],
-          ] as const
-        ).map(([m, label]) => (
-          <label key={m} className={`ws-mode${mode === m ? ' on' : ''}`}>
-            <input type="radio" name={`ws-mode-${id}`} checked={mode === m} onChange={() => (setMode(m), setBrowsing(false))} /> {label}
-          </label>
-        ))}
-      </div>
-      {mode === 'clone' && (
-        <label className="stack" style={{ gap: 4 }}>
-          <span>Git link</span>
-          <input className="input mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/you/app.git or git@github.com:you/app.git" />
-          <span className="muted" style={{ fontSize: 12 }}>A private repository uses this computer’s own git sign-in. Drydock never asks for a token.</span>
-        </label>
-      )}
-      <div className="row" style={{ flexWrap: 'nowrap' }}>
-        {mode === 'clone' && <span className="muted" style={{ minWidth: 70 }}>Clone into</span>}
-        <span className="mono ws-path" title={target ?? undefined}>{target ?? 'No folder chosen'}</span>
-        <button className="btn" onClick={choose}>{target ? 'Change…' : 'Choose folder…'}</button>
-      </div>
-      {mode === 'folder' && !target && <div className="muted" style={{ fontSize: 12 }}>Pick your project’s folder, or make a new one with New Folder in the dialog.</div>}
-      {mode === 'clone' && (
-        <div className="row">
-          <span className="muted" style={{ minWidth: 70 }}>Named</span>
-          <input className="input mono" style={{ flex: 1 }} value={fname} onChange={(e) => setFolderName(e.target.value)} aria-label="Folder name" />
-        </div>
-      )}
-      {browsing && (
-        <FolderPicker
-          start={target ?? undefined}
-          pickLabel={mode === 'folder' ? 'Use this folder' : 'Clone into here'}
-          note="This computer has no folder dialog Drydock can open, so browse here."
-          onPick={(p) => {
-            (mode === 'folder' ? setFolder : setParent)(p);
-            setBrowsing(false);
-          }}
-        />
-      )}
-      {inside && (
-        <div className="warn" role="alert">
-          <div>This folder is inside the project <span className="mono">{inside}</span>. A workspace is usually the whole project.</div>
-          <button className="btn primary" style={{ marginTop: 6 }} onClick={() => setFolder(inside)}>Use {inside.split('/').pop()} itself</button>
-        </div>
-      )}
-      {inRepo && <div className="warn" role="alert"><span className="mono">{inRepo}</span> is a git repository: clone into a folder outside it.</div>}
-      {mode === 'folder' && info && !inside && <div className="muted" style={{ fontSize: 13 }}>{info.empty ? 'Empty: its PM starts with Kickoff, gathering what you want.' : 'Has work in it: its PM starts with Discovery, reading it first.'}</div>}
-      {mode === 'clone' && path && !inRepo && <div className="muted" style={{ fontSize: 13 }}>Folder: <span className="mono">{path}</span></div>}
-      {mode === 'folder' && info && !info.repo && (
-        <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-          <input type="checkbox" checked={gitOn} onChange={(e) => setGitOn(e.target.checked)} style={{ marginTop: 3 }} />
-          <span>Track changes with git (needed for agents’ code to wait for your review). You can add a remote any time.</span>
-        </label>
-      )}
-      {error && <div className="error">{error}</div>}
-    </fieldset>
-  );
-  return { fields, choice, git: gitOn, mode };
-}
-
 export function NewWorkspace() {
   // a package may have asked for this workspace (an idea moved to a new one): its draft fills the form
   const [from] = useState(takePendingWorkspace);
@@ -279,7 +170,7 @@ export function NewWorkspace() {
   const [about, setAbout] = useState(from?.draft.description ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const folder = useFolderChoice(name);
+  const folder = useWorkspaceSource({ name, setName, about, setAbout });
   const ready = name.trim() && folder.choice;
 
   const start = async () => {
@@ -299,20 +190,24 @@ export function NewWorkspace() {
   };
 
   return (
-    <div className="page" style={{ maxWidth: 720 }}>
+    <div className="page" style={{ maxWidth: 760 }}>
       <h1>New workspace</h1>
-      <p className="muted">A workspace is a folder on this machine. Its board, feed and team live in the folder, under <code>.drydock/</code>.</p>
+      <p className="muted">A workspace is a project with its own folder, board, feed and team. Its records live in the folder, under <code>.drydock/</code>.</p>
       {from?.draft.context && <div className="card" style={{ padding: '10px 14px' }}>Started from <b>{from.draft.name}</b>: its PM gets what was decided on the board, drafts the Brief from it, and plans its phases once you approve the Brief.</div>}
-      <div className="stack" style={{ gap: 14, marginTop: 16 }}>
-        <label className="stack" style={{ gap: 4 }}>
-          <b>Name</b>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Punjab Garage" autoFocus />
-        </label>
-        <label className="stack" style={{ gap: 4 }}>
-          <b>What it is</b>
-          <textarea className="input" rows={3} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="A booking site for a car garage; a YouTube channel; …" />
-        </label>
+      <div className="stack" style={{ gap: 18, marginTop: 16 }}>
         {folder.fields}
+        <fieldset className="stack ws-source" style={{ gap: 12 }}>
+          <legend><b>About it</b></legend>
+          <label className="stack" style={{ gap: 4 }}>
+            <span>Name</span>
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={folder.mode === 'clone' ? 'From the repository, or your own' : 'e.g. Punjab Garage'} autoFocus />
+          </label>
+          <label className="stack" style={{ gap: 4 }}>
+            <span>What it is <span className="muted">(optional)</span></span>
+            <textarea className="input" rows={3} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="A booking site for a car garage; a YouTube channel; …" />
+            <span className="muted" style={{ fontSize: 12 }}>A line or two gives its PM a head start. Leave it empty and the PM asks you.</span>
+          </label>
+        </fieldset>
         {error && <div className="error">{error}</div>}
         <div className="row">
           <button className="btn primary" disabled={!ready || busy} onClick={start}>{busy ? (folder.mode === 'clone' ? 'Cloning…' : 'Starting…') : 'Start workspace'}</button>
@@ -330,7 +225,7 @@ export function WorkspaceProposalCard({ post }: { post: Post }) {
   const [about, setAbout] = useState(data.description ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const folder = useFolderChoice(name, data.folder);
+  const folder = useWorkspaceSource({ name, setName, about, setAbout, initial: data.folder });
   if (data.status !== 'proposed') {
     return (
       <article className="card hm-card" aria-label="Proposed workspace">
@@ -401,16 +296,12 @@ function FolderPanel({ w }: { w: Entity }) {
       )}
       {f?.path && !f.exists && <div className="muted">The folder was moved or deleted. Point the workspace at where it is now.</div>}
       {(!f?.path || !f.exists) && (picking ? (
-        <FolderPicker pickLabel="Use this folder" note="This computer has no folder dialog Drydock can open, so browse here." onPick={(p) => act(() => api.call('workspaces.setFolder', { id: w.id, path: p })).then(() => setPicking(false))} />
+        <FolderPicker pickLabel="Use this folder" note="Browsing the computer Drydock runs on." onPick={(p) => act(() => api.call('workspaces.setFolder', { id: w.id, path: p })).then(() => setPicking(false))} />
       ) : (
         <div className="row">
           <button
             className="btn"
-            onClick={async () => {
-              const got = await pickNative(f?.path ? `Where is ${String(w.props.name)}’s folder now?` : `Choose ${String(w.props.name)}’s folder`).catch((e) => (setError(message(e)), null));
-              if (got === undefined) setPicking(true);
-              else if (got) act(() => api.call('workspaces.setFolder', { id: w.id, path: got }));
-            }}
+            onClick={() => setPicking(true)}
           >
             {f?.path ? 'Point to its folder…' : 'Choose a folder…'}
           </button>

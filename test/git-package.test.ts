@@ -39,6 +39,13 @@ function fake(kind: 'github' | 'gitea', repo: string): Promise<Fake> {
     req.on('end', () => {
       const body = raw ? JSON.parse(raw) : null;
       const send = (status: number, out: unknown) => (res.writeHead(status, { 'content-type': 'application/json' }), res.end(JSON.stringify(out)));
+      // the repositories you can reach: GitHub's /user/repos, Gitea's /repos/search
+      if (req.url!.startsWith(`${root}/user/repos`) || req.url!.startsWith(`${root}/repos/search`)) {
+        f.calls.push({ method: req.method!, path: req.url!, body, auth: String(req.headers.authorization) });
+        if (req.headers.authorization !== auth) return send(401, { message: 'Bad credentials' });
+        const list = [{ name: repo.split('/')[1], full_name: repo, description: `The ${repo} repository`, private: true, clone_url: `${f.url}/${repo}.git`, ssh_url: `git@example:${repo}.git`, updated_at: '2026-11-01T00:00:00Z' }, { name: 'other', full_name: 'acme/other', description: null, private: false, clone_url: `${f.url}/acme/other.git`, ssh_url: 'git@example:acme/other.git', updated_at: '2026-10-01T00:00:00Z' }];
+        return send(200, kind === 'github' ? list : { ok: true, data: list });
+      }
       if (!req.url!.startsWith(`${root}/repos/${repo}/`)) return send(404, { message: `not here: ${req.url}` });
       const path = req.url!.slice(root.length + `/repos/${repo}`.length);
       f.calls.push({ method: req.method!, path, body, auth: String(req.headers.authorization) });
@@ -133,6 +140,19 @@ describe('GitHub and Gitea', () => {
     // its section on Settings › Providers and secrets: GitHub or Gitea, and a token for it
     const { credentials } = await d.client.call('ui.contributions');
     assert.deepEqual(credentials.map((c) => [c.package, c.title, c.secrets.map((s) => [s.label, s.name])]), [['git', 'Git integration', [['GitHub', 'github-token'], ['Gitea', 'gitea-token']]]]);
+  });
+
+  it('offers your repositories to clone a new workspace from: GitHub, and each Gitea server listed', async () => {
+    const { repositories } = await d.client.call('ui.contributions');
+    assert.deepEqual(repositories, [{ package: 'git', sources: 'git.sources', list: 'git.repos' }]);
+    assert.deepEqual(await tool('sources', {}), [{ id: 'github', label: 'GitHub', ready: true }, { id: `gitea:${gt.url}`, label: 'Gitea · 127.0.0.1', ready: true }]);
+    const onGitea = await tool('repos', { source: `gitea:${gt.url}` });
+    assert.deepEqual(onGitea[0], { name: 'garage', fullName: 'acme/garage', description: 'The acme/garage repository', private: true, httpUrl: `${gt.url}/acme/garage.git`, sshUrl: 'git@example:acme/garage.git', updatedAt: '2026-11-01T00:00:00Z' });
+    assert.deepEqual((await tool('repos', { source: 'github', query: 'oth' })).map((r: any) => r.fullName), ['acme/other']);
+    await assert.rejects(tool('repos', { source: 'gitea:https://nowhere.example' }), /there is no source/);
+    // these were reads, not pull requests
+    gh.calls.length = 0;
+    gt.calls.length = 0;
   });
 
   it('where a workspace does not allow pushing, nothing goes anywhere', async () => {

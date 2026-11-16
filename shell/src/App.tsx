@@ -17,6 +17,8 @@ import { AgentsView, SessionView } from './views/AgentsView';
 import { HomeView } from './views/HomeView';
 import { TagView } from './views/TagView';
 import { NewWorkspace, WorkspaceList, WorkspacePage } from './views/WorkspacesView';
+import { Onboarding } from './views/WorkspaceStart';
+import { api, useQuery } from './lib/api';
 
 export function App() {
   const route = useRoute();
@@ -34,6 +36,10 @@ export function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // first run on this machine: where workspaces go, before anything else
+  const setup = useQuery(() => api.call('setup.status', {}), []);
+  if (setup.data && !setup.data.projects) return <Onboarding suggested={setup.data.suggested} onDone={setup.reload} />;
 
   const [section, a, b] = route;
   let view;

@@ -43,11 +43,15 @@
               "path": {
                 "type": "string",
                 "minLength": 1
+              },
+              "folderName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
               }
             },
             "required": [
-              "mode",
-              "path"
+              "mode"
             ]
           },
           {
@@ -61,6 +65,11 @@
                 "type": "string",
                 "minLength": 1
               },
+              "folderName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
               "url": {
                 "type": "string",
                 "minLength": 1,
@@ -69,7 +78,6 @@
             },
             "required": [
               "mode",
-              "path",
               "url"
             ]
           }

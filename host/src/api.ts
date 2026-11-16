@@ -689,6 +689,9 @@ Answer with one JSON object and nothing else:
       throw e instanceof BackupError ? new Fault(ErrorCode.Conflict, e.message) : e;
     }
   },
+  'setup.status': (_params, _p, s) => s.workspaces.setup(),
+  'setup.setProjects': ({ path }, _p, s) => workspaceCall(() => s.workspaces.setProjects(path)),
+  'workspaces.planFolder': ({ name, folderName, url }, _p, s) => s.workspaces.planFolder(name, folderName, url),
   'workspaces.code': ({ id }, _p, s) => workspaceCall(() => s.workspaces.code(id)),
   'workspaces.checks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.checks(id)),
   'workspaces.setChecks': ({ id, ...c }, _p, s) => workspaceCall(() => s.workspaces.setChecks(id, c)),

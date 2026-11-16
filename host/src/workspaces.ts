@@ -12,7 +12,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { ChecksSettings, TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type CodeInfo, type DirEntry, type Entity, type FileContent, type FileEntry, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
+import { ChecksSettings, TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type CodeInfo, type PlannedFolder, type SetupStatus, type DirEntry, type Entity, type FileContent, type FileEntry, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
 import { newId } from './files.js';
 import { attempt, conflicts, defaultTarget, git, isRepo, revOf } from './git.js';
 import type { HookBus } from './hook-bus.js';
@@ -48,7 +48,23 @@ export interface WorkspacesDeps {
   pm: () => Pm;
   kick: () => void;
   log: (msg: string, data?: object) => void;
+  /** this machine's workspaces folder (config), and setting it */
+  projects: () => string | null;
+  setProjects: (path: string) => void;
 }
+
+/** A folder name from a workspace's or a repository's name: lower case, words joined by dashes. */
+export const folderNameOf = (s: string) =>
+  s
+    .trim()
+    .replace(/\.git$/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[-.]+|-+$/g, '')
+    .slice(0, 80) || 'workspace';
+
+/** A repository's name from its address (https, ssh, scp-like). */
+export const repoNameOf = (url: string) => url.replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).pop() ?? ''
 
 const today = () => new Date().toISOString().slice(0, 10);
 const expand = (p: string) => resolve(p.replace(/^~(?=$|\/)/, homedir()));
@@ -107,7 +123,7 @@ export class Workspaces {
   }
 
   private async prepare(choice: FolderChoice): Promise<string> {
-    const path = this.checkPath(choice.path);
+    const path = this.checkPath(choice.path!);
     if (choice.mode === 'existing') {
       if (!existsSync(path) || !statSync(path).isDirectory()) throw new WorkspaceError(`there is no folder ${path}`, 'not-found');
     } else if (choice.mode === 'new') {
@@ -347,9 +363,48 @@ export class Workspaces {
 
   // ── the workspace itself ──
 
+  // ── where workspaces go ──
+
+  setup(): SetupStatus {
+    const home = homedir();
+    const projects = join(home, 'Projects');
+    return { projects: this.d.projects(), suggested: existsSync(projects) ? projects : join(home, 'Drydock Projects') };
+  }
+
+  /** Choose this machine's workspaces folder: made if it is not there; not /, your home folder, or inside the library. */
+  setProjects(p: string): SetupStatus {
+    const path = this.checkPath(p.trim());
+    if (existsSync(path) && !statSync(path).isDirectory()) throw new WorkspaceError(`${path} is a file, not a folder`);
+    const repo = repoAbove(path);
+    if (repo) throw new WorkspaceError(`${repo} is a git repository: put the workspaces folder outside any project`, 'conflict');
+    mkdirSync(path, { recursive: true });
+    this.d.setProjects(path);
+    return this.setup();
+  }
+
+  /** Where a new workspace's folder would be made: in the workspaces folder, named after it (or the repository), free. */
+  planFolder(name: string, folderName?: string, url?: string): PlannedFolder {
+    const projects = this.d.projects();
+    const base = folderNameOf(folderName || (url ? repoNameOf(url) : '') || name);
+    if (!projects) return { projects: null, folderName: base, path: null };
+    let n = base;
+    for (let i = 2; existsSync(join(projects, n)); i++) n = `${base}-${i}`;
+    return { projects, folderName: n, path: join(projects, n) };
+  }
+
+  /** A choice with its path: given, or made in the workspaces folder. */
+  private place(choice: FolderChoice, name: string): FolderChoice & { path: string } {
+    if (choice.path) return choice as FolderChoice & { path: string };
+    const planned = this.planFolder(name, choice.mode === 'existing' ? undefined : choice.folderName, choice.mode === 'clone' ? choice.url : undefined);
+    if (!planned.path) throw new WorkspaceError('choose where workspaces go first (the workspaces folder, at onboarding or in Settings › Library)', 'conflict');
+    // (a name already taken there gets -2, -3: the form shows the path before it starts)
+    return { ...choice, path: planned.path };
+  }
+
   async create(input: { name: string; description?: string; folder?: FolderChoice; git: boolean; pm?: boolean; context?: string }, caller: Caller): Promise<Entity> {
-    if (input.folder) this.checkPath(input.folder.path);
-    const draft: WorkspaceDraft = { name: input.name.trim(), ...(input.description?.trim() ? { description: input.description.trim() } : {}), status: 'active', started: today(), ...(input.folder ? { folder: expand(input.folder.path) } : {}) };
+    if (input.folder) input = { ...input, folder: this.place(input.folder, input.name) };
+    if (input.folder) this.checkPath(input.folder.path!);
+    const draft: WorkspaceDraft = { name: input.name.trim(), ...(input.description?.trim() ? { description: input.description.trim() } : {}), status: 'active', started: today(), ...(input.folder ? { folder: expand(input.folder.path!) } : {}) };
     const out = await this.d.bus.filter('workspace.create.before', { workspace: draft, caller });
     if ('veto' in out) throw new WorkspaceError(out.veto.message, 'vetoed');
     // a filter may change its fields, not where its folder is
