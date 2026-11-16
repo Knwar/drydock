@@ -63,12 +63,18 @@ Agreed with the user on 16 Nov 2026. Drydock already holds an agent's code on it
   - undo reverses it;
   - turning down removes the worktree.
 
-### Step 2 (G4): checks on every submit
+### Step 2 (G4): checks on every submit (built)
 
-- [ ] Workspace settings: the checks (name, command), a setup command run once per worktree (`npm ci`…), and block or warn. Suggestions are detected from the project, and none runs until saved.
-- [ ] On submit, the checks run in the card's worktree, in the background, one at a time, with a 10-minute cap each. Results are kept on the change set (`checks`: version, status, each check's result and the tail of its output).
-- [ ] The reviewer agent's wake includes the results. With block on, a failed check sends the version back to the worker with the output instead of on to the user. Approve is refused while checks run or have failed.
-- Verify: a passing and a failing check on a card; blocked, then warn-only; a suggestion is never run unsaved.
+- [x] Workspace settings: the checks (name, command), a setup command run once per worktree (`npm ci`…), and block or warn. Suggestions are detected from the project, and none runs until saved.
+- [x] On submit, the checks run in the card's worktree, in the background, one at a time, with a 10-minute cap each. Results are kept on the change set (`checks`: version, status, each check's result and the tail of its output).
+- [x] The reviewer agent's wake includes the results. With block on, a failed check sends the version back to the worker with the output instead of on to the user. Approve is refused while checks run or have failed.
+- Verified (`test/changes.test.ts`):
+  - suggestions from a package.json, none saved;
+  - a failing check sends v1 back with its output;
+  - a passing one goes on;
+  - Approve is refused while checks run;
+  - warn-only lets a failure through, marked.
+- A change set's status is `checking` while its checks run (`workspaces.checks`, `setChecks`, `suggestChecks`). What a check or the setup writes into the worktree is committed with the next version unless git ignores it (`node_modules/` usually is).
 
 ### Step 3 (G3): branches kept fresh, conflicts early
 

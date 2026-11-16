@@ -178,6 +178,51 @@ describe('landing spares your checkout', () => {
   });
 });
 
+describe('checks on every version', () => {
+  const start = async (title: string, file: string) => {
+    const c = await cardIn(title);
+    await d.client.call('scopes.assign', { scope: `cards/${c}`, profile: ids.Dev, role: 'worker' });
+    await d.client.call('scopes.say', { scope: `cards/${c}`, to: ids.Dev, text: `write:${file}=${title} submit: ${title}` });
+    return c;
+  };
+  const settled = (c: string, status: string) => until(async () => ((await setOf(c))?.props.status === status ? setOf(c) : null), 30_000, `${status}`);
+
+  it('the project suggests checks; none runs until saved', async () => {
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { test: 'node --test', lint: 'eslint .', dev: 'vite' } }));
+    assert.deepEqual(await d.client.call('workspaces.suggestChecks', { id: project }), { setup: 'npm install', checks: [{ name: 'Lint', command: 'npm run lint' }, { name: 'Tests', command: 'npm run test' }], gate: 'block' });
+    assert.deepEqual((await d.client.call('workspaces.checks', { id: project })).checks, [], 'only suggested');
+    execFileSync('rm', [join(repo, 'package.json')]);
+  });
+
+  it('a version that fails a check goes back to its worker with the output; one that passes goes on; approving waits for them', async () => {
+    await d.client.call('workspaces.setChecks', { id: project, setup: 'touch .setup-ran', checks: [{ name: 'Has the file', command: 'test -f gate.txt || (echo "gate.txt is missing"; exit 1)' }, { name: 'Slow', command: 'sleep 1' }], gate: 'block' });
+    const bad = await start('No gate', 'other.txt');
+    const failed = await settled(bad, 'changes_requested');
+    const run = failed.props.checks as { status: string; results: { name: string; ok: boolean; output: string }[] };
+    assert.deepEqual([run.status, run.results.map((r) => [r.name, r.ok])], ['failed', [['Has the file', false], ['Slow', true]]]);
+    assert.match(run.results[0].output, /gate\.txt is missing/);
+    assert.ok((await feed(`cards/${bad}`)).some((p) => p.text === 'Checks failed on v1: Has the file'));
+    await idle();
+    const good = await start('Gate', 'gate.txt');
+    await settled(good, 'checking');
+    await assert.rejects(d.client.call('changes.approve', { ids: [(await setOf(good))!.id] }), /still being checked, not ready/);
+    const passed = await settled(good, 'ready');
+    assert.equal((passed.props.checks as { status: string }).status, 'passed');
+    await d.client.call('changes.approve', { ids: [passed.id] });
+    await idle();
+  });
+
+  it('a workspace that only warns lets a failing version through, marked', async () => {
+    await d.client.call('workspaces.setChecks', { id: project, setup: null, checks: [{ name: 'Never', command: 'exit 3' }], gate: 'warn' });
+    const c = await start('Warned', 'warned.txt');
+    const ready = await settled(c, 'ready');
+    assert.equal((ready.props.checks as { status: string }).status, 'failed');
+    await d.client.call('changes.approve', { ids: [ready.id] });
+    await d.client.call('workspaces.setChecks', { id: project, setup: null, checks: [], gate: 'block' });
+    await idle();
+  });
+});
+
 describe('notes', () => {
   let card: string;
 

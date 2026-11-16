@@ -12,7 +12,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type DirEntry, type Entity, type FileContent, type FileEntry, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
+import { ChecksSettings, TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type DirEntry, type Entity, type FileContent, type FileEntry, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
 import { newId } from './files.js';
 import { defaultTarget, git, isRepo, revOf } from './git.js';
 import type { HookBus } from './hook-bus.js';
@@ -175,6 +175,51 @@ export class Workspaces {
       }
     };
     return { path: folder, exists, git: repo, branch: repo ? quiet(['branch', '--show-current']) : null, remote: repo ? quiet(['remote', 'get-url', 'origin']) : null, target: settings.target ?? (repo ? defaultTarget(folder) : null), landing };
+  }
+
+  /** The checks a workspace runs on each version of a card (none until the user saves them). */
+  checks(id: string): ChecksSettings {
+    return ChecksSettings.parse(((this.get(id).props.git ?? {}) as { checks?: unknown }).checks ?? {});
+  }
+
+  setChecks(id: string, c: ChecksSettings): ChecksSettings {
+    const w = this.get(id);
+    const checks = ChecksSettings.parse(c);
+    this.d.store.write('workspaces', w.id, { ...w.props, git: { ...((w.props.git as object) ?? {}), checks } }, w.body ?? null, { kind: 'user' });
+    return checks;
+  }
+
+  /**
+   * Checks the project suggests, read from its files: package.json scripts, a
+   * Makefile, Python, Rust, Go. Only suggested: nothing runs until the user saves it.
+   */
+  suggestChecks(id: string): ChecksSettings {
+    const folder = this.get(id).props.folder;
+    const out: ChecksSettings = { setup: null, checks: [], gate: 'block' };
+    if (typeof folder !== 'string' || !existsSync(folder)) return out;
+    const has = (f: string) => existsSync(join(folder, f));
+    const read = (f: string) => {
+      try {
+        return readFileSync(join(folder, f), 'utf8');
+      } catch {
+        return '';
+      }
+    };
+    if (has('package.json')) {
+      const pm = has('pnpm-lock.yaml') ? 'pnpm' : has('yarn.lock') ? 'yarn' : has('bun.lockb') || has('bun.lock') ? 'bun' : 'npm';
+      out.setup = pm === 'npm' ? (has('package-lock.json') ? 'npm ci' : 'npm install') : pm === 'pnpm' ? 'pnpm install --frozen-lockfile' : pm === 'yarn' ? 'yarn install --frozen-lockfile' : 'bun install';
+      let scripts: Record<string, string> = {};
+      try {
+        scripts = JSON.parse(read('package.json')).scripts ?? {};
+      } catch {}
+      for (const [name, script] of [['Type check', 'typecheck'], ['Lint', 'lint'], ['Tests', 'test']] as const) if (scripts[script]) out.checks.push({ name, command: `${pm} run ${script}` });
+    }
+    const make = read('Makefile');
+    for (const [name, target] of [['Lint', 'lint'], ['Tests', 'test']] as const) if (new RegExp(`^${target}:`, 'm').test(make) && !out.checks.some((c) => c.name === name)) out.checks.push({ name, command: `make ${target}` });
+    if ((has('pyproject.toml') || has('pytest.ini') || has('setup.py')) && !out.checks.some((c) => c.name === 'Tests')) out.checks.push({ name: 'Tests', command: 'python -m pytest -q' });
+    if (has('Cargo.toml')) out.checks.push({ name: 'Rust tests', command: 'cargo test --quiet' });
+    if (has('go.mod')) out.checks.push({ name: 'Go tests', command: 'go test ./...' });
+    return out;
   }
 
   /** The branch a workspace's cards land on, and how: squashed into one commit per card, or merged. */

@@ -10,7 +10,7 @@ import { AiReview, StagedSkill } from './skills.js';
 import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
-import { ChangeItem } from './changes.js';
+import { ChangeItem, ChecksSettings } from './changes.js';
 import { DirEntry, FileContent, FileEntry, FolderChoice, FolderInfo, FolderSuggestion, ProposedMember, WorkspaceState } from './workspaces.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
@@ -325,6 +325,9 @@ export const METHODS = {
   'workspaces.folder': m('owner', 'A workspace’s folder: whether it is there, and its git branch and remote.', z.object({ id: EntityId }), FolderInfo),
   'workspaces.setFolder': m('owner', 'Give a workspace a folder, or point it at where its folder moved. What it holds moves with it.', z.object({ id: EntityId, path: z.string().min(1), create: z.boolean().default(false) }), Entity),
   'workspaces.setGit': m('owner', 'A workspace’s git settings: the branch its cards land on (target), and how (landing: squash, one commit per card; merge, a merge commit).', z.object({ id: EntityId, target: z.string().min(1).max(250).optional(), landing: z.enum(['squash', 'merge']).optional() }), FolderInfo),
+  'workspaces.checks': m('owner', 'The checks a workspace runs on each version of a card (setup once per worktree, then each check), and whether a failure blocks approval.', z.object({ id: EntityId }), ChecksSettings),
+  'workspaces.setChecks': m('owner', 'Save a workspace’s checks. Only saved checks ever run.', z.object({ id: EntityId }).merge(ChecksSettings), ChecksSettings),
+  'workspaces.suggestChecks': m('owner', 'Checks the project suggests (package.json scripts, a Makefile, Python, Rust, Go): only suggested, nothing runs until saved.', z.object({ id: EntityId }), ChecksSettings),
   'workspaces.setRemote': m('owner', 'Set up git in a workspace’s folder if needed, and set its remote (origin). Drydock never pushes on its own.', z.object({ id: EntityId, url: z.string().min(1).max(2000) }), FolderInfo),
   'workspaces.files': m('owner', 'What is in a folder of a workspace (its top folder when `path` is empty): folders first, then files, each marked when git ignores it. Read-only.', z.object({ id: EntityId, path: z.string().max(4000).default('') }), z.object({ path: z.string(), entries: z.array(FileEntry) })),
   'workspaces.readFile': m('owner', 'A file in a workspace’s folder, as text (nothing for a binary file or one over 1 MB). Read-only; changes to a workspace’s files go through review.', z.object({ id: EntityId, path: z.string().min(1).max(4000) }), FileContent),

@@ -11,10 +11,10 @@
 // the unit the package chose: the card, or every card of its phase together.
 // A comment goes back to the same worker (the lead is told), and the next
 // version shows what changed since the comment. Approving can be undone.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
-import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type Entity } from '@drydock/sdk';
+import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
 import { newId } from './files.js';
 import { defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
 import type { Home } from './home.js';
@@ -61,6 +61,29 @@ interface Undo {
 export interface GitSettings {
   target?: string;
   landing?: 'squash' | 'merge';
+  checks?: ChecksSettings;
+}
+
+// a check runs at most this long; what it printed is kept to this many characters (its end)
+const CHECK_MS = Number(process.env.DRYDOCK_CHECK_MS ?? 10 * 60_000);
+const CHECK_OUTPUT = 4000;
+
+/** Run a shell command in a folder: whether it passed, how long it took, and the end of what it printed. */
+function sh(command: string, cwd: string): Promise<{ ok: boolean; ms: number; output: string }> {
+  const started = Date.now();
+  return new Promise((done) => {
+    let out = '';
+    const child = spawn('sh', ['-c', command], { cwd, env: { ...process.env, CI: '1', GIT_TERMINAL_PROMPT: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const keep = (b: Buffer) => (out = (out + b.toString()).slice(-CHECK_OUTPUT * 2));
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    const timer = setTimeout(() => {
+      out += `\n(stopped after ${Math.round(CHECK_MS / 60_000)} min)`;
+      child.kill('SIGKILL');
+    }, CHECK_MS);
+    child.on('error', (e) => (clearTimeout(timer), done({ ok: false, ms: Date.now() - started, output: String(e.message) })));
+    child.on('close', (code) => (clearTimeout(timer), done({ ok: code === 0, ms: Date.now() - started, output: out.slice(-CHECK_OUTPUT).trim() })));
+  });
 }
 
 // closed change sets keep their branch this long, then housekeeping deletes it
@@ -248,14 +271,74 @@ export class Changes {
     const scopes = this.d.scopes();
     const worker = String(s!.props.profile);
     const reviewer = scopes.assignmentsOf(scope).find((a) => (a.props.role === 'reviewer' || a.props.role === 'senior') && a.props.profile !== worker);
-    const status = reviewer ? 'in_review' : 'ready';
-    cs = this.save(cs, { items, version, status, summary, worker, versions: [...((cs.props.versions as Version[]) ?? []), { version, commit: head, summary, at: new Date().toISOString() }] });
-    const home = this.d.home();
-    const title = scopes.title(scope);
-    home.post(scope, { author: `agent:${worker}`, authorName: this.name(worker), kind: 'card', summary: `v${version}: ${summary.split('\n')[0]}`, card: { package: null, kind: 'change', data: { changeset: cs.id, version } }, follows: `changesets/${cs.id}`, session: s!.id });
-    if (reviewer) scopes.wake(String(reviewer.props.profile), scope, `${this.name(worker)} submitted v${version} of ${title} for your review: ${summary}. Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: approve it for the user, or send it back with comments.`, true);
-    else this.ready(cs);
+    // the workspace's checks run first, on the code as submitted; then the reviewer, or the user
+    const checks = dir ? this.checksOf(scope) : null;
+    const status = checks ? 'checking' : reviewer ? 'in_review' : 'ready';
+    cs = this.save(cs, { items, version, status, summary, worker, versions: [...((cs.props.versions as Version[]) ?? []), { version, commit: head, summary, at: new Date().toISOString() }], ...(checks ? { checks: { version, status: 'running', results: [], at: new Date().toISOString() } satisfies ChecksRun } : {}) });
+    this.d.home().post(scope, { author: `agent:${worker}`, authorName: this.name(worker), kind: 'card', summary: `v${version}: ${summary.split('\n')[0]}`, card: { package: null, kind: 'change', data: { changeset: cs.id, version } }, follows: `changesets/${cs.id}`, session: s!.id });
+    if (checks) void this.runChecks(cs.id, dir!, version, checks).catch((e) => this.d.log('checks failed to run', { changeset: cs.id, error: String(e) }));
+    else this.route(cs);
     return { id: cs.id, version, status };
+  }
+
+  /** The workspace's checks, when it has any. */
+  private checksOf(scope: string): ChecksSettings | null {
+    const c = (this.workspaceOf(scope)?.props.git as GitSettings | undefined)?.checks;
+    return c?.checks?.length ? { setup: c.setup ?? null, checks: c.checks, gate: c.gate ?? 'block' } : null;
+  }
+
+  /** A version that passed its checks (or has none) goes on: to the card's reviewer, else to the user. */
+  private route(cs: Entity): void {
+    const scope = String(cs.props.scope);
+    const worker = String(cs.props.worker ?? '');
+    const scopes = this.d.scopes();
+    const reviewer = scopes.assignmentsOf(scope).find((a) => (a.props.role === 'reviewer' || a.props.role === 'senior') && a.props.profile !== worker);
+    const run = cs.props.checks as ChecksRun | undefined;
+    const checked = run && run.version === cs.props.version ? ` Checks: ${run.results.map((r) => `${r.name} ${r.ok ? 'passed' : 'FAILED'}`).join(', ')}.${run.status === 'failed' ? ` The failures (the workspace only warns on them):\n${run.results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.output.slice(-800)}`).join('\n')}` : ''}` : '';
+    if (reviewer) {
+      cs = this.save(cs, { status: 'in_review' });
+      scopes.wake(String(reviewer.props.profile), scope, `${this.name(worker)} submitted v${cs.props.version} of ${scopes.title(scope)} for your review: ${cs.props.summary}.${checked} Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: approve it for the user, or send it back with comments.`, true);
+    } else this.ready(this.save(cs, { status: 'ready' }));
+  }
+
+  /**
+   * Run a version's checks in its worktree, one at a time (the setup first, once
+   * per worktree). Passed: it goes on. Failed: back to the worker with the output
+   * when the workspace blocks on failures, else on, marked.
+   */
+  private async runChecks(id: string, dir: string, version: number, c: ChecksSettings): Promise<void> {
+    const results: ChecksRun['results'] = [];
+    const current = () => {
+      const cs = this.d.store.index.get('changesets', id);
+      return cs && cs.props.version === version && cs.props.status === 'checking' ? cs : null;
+    };
+    const record = (status: ChecksRun['status']) => {
+      const cs = current();
+      return cs ? this.save(cs, { checks: { version, status, results, at: new Date().toISOString() } satisfies ChecksRun }) : null;
+    };
+    let cs = current();
+    if (c.setup && cs && cs.props.setupDone !== dir) {
+      const r = await sh(c.setup, dir);
+      if (!r.ok) results.push({ name: 'setup', command: c.setup, ...r });
+      else if ((cs = current())) this.save(cs, { setupDone: dir });
+    }
+    if (!results.length)
+      for (const check of c.checks) {
+        if (!current()) return; // submitted again, or closed, meanwhile
+        results.push({ name: check.name, command: check.command, ...(await sh(check.command, dir)) });
+        record('running');
+      }
+    const failed = results.filter((r) => !r.ok);
+    cs = record(failed.length ? 'failed' : 'passed');
+    if (!cs) return;
+    const scope = String(cs.props.scope);
+    if (failed.length && c.gate === 'block') {
+      this.save(cs, { status: 'changes_requested' });
+      this.d.home().post(scope, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `Checks failed on v${version}: ${failed.map((r) => r.name).join(', ')}` });
+      if (cs.props.worker) this.d.scopes().wake(String(cs.props.worker), scope, `The checks failed on v${version}:\n${failed.map((r) => `${r.name} (\`${r.command}\`):\n${r.output.slice(-1500)}`).join('\n\n')}\n\nFix it, then \`submit\` again.`, true);
+      return;
+    }
+    this.route(cs);
   }
 
   review(caller: Caller, verdict: 'approve' | 'changes', comments: string): { status: string } {
@@ -384,7 +467,7 @@ export class Changes {
     const done: string[] = [];
     for (const id of ids) {
       const cs = this.get(id);
-      if (cs.props.status !== 'ready') throw new ChangeError(`${this.d.scopes().title(String(cs.props.scope))} is ${cs.props.status}, not ready for approval`, 'conflict');
+      if (cs.props.status !== 'ready') throw new ChangeError(`${this.d.scopes().title(String(cs.props.scope))} is ${cs.props.status === 'checking' ? 'still being checked' : cs.props.status}, not ready for approval`, 'conflict');
       const undo: Undo = { merge: null, records: [] };
       const repo = cs.props.repo as string | undefined;
       const head = ((cs.props.versions as Version[]) ?? []).at(-1)?.commit;

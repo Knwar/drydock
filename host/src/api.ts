@@ -666,6 +666,9 @@ Answer with one JSON object and nothing else:
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
   'workspaces.setGit': ({ id, target, landing }, _p, s) => workspaceCall(() => s.workspaces.setGit(id, { target, landing })),
+  'workspaces.checks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.checks(id)),
+  'workspaces.setChecks': ({ id, ...c }, _p, s) => workspaceCall(() => s.workspaces.setChecks(id, c)),
+  'workspaces.suggestChecks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.suggestChecks(id)),
   'workspaces.files': ({ id, path }, _p, s) => workspaceCall(() => s.workspaces.files(id, path)),
   'workspaces.readFile': ({ id, path }, _p, s) => workspaceCall(() => s.workspaces.readFile(id, path)),
   'workspaces.brief': ({ id }, p, s) => {
