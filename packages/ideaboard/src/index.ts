@@ -485,8 +485,9 @@ function openCount(els: El[], decisions: Decision[]): number {
 }
 
 /**
- * Send the user's answers not yet sent, together: posted in the idea's conversation,
- * waking whoever answers there, once, to settle those areas or ask follow-ups.
+ * End a round: the user's answers not yet sent go together to the idea's conversation,
+ * waking whoever answers there once, to review them as a whole (what they settle, what
+ * they raise together) and ask the next round's questions, if any.
  */
 async function sendAnswers(ctx: any, ideaId: string): Promise<number> {
   for (let attempt = 0; ; attempt++) {
@@ -506,13 +507,13 @@ async function sendAnswers(ctx: any, ideaId: string): Promise<number> {
       .map((d) => {
         const q = d.question ? byId(els, d.question) : undefined;
         const led = (d.led ?? []).map((id) => byId(els, id)).filter(Boolean).map((f) => `“${cut(textOf(els, f!), 120)}”`);
-        return `- “${cut((q ? textOf(els, q) : d.text).replace(/\s+/g, ' '), 200)}” → ${d.answer ?? d.text}${led.length ? ` (it led to ${led.join(', ')}, asked already)` : ''}`;
+        return `- “${cut((q ? textOf(els, q) : d.text).replace(/\s+/g, ' '), 200)}” → ${d.answer ?? d.text}${led.length ? ` (it led to ${led.join(', ')}, asked already)` : q?.customData?.settles ? ' (you said any pick settles it)' : ''}`;
       })
       .join('\n');
     await ctx.host.post({
       scope: `ideas/${idea.id}`,
       text: `You answered on the board:\n${lines}`,
-      wake: `the user answered on the board of “${idea.props.title}”:\n${lines}\n\nFor each answer, decide whether that area is settled. If it is, say so in a line. If it needs more, ask the follow-up questions with ideaboard.ask (follows: that question's id), each with the answers to pick from when there are sensible ones, and the follow-ups a pick leads to where you can tell (then); the user answers them on the board. Do not ask again what is decided or asked already. Keep your answer in the chat short.`,
+      wake: `the user answered a round of questions on the board of “${idea.props.title}”:\n${lines}\n\nReview these answers together with what was decided before (the board above), not one by one: what each settles, and what they raise in combination, such as answers that pull against each other or a choice that opens a question no one has asked. Ask what is needed next with ideaboard.ask (follows: the question it comes from), each with the answers to pick from when there are sensible ones, and the follow-ups a pick leads to where you can tell (then); they make the next round. Do not ask again what is decided or asked already. If nothing more is needed, say in a line that the idea is talked through, and suggest wrapping it up or taking it into a workspace. Keep your answer in the chat short.`,
     });
     return unsent.length;
   }
@@ -530,7 +531,7 @@ export default {
       const idea = await ctx.host.get('ideas', scope.slice('ideas/'.length));
       if (!idea) return;
       const head = `You are talking the idea “${idea.props.title}” through with the user, on its board: a whiteboard like one in a meeting room${idea.props.status === 'planned' ? '. It is planned in its workspace now: the board is kept as it was decided, and cannot change' : ''}.`;
-      const how = `Keep the board as the meeting's whiteboard while you talk: put on it what matters, as it comes (ideaboard.add: notes for what the user says, sources with their url for what you research on the web, options, risks, questions, points). The board is organised by question: each question is a column, and every other card belongs to one, so give each option, risk, source, point and note its question (about: the question's id, or the ref of a question added in the same call), or general: true when it is about the idea as a whole. Its column shows where it belongs, so do not link a card to its own question; link only what connects across questions (ideaboard.connect). Move a card to another question, or reword your own cards, with ideaboard.update; take off what no longer holds, saying why (ideaboard.remove). Never change the user's items: add a note beside one instead. Ask the user what you need to know with ideaboard.ask: the question, and the answers to pick from as options when there are sensible ones (multiple: true when several can apply; they can always answer in their own words). Where you can already tell what a pick leads to, give that option its follow-up (then: the question to ask next, with its own options), and say settles: true when any pick settles the question: those picks need nothing more from you. The user answers on the board and sends you the rest together: then decide, for each, whether that area is settled, or ask follow-up questions (ideaboard.ask with follows: the question's id). When the user answers in the chat instead, record it with ideaboard.decide: the options chosen (choose), or the question with what was decided (item and text). Keep your answer in the chat short: the board carries the detail. ideaboard.read shows the whole board.`;
+      const how = `Keep the board as the meeting's whiteboard while you talk: put on it what matters, as it comes (ideaboard.add: notes for what the user says, sources with their url for what you research on the web, options, risks, questions, points). The board is organised by question: each question is a column, and every other card belongs to one, so give each option, risk, source, point and note its question (about: the question's id, or the ref of a question added in the same call), or general: true when it is about the idea as a whole. Its column shows where it belongs, so do not link a card to its own question; link only what connects across questions (ideaboard.connect). Move a card to another question, or reword your own cards, with ideaboard.update; take off what no longer holds, saying why (ideaboard.remove). Never change the user's items: add a note beside one instead. Ask the user what you need to know with ideaboard.ask: the question, and the answers to pick from as options when there are sensible ones (multiple: true when several can apply; they can always answer in their own words). Where you can already tell what a pick leads to, give that option its follow-up (then: the question to ask next, with its own options), and say settles: true when any pick settles the question: the follow-up is asked as soon as the user picks, without waiting for you. When a round of answers is done, you get them all together: review them as a whole, and ask the next round's questions (ideaboard.ask with follows: the question's id), or say the idea is talked through. When the user answers in the chat instead, record it with ideaboard.decide: the options chosen (choose), or the question with what was decided (item and text). Keep your answer in the chat short: the board carries the detail. ideaboard.read shows the whole board.`;
       const now = cut(board(idea), 2600);
       return { value: { ...payload, context: [...payload.context, { source: 'ideaboard', text: `${head}\n\nThe board now (each item's id in brackets):\n${now}\n\n${how}` }] } };
     },
@@ -677,7 +678,7 @@ export default {
      * is a question card on the board (made here when it is new).
      */
     async decide(args: any, ctx: any) {
-      // the user's answers wait to be sent to the agent, together (sendAnswers); an agent's are its own
+      // the user's answers wait for the round's review by the agent, sent together (sendAnswers); an agent's are its own
       const told = isAgent(ctx) ? {} : { told: false };
       const out = await change(ctx, args, 'decide', (els, idea, touch) => {
         const decisions: Decision[] = JSON.parse(JSON.stringify(idea.props.decisions ?? []));
@@ -721,8 +722,8 @@ export default {
           // the follow-ups the picks lead to, asked now (by whoever wrote them), with no run
           const led = picked.filter((o) => o.customData?.then).map((o) => askOn(els, o.customData.then, q!.id, o.customData.author ?? who(ctx), touch).question);
           // a pick needs no agent when it asked with branches (or said a pick settles it), and the user added no words
-          const planned = !!q!.customData?.settles || column(els, q!).some((o) => o.customData?.kind === 'option' && o.customData.then);
-          const fields = { status: 'decided' as const, answer, chosen: picked.map((o) => o.id), item: q!.id, question: q!.id, by: who(ctx), at: now(), ...(planned && !words ? {} : told), ...(led.length ? { led } : {}) };
+          // every answer of the user's waits for the round's review, picks a branch already followed up included
+          const fields = { status: 'decided' as const, answer, chosen: picked.map((o) => o.id), item: q!.id, question: q!.id, by: who(ctx), at: now(), ...told, ...(led.length ? { led } : {}) };
           const pending = decisions.find((d) => d.status === 'open' && (d.item === q!.id || d.question === q!.id));
           const d: Decision = pending ? Object.assign(pending, fields) : { id: uid().slice(0, 10), text: cut(textOf(els, q!).replace(/\s+/g, ' '), 300), ...fields };
           if (!pending) decisions.push(d);

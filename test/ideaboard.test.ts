@@ -173,7 +173,7 @@ describe('an idea on Home', () => {
     assert.match(note!.body!, /# Sell parts online[\s\S]*## Decisions\n- Which supplier\?: The local wholesaler\n\n## Open questions\n- Is it worth doing\?\n\n## Question by question\n\n### Is it worth doing\? \(open\)\n- Option: Click and collect\n- Source: \[Online buyers can cancel within 14 days — gov\.uk\]\(https:\/\/www\.gov\.uk\/\)\n\n### Which supplier\? \(answered\)\n- Decided: The local wholesaler\n- Note: Regulars ask for parts\n\n## About the idea as a whole\n- Risk: Stock ties up cash[\s\S]*## Other notes\n- Chains deliver fast[\s\S]*\[Open the board\]\(#\/p\/ideaboard\/idea\//);
   });
 
-  it('the agent asks with answers to pick and follow-ups they lead to; the user answers on the board, and sends the round to the agent, which follows up', async () => {
+  it('the agent asks with answers to pick and follow-ups they lead to; the user answers a round on the board, and the agent reviews it as a whole', async () => {
     await d.client.call('chat.send', { scope, text: 'board-ask' });
     await answered(scope, /Asked:/);
     await idle();
@@ -192,16 +192,17 @@ describe('an idea on Home', () => {
     const provider = live(i).find((e) => e.id === picked.led[0]);
     assert.deepEqual([textOf(i, provider.id), provider.customData.follows, provider.customData.author, provider.customData.settles], ['Which card provider?', q.id, 'Drydock', true]);
     assert.equal((await feed(scope)).length, before, 'nothing sent yet: a question is still open');
-    // a pick on a question that a pick settles needs no agent, and ends nothing while others are open
+    // a pick the agent planned for still joins the round (answers together can raise what each alone does not), and ends nothing while others are open
     const stripe = live(i).find((e) => e.customData?.about === provider.id && textOf(i, e.id) === 'Stripe');
     await tool('decide', { idea: id, choose: [stripe.id] });
-    assert.equal(((await idea(id)).props.decisions as any[]).find((x) => x.question === provider.id).told, undefined, 'nothing to send for it');
+    assert.equal(((await idea(id)).props.decisions as any[]).find((x) => x.question === provider.id).told, false);
+    assert.equal((await feed(scope)).length, before, 'still nothing sent');
     // where one answer applies, one only
     const two = await tool('ask', { idea: id, question: 'Open on Sundays?', options: ['Yes', 'No'] });
     await assert.rejects(tool('decide', { idea: id, choose: two.options }), /takes one answer: choose one option/);
-    // the user sends the round: one post, one run, and its agent follows up there
-    assert.deepEqual(await tool('send', { idea: id }), { idea: id, sent: 1 });
-    await until(async () => (await feed(scope)).find((p) => p.authorName === 'Ideaboard' && p.text === 'You answered on the board:\n- “How will customers pay?” → Card; Invoice; Invoice for trade only (it led to “Which card provider?”, asked already)') ?? null, 10_000, 'the round sent');
+    // the user ends the round: one post, one run reviewing the answers together, and its agent asks the next round there
+    assert.deepEqual(await tool('send', { idea: id }), { idea: id, sent: 2 });
+    await until(async () => (await feed(scope)).find((p) => p.authorName === 'Ideaboard' && p.text === 'You answered on the board:\n- “How will customers pay?” → Card; Invoice; Invoice for trade only (it led to “Which card provider?”, asked already)\n- “Which card provider?” → Stripe (you said any pick settles it)') ?? null, 10_000, 'the round sent');
     await answered(scope, /Followed up:/);
     await idle();
     i = await idea(id);

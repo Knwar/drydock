@@ -67,7 +67,7 @@
     },
     "settles": {
       "type": "boolean",
-      "description": "true: any pick settles the question, so a pick (with no words of the user's own) needs nothing more from you"
+      "description": "true: any pick settles the question, with no follow-up from that question alone (you still review the round's answers together)"
     }
   }
 }

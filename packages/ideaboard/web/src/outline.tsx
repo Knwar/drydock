@@ -88,7 +88,7 @@ export function Outline({ elements, decisions, readOnly, decide, send, show }: P
     <div className="ob">
       {!readOnly && unsent > 0 && (
         <div className="ob-unsent" role="status">
-          <span><b>{unsent} answer{unsent === 1 ? '' : 's'} not sent yet.</b> Drydock gets your answers together: when you send them, or on their own once no question is left open.</span>
+          <span><b>{unsent} answer{unsent === 1 ? '' : 's'} in this round.</b> Drydock reviews them together, for what they settle and what they raise: when you send them, or on their own once no question is left open.</span>
           <button className="ib-btn primary" onClick={() => send()}>Send answers</button>
         </div>
       )}
@@ -192,10 +192,9 @@ function Thread({ q, elements, decisions, readOnly, decide, show }: Omit<Props, 
   );
 }
 
-/** What happens on answering: a planned pick needs no one; anything else goes to Drydock with the round. */
-function answerHint(q: any, options: any[]): string {
-  const planned = q.customData.settles || options.some((o) => o.customData.then);
-  return planned ? 'A pick is all it needs; words of your own go to Drydock with your other answers.' : 'Drydock gets this with your other answers, and asks a follow-up if that area needs more.';
+/** What happens on answering: a branch asks its follow-up at once; Drydock reviews the round's answers together. */
+function answerHint(options: any[]): string {
+  return options.some((o) => o.customData.then) ? 'Some picks ask their follow-up at once. Drydock reviews all your answers together when the round ends.' : 'Drydock reviews this with your other answers when the round ends.';
 }
 
 /** Answer an open question: pick from its options (one, or any where several apply), and/or in your own words. */
@@ -232,7 +231,7 @@ function Answer({ q, options, elements, decide }: { q: any; options: any[]; elem
       <textarea id={`${name}-w`} className="ib-input" rows={options.length ? 1 : 2} placeholder={options.length ? 'Or add your own words…' : 'Your answer…'} value={words} onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (picked.length || words.trim()) && submit(e)} />
       <div className="ob-acts">
         <button className="ib-btn primary" disabled={busy || (!picked.length && !words.trim())}>{busy ? 'Saving…' : 'Answer'}</button>
-        <span className="ob-meta">{answerHint(q, options)}</span>
+        <span className="ob-meta">{answerHint(options)}</span>
       </div>
     </form>
   );

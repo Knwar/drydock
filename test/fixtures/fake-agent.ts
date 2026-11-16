@@ -83,7 +83,7 @@ agent({ name: 'fake' })
     await say(`\nsystem=${system ? system.slice(0, 60).replace(/\n/g, ' ') : 'none'} preamble=${texts.slice(0, -1).some((t) => t.includes('You are ')) ? 'yes' : 'no'} model=${model} mode=${mode}`);
     // the Ideaboard: start an idea and fill it (idea-start:Title), what the board told it (board-brief), add more (board-add),
     // try the user's items (board-touch-user:id), take one off without and with a reason (board-remove:id), record decisions (board-decide)
-    if (/(idea-start:|board-brief|board-add|board-touch-user:|board-remove:|board-decide|board-ask|the user answered on the board)/.test(said)) {
+    if (/(idea-start:|board-brief|board-add|board-touch-user:|board-remove:|board-decide|board-ask|the user answered a round)/.test(said)) {
       const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
       const show = (r: any) => r.error ?? JSON.stringify(r.result);
       const st = /idea-start:(\S+)/.exec(said);
@@ -122,7 +122,7 @@ agent({ name: 'fake' })
         await say(`\nAsked: ${show(r)}`);
       }
       // told the user answered: a follow-up on the question answered, with answers to pick from
-      if (said.includes('the user answered on the board') && said.includes('How will customers pay?')) {
+      if (said.includes('the user answered a round') && said.includes('How will customers pay?')) {
         const board = (await tool('ideaboard.read', {})).result;
         const q = board.items.find((i: any) => i.text === 'How will customers pay?');
         const r = await tool('ideaboard.ask', { question: 'Who sends the invoices?', options: ['We do', 'The accountant'], follows: q.id });
