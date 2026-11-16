@@ -26,6 +26,7 @@ import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
 import { readLibraryFile, writeConfig, writeLibraryFile } from './library.js';
 import { BackupError, type Backup } from './backup.js';
+import { availableBundled } from './bundled.js';
 
 export interface Services {
   store: Store;
@@ -440,6 +441,7 @@ const HANDLERS: Handlers = {
   },
 
   'packages.list': (_params, _p, s) => s.manager.list(),
+  'packages.available': (_params, _p, s) => availableBundled(s.store.lib),
   'packages.check': ({ source }, _p, s) => {
     if (!isAbsolute(source) || !existsSync(join(source, 'package.yaml'))) return { ok: false, problems: [`${source} is not a package folder (give the absolute path of the folder holding package.yaml)`], name: null, version: null, hooks: [], provides: { hooks: [], slots: [] }, tools: [], ui: [], capabilities: null };
     const { manifest: m, problems } = s.packages.check(source);

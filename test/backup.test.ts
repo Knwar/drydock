@@ -21,6 +21,16 @@ after(async () => {
   box.cleanup();
 });
 
+describe('packages that ship with Drydock', () => {
+  it('those not in the library yet are offered; installed, they are not', async () => {
+    const names = async () => (await d.client.call('packages.available', {})).map((p) => p.name);
+    assert.ok((await names()).includes('forges') && (await names()).includes('board'));
+    assert.match((await d.client.call('packages.available', {})).find((p) => p.name === 'forges')!.description, /GitHub or Gitea/);
+    await d.client.call('packages.install', { source: 'bundled:forges' });
+    assert.ok(!(await names()).includes('forges'));
+  });
+});
+
 describe('library backup', () => {
   it('goes nowhere until a remote is set; then the library and its history are pushed there', async () => {
     assert.deepEqual(await d.client.call('library.backup', {}), { remote: null, daily: false, last: null });

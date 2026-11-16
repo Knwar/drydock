@@ -34,3 +34,20 @@ export function installBundled(lib: LibraryPaths, from = BUNDLED_DIR): string[] 
   }
   return added;
 }
+
+/** The bundled packages this library does not have: what Settings › Packages offers to install. */
+export function availableBundled(lib: LibraryPaths, from = BUNDLED_DIR): { name: string; version: string; description: string }[] {
+  if (!existsSync(from)) return [];
+  const file = readLibraryFile(lib);
+  const out: { name: string; version: string; description: string }[] = [];
+  for (const name of readdirSync(from).sort()) {
+    const dir = join(from, name);
+    if (!existsSync(join(dir, 'package.yaml'))) continue;
+    try {
+      const { manifest } = readManifest(dir);
+      if (file.packages[manifest.name] || existsSync(join(lib.packages, manifest.name))) continue;
+      out.push({ name: manifest.name, version: manifest.version, description: manifest.description ?? '' });
+    } catch {}
+  }
+  return out;
+}

@@ -145,17 +145,19 @@ function ThemePicker() {
 
 export function PackagesView() {
   const list = useQuery(() => api.call('packages.list'), []);
+  const available = useQuery(() => api.call('packages.available', {}), []);
   const [source, setSource] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const install = async () => {
+  const install = async (from = source.trim()) => {
     setBusy(true);
     setError(null);
     try {
-      await api.call('packages.install', { source: source.trim() });
+      await api.call('packages.install', { source: from });
       setSource('');
       list.reload();
+      available.reload();
     } catch (e) {
       setError(message(e));
     } finally {
@@ -168,9 +170,21 @@ export function PackagesView() {
       <p className="sub">Everything beyond notes comes from a package: turn any of them on or off at any time. A new one starts off until you approve what it asks for. Its data is never deleted when you turn it off or remove it.</p>
       <div className="row" style={{ marginBottom: 8 }}>
         <input className="input" style={{ flex: 1 }} placeholder="A package folder, e.g. /Users/you/packages/reading-list (or a git URL)" value={source} onChange={(e) => setSource(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && source.trim() && install()} aria-label="Package source" />
-        <button className="btn primary" disabled={busy || !source.trim()} onClick={install}>{busy ? 'Installing…' : 'Install'}</button>
+        <button className="btn primary" disabled={busy || !source.trim()} onClick={() => install()}>{busy ? 'Installing…' : 'Install'}</button>
       </div>
       {error && <div className="error">{error}</div>}
+      {(available.data?.length ?? 0) > 0 && (
+        <section className="card stack" style={{ marginBottom: 12 }} aria-label="Available with Drydock">
+          <b>Available with Drydock</b>
+          {available.data!.map((a) => (
+            <div key={a.name} className="row">
+              <span style={{ flex: 1 }}><b>{a.name}</b> <span className="muted">{a.version} · {a.description}</span></span>
+              <button className="btn" disabled={busy} onClick={() => install(`bundled:${a.name}`)}>Install</button>
+            </div>
+          ))}
+          <span className="muted" style={{ fontSize: 13 }}>Installed packages start off: turn one on to approve what it asks for.</span>
+        </section>
+      )}
       <ThemePicker />
       <div className="stack" style={{ marginTop: 16 }}>
         {list.data?.length === 0 && <p className="muted">No packages installed.</p>}

@@ -119,6 +119,7 @@ export const METHODS = {
   'events.retry': m('owner', 'Put a dead-lettered delivery back in the queue.', z.object({ id: z.number().int() }), z.object({ ok: z.boolean() })),
 
   'packages.list': m('granted', 'Installed packages and whether each is enabled and active.', z.object({}).default({}), z.array(PackageInfo)),
+  'packages.available': m('owner', 'Packages that ship with Drydock and are not in this library yet (bundled:<name> installs one): their name, version and what they are.', z.object({}).default({}), z.array(z.object({ name: z.string(), version: z.string(), description: z.string() }))),
   'packages.check': m(
     'granted',
     'Check a package folder without installing it: everything that would stop it installing or starting (its code is not run). For agents building packages.',
