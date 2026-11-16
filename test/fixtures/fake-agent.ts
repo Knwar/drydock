@@ -126,7 +126,8 @@ agent({ name: 'fake' })
         const board = (await tool('ideaboard.read', {})).result;
         const q = board.items.find((i: any) => i.text === 'How will customers pay?');
         const r = await tool('ideaboard.ask', { question: 'Who sends the invoices?', options: ['We do', 'The accountant'], follows: q.id });
-        await say(`\nFollowed up: ${show(r)}`);
+        const b = await tool('ideaboard.brief', { understood: 'An online parts shop for the garage, paid by card (Stripe) or invoice for trade.', build: ['A parts catalogue with click and collect', 'Card checkout with Stripe', 'Invoices for trade customers'] });
+        await say(`\nFollowed up: ${show(r)} / ${show(b)}`);
       }
       return { stopReason: 'end_turn' };
     }

@@ -6,7 +6,7 @@
 # user takes it into a workspace (one there is, or a new one), whose PM turns
 # it into phases. The board is Excalidraw (MIT), built into ui/board.
 name: ideaboard
-version: 0.4.1
+version: 0.5.0
 description: Ideas talked through with an agent on a whiteboard, then taken into a workspace.
 hostApi: ">=0.1 <1"
 
@@ -70,6 +70,10 @@ tools:
     ask: false
     schema: schema/tools/ask.json
     description: "Ask the user a question on the board: the question, the answers to pick from (options; multiple when several can apply), and the question it follows up, if any. Give an option the follow-up a pick leads to (then): it is asked at once. When a round of answers is done, you get them together to review."
+  - name: ideaboard.brief
+    ask: false
+    schema: schema/tools/brief.json
+    description: "Write the idea's brief: what you understand the idea to be, and what will be built from what was settled. The user reads it first; keep it current, after each round of answers."
   - name: ideaboard.send
     schema: schema/tools/idea.json
     description: "The user ends a round, from the board: their answers not yet sent go to the agent together, for one review (sent on their own once no question is left open)."

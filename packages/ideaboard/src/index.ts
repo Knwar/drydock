@@ -34,6 +34,14 @@ const COLGAP = 60;
 const ORDER = ['option', 'risk', 'source', 'point', 'note'];
 
 type El = Record<string, any>;
+/** The agent's brief of the idea: what it understands the idea to be, and what will be built, from what was settled. */
+interface Brief {
+  understood: string;
+  build: string[];
+  by: string;
+  at: string;
+}
+
 interface Decision {
   id: string;
   text: string;
@@ -289,6 +297,7 @@ function board(idea: El): string {
   const decisions: Decision[] = idea.props.decisions ?? [];
   const line = (i: Record<string, unknown>) => `- [${i.id}] ${i.kind}${i.by === 'user' ? ' (the user’s)' : ''}: ${i.kind === 'frame' ? i.name : cut(String(i.text ?? '').replace(/\s+/g, ' '), 160)}${i.in ? ` · in ${i.in}` : ''}${i.url ? ` · ${i.url}` : ''}${i.decided ? ' · decided' : ''}${i.about ? ` · about [${i.about}]` : ''}${i.multiple ? ' · several answers can apply' : ''}${i.follows ? ` · follows up [${i.follows}]` : ''}${i.settles ? ' · a pick settles it' : ''}${i.then ? ` · picked, it asks “${i.then}”` : ''}`;
   return [
+    idea.props.brief ? `Your brief of the idea (keep it current with ideaboard.brief):\n${idea.props.brief.understood}\nWhat will be built:\n${(idea.props.brief.build as string[]).map((b) => `- ${b}`).join('\n')}` : 'No brief of the idea yet (ideaboard.brief)',
     d.items.length ? d.items.map(line).join('\n') : '(the board is empty)',
     d.links.length ? `Links:\n${d.links.map((l) => `- [${l.id}] ${l.from} → ${l.to}${l.label ? ` (${l.label})` : ''}`).join('\n')}` : '',
     d.drawings ? `${d.drawings} freehand drawing${d.drawings === 1 ? '' : 's'} by the user` : '',
@@ -328,6 +337,8 @@ function summaryOf(idea: El, intro?: string): string {
   return [
     `# ${idea.props.title}`,
     intro?.trim() || str(idea.props.summary),
+    idea.props.brief ? `## What it is\n${idea.props.brief.understood}` : '',
+    idea.props.brief?.build?.length ? `## What will be built\n${(idea.props.brief.build as string[]).map((b) => `- ${b}`).join('\n')}` : '',
     section('Decisions', decisions.filter((x) => x.status === 'decided').map((x) => `- ${said(x)}`)),
     section('Open questions', open.map((x) => `- ${x}`)),
     qs.length ? `## Question by question\n\n${questionOrder(els).map(thread).join('\n\n')}` : '',
@@ -513,7 +524,7 @@ async function sendAnswers(ctx: any, ideaId: string): Promise<number> {
     await ctx.host.post({
       scope: `ideas/${idea.id}`,
       text: `You answered on the board:\n${lines}`,
-      wake: `the user answered a round of questions on the board of “${idea.props.title}”:\n${lines}\n\nReview these answers together with what was decided before (the board above), not one by one: what each settles, and what they raise in combination, such as answers that pull against each other or a choice that opens a question no one has asked. Ask what is needed next with ideaboard.ask (follows: the question it comes from), each with the answers to pick from when there are sensible ones, and the follow-ups a pick leads to where you can tell (then); they make the next round. Do not ask again what is decided or asked already. If nothing more is needed, say in a line that the idea is talked through, and suggest wrapping it up or taking it into a workspace. Keep your answer in the chat short.`,
+      wake: `the user answered a round of questions on the board of “${idea.props.title}”:\n${lines}\n\nReview these answers together with what was decided before (the board above), not one by one: what each settles, and what they raise in combination, such as answers that pull against each other or a choice that opens a question no one has asked. Ask what is needed next with ideaboard.ask (follows: the question it comes from), each with the answers to pick from when there are sensible ones, and the follow-ups a pick leads to where you can tell (then); they make the next round. Do not ask again what is decided or asked already. Then bring the idea's brief up to date with ideaboard.brief: what you understand the idea to be now, and what will be built. If nothing more is needed, say in a line that the idea is talked through, and suggest wrapping it up or taking it into a workspace. Keep your answer in the chat short.`,
     });
     return unsent.length;
   }
@@ -531,7 +542,7 @@ export default {
       const idea = await ctx.host.get('ideas', scope.slice('ideas/'.length));
       if (!idea) return;
       const head = `You are talking the idea “${idea.props.title}” through with the user, on its board: a whiteboard like one in a meeting room${idea.props.status === 'planned' ? '. It is planned in its workspace now: the board is kept as it was decided, and cannot change' : ''}.`;
-      const how = `Keep the board as the meeting's whiteboard while you talk: put on it what matters, as it comes (ideaboard.add: notes for what the user says, sources with their url for what you research on the web, options, risks, questions, points). The board is organised by question: each question is a column, and every other card belongs to one, so give each option, risk, source, point and note its question (about: the question's id, or the ref of a question added in the same call), or general: true when it is about the idea as a whole. Its column shows where it belongs, so do not link a card to its own question; link only what connects across questions (ideaboard.connect). Move a card to another question, or reword your own cards, with ideaboard.update; take off what no longer holds, saying why (ideaboard.remove). Never change the user's items: add a note beside one instead. Ask the user what you need to know with ideaboard.ask: the question, and the answers to pick from as options when there are sensible ones (multiple: true when several can apply; they can always answer in their own words). Where you can already tell what a pick leads to, give that option its follow-up (then: the question to ask next, with its own options), and say settles: true when any pick settles the question: the follow-up is asked as soon as the user picks, without waiting for you. When a round of answers is done, you get them all together: review them as a whole, and ask the next round's questions (ideaboard.ask with follows: the question's id), or say the idea is talked through. When the user answers in the chat instead, record it with ideaboard.decide: the options chosen (choose), or the question with what was decided (item and text). Keep your answer in the chat short: the board carries the detail. ideaboard.read shows the whole board.`;
+      const how = `Keep the board as the meeting's whiteboard while you talk: put on it what matters, as it comes (ideaboard.add: notes for what the user says, sources with their url for what you research on the web, options, risks, questions, points). The board is organised by question: each question is a column, and every other card belongs to one, so give each option, risk, source, point and note its question (about: the question's id, or the ref of a question added in the same call), or general: true when it is about the idea as a whole. Its column shows where it belongs, so do not link a card to its own question; link only what connects across questions (ideaboard.connect). Move a card to another question, or reword your own cards, with ideaboard.update; take off what no longer holds, saying why (ideaboard.remove). Never change the user's items: add a note beside one instead. Ask the user what you need to know with ideaboard.ask: the question, and the answers to pick from as options when there are sensible ones (multiple: true when several can apply; they can always answer in their own words). Where you can already tell what a pick leads to, give that option its follow-up (then: the question to ask next, with its own options), and say settles: true when any pick settles the question: the follow-up is asked as soon as the user picks, without waiting for you. When a round of answers is done, you get them all together: review them as a whole, and ask the next round's questions (ideaboard.ask with follows: the question's id), or say the idea is talked through. Keep the idea's brief current with ideaboard.brief: what you understand the idea to be, and what will be built from what was settled; the user reads it first. When the user answers in the chat instead, record it with ideaboard.decide: the options chosen (choose), or the question with what was decided (item and text). Keep your answer in the chat short: the board carries the detail. ideaboard.read shows the whole board.`;
       const now = cut(board(idea), 2600);
       return { value: { ...payload, context: [...payload.context, { source: 'ideaboard', text: `${head}\n\nThe board now (each item's id in brackets):\n${now}\n\n${how}` }] } };
     },
@@ -770,7 +781,29 @@ export default {
       return out;
     },
 
-    /** The user sends their answers not yet sent to the agent, together (one run for the round). */
+    /**
+     * Write the idea's brief: what the agent understands it to be, and what will be built
+     * as discussed (the Outline shows it, with the decisions, as the idea as a whole).
+     */
+    async brief(args: any, ctx: any) {
+      const understood = cut(str(args?.understood), 2000) || fail('say what you understand the idea to be (understood)');
+      const build: string[] = (Array.isArray(args?.build) ? args.build.map(str).filter(Boolean) : []).map((b: string) => cut(b, 300));
+      if (build.length > 20) fail('at most 20 things to build: group them');
+      for (let attempt = 0; ; attempt++) {
+        const idea = await ideaFor(args, ctx);
+        if (idea.props.status === 'planned') fail(`“${idea.props.title}” is planned in its workspace now: its board is kept as it was decided`);
+        const brief: Brief = { understood, build, by: who(ctx), at: now() };
+        try {
+          await ctx.host.save({ collection: 'ideas', id: idea.id, props: { ...idea.props, brief }, ifHash: idea.hash });
+          return { idea: idea.id, brief };
+        } catch (e) {
+          if (attempt < 4 && /hash|changed|conflict/i.test(String((e as Error).message))) continue;
+          throw e;
+        }
+      }
+    },
+
+    /** The user ends a round: their answers not yet sent go to the agent together, for one review. */
     async send(args: any, ctx: any) {
       if (isAgent(ctx)) fail('the user sends their answers, from the board');
       const idea = await ideaFor(args, ctx);

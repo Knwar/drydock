@@ -209,6 +209,9 @@ describe('an idea on Home', () => {
     const follow = live(i).find((e) => e.customData?.kind === 'question' && textOf(i, e.id) === 'Who sends the invoices?');
     assert.equal(follow.customData.follows, q.id, 'it follows up the question answered');
     assert.deepEqual(await tool('send', { idea: id }), { idea: id, sent: 0 }, 'nothing is sent twice');
+    // the review brought the idea's brief up to date: what it understands, and what will be built
+    assert.deepEqual([i.props.brief.understood, i.props.brief.build.length, i.props.brief.by], ['An online parts shop for the garage, paid by card (Stripe) or invoice for trade.', 3, 'Drydock']);
+    assert.match((await tool('summary', { idea: id })).markdown, /^# Sell parts online\n\n## What it is\nAn online parts shop[^\n]*\n\n## What will be built\n- A parts catalogue with click and collect\n- Card checkout with Stripe\n- Invoices for trade customers\n\n## Decisions/);
     assert.match((await tool('summary', { idea: id })).markdown, /### Which card provider\? \(answered; follows up “How will customers pay\?”\)\n- Decided: Stripe\n- Option: Stripe \(chosen\)\n- Option: Square/);
   });
 

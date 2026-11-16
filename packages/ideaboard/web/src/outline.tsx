@@ -4,6 +4,7 @@
 // idea's record, the same elements the board shows; nothing is kept twice.
 import { useState, type FormEvent, type ReactNode } from 'react';
 
+export type Brief = { understood: string; build: string[]; by: string; at: string };
 export type Decision = { id: string; text: string; status: 'decided' | 'open'; answer?: string; item?: string; question?: string; chosen?: string[]; told?: boolean; led?: string[]; by: string; at: string };
 
 const KINDS = ['option', 'risk', 'source', 'point', 'note'] as const;
@@ -51,6 +52,8 @@ export const openCount = (els: readonly any[], decisions: Decision[]) =>
 interface Props {
   elements: readonly any[];
   decisions: Decision[];
+  /** the agent's brief of the idea, if it wrote one */
+  brief?: Brief;
   readOnly: boolean;
   decide: (args: Record<string, unknown>) => Promise<unknown>;
   /** send the answers not yet sent to the agent, together */
@@ -58,7 +61,7 @@ interface Props {
   show: (ids: string[]) => void;
 }
 
-export function Outline({ elements, decisions, readOnly, decide, send, show }: Props) {
+export function Outline({ elements, decisions, brief, readOnly, decide, send, show }: Props) {
   const [question, setQuestion] = useState('');
   const cards = cardsOf(elements);
   const questions = cards.filter(isQuestion);
@@ -75,7 +78,7 @@ export function Outline({ elements, decisions, readOnly, decide, send, show }: P
     if (question.trim()) decide({ text: question.trim(), open: true }).then(() => setQuestion(''));
   };
 
-  if (!cards.length && !decisions.length && !others.length)
+  if (!cards.length && !decisions.length && !others.length && !brief)
     return (
       <div className="ob">
         {!readOnly && <AddQuestion value={question} set={setQuestion} add={add} />}
@@ -93,18 +96,21 @@ export function Outline({ elements, decisions, readOnly, decide, send, show }: P
         </div>
       )}
       {!readOnly && <AddQuestion value={question} set={setQuestion} add={add} />}
-      <Section title="Open questions" count={open.length + loose.filter((d) => d.status === 'open').length} empty="Nothing open: every question is answered.">
-        {open.map((q) => <Thread key={q.id} q={q} {...{ elements, decisions, readOnly, decide, show }} />)}
-        {loose.filter((d) => d.status === 'open').map((d) => (
-          <article key={d.id} className="ob-q open">
-            <div className="ob-q-head"><span className="ob-state open">Open</span><h3>{d.text}</h3></div>
-            <div className="ob-meta">{d.by} · {when(d.at)}</div>
-            {!readOnly && <Settle label="Record the decision" onSave={(text) => decide({ settle: d.id, ...(text ? { text } : {}) })} onDrop={() => decide({ drop: d.id })} />}
-          </article>
-        ))}
-      </Section>
+      {open.length + loose.filter((d) => d.status === 'open').length > 0 && (
+        <Section title="Open questions" count={open.length + loose.filter((d) => d.status === 'open').length}>
+          {open.map((q) => <Thread key={q.id} q={q} {...{ elements, decisions, readOnly, decide, show }} />)}
+          {loose.filter((d) => d.status === 'open').map((d) => (
+            <article key={d.id} className="ob-q open">
+              <div className="ob-q-head"><span className="ob-state open">Open</span><h3>{d.text}</h3></div>
+              <div className="ob-meta">{d.by} · {when(d.at)}</div>
+              {!readOnly && <Settle label="Record the decision" onSave={(text) => decide({ settle: d.id, ...(text ? { text } : {}) })} onDrop={() => decide({ drop: d.id })} />}
+            </article>
+          ))}
+        </Section>
+      )}
+      <Whole brief={brief} decisions={decisions} general={general} {...{ elements, readOnly, decide, show }} />
       {(answered.length > 0 || loose.some((d) => d.status === 'decided')) && (
-        <Section title="Answered" count={answered.length + loose.filter((d) => d.status === 'decided').length}>
+        <Section title="Answered questions" count={answered.length + loose.filter((d) => d.status === 'decided').length}>
           {answered.map((q) => <Thread key={q.id} q={q} {...{ elements, decisions, readOnly, decide, show }} />)}
           {loose.filter((d) => d.status === 'decided').map((d) => (
             <article key={d.id} className="ob-q answered">
@@ -112,11 +118,6 @@ export function Outline({ elements, decisions, readOnly, decide, send, show }: P
               <div className="ob-meta">{d.by} · {when(d.at)}{!readOnly && <button className="ob-link quiet" onClick={() => decide({ drop: d.id })}>Drop</button>}</div>
             </article>
           ))}
-        </Section>
-      )}
-      {general.length > 0 && (
-        <Section title="About the idea as a whole" count={general.length}>
-          <article className="ob-q plain"><Groups cards={general} elements={elements} readOnly={readOnly} decide={decide} show={show} /></article>
         </Section>
       )}
       {(others.length > 0 || sketches > 0) && (
@@ -138,6 +139,57 @@ export function Outline({ elements, decisions, readOnly, decide, send, show }: P
   );
 }
 
+/** The idea as a whole: the agent's brief (what it understands, what will be built), every decision made, and the notes about the whole idea. */
+function Whole({ brief, decisions, general, elements, readOnly, decide, show }: { brief?: Brief; decisions: Decision[]; general: any[]; elements: readonly any[]; readOnly: boolean; decide: Props['decide']; show: Props['show'] }) {
+  const decided = decisions.filter((d) => d.status === 'decided');
+  const questionOf = (d: Decision) => {
+    const q = d.question ? cardsOf(elements).find((e) => e.id === d.question) : undefined;
+    return q ? textOf(elements, q) : null;
+  };
+  // the brief predates answers given since: the agent brings it up to date when it reviews them
+  const stale = !!brief && decided.some((d) => d.at > brief.at);
+  return (
+    <section className="ob-sec" aria-label="The idea as a whole">
+      <h2>The idea as a whole</h2>
+      <article className="ob-q whole">
+        {brief ? (
+          <div className="ob-part">
+            <h4>What Drydock understands</h4>
+            <p className="ob-brief">{brief.understood}</p>
+          </div>
+        ) : (
+          <p className="ob-meta">Drydock writes a brief of the idea here as the discussion goes: what it understands the idea to be, and what will be built.</p>
+        )}
+        {decided.length > 0 && (
+          <div className="ob-part">
+            <h4>Decided <span className="ib-count">{decided.length}</span></h4>
+            <ul className="ob-bullets">
+              {decided.map((d) => {
+                const q = questionOf(d);
+                const said = d.answer ?? d.text;
+                return <li key={d.id}>{q && said !== q ? <><span className="ob-q-label">{q}</span> {said}</> : said}</li>;
+              })}
+            </ul>
+          </div>
+        )}
+        {brief && brief.build.length > 0 && (
+          <div className="ob-part">
+            <h4>What will be built</h4>
+            <ul className="ob-bullets">{brief.build.map((b, i) => <li key={i}>{b}</li>)}</ul>
+          </div>
+        )}
+        {brief && <div className="ob-meta">{stale ? 'Written before your latest answers: Drydock brings it up to date when it reviews them. ' : ''}{brief.by} · {when(brief.at)}</div>}
+        {general.length > 0 && (
+          <div className="ob-part">
+            <h4>Notes on the idea as a whole</h4>
+            <Groups cards={general} elements={elements} readOnly={readOnly} decide={decide} show={show} />
+          </div>
+        )}
+      </article>
+    </section>
+  );
+}
+
 function AddQuestion({ value, set, add }: { value: string; set: (v: string) => void; add: (e: FormEvent) => void }) {
   return (
     <form className="ob-add" onSubmit={add}>
@@ -148,11 +200,11 @@ function AddQuestion({ value, set, add }: { value: string; set: (v: string) => v
   );
 }
 
-function Section({ title, count, empty, children }: { title: string; count: number; empty?: string; children: ReactNode }) {
+function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
   return (
     <section className="ob-sec" aria-label={title}>
       <h2>{title} <span className="ib-count">{count}</span></h2>
-      {count === 0 && empty ? <p className="ob-meta">{empty}</p> : children}
+      {children}
     </section>
   );
 }

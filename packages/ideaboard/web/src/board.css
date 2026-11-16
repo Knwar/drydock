@@ -87,3 +87,10 @@
 /* answers not yet sent to the agent */
 .ob-unsent { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; padding: 10px 14px; border: 1px solid var(--a-fg, #fbbf24); border-radius: 10px; background: var(--surface); box-shadow: 0 6px 18px rgba(0,0,0,.25); font-size: 13px; }
 .ob-chip.wait { margin: 0 4px 0 0; color: var(--a-fg, #fbbf24); }
+/* the idea as a whole */
+.ob-q.whole { border-left-color: var(--accent); gap: 14px; }
+.ob-part h4 { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.ob-brief { margin: 0; color: var(--text); font-size: 15px; line-height: 1.6; white-space: pre-wrap; }
+.ob-bullets { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--text); }
+.ob-q-label { color: var(--muted); }
+.ob-q-label::after { content: " →"; }

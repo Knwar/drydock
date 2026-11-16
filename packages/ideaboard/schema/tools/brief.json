@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["understood", "build"],
+  "properties": {
+    "idea": { "type": "string", "description": "The idea's id (by default the idea you are on)" },
+    "understood": { "type": "string", "description": "What you understand the idea to be now, in a short paragraph: what it is, for whom, and why" },
+    "build": { "type": "array", "items": { "type": "string" }, "maxItems": 20, "description": "What will be built, as discussed: one line each, from what was settled" }
+  }
+}

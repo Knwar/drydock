@@ -15,10 +15,11 @@ Ideas you talk through with an agent, each on a board of its own, as on a whiteb
   - `remove`: its own items only, saying why; the board shows the removal with Undo
   - `ask`: a question for the user, with the answers to pick from (one, or any with `multiple`); for each option, the follow-up a pick leads to (`then`), if the agent can tell; `settles` when any pick settles it; the question it follows up, if any
   - `send`: the user sends their answers not yet sent, together
+  - `brief`: the agent's brief of the idea: what it understands the idea to be, and what will be built from what was settled
   - `decide`: decisions and open questions
   - `tidy`: the user lays the board out in columns (agents can't)
   - `undo`
-  - `wrap_up`: writes the note `Ideas/<title>`
+  - `wrap_up`: writes the note `Ideas/<title>` (the brief first: what it is, what will be built; then decisions, open questions, question by question)
 - **The board is organised by question.** Every option, risk, source, point and note belongs to a question (`about`: the question's id, or the ref of one added in the same call), or to the idea as a whole (`general: true`). Put beside a question (`near`), a card belongs to it. While the board has questions, an agent's card with neither is refused and told to say which. Cards in a frame are exempt. On boards made before this, a card with no `about` belongs to the one question an arrow joins it to, if there is exactly one.
   - **Columns.** Each question is a column, left to right in the order the questions were asked, with its cards stacked under it. A new card goes to the foot of its question's column; a new question starts a column to the right of everything. Cards about the idea as a whole have a column of their own. Agents don't link a card to its own question, since the column shows it; links are for what connects across questions.
   - **Tidy up** (the board's button, `ideaboard.tidy`) lays every card outside a frame out again: one column per question, options first, then risks, sources, points and notes; the idea-as-a-whole column last. The user's free drawings stay where they are. It is undone in History like any change.
@@ -35,7 +36,7 @@ Ideas you talk through with an agent, each on a board of its own, as on a whiteb
   - **Branches.** When the agent asks, it can give an option the follow-up a pick of it leads to (`then`: a question with its own options, branches up to three deep). Picking that option asks the follow-up at once, by the agent who wrote it, without waiting for a run. The decision lists it in `led`. `settles: true` says any pick settles that question alone.
   - **Every answer of yours joins the round** (`told: false`, *in this round* on the Outline): picks a branch already followed up, picks on settled questions, your own words, typed answers. Answers that are fine alone can pull against each other, or open a question together, so none skip the review. Answers the agent records itself (you answered in the chat) are its own and not sent back.
   - **The round ends** with *Send answers* (`ideaboard.send`), or on its own when an answer leaves no question open. One post in the idea's conversation lists the round ("You answered on the board: …", noting the follow-ups a branch already asked and the questions a pick settles). It wakes whoever answers there once: the workspace's PM, or the main agent on Home.
-  - **The review** looks at the round's answers together, with what was decided before: what each settles, and what they raise in combination. It asks the next round's questions with `ideaboard.ask` (`follows`: the question each comes from, with branches where it can tell). If nothing more is needed, it says the idea is talked through and suggests wrapping it up or taking it into a workspace.
+  - **The review** looks at the round's answers together, with what was decided before: what each settles, and what they raise in combination. It brings the idea's brief up to date, and asks the next round's questions with `ideaboard.ask` (`follows`: the question each comes from, with branches where it can tell). If nothing more is needed, it says the idea is talked through and suggests wrapping it up or taking it into a workspace.
   - So a round costs one run, never one per answer; branches save the waiting, not the review.
   - Follow-ups are placed in the columns right after the question they follow up (by Tidy up). They are listed with *Follows up …* on the Outline, and the question they follow shows *Led to: …*.
 - **Your items are yours.** An agent never rewords, moves or removes what you put on the board; it adds a note beside it instead. Every agent change is listed in History and can be undone.
@@ -44,8 +45,12 @@ Ideas you talk through with an agent, each on a board of its own, as on a whiteb
 - **Two views: Outline and Board.** The Outline is the default; the browser remembers which one you last chose. The header's Outline tab shows how many questions are open.
   - **The Outline** reads the board as a page that scrolls, built from the same record as the board:
     - a box to add a question;
-    - the open questions, then the answered ones, each with its decisions and its cards grouped by kind (chosen options marked, sources with their site and link);
-    - what is about the idea as a whole;
+    - **Open questions**, each with its answer form and its cards grouped by kind (hidden when none is open);
+    - **The idea as a whole**:
+      - the agent's brief: *What Drydock understands* and *What will be built* (`ideaboard.brief`, brought up to date at the end of each round's review, and marked when it was written before your latest answers);
+      - every decision made, each with the question it answers;
+      - the notes about the idea as a whole;
+    - **Answered questions**, each with its decisions and cards (chosen options marked, sources with their site and link);
     - anything else with words on the board (plain text, cards in frames, your own shapes).
 
     From it you choose an option, record what was decided on a question, drop a decision, or *Show on board*, which switches to the Board with that question's column, or that card, in view.
