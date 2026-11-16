@@ -1,0 +1,40 @@
+{
+  "access": "granted",
+  "description": "For a package with the push capability: push a branch of a workspace to its remote (origin), with the machine’s own git sign-in, where the workspace allows pushing. Never forced.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "branch": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 250
+      }
+    },
+    "required": [
+      "workspace",
+      "branch"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "remote": {
+        "type": "string"
+      },
+      "commit": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "remote",
+      "commit"
+    ],
+    "additionalProperties": false
+  }
+}

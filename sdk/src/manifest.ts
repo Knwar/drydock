@@ -142,7 +142,8 @@ export const Manifest = z.object({
   capabilities: z
     .object({
       collections: z.object({ read: z.array(CollectionName.or(z.literal('*'))).default([]), write: z.array(CollectionName.or(z.literal('*'))).default([]) }).default({ read: [], write: [] }),
-      network: z.enum(['none', 'connectors']).default('none'),
+      /** what it reaches over the network, shown when the user approves it: none, the connectors it names, or the internet */
+      network: z.enum(['none', 'connectors', 'internet']).default('none'),
       connectors: z.array(z.string()).default([]),
       spawnAgents: z.boolean().default(false),
       /** secrets its code may read, by name (the user sets their values in Settings) */
@@ -151,8 +152,10 @@ export const Manifest = z.object({
       post: z.boolean().default(false),
       /** ask a model one question with no tools (ctx.host.ask): it reads only what the prompt holds, and each run shows under Agents */
       ask: z.boolean().default(false),
+      /** push a workspace's branches to its remote (ctx.host.push), with the machine's own git sign-in, only where the workspace allows pushing */
+      push: z.boolean().default(false),
     })
-    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false, ask: false }),
+    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false, ask: false, push: false }),
   activation: z.array(Activation).default([]),
   /**
    * Agent skills it ships: folders in the package, each holding a SKILL.md (the

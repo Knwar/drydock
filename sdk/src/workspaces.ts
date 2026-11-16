@@ -107,6 +107,8 @@ export const FolderInfo = z.object({
   /** the branch cards land on, and how (squash: one commit per card; merge: a merge commit) */
   target: z.string().nullable().default(null),
   landing: z.enum(['squash', 'merge']).default('squash'),
+  /** whether a package you approved with the push capability may push its branches to its remote */
+  push: z.boolean().default(false),
 });
 export type FolderInfo = z.infer<typeof FolderInfo>;
 
@@ -116,6 +118,8 @@ export const CodeInfo = z.object({
   folder: z.string().nullable(),
   target: z.string().nullable(),
   landing: z.enum(['squash', 'merge']),
+  push: z.boolean(),
+  remote: z.string().nullable(),
   current: z.string().nullable(),
   dirty: z.array(z.object({ status: z.string(), path: z.string() })),
   branches: z.array(

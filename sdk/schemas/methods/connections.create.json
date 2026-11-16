@@ -83,6 +83,10 @@
           "ask": {
             "default": false,
             "type": "boolean"
+          },
+          "push": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "required": [
@@ -91,7 +95,8 @@
           "spawnAgents",
           "secrets",
           "post",
-          "ask"
+          "ask",
+          "push"
         ],
         "additionalProperties": false
       }

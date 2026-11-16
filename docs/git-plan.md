@@ -117,15 +117,28 @@ Agreed with the user on 16 Nov 2026. Drydock already holds an agent's code on it
 
   It is at `#/pr/<ids>`. A version's card in a card's thread shows the files with +/−, the checks and conflicts, and opens it.
 
-### Step 5 (G6): the GitHub package
+### Step 5 (G6): the GitHub package (built)
 
-- [ ] Core: the `push` capability (`packages.push`: a workspace's branch to its `origin`, with the machine's git sign-in, only for workspaces with pushing on) and a `review.panels` slot in the pull-request page.
-- [ ] `packages/github`, using the `github-token` secret:
+- [x] Core: the `push` capability (`packages.push`: a workspace's branch to its `origin`, with the machine's git sign-in, only for workspaces with pushing on) and a `review.panels` slot in the pull-request page.
+- [x] `packages/github`, using the `github-token` secret:
   - on submit, push the card's branch and open or update a pull request (title, brief, link back);
   - its panel on the pull-request page shows the GitHub pull request, its CI checks and its review comments;
   - when Drydock lands it, push the target and close the GitHub pull request with a link to the commit (a merge-mode landing shows as merged);
   - `changeset.approve.before` waits for CI that is still running, when the workspace asks it to.
-- Verify (against a fake GitHub API and a bare remote): the push, the pull request opened, CI shown, closed on landing; nothing is pushed for a workspace with pushing off.
+- Verified (`test/github.test.ts`, against a fake GitHub API and a bare remote):
+  - the package asks for push, `github-token` and the internet, so it is approved when turned on;
+  - with pushing off, nothing reaches GitHub or the remote;
+  - with it on:
+    - the card's branch is pushed and its pull request opened (title, head, base, body), said in the card's thread;
+    - the panel's status shows the pull request, its CI and a review;
+    - running and then failing CI each refuse landing;
+    - once CI passes, it lands, `main` is pushed and the pull request is closed with "Landed in Drydock as …".
+- Also built:
+  - `workspaces.setGit` takes `push` (a switch on the Code tab, off by default);
+  - `network: internet` can be declared by a package, shown when approving it, not enforced;
+  - a filter hook's host can read the package's granted secrets (`ReadApi.secret`), since a filter may need a token to decide;
+  - at `drydock init`, a bundled package that pushes or reads a secret is installed but off, for the user to approve;
+  - the package's settings card on a workspace's Settings tab: its repository and whether CI blocks landing.
 
 ### Step 6 (G9, G10): milestones for Tech spec, and the library backed up
 

@@ -40,6 +40,15 @@
           "merge"
         ]
       },
+      "push": {
+        "type": "boolean"
+      },
+      "remote": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "current": {
         "type": [
           "string",
@@ -213,6 +222,8 @@
       "folder",
       "target",
       "landing",
+      "push",
+      "remote",
       "current",
       "dirty",
       "branches",

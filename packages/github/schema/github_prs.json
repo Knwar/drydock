@@ -1,0 +1,13 @@
+{
+  "name": "github_prs",
+  "title": "GitHub pull requests",
+  "version": 1,
+  "fields": {
+    "changeset": { "type": "text", "required": true, "description": "The change set it is for (the record's id is the change set's)" },
+    "repo": { "type": "text", "required": true, "description": "owner/name" },
+    "number": { "type": "number", "required": true, "description": "Its number on GitHub" },
+    "url": { "type": "text", "required": true, "description": "Its page on GitHub" },
+    "state": { "type": "select", "options": ["open", "closed", "merged"], "required": true, "description": "Where it stands" },
+    "head": { "type": "text", "description": "The commit last pushed" }
+  }
+}

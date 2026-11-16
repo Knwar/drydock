@@ -1,0 +1,47 @@
+# GitHub: a card's work, and pull requests started in Drydock, as pull requests
+# on GitHub. On each version the branch is pushed (with this computer's git
+# sign-in, only in workspaces that allow pushing) and its pull request opened or
+# updated; its CI and review comments show on Drydock's pull-request page; when
+# Drydock lands it, the target is pushed and the GitHub pull request closed with
+# a link to the commit. Signs in to GitHub's API with the github-token secret
+# you set. See docs/git-plan.md (step 5).
+name: github
+version: 0.1.0
+description: Pull requests on GitHub for a workspace's work, with its CI and review comments shown in Drydock.
+hostApi: ">=0.1 <1"
+
+collections:
+  - schema/github_prs.json
+  - schema/github_settings.json
+
+capabilities:
+  collections:
+    read: [changesets, cards, github_prs, github_settings]
+    write: [github_prs, github_settings]
+  secrets: [github-token]
+  network: internet
+  post: true
+  push: true
+
+hooks:
+  # a new version is pushed and its pull request opened or updated; landed or turned down, it is closed
+  - point: entity.save.after
+  # with CI set to block: landing waits for GitHub's checks to pass
+  - point: changeset.approve.before
+
+tools:
+  - name: github.status
+    ask: false
+    schema: schema/tools/status.json
+    description: "A change set's pull request on GitHub: its number, link and state, its CI checks, and its review comments."
+  - name: github.settings
+    schema: schema/tools/settings.json
+    description: "The user's GitHub settings: for a workspace, its repository (owner/name, when its remote is not a github.com URL) and whether failing or running CI blocks landing; for all, the API's address (GitHub Enterprise)."
+
+ui:
+  - slot: review.panels
+    id: pr
+    view: { kind: iframe, source: ui/panel.html }
+  - slot: workspace.overview.cards
+    id: settings
+    view: { kind: iframe, source: ui/settings.html }

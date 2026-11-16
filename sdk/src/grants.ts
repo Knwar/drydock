@@ -11,6 +11,8 @@ export const Grant = z.object({
   post: z.boolean().default(false),
   /** ask a model one question with no tools (packages that ask for it) */
   ask: z.boolean().default(false),
+  /** push a workspace's branches to its remote, where the workspace allows it (packages that ask for it) */
+  push: z.boolean().default(false),
 });
 export type Grant = z.infer<typeof Grant>;
 

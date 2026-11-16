@@ -7,12 +7,15 @@
 import type { ChangeItem, ChecksRun } from '@drydock/sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
+import { View } from '../components/Catalog';
+import { inSlot, useUi } from '../lib/ui';
 import { CopyButton, editorLink } from './WorkspaceCode';
 
 const STATUS: Record<string, [string, string]> = { open: ['', 'open'], checking: ['', 'being checked'], in_review: ['', 'with the reviewer'], changes_requested: ['a', 'changes asked'], ready: ['a', 'waiting for you'], applied: ['g', 'landed'], rejected: ['', 'turned down'], reverted: ['', 'undone'] };
 
 /** A change set as a pull request: what it is, where it goes, its checks, how it stands against its target, its versions. */
 function PrHead({ s }: { s: Info }) {
+  const ui = useUi();
   const p = s.changeset.props;
   const checks = p.checks as ChecksRun | undefined;
   const fresh = p.fresh as { target: string; behind: number; conflicts: string[] } | undefined;
@@ -50,6 +53,8 @@ function PrHead({ s }: { s: Info }) {
           ))}
         </div>
       )}
+      {/* what packages show about it: its pull request on GitHub, its CI */}
+      {inSlot(ui.data, 'review.panels').map((x) => <View key={`${x.package}:${x.id}`} pkg={x.package} view={x.view!} context={{ changeset: s.changeset.id }} />)}
       {s.versions.length > 1 && (
         <details className="pr-versions">
           <summary className="muted">{s.versions.length} versions</summary>

@@ -9,7 +9,7 @@ Requirements: "Drydock Shell — Implementation Plan" (https://claude.ai/artifac
 - `ext-host/`: the extension host, a child process of the daemon that runs package code.
 - `shell/`: the web shell (React + Vite, Tiptap editor), served by the daemon at `/app/`. Holds no state; calls the API only.
 - `desktop/`: the Electron app, a window onto the shell. Attaches to the daemon or starts it; never runs logic.
-- `packages/`: the first-party packages (Board, Plan, Ideaboard, Tech spec) that `drydock init` installs. Built only on the public package format. Ideaboard's whiteboard (Excalidraw) is built from `packages/ideaboard/web` with `npm run build:ideaboard`; the built `ui/board` ships with the package.
+- `packages/`: the first-party packages (Board, Plan, Ideaboard, Tech spec, GitHub) that `drydock init` installs (GitHub off until the user approves it). Built only on the public package format. Ideaboard's whiteboard (Excalidraw) is built from `packages/ideaboard/web` with `npm run build:ideaboard`; the built `ui/board` ships with the package.
 - `test-packages/`: Drydock packages used by tests.
 - `skills/`: Drydock's own agent skills (`drydock-package`, the package-maker guide, served to agents as `package_guide`).
 

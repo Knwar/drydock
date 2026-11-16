@@ -43,6 +43,7 @@ function Capabilities({ caps }: { caps: any }) {
       {caps.secrets?.length > 0 && <li>Secrets it may read: {list(caps.secrets)}</li>}
       {caps.post && <li>May post in workspaces’ and cards’ threads, and wake whoever leads there</li>}
       {caps.ask && <li>May ask a model a question, with no tools (each run shows under Agents)</li>}
+      {caps.push && <li>May push a workspace’s branches to its remote, in workspaces where you allow pushing</li>}
       {caps.unasked?.length > 0 && <li>Tools agents use without asking you each time: {list(caps.unasked)}</li>}
     </ul>
   );

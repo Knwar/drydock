@@ -85,6 +85,7 @@ export function grantOf(m: Manifest): Grant {
     secrets: [...m.capabilities.secrets],
     post: m.capabilities.post,
     ask: m.capabilities.ask,
+    push: m.capabilities.push,
   };
 }
 
@@ -96,6 +97,7 @@ export const CORE_SLOTS: Slot[] = [
   { id: 'shell.settings', accepts: 'view', description: 'A section on the Settings page', provider: null },
   { id: 'workspace.tabs', accepts: 'view', description: 'A module of a workspace, shown as a tab on its page. The view gets context.workspace, the workspace’s id.', provider: null },
   { id: 'workspace.overview.cards', accepts: 'view', description: 'A card on a workspace’s Overview tab. The view gets context.workspace, the workspace’s id.', provider: null },
+  { id: 'review.panels', accepts: 'view', description: 'A panel on a pull request’s page (a change set), under its header. The view gets context.changeset, its id.', provider: null },
 ];
 
 export interface Slot {

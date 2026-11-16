@@ -33,7 +33,7 @@ const SCOPED = ['posts', 'assignments', 'changesets', 'sessions'];
 export class WorkspaceError extends Error {
   constructor(
     message: string,
-    readonly kind: 'invalid' | 'not-found' | 'conflict' | 'vetoed' = 'invalid',
+    readonly kind: 'invalid' | 'not-found' | 'conflict' | 'vetoed' | 'forbidden' = 'invalid',
   ) {
     super(message);
   }
@@ -162,9 +162,10 @@ export class Workspaces {
 
   folderInfo(id: string): FolderInfo {
     const folder = this.get(id).props.folder;
-    const settings = (this.get(id).props.git ?? {}) as { target?: string; landing?: 'squash' | 'merge' };
+    const settings = (this.get(id).props.git ?? {}) as { target?: string; landing?: 'squash' | 'merge'; push?: boolean };
     const landing = settings.landing ?? 'squash';
-    if (typeof folder !== 'string') return { path: null, exists: false, git: false, branch: null, remote: null, target: null, landing };
+    const push = settings.push === true;
+    if (typeof folder !== 'string') return { path: null, exists: false, git: false, branch: null, remote: null, target: null, landing, push };
     const exists = existsSync(folder);
     const repo = exists && isRepo(folder);
     const quiet = (args: string[]) => {
@@ -174,13 +175,13 @@ export class Workspaces {
         return null;
       }
     };
-    return { path: folder, exists, git: repo, branch: repo ? quiet(['branch', '--show-current']) : null, remote: repo ? quiet(['remote', 'get-url', 'origin']) : null, target: settings.target ?? (repo ? defaultTarget(folder) : null), landing };
+    return { path: folder, exists, git: repo, branch: repo ? quiet(['branch', '--show-current']) : null, remote: repo ? quiet(['remote', 'get-url', 'origin']) : null, target: settings.target ?? (repo ? defaultTarget(folder) : null), landing, push };
   }
 
   /** A workspace's code: the target and how cards land, your folder's branch and uncommitted files, every branch (its card or pull request, ahead/behind, conflicts), and the target's last commits. */
   code(id: string): CodeInfo {
     const info = this.folderInfo(id);
-    const out: CodeInfo = { git: info.git, folder: info.path, target: info.target, landing: info.landing, current: info.branch, dirty: [], branches: [], log: [] };
+    const out: CodeInfo = { git: info.git, folder: info.path, target: info.target, landing: info.landing, push: info.push, remote: info.remote, current: info.branch, dirty: [], branches: [], log: [] };
     if (!info.git || !info.path || !info.target) return out;
     const repo = info.path;
     const target = info.target;
@@ -266,15 +267,31 @@ export class Workspaces {
   }
 
   /** The branch a workspace's cards land on, and how: squashed into one commit per card, or merged. */
-  setGit(id: string, s: { target?: string; landing?: 'squash' | 'merge' }): FolderInfo {
+  setGit(id: string, s: { target?: string; landing?: 'squash' | 'merge'; push?: boolean }): FolderInfo {
     const w = this.get(id);
     const folder = w.props.folder;
     if (s.target !== undefined) {
       if (typeof folder !== 'string' || !isRepo(folder)) throw new WorkspaceError('this workspace has no git repository yet', 'conflict');
       if (!revOf(folder, s.target) || s.target.startsWith('-')) throw new WorkspaceError(`there is no branch ${s.target} in ${folder}`, 'not-found');
     }
-    this.d.store.write('workspaces', w.id, { ...w.props, git: { ...((w.props.git as object) ?? {}), ...(s.target ? { target: s.target } : {}), ...(s.landing ? { landing: s.landing } : {}) } }, w.body ?? null, { kind: 'user' });
+    this.d.store.write('workspaces', w.id, { ...w.props, git: { ...((w.props.git as object) ?? {}), ...(s.target ? { target: s.target } : {}), ...(s.landing ? { landing: s.landing } : {}), ...(s.push !== undefined ? { push: s.push } : {}) } }, w.body ?? null, { kind: 'user' });
     return this.folderInfo(id);
+  }
+
+  /**
+   * Push a branch of a workspace to its remote (origin), with the machine's own git
+   * sign-in: for a package with the push capability, only where the workspace
+   * allows pushing. Never forced: a remote that moved on refuses it.
+   */
+  push(id: string, branch: string): { remote: string; commit: string } {
+    const info = this.folderInfo(id);
+    if (!info.push) throw new WorkspaceError(`${this.get(id).props.name} does not allow pushing: turn it on in its Code tab`, 'forbidden');
+    if (!info.git || !info.path || !info.remote) throw new WorkspaceError('this workspace has no remote to push to: set one in its Settings', 'conflict');
+    const commit = revOf(info.path, branch);
+    if (!commit || branch.startsWith('-')) throw new WorkspaceError(`there is no branch ${branch}`, 'not-found');
+    const r = attempt(info.path, ['push', '--porcelain', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
+    if (!r.ok) throw new WorkspaceError(`${branch} was not pushed: ${(r.err.split('\n').find((l) => /rejected|error|fatal/i.test(l)) ?? r.err.split('\n')[0]).trim()}`, 'conflict');
+    return { remote: info.remote, commit };
   }
 
   // ── its files (read-only) ──

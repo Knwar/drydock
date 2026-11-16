@@ -121,7 +121,7 @@ function changeCall<T>(fn: () => T): T {
 
 /** Run a workspaces call; its errors are the caller's to see. */
 function workspaceCall<T>(fn: () => T): T {
-  const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict, vetoed: ErrorCode.Vetoed };
+  const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict, vetoed: ErrorCode.Vetoed, forbidden: ErrorCode.Forbidden };
   const fault = (e: unknown) => (e instanceof WorkspaceError ? new Fault(code[e.kind], e.message) : e);
   try {
     const out = fn();
@@ -468,7 +468,7 @@ const HANDLERS: Handlers = {
 
   'connections.create': ({ name, readOnly }, _p, s) => {
     // an outside agent may read and write the library and call package tools, never manage packages or connections
-    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], post: false, ask: false };
+    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], post: false, ask: false, push: false };
     try {
       return { name, token: s.auth.addConnection(name, grant), grant };
     } catch (e) {
@@ -627,6 +627,10 @@ Answer with one JSON object and nothing else:
   'home.send': ({ text, to, attachments }, _p, s) => homeCall(() => agentCall(() => s.home.send(text, to, attachments))),
   'home.attach': ({ name, data }, _p, s) => ({ path: s.home.attach(name, data) }),
   'home.digest': (_params, _p, s) => ({ text: s.home.digest() }),
+  'packages.push': ({ workspace, branch }, p, s) => {
+    if (p.kind !== 'package' || !p.grant.push) throw new Fault(ErrorCode.Forbidden, 'only a package with the push capability pushes');
+    return workspaceCall(() => s.workspaces.push(workspace, branch));
+  },
   'packages.post': (input, p, s) => {
     if (p.kind !== 'package' || !p.grant.post) throw new Fault(ErrorCode.Forbidden, 'only a package with the post capability posts in threads');
     // a scope no one is assigned to (an idea) is a conversation: a wake there goes to whoever answers in it, as chat.send would
@@ -665,7 +669,7 @@ Answer with one JSON object and nothing else:
   'workspaces.folder': ({ id }, _p, s) => workspaceCall(() => s.workspaces.folderInfo(id)),
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
-  'workspaces.setGit': ({ id, target, landing }, _p, s) => workspaceCall(() => s.workspaces.setGit(id, { target, landing })),
+  'workspaces.setGit': ({ id, target, landing, push }, _p, s) => workspaceCall(() => s.workspaces.setGit(id, { target, landing, push })),
   'workspaces.code': ({ id }, _p, s) => workspaceCall(() => s.workspaces.code(id)),
   'workspaces.checks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.checks(id)),
   'workspaces.setChecks': ({ id, ...c }, _p, s) => workspaceCall(() => s.workspaces.setChecks(id, c)),

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>GitHub</title><link rel="stylesheet" href="common.css" /></head>
+<body>
+<div id="root" class="stack" aria-live="polite"></div>
+<script src="common.js"></script>
+<script>
+// A workspace's GitHub settings, on its Settings tab: its repository (when its
+// remote is not a github.com URL) and whether GitHub's CI blocks landing.
+let ws = null;
+async function load() {
+  const root = document.getElementById('root');
+  const s = await tool('settings', { workspace: ws });
+  const repo = el('input', { class: 'input', value: s.repo || '', placeholder: 'from the remote (owner/name)', 'aria-label': 'Repository' });
+  const ci = el('select', { class: 'input', 'aria-label': 'CI' }, el('option', { value: 'show' }, 'CI only shows'), el('option', { value: 'block' }, 'Landing waits for CI to pass'));
+  ci.value = s.ci;
+  const note = el('span', { class: 'muted' });
+  root.replaceChildren(
+    el('b', {}, 'GitHub'),
+    el('span', { class: 'muted' }, 'Each version of a card is pushed and opened as a pull request on GitHub, when this workspace allows pushing (its Code tab). Set the github-token secret under Settings › Providers and secrets.'),
+    el('div', { class: 'row' }, el('span', { class: 'muted' }, 'Repository'), repo, ci,
+      el('button', { class: 'btn primary', onclick: async () => { try { await tool('settings', { workspace: ws, repo: repo.value.trim(), ci: ci.value }); note.textContent = 'Saved.'; } catch (e) { note.textContent = e.message; } } }, 'Save'), note),
+  );
+}
+window.onInit = (context) => { ws = context.workspace; load(); };
+</script>
+</body>
+</html>

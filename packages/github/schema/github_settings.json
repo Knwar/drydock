@@ -1,0 +1,10 @@
+{
+  "name": "github_settings",
+  "title": "GitHub settings",
+  "version": 1,
+  "fields": {
+    "repo": { "type": "text", "description": "A workspace's repository on GitHub (owner/name), when its remote is not a github.com URL (the record's id is the workspace's)" },
+    "ci": { "type": "select", "options": ["show", "block"], "description": "Whether GitHub's CI only shows, or blocks landing while it runs or fails" },
+    "apiUrl": { "type": "text", "description": "The API's address, for GitHub Enterprise (the record 'api')" }
+  }
+}

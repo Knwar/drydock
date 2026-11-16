@@ -1,0 +1,12 @@
+:root { color-scheme: dark light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: transparent; color: var(--text); font: 13px/1.5 var(--font, system-ui, sans-serif); }
+a { color: var(--link, var(--accent)); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.stack { display: flex; flex-direction: column; gap: 6px; }
+.muted { color: var(--muted); }
+.pill { font-size: 11px; border: 1px solid var(--border2); border-radius: 99px; padding: 0 8px; color: var(--muted); }
+.pill.g { color: var(--g-fg); border-color: var(--g-fg); } .pill.r { color: var(--r-fg); border-color: var(--r-fg); } .pill.a { color: var(--a-fg); border-color: var(--a-fg); }
+.input, .btn { font: inherit; color: inherit; border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 4px 9px; }
+.btn { cursor: pointer; } .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.comment { border-left: 2px solid var(--border2); padding: 2px 0 2px 8px; }

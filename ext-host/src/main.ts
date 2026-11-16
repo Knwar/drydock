@@ -24,15 +24,16 @@ function apis(client: Client): { read: ReadApi; full: HostApi } {
     list: (collection, opts = {}) => client.call('entities.list', { collection, ...opts }),
     query: (collection, where, opts = {}) => client.call('entities.query', { collection, where, ...opts }),
     search: (q, opts = {}) => client.call('search', { q, ...opts }),
+    secret: async (name) => (await client.call('secrets.get', { name })).value,
   };
   // a separate object, not a spread of `read`: a filter's host has no write methods at all
   const full: HostApi = {
     ...read,
     save: (input) => client.call('entities.save', input),
     delete: async (collection, id) => (await client.call('entities.delete', { collection, id })).deleted,
-    secret: async (name) => (await client.call('secrets.get', { name })).value,
     post: (input) => client.call('packages.post', input),
     ask: (input) => client.call('packages.ask', input),
+    push: (input) => client.call('packages.push', input),
     hooks: {
       filter: (point, payload) => client.call('hooks.filter', { point, payload }) as never,
       emit: async (point, payload) => void (await client.call('hooks.emit', { point, payload })),

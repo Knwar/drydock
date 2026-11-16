@@ -87,7 +87,7 @@ function Landing({ id, c, reload, setError }: { id: string; c: CodeInfo; reload:
       return 'vscode';
     }
   });
-  const set = (p: { target?: string; landing?: 'squash' | 'merge' }) => api.call('workspaces.setGit', { id, ...p }).then(() => (setError(null), reload()), (e) => setError(message(e)));
+  const set = (p: { target?: string; landing?: 'squash' | 'merge'; push?: boolean }) => api.call('workspaces.setGit', { id, ...p }).then(() => (setError(null), reload()), (e) => setError(message(e)));
   return (
     <section className="card stack">
       <b>Where work lands</b>
@@ -114,6 +114,12 @@ function Landing({ id, c, reload, setError }: { id: string; c: CodeInfo; reload:
         </label>
       </div>
       <span className="muted" style={{ fontSize: 13 }}>Approved work lands on {c.target} without touching your working tree. If you have {c.target} checked out, your folder is brought along, keeping your uncommitted edits to other files.</span>
+      <label className="row" style={{ gap: 6 }}>
+        <input type="checkbox" checked={c.push} disabled={!c.remote} onChange={(e) => set({ push: e.target.checked })} />
+        <span>Let packages you approved to push (such as GitHub) push this workspace’s branches{c.remote ? <> to <span className="mono">{c.remote}</span></> : ''}</span>
+      </label>
+      {!c.remote && <span className="muted" style={{ fontSize: 13 }}>No remote yet: set one under Settings.</span>}
+      <span className="muted" style={{ fontSize: 13 }}>Drydock itself never pushes. Pushing uses this computer’s own git sign-in, and is never forced.</span>
     </section>
   );
 }

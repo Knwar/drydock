@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "A workspace’s git settings: the branch its cards land on (target), and how (landing: squash, one commit per card; merge, a merge commit).",
+  "description": "A workspace’s git settings: the branch its cards land on (target), how (landing: squash, one commit per card; merge, a merge commit), and whether a package you approved with the push capability may push its branches (push).",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -20,6 +20,9 @@
           "squash",
           "merge"
         ]
+      },
+      "push": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -68,6 +71,10 @@
           "squash",
           "merge"
         ]
+      },
+      "push": {
+        "default": false,
+        "type": "boolean"
       }
     },
     "required": [
@@ -77,7 +84,8 @@
       "branch",
       "remote",
       "target",
-      "landing"
+      "landing",
+      "push"
     ],
     "additionalProperties": false
   }

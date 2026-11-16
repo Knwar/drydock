@@ -1,6 +1,7 @@
 // The first-party packages that ship with Drydock (the repo's packages/
 // folder). A new library gets them installed and turned on, approved as
-// they are; the user can turn any of them off.
+// they are (except one that pushes or reads a secret: installed, off, for the
+// user to approve); the user can turn any of them off.
 import { cpSync, existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { commitAll } from './git.js';
@@ -22,7 +23,9 @@ export function installBundled(lib: LibraryPaths, from = BUNDLED_DIR): string[] 
     if (!existsSync(join(dir, 'package.yaml')) || file.packages[name] || existsSync(join(lib.packages, name))) continue;
     const { manifest, hash } = readManifest(dir);
     cpSync(dir, join(lib.packages, manifest.name), { recursive: true, filter: (src) => !SKIP.has(basename(src)) });
-    file.packages[manifest.name] = { enabled: true, source: `bundled:${manifest.name}`, manifestHash: hash, approved: caps(manifest) };
+    // one that pushes or reads a secret starts off: the user approves what it asks for when they turn it on
+    const asks = manifest.capabilities.push || manifest.capabilities.secrets.length > 0;
+    file.packages[manifest.name] = asks ? { enabled: false, source: `bundled:${manifest.name}`, manifestHash: hash } : { enabled: true, source: `bundled:${manifest.name}`, manifestHash: hash, approved: caps(manifest) };
     added.push(manifest.name);
   }
   if (added.length) {

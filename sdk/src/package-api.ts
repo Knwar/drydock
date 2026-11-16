@@ -11,18 +11,20 @@ export interface ReadApi {
   list(collection: string, opts?: { limit?: number; offset?: number }): Promise<Entity[]>;
   query(collection: string, where: Record<string, unknown>, opts?: { limit?: number }): Promise<Entity[]>;
   search(q: string, opts?: { limit?: number }): Promise<Result<'search'>>;
+  /** A secret's value, by a name its capabilities list (capabilities.secrets): a filter may need one to decide (a token to ask a service). */
+  secret(name: string): Promise<string>;
 }
 
 /** Reads and writes, checked against the package's capabilities. What event handlers and tools get. */
 export interface HostApi extends ReadApi {
   save(input: Params<'entities.save'> & EntityInput): Promise<Entity>;
   delete(collection: string, id: string): Promise<boolean>;
-  /** A secret's value, by a name its capabilities list (capabilities.secrets). */
-  secret(name: string): Promise<string>;
   /** Post in a workspace's or a card's thread (capability post): text, or a card of this package's kinds. `wake` also tells whoever leads that scope (its PM, team lead…) and wakes them. */
   post(input: { scope: string; text?: string; summary?: string; card?: { kind: string; data: unknown }; wake?: string }): Promise<{ post: string }>;
   /** Ask a model one question with no tools (capability ask): it reads only the prompt. `avoid`: an agent option (a caller's `option`) whose provider should not answer, when another can. */
   ask(input: { prompt: string; title: string; avoid?: string }): Promise<{ text: string; option: string; label: string }>;
+  /** Push a branch of a workspace to its remote, with the machine's git sign-in (capability push; the workspace must allow pushing). Never forced. */
+  push(input: { workspace: string; branch: string }): Promise<{ remote: string; commit: string }>;
   /** Fire the hook points this package provides (provides.hooks). */
   hooks: {
     /** Run the filters: the filtered payload, or the veto that stopped it. */

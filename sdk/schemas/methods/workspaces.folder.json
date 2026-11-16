@@ -56,6 +56,10 @@
           "squash",
           "merge"
         ]
+      },
+      "push": {
+        "default": false,
+        "type": "boolean"
       }
     },
     "required": [
@@ -65,7 +69,8 @@
       "branch",
       "remote",
       "target",
-      "landing"
+      "landing",
+      "push"
     ],
     "additionalProperties": false
   }

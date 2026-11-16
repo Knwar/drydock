@@ -580,7 +580,8 @@
         "spawnAgents": false,
         "secrets": [],
         "post": false,
-        "ask": false
+        "ask": false,
+        "push": false
       },
       "type": "object",
       "properties": {
@@ -630,7 +631,8 @@
           "type": "string",
           "enum": [
             "none",
-            "connectors"
+            "connectors",
+            "internet"
           ]
         },
         "connectors": {
@@ -657,6 +659,10 @@
           "type": "boolean"
         },
         "ask": {
+          "default": false,
+          "type": "boolean"
+        },
+        "push": {
           "default": false,
           "type": "boolean"
         }
