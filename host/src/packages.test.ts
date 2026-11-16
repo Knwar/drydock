@@ -38,6 +38,7 @@ describe('package manifests', () => {
     bad('name: x\nversion: 0.1.0\nhostApi: ">=0.1"\nui: [{ slot: shell.pages, id: p, view: { kind: iframe, source: index.html } }]\n', /ui\/ folder/);
     bad('name: x\nversion: 0.1.0\nhostApi: ">=0.1"\ntools: [{ name: other.do }]\n', /must be named x\./);
     bad('name: x\nversion: 0.1.0\nhostApi: ">=0.1"\nmain: ../../evil.ts\n', /outside the package/);
+    bad('name: x\nversion: 0.1.0\nhostApi: ">=0.1"\nprovides: { credentials: [{ id: c, title: T, secrets: [{ name: other-token, label: O }] }] }\n', /lists the secret other-token, which capabilities.secrets does not/);
     bad('name: X\n', /package.yaml: /);
     assert.throws(() => readManifest(join(tmp, 'missing')), /no package.yaml/);
   });

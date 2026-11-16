@@ -50,6 +50,7 @@ export function readManifest(dir: string): { manifest: Manifest; hash: string } 
   for (const [dep, range] of Object.entries(m.requires)) if (!semver.validRange(range)) throw new PackageError(`requires ${dep} "${range}", which is not a version range`);
   for (const h of m.provides.hooks) if (!h.point.startsWith(`${m.name}.`)) throw new PackageError(`provided hook ${h.point} must be named ${m.name}.<name>`);
   for (const sl of m.provides.slots) if (!sl.id.startsWith(`${m.name}.`)) throw new PackageError(`provided slot ${sl.id} must be named ${m.name}.<name>`);
+  for (const c of m.provides.credentials) for (const sec of c.secrets) if (!m.capabilities.secrets.includes(sec.name)) throw new PackageError(`credentials ${c.id} lists the secret ${sec.name}, which capabilities.secrets does not`);
   const ids = new Set<string>();
   for (const c of m.ui) {
     if (ids.has(c.id)) throw new PackageError(`two ui entries are named "${c.id}"`);
@@ -375,15 +376,17 @@ export class Packages {
   }
 
   /** Every slot that exists now, and what the started packages placed in them, in order. */
-  ui(): { slots: Slot[]; items: PlacedContribution[]; cards: (Manifest['provides']['cards'][number] & { package: string })[] } {
+  ui(): { slots: Slot[]; items: PlacedContribution[]; cards: (Manifest['provides']['cards'][number] & { package: string })[]; credentials: (Manifest['provides']['credentials'][number] & { package: string })[] } {
     const items: PlacedContribution[] = [];
     const cards: (Manifest['provides']['cards'][number] & { package: string })[] = [];
+    const credentials: (Manifest['provides']['credentials'][number] & { package: string })[] = [];
     for (const p of this.loaded.values())
       if (this.active(p.name)) {
         for (const c of p.manifest!.ui) items.push({ ...c, package: p.name });
         for (const c of p.manifest!.provides.cards) cards.push({ ...c, package: p.name });
+        for (const c of p.manifest!.provides.credentials) credentials.push({ ...c, package: p.name });
       }
     items.sort((a, b) => a.order - b.order || a.package.localeCompare(b.package) || a.id.localeCompare(b.id));
-    return { slots: [...this.slots.values()], items, cards };
+    return { slots: [...this.slots.values()], items, cards, credentials };
   }
 }

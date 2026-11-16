@@ -389,12 +389,63 @@
           ],
           "additionalProperties": false
         }
+      },
+      "credentials": {
+        "default": [],
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "package": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "secrets": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "hint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "label"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "package",
+            "id",
+            "title",
+            "secrets"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "required": [
       "slots",
       "items",
-      "cards"
+      "cards",
+      "credentials"
     ],
     "additionalProperties": false
   }

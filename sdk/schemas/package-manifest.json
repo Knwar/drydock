@@ -78,7 +78,8 @@
         "slots": [],
         "scopes": [],
         "review": [],
-        "cards": []
+        "cards": [],
+        "credentials": []
       },
       "type": "object",
       "properties": {
@@ -348,6 +349,59 @@
             "required": [
               "kind",
               "compact"
+            ]
+          }
+        },
+        "credentials": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "secrets": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "hint": {
+                      "type": "string",
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "label"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "secrets"
             ]
           }
         }

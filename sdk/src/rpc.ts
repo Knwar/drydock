@@ -164,6 +164,8 @@ export const METHODS = {
       items: z.array(Contribution.extend({ package: z.string() })),
       /** card kinds started packages draw in feeds */
       cards: z.array(z.object({ package: z.string(), kind: z.string(), description: z.string().optional(), schema: z.string().optional(), compact: ViewSpec, expanded: ViewSpec.optional() })),
+      /** sections started packages add to Settings › Providers and secrets, for the secrets they read */
+      credentials: z.array(z.object({ package: z.string(), id: z.string(), title: z.string(), description: z.string().optional(), secrets: z.array(z.object({ name: z.string(), label: z.string(), hint: z.string().optional() })) })).default([]),
     }),
   ),
   'ui.catalog': m('granted', 'The JSON of a started package’s catalog view.', z.object({ package: z.string(), source: z.string() }), z.unknown()),

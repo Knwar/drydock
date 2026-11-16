@@ -29,7 +29,7 @@ async function load() {
   };
   root.replaceChildren(
     el('b', {}, 'Pull requests on GitHub or Gitea'),
-    el('span', { class: 'muted' }, 'Each version of a card is pushed and opened as a pull request on this workspace’s server, when it allows pushing (its Code tab). Set github-token and gitea-token under Settings › Providers and secrets.'),
+    el('span', { class: 'muted' }, 'Each version of a card is pushed and opened as a pull request on this workspace’s server, when it allows pushing (its Code tab). Add their tokens under Settings › Providers and secrets › Git integration.'),
     el('div', { class: 'row' }, el('span', { class: 'muted' }, 'Server'), kind, server),
     el('div', { class: 'row' }, el('span', { class: 'muted' }, 'Repository'), repo, ci),
     el('label', { class: 'stack' }, el('span', { class: 'muted' }, 'Gitea servers you use (their remotes are recognised in every workspace)'), servers),

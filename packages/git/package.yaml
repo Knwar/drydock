@@ -7,7 +7,7 @@
 # pushed and the pull request closed with a link to the commit. Signs in with
 # the github-token and gitea-token secrets you set. See docs/git-plan.md (step 5).
 name: git
-version: 0.1.0
+version: 0.1.1
 description: Pull requests on GitHub or Gitea for a workspace's work, with their CI and review comments shown in Drydock.
 hostApi: ">=0.1 <1"
 
@@ -23,6 +23,16 @@ capabilities:
   network: internet
   post: true
   push: true
+
+provides:
+  # its section on Settings › Providers and secrets, after API keys: pick GitHub or Gitea, enter its token
+  credentials:
+    - id: git
+      title: Git integration
+      description: "Tokens for pull requests on GitHub and Gitea: each workspace uses its server's. Pushing uses this computer's own git sign-in; these let Drydock open pull requests, read their CI and reviews, and close them."
+      secrets:
+        - { name: github-token, label: GitHub, hint: "A fine-grained token with Pull requests: read and write, Checks and Contents: read" }
+        - { name: gitea-token, label: Gitea, hint: "An access token (Settings › Applications) with repository read and write" }
 
 hooks:
   # a new version is pushed and its pull request opened or updated; landed or turned down, it is closed

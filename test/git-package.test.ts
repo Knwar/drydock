@@ -130,6 +130,9 @@ describe('GitHub and Gitea', () => {
     const caps = (await d.client.call('packages.list')).find((p) => p.name === 'git')!.capabilities as { push: boolean; secrets: string[]; network: string };
     assert.deepEqual([caps.push, [...caps.secrets].sort(), caps.network], [true, ['gitea-token', 'github-token'], 'internet']);
     await assert.rejects(tool('settings', { giteaServers: ['git.example.com'] }), /is not a server address/);
+    // its section on Settings › Providers and secrets: GitHub or Gitea, and a token for it
+    const { credentials } = await d.client.call('ui.contributions');
+    assert.deepEqual(credentials.map((c) => [c.package, c.title, c.secrets.map((s) => [s.label, s.name])]), [['git', 'Git integration', [['GitHub', 'github-token'], ['Gitea', 'gitea-token']]]]);
   });
 
   it('where a workspace does not allow pushing, nothing goes anywhere', async () => {

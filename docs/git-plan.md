@@ -141,6 +141,7 @@ Agreed with the user on 16 Nov 2026; all six steps built the same day. Drydock a
   - a filter hook's host can read the package's granted secrets (`ReadApi.secret`), since a filter may need a token to decide;
   - at `drydock init`, a bundled package that pushes or reads a secret is installed but off, for the user to approve;
   - the package's settings card on a workspace's Settings tab: its repository and whether CI blocks landing.
+  - its *Git integration* section on Settings › Providers and secrets, after API keys (`provides.credentials`, a new manifest field): GitHub and Gitea with their token status, and a picker to add or replace a token. Drawn by the shell; the value never passes through the package.
 
 ### Step 6 (G9, G10): milestones for Tech spec, and the library backed up (built)
 

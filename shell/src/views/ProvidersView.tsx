@@ -4,6 +4,7 @@
 import type { CliAgent, ProviderKind, ProviderProfile } from '@drydock/sdk';
 import { useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
+import { useUi } from '../lib/ui';
 import { UsageCards } from '../components/AgentWidget';
 
 const KINDS: { kind: ProviderKind; label: string; hint: string }[] = [
@@ -117,12 +118,61 @@ function CliCard({ c }: { c: CliAgent }) {
   );
 }
 
+/**
+ * A section a package adds for the secrets it reads (Git integration: GitHub,
+ * Gitea): pick which, enter its token. The shell draws it and saves the value
+ * straight to the encrypted store; the package only ever reads it.
+ */
+function CredentialSection({ c, secrets, reload }: { c: { package: string; id: string; title: string; description?: string; secrets: { name: string; label: string; hint?: string }[] }; secrets: { name: string; updatedAt: string }[]; reload: () => void }) {
+  const [pick, setPick] = useState(c.secrets[0].name);
+  const [value, setValue] = useState('');
+  const { busy, error, run } = useAction();
+  const have = new Map(secrets.map((s) => [s.name, s]));
+  const chosen = c.secrets.find((s) => s.name === pick) ?? c.secrets[0];
+  return (
+    <>
+      <h2>{c.title}</h2>
+      {c.description && <p className="sub">{c.description}</p>}
+      <div className="stack">
+        {c.secrets.map((s) => (
+          <div key={s.name} className="row card">
+            <b>{s.label}</b>
+            <span className="muted mono" style={{ fontSize: 12 }}>{s.name}</span>
+            {have.has(s.name) ? <span className="pill g">token set {new Date(have.get(s.name)!.updatedAt).toLocaleDateString()}</span> : <span className="muted">no token</span>}
+            <span className="spacer" />
+            {have.has(s.name) && <button className="btn" onClick={() => setPick(s.name)}>Replace</button>}
+            {have.has(s.name) && <button className="btn danger" disabled={busy} onClick={() => run(() => api.call('secrets.delete', { name: s.name })).then(reload)}>Remove</button>}
+          </div>
+        ))}
+        <div className="row">
+          <label className="sr-only" htmlFor={`cred-${c.id}`}>Provider</label>
+          <select id={`cred-${c.id}`} className="input" value={pick} onChange={(e) => setPick(e.target.value)}>
+            {c.secrets.map((s) => <option key={s.name} value={s.name}>{s.label}</option>)}
+          </select>
+          <input className="input" style={{ flex: 1 }} type="password" autoComplete="off" placeholder={chosen.hint ?? `${chosen.label} token`} value={value} onChange={(e) => setValue(e.target.value)} aria-label={`${chosen.label} token`} />
+          <button className="btn primary" disabled={busy || !value} onClick={() => run(() => api.call('secrets.set', { name: chosen.name, value })).then((ok) => ok && (setValue(''), reload()))}>{have.has(chosen.name) ? 'Replace token' : 'Add token'}</button>
+        </div>
+      </div>
+      {error && <div className="error">{error}</div>}
+    </>
+  );
+}
+
+function Credentials() {
+  const ui = useUi();
+  const list = useQuery(() => api.call('secrets.list'), []);
+  return <>{(ui.data?.credentials ?? []).map((c) => <CredentialSection key={`${c.package}.${c.id}`} c={c} secrets={list.data ?? []} reload={list.reload} />)}</>;
+}
+
 function Secrets() {
+  const ui = useUi();
   const list = useQuery(() => api.call('secrets.list'), []);
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const { busy, error, run } = useAction();
-  const own = list.data?.filter((s) => !s.name.startsWith('provider:')) ?? [];
+  // a package's own section shows the secrets it names; the rest are here
+  const claimed = new Set((ui.data?.credentials ?? []).flatMap((c) => c.secrets.map((s) => s.name)));
+  const own = list.data?.filter((s) => !s.name.startsWith('provider:') && !claimed.has(s.name)) ?? [];
   return (
     <>
       <h2>Secrets for packages</h2>
@@ -184,6 +234,7 @@ export function ProvidersView() {
         </p>
       )}
       {adding ? <AddProvider taken={profiles.map((p) => p.name)} reload={() => (setAdding(false), list.reload())} /> : <button className="btn" onClick={() => setAdding(true)}>Add an API key</button>}
+      <Credentials />
       <Secrets />
     </div>
   );

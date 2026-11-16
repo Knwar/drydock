@@ -123,8 +123,24 @@ export const Manifest = z.object({
           }),
         )
         .default([]),
+      /**
+       * a section on Settings › Providers and secrets where the user enters the secrets
+       * it reads (each named in capabilities.secrets): drawn by the shell, so a value goes
+       * straight to the encrypted store, never through the package's own code
+       */
+      credentials: z
+        .array(
+          z.object({
+            id: z.string().regex(/^[a-z][a-z0-9-]*$/),
+            title: z.string().min(1).max(80),
+            description: z.string().max(1000).optional(),
+            /** the choices: each a secret it reads, by what the user knows it as (GitHub, Gitea…) */
+            secrets: z.array(z.object({ name: SecretName, label: z.string().min(1).max(60), hint: z.string().max(300).optional() })).min(1),
+          }),
+        )
+        .default([]),
     })
-    .default({ hooks: [], slots: [], scopes: [], review: [], cards: [] }),
+    .default({ hooks: [], slots: [], scopes: [], review: [], cards: [], credentials: [] }),
   /** what it places into slots: the core's or a required package's */
   ui: z.array(Contribution).default([]),
   tools: z
