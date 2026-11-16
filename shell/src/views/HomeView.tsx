@@ -203,7 +203,8 @@ function PackageCard({ post, open, expanded }: { post: Post; open?: () => void; 
   return (
     <article className="card hm-card" aria-label={post.summary ?? 'Card'}>
       <View pkg={spec.package} view={view} context={{ data: post.card!.data, post: post.id, follows: post.follows }} />
-      {!expanded && open && <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn quiet" onClick={open}>Open</button></div>}
+      {/* Open shows a larger view: only when the package draws one */}
+      {!expanded && open && spec.expanded && <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn quiet" onClick={open}>Open</button></div>}
     </article>
   );
 }

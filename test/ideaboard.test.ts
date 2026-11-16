@@ -48,7 +48,7 @@ describe('an idea on Home', () => {
   it('the main agent starts it on the Ideaboard when one is floated, and fills the board', async () => {
     await d.client.call('home.send', { text: 'idea-start:Sell_parts_online' });
     const a = await answered('home', /Started:/);
-    assert.match(a.text!, /Started: \{"idea":"[^"]+","title":"Sell parts online","where":"home","link":"#\/p\/ideaboard\/idea\/[^"]+","question":"[^"]+"\} \/ \{"idea"/);
+    assert.match(a.text!, /Started: \{"idea":"[^"]+","title":"Sell parts online","where":"home","link":"#\/p\/ideaboard\/idea\/[^"]+","question":"[^"]+","card":\{"kind":"idea","package":"ideaboard","data":\{"idea":"[^"]+"\},"follows":"ideas\/[^"]+","summary":"Idea board created: Sell parts online"\},"next":"Show the user this card with show_card[^"]*"\} \/ \{"idea"/);
     const [i] = (await d.client.call('entities.query', { collection: 'ideas', where: { level: 'home', status: 'open' } })) as Entity[];
     id = i.id;
     scope = `ideas/${id}`;
@@ -69,6 +69,9 @@ describe('an idea on Home', () => {
     const r = (e: any) => [e.x, e.y, e.x + e.width, e.y + e.height];
     for (const a of boxes) for (const b of boxes) if (a !== b) assert.ok(r(a)[2] <= r(b)[0] || r(b)[2] <= r(a)[0] || r(a)[3] <= r(b)[1] || r(b)[3] <= r(a)[1], 'boxes do not overlap');
     assert.equal((await d.client.call('entities.query', { collection: 'workspaces', where: {} })).length, 0, 'no workspace was made');
+    // the user is shown a card that the board was made, with a button to open it, not a link
+    const card = (await feed('home')).find((p) => p.kind === 'card' && p.card?.package === 'ideaboard');
+    assert.deepEqual([card?.card?.kind, (card?.card?.data as any)?.idea, card?.summary], ['idea', i.id, 'Idea board created: Sell parts online']);
     await idle();
   });
 
@@ -210,7 +213,8 @@ describe('an idea on Home', () => {
     assert.equal(follow.customData.follows, q.id, 'it follows up the question answered');
     assert.deepEqual(await tool('send', { idea: id }), { idea: id, sent: 0 }, 'nothing is sent twice');
     // the review brought the idea's brief up to date: what it understands, and what will be built
-    assert.deepEqual([i.props.brief.understood, i.props.brief.build.length, i.props.brief.by], ['An online parts shop for the garage, paid by card (Stripe) or invoice for trade.', 3, 'Drydock']);
+    const brief = i.props.brief as { understood: string; build: string[]; by: string };
+    assert.deepEqual([brief.understood, brief.build.length, brief.by], ['An online parts shop for the garage, paid by card (Stripe) or invoice for trade.', 3, 'Drydock']);
     assert.match((await tool('summary', { idea: id })).markdown, /^# Sell parts online\n\n## What it is\nAn online parts shop[^\n]*\n\n## What will be built\n- A parts catalogue with click and collect\n- Card checkout with Stripe\n- Invoices for trade customers\n\n## Decisions/);
     assert.match((await tool('summary', { idea: id })).markdown, /### Which card provider\? \(answered; follows up “How will customers pay\?”\)\n- Decided: Stripe\n- Option: Stripe \(chosen\)\n- Option: Square/);
   });

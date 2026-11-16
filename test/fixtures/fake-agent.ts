@@ -90,6 +90,7 @@ agent({ name: 'fake' })
       if (st) {
         const r = await tool('ideaboard.start', { title: st[1].replace(/_/g, ' '), question: 'Is it worth doing?' });
         const q = r.result?.question;
+        if (r.result?.card) await drydock('home.showCard', r.result.card);
         const a = r.result ? await tool('ideaboard.add', { idea: r.result.idea, items: [{ kind: 'note', text: 'Regulars ask for parts', about: q, ref: 'n' }, { kind: 'source', text: 'Online buyers can cancel within 14 days', url: 'https://www.gov.uk/', source: 'gov.uk', about: q, ref: 's' }, { kind: 'option', text: 'Click and collect', near: q, ref: 'o' }], links: [{ from: q, to: 'o', label: 'one way' }, { from: 's', to: 'o' }] }) : r;
         await say(`\nStarted: ${show(r)} / ${show(a)}`);
       }

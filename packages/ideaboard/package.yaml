@@ -6,7 +6,7 @@
 # user takes it into a workspace (one there is, or a new one), whose PM turns
 # it into phases. The board is Excalidraw (MIT), built into ui/board.
 name: ideaboard
-version: 0.5.0
+version: 0.5.1
 description: Ideas talked through with an agent on a whiteboard, then taken into a workspace.
 hostApi: ">=0.1 <1"
 
@@ -26,6 +26,12 @@ hooks:
   - point: agent.run.before
 
 provides:
+  # an idea board, announced in a conversation: shown by the agent that started it
+  cards:
+    - kind: idea
+      description: "An idea board that was just created (or one to point the user to): its title, the question at its heart, where it stands, and a button to open it. data { idea }"
+      schema: schema/idea-ref.json
+      compact: { kind: iframe, source: ui/idea-card.html }
   scopes:
     # an idea is a scope: its conversation is there; in a workspace, it sits under it
     - collection: ideas
@@ -37,7 +43,7 @@ tools:
   - name: ideaboard.start
     ask: false
     schema: schema/tools/start.json
-    description: "Start an idea on the Ideaboard when the user floats one: its title and the question at its heart. Started by the main agent it is on Home; by an agent in a workspace, in that workspace. Returns its id and link."
+    description: "Start an idea on the Ideaboard when the user floats one: its title and the question at its heart. Started by the main agent it is on Home; by an agent in a workspace, in that workspace. Returns its id, and the card to show the user (show_card)."
   - name: ideaboard.read
     ask: false
     schema: schema/tools/idea.json

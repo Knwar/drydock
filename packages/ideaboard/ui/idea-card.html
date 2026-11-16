@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Idea board</title>
+<style>
+:root { color-scheme: dark light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: transparent; color: var(--text); font: 14px/1.5 var(--font, system-ui, sans-serif); }
+.card { display: flex; flex-direction: column; gap: 10px; padding: 2px 0; }
+.head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.badge { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; border-radius: 99px; padding: 2px 9px; background: var(--g-bg); color: var(--g-fg); }
+.badge.planned { background: var(--hover); color: var(--muted); }
+h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.q { color: var(--text2, var(--text)); border-left: 3px solid var(--a-fg); padding: 2px 0 2px 10px; }
+.muted { color: var(--muted); font-size: 13px; }
+.stats { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.stats b { color: var(--text); font-weight: 600; }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.btn { font: inherit; font-weight: 500; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); border-radius: 7px; padding: 7px 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.btn:hover { filter: brightness(1.08); }
+.btn:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<div id="root" class="card" aria-live="polite"></div>
+<script>
+// An idea board, announced in a conversation (shown by the agent that started
+// it): that it was created, the question at its heart, where it stands, and a
+// button to open it. Live: it follows the idea as it changes.
+(() => {
+  const pending = new Map();
+  let next = 1;
+  const call = (method, params) => {
+    const id = next++;
+    parent.postMessage({ drydock: 'call', id, method, params }, '*');
+    return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  };
+  const el = (tag, attrs = {}, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) k.startsWith('on') ? n.addEventListener(k.slice(2), v) : n.setAttribute(k, v);
+    for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) n.append(k);
+    return n;
+  };
+  let ideaId = null;
+  const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+  async function load() {
+    if (!ideaId) return;
+    const root = document.getElementById('root');
+    try {
+      const i = (await call('tools.call', { tool: 'ideaboard.read', args: { idea: ideaId } })).result;
+      const questions = i.items.filter((x) => x.kind === 'question');
+      const heart = questions[0];
+      const decided = i.decisions.filter((d) => d.status === 'decided').length;
+      const open = questions.filter((q) => !q.decided && !i.decisions.some((d) => d.status === 'decided' && (d.item === q.id || d.question === q.id))).length;
+      const planned = i.status === 'planned';
+      root.replaceChildren(
+        el('div', { class: 'head' }, el('span', { class: `badge${planned ? ' planned' : ''}` }, planned ? 'Idea board · planned' : 'Idea board created'), el('h3', {}, i.title)),
+        heart ? el('div', { class: 'q' }, heart.text) : null,
+        el('div', { class: 'muted' }, planned
+          ? 'This idea has been taken into a workspace. Its board is kept as it was decided.'
+          : 'A dedicated board has been set up for this idea. Continue the discussion there: answer the open questions, weigh the options, and follow the brief as it takes shape.'),
+        el('div', { class: 'foot' },
+          el('div', { class: 'stats' }, el('span', {}, el('b', {}, String(open)), ` open question${open === 1 ? '' : 's'}`), el('span', {}, el('b', {}, String(decided)), ` decision${decided === 1 ? '' : 's'}`), el('span', {}, plural(i.items.length, 'item'), ' on the board')),
+          el('button', { class: 'btn', onclick: () => parent.postMessage({ drydock: 'navigate', page: 'idea', params: [ideaId] }, '*') }, 'Open the idea board', el('span', { 'aria-hidden': 'true' }, '→'))),
+      );
+    } catch (e) {
+      root.replaceChildren(el('div', { class: 'muted' }, e.message));
+    }
+  }
+
+  addEventListener('message', (e) => {
+    if (e.source !== parent) return;
+    const m = e.data;
+    if (!m || typeof m.drydock !== 'string') return;
+    if (m.drydock === 'init') {
+      for (const [k, v] of Object.entries(m.theme || {})) if (v) document.documentElement.style.setProperty(`--${k}`, v);
+      ideaId = m.context && m.context.data && m.context.data.idea;
+      load();
+    } else if (m.drydock === 'result' || m.drydock === 'error') {
+      const p = pending.get(m.id);
+      if (!p) return;
+      pending.delete(m.id);
+      m.drydock === 'result' ? p.resolve(m.result) : p.reject(new Error(m.error.message));
+    } else if (m.drydock === 'changed' && (!m.change || ['ideas', '*'].includes(m.change.collection) || !m.change.collection)) {
+      load();
+    }
+  });
+  // as tall as what it shows (the document is at least as tall as its frame, so it is not measured)
+  const root = document.getElementById('root');
+  new ResizeObserver(() => parent.postMessage({ drydock: 'height', px: Math.ceil(root.getBoundingClientRect().height) + 6 }, '*')).observe(root);
+})();
+</script>
+</body>
+</html>

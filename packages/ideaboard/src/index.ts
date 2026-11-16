@@ -560,7 +560,9 @@ export default {
       // started by the user, the question is theirs
       if (!isAgent(ctx)) for (const e of els) if (e.customData) e.customData = { ...e.customData, by: 'user', author: 'You' };
       const idea = await ctx.host.save({ collection: 'ideas', props: { title, ...(str(args?.summary) ? { summary: cut(str(args.summary), 500) } : {}), level: ws ? 'workspace' : 'home', status: 'open', ...(ws ? { workspace: ws } : {}), elements: els, decisions: [] } });
-      return { idea: idea.id, title, where: ws ? 'workspace' : 'home', link: `#/p/ideaboard/idea/${idea.id}`, ...(question ? { question: els[0].id } : {}) };
+      // the card that tells the user it is there, with a button to open it: shown by the agent with show_card
+      const card = { kind: 'idea', package: 'ideaboard', data: { idea: idea.id }, follows: `ideas/${idea.id}`, summary: `Idea board created: ${title}` };
+      return { idea: idea.id, title, where: ws ? 'workspace' : 'home', link: `#/p/ideaboard/idea/${idea.id}`, ...(question ? { question: els[0].id } : {}), card, next: 'Show the user this card with show_card (its kind, package, data, follows and summary as given) instead of a link, and say in a line what to do there.' };
     },
 
     async read(args: any, ctx: any) {

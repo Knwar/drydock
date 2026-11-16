@@ -5,6 +5,7 @@ Ideas you talk through with an agent, each on a board of its own, as on a whiteb
 ## How it works
 
 - **Where ideas start.** On Home, when you float an idea, the main agent starts it on the Ideaboard (`ideaboard.start`) instead of offering a workspace; it offers a workspace only when you ask for one. In a workspace, an idea floated with the PM stays in that workspace.
+- **You are shown it was created.** `ideaboard.start` returns a card, and the agent shows it in its conversation (`show_card`, kind `idea`) instead of writing a link. The card is marked *Idea board created* and shows the title, the question at its heart, a line on what to do there, the open questions, decisions and items so far (live), and an *Open the idea board* button. Once the idea is planned in a workspace, the card says so.
 - **An idea is a scope** (`ideas/<id>`): its page is the board with its conversation beside it. On Home the main agent answers there; in a workspace, its PM. Anyone else can be picked in the message box.
 - **The board** is Excalidraw (MIT), kept in the idea's record (`ideas.elements`). What you draw is saved as you go; what the agent changes arrives as the record changes. The two are merged element by element, with Excalidraw's own reconcile. Files you drop on the board are kept in `idea_files`.
 - **What the agent does on the board** (tools; agents use them without asking each time):
