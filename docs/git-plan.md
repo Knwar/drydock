@@ -1,0 +1,129 @@
+# Git: changes you can see, review and trust
+
+Agreed with the user on 16 Nov 2026. Drydock already holds an agent's code on its own branch until you approve it (`host/src/changes.ts`, see `docs/home-plan.md` H4). This plan makes that safe for a developer's own checkout and easy to follow. It adds a pull-request review inside Drydock, checks on every submit, early conflicts, readable history, a GitHub package, and milestones as tags.
+
+## What you see, and when
+
+- **Each version an agent submits** is one entry in the card's thread, with its *brief*: what changed and why, the files with their +/−, and the checks. A version is the unit worth reading; a raw commit is too small.
+- **Each milestone** (every card of a phase landed) is a digest in the workspace's thread: what the phase delivered, card by card, with a git tag. A note *Releases/<workspace>/<phase>* holds the release notes.
+- **Every change set is a pull request in Drydock**, with a review page:
+  - a description;
+  - versions;
+  - files changed, with diffs and "since my comment";
+  - checks;
+  - conflicts with the target;
+  - comments;
+  - Approve (lands it), Request changes, Turn down.
+
+  You can **start one yourself** from any branch of a workspace: your own work, or an ad-hoc agent's branch. It is reviewed and landed the same way.
+
+## Decided (16 Nov 2026, the recommendations)
+
+1. **Landing: squash by default.** One commit per card on the target branch, authored by the agent, committed by you, with the card's brief and trailers. A merge commit can be chosen per workspace. Rebase is not offered.
+2. **Your checkout is never disturbed.**
+   - Drydock lands on the target branch without using your working tree.
+   - If you have the target checked out, your folder is fast-forwarded, which git allows past uncommitted edits to other files.
+   - If your uncommitted edits touch the same files, nothing lands: you are told which files, to commit or stash first.
+   - If you are on another branch, the target moves and your folder is untouched.
+3. **Checks block approval when they fail**, with a per-workspace switch to "warn only". Drydock runs only commands you saved in the workspace's settings. It suggests them from the project (package.json scripts, Makefile, pyproject, Cargo, go.mod), but never runs a suggestion you did not accept.
+4. **GitHub through a package, signed in with a token you enter** (Settings › Providers and secrets, the existing `secrets` capability). Packages run no programs, so a package cannot use the `gh` CLI. Pushing uses the machine's own git sign-in, through a core capability.
+5. **Pushing only through a package you approved with the `push` capability, and only for workspaces where you turned it on.** The core still never pushes on its own.
+
+## Problems this fixes (found 16 Nov 2026)
+
+- Approve ran `git merge` in your folder: onto whatever branch you had checked out, failing on your uncommitted edits.
+- A card's branch started from `HEAD`, whatever branch that was, and was never updated: conflicts appeared only at Approve.
+- Nothing ran tests on agent code.
+- Worktrees and branches of turned-down or undone work were never removed.
+- Commits were all "Drydock agent", with no link to the card.
+- Three separate git helpers (`git.ts`, `changes.ts`, `agents.ts`).
+- No branch list, commit log, or way to open a card's work in your editor.
+
+## Steps
+
+### Step 1 (G1, G2, G8): one git module, landing that spares your checkout, housekeeping
+
+- [ ] `host/src/git.ts` holds every git call: no prompts (`GIT_TERMINAL_PROMPT=0`), a timeout, readable errors. It provides:
+  - `land` and `unland` (through `git merge-tree --write-tree`, `commit-tree`, and a checked `update-ref`, or a fast-forward of the checkout that has the target);
+  - `conflicts`, the target branch, and who has a branch checked out.
+
+  `changes.ts` and `agents.ts` use it.
+- [ ] Each workspace has a **target branch** (default: the branch checked out when the first card starts, else `main`) and a **landing** setting (`squash` or `merge`): `workspaces.setGit`. A card's branch starts from the target, not from `HEAD`.
+- [ ] Approve lands as above. A new filter point, `changeset.approve.before`, lets a package veto it (checks, a pull request still open). Undo lands the reverse of the change the same way.
+- [ ] Housekeeping:
+  - landing, turning down, or undoing removes the card's worktree;
+  - landed and turned-down cards' branches are deleted after 7 days;
+  - `git worktree prune` runs on start.
+- Verify (`test/changes.test.ts`):
+  - a card lands on `main` while the folder is checked out on another branch, and the folder is untouched;
+  - with `main` checked out and an unrelated edit, the folder is fast-forwarded and the edit kept;
+  - an edit to the same file refuses, saying which file;
+  - squash makes one commit authored by the agent;
+  - merge mode makes a merge commit;
+  - undo reverses it;
+  - turning down removes the worktree.
+
+### Step 2 (G4): checks on every submit
+
+- [ ] Workspace settings: the checks (name, command), a setup command run once per worktree (`npm ci`…), and block or warn. Suggestions are detected from the project, and none runs until saved.
+- [ ] On submit, the checks run in the card's worktree, in the background, one at a time, with a 10-minute cap each. Results are kept on the change set (`checks`: version, status, each check's result and the tail of its output).
+- [ ] The reviewer agent's wake includes the results. With block on, a failed check sends the version back to the worker with the output instead of on to the user. Approve is refused while checks run or have failed.
+- Verify: a passing and a failing check on a card; blocked, then warn-only; a suggestion is never run unsaved.
+
+### Step 3 (G3): branches kept fresh, conflicts early
+
+- [ ] On submit, and whenever something lands, every open change set of the repository is checked against its target (`merge-tree`): how far behind, and which files conflict, kept on the change set.
+- [ ] On submit, a branch behind its target with no conflict is brought up to date in the worktree. One that conflicts is marked, and its worker is woken to merge the target and resolve.
+- [ ] A phase lands in order, each card checked against the one before (a merge queue). One that fails stops there; the cards before it stay landed.
+- Verify: two cards touching the same lines; the second is marked as conflicting once the first lands, its worker is told, and it lands after the fix.
+
+### Step 4 (G5, G7, and what you see): commits, briefs, pull requests, the Code tab
+
+- [ ] Submit commits are authored by the agent (`<Name> (Drydock) <agent+<name>@drydock.local>`), with the trailers `Drydock-Card` and `Drydock-Session`. A landing commit is committed by you (the repository's git identity), with the card's title, its brief, its versions and review, and the trailers `Drydock-Card` and `Approved-By`.
+- [ ] Each version's card in the thread shows its brief, the files with +/−, and the checks.
+- [ ] **Milestones:** when the last card of a phase lands, the workspace gets a digest card (each card's title and brief, with the commit range). The target is tagged `phase/<name>`, and the note *Releases/<workspace>/<phase>* is written.
+- [ ] **Pull requests in Drydock:**
+  - the review sheet becomes the pull-request page: a description, versions, files, checks, conflicts, comments, and the actions;
+  - **Start a pull request** (`changes.open`) from any branch of a workspace into its target, by the user, with a title and description;
+  - it has no worker to send comments back to: you or an agent you hand it to make the changes;
+  - Approve lands it like any other.
+- [ ] **A Code tab in each workspace:**
+  - the target and landing settings;
+  - your folder's branch and uncommitted files;
+  - every Drydock branch (its card, ahead/behind, conflicts, last commit);
+  - the target's log (its card trailers linked to the cards);
+  - Start a pull request.
+
+  On a pull request:
+  - *Open in editor*: a `vscode://file/` link, editor configurable;
+  - the command to check its branch out. Your own commits on a card's branch become part of its next version.
+- Verify: trailers and authors in `git log`; the digest, tag and release note when a phase lands; a pull request started from a branch the user made, reviewed and landed; the Code tab's data.
+
+### Step 5 (G6): the GitHub package
+
+- [ ] Core: the `push` capability (`packages.push`: a workspace's branch to its `origin`, with the machine's git sign-in, only for workspaces with pushing on) and a `review.panels` slot in the pull-request page.
+- [ ] `packages/github`, using the `github-token` secret:
+  - on submit, push the card's branch and open or update a pull request (title, brief, link back);
+  - its panel on the pull-request page shows the GitHub pull request, its CI checks and its review comments;
+  - when Drydock lands it, push the target and close the GitHub pull request with a link to the commit (a merge-mode landing shows as merged);
+  - `changeset.approve.before` waits for CI that is still running, when the workspace asks it to.
+- Verify (against a fake GitHub API and a bare remote): the push, the pull request opened, CI shown, closed on landing; nothing is pushed for a workspace with pushing off.
+
+### Step 6 (G9, G10): milestones for Tech spec, and the library backed up
+
+- [ ] Tech spec's drift check gets the exact commits of the phase (the range from the milestone digest), not a search.
+- [ ] Settings › Library: back up the library to a private remote of your choice (the machine's git sign-in). *Back up now*, and daily when on. The library's history is committed first.
+- Verify: the drift wake names the range; a backup reaches a bare remote, and nothing is pushed with backup off.
+
+## Where it lives
+
+| Module | What changes |
+|---|---|
+| `host/src/git.ts` | Every git call; landing; conflicts; branches |
+| `host/src/changes.ts` | Branch from the target; land, unland, housekeep; checks; freshness; trailers; pull requests started by the user; milestones |
+| `host/src/workspaces.ts` | Target, landing, checks and editor settings; the Code tab's data |
+| `host/src/agents.ts` | Ad-hoc worktrees through `git.ts` |
+| `sdk/src/hooks.ts`, `rpc.ts`, `changes.ts` | `changeset.approve.before`; new methods; the change set's new fields |
+| `shell` | The pull-request page, the Code tab, the workspace's git settings |
+| `packages/github` | Step 5 |
+| `packages/techspec` | Step 6's drift range |
