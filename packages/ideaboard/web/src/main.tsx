@@ -389,7 +389,7 @@ function Board({ init }: { init: Init }) {
           />
           {view === 'outline' && (
             <div className="ib-outline" role="tabpanel" aria-label="Outline">
-              <Outline elements={idea?.props.elements ?? []} decisions={decisions} readOnly={readOnly} show={show} decide={(args) => act(() => tool('ideaboard.decide', { idea: ideaId, ...args }))} />
+              <Outline elements={idea?.props.elements ?? []} decisions={decisions} readOnly={readOnly} show={show} decide={(args) => act(async () => { const r = await tool<{ sent?: number }>('ideaboard.decide', { idea: ideaId, ...args }); if (r?.sent) flash(`Nothing left open: your ${r.sent === 1 ? 'answer went' : `${r.sent} answers went`} to Drydock`); })} send={() => act(async () => { const r = await tool<{ sent: number }>('ideaboard.send', { idea: ideaId }); flash(r.sent ? `Sent ${r.sent === 1 ? 'your answer' : `${r.sent} answers`} to Drydock` : 'Nothing to send'); })} />
             </div>
           )}
           {lastRemoval && (

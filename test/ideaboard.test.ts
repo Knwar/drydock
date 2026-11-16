@@ -136,6 +136,10 @@ describe('an idea on Home', () => {
     const settled = (i.props.decisions as any[]).find((x) => x.item === supplier.id);
     assert.deepEqual([settled.status, settled.text, settled.answer, settled.by], ['decided', 'Which supplier?', 'The local wholesaler', 'You']);
     assert.equal((i.props.decisions as any[]).length, 2, 'the open question was settled, not added to');
+    // nothing else was open: the round ended, and the answer went to the agent on its own
+    assert.equal(settled.told, true);
+    await until(async () => (await feed(scope)).find((p) => p.authorName === 'Ideaboard' && p.text === 'You answered on the board:\n- “Which supplier?” → The local wholesaler') ?? null, 10_000, 'the round sent');
+    await idle();
     // dropping the option's decision: neither it nor its question is marked any more
     await tool('decide', { idea: id, drop: (i.props.decisions as any[])[0].id });
     i = await idea(id);
@@ -169,7 +173,7 @@ describe('an idea on Home', () => {
     assert.match(note!.body!, /# Sell parts online[\s\S]*## Decisions\n- Which supplier\?: The local wholesaler\n\n## Open questions\n- Is it worth doing\?\n\n## Question by question\n\n### Is it worth doing\? \(open\)\n- Option: Click and collect\n- Source: \[Online buyers can cancel within 14 days — gov\.uk\]\(https:\/\/www\.gov\.uk\/\)\n\n### Which supplier\? \(answered\)\n- Decided: The local wholesaler\n- Note: Regulars ask for parts\n\n## About the idea as a whole\n- Risk: Stock ties up cash[\s\S]*## Other notes\n- Chains deliver fast[\s\S]*\[Open the board\]\(#\/p\/ideaboard\/idea\//);
   });
 
-  it('the agent asks with answers to pick from; the user picks on the board; the agent is told, and follows up', async () => {
+  it('the agent asks with answers to pick and follow-ups they lead to; the user answers on the board, and sends the round to the agent, which follows up', async () => {
     await d.client.call('chat.send', { scope, text: 'board-ask' });
     await answered(scope, /Asked:/);
     await idle();
@@ -178,26 +182,33 @@ describe('an idea on Home', () => {
     assert.equal(q.customData.multiple, true, 'several answers can apply');
     const opts = live(i).filter((e) => e.customData?.kind === 'option' && e.customData.about === q.id);
     assert.deepEqual(opts.map((o) => textOf(i, o.id)), ['Card', 'Invoice', 'Both']);
-    // the user picks two, with words of their own
-    await tool('decide', { idea: id, choose: [opts[0].id, opts[1].id], text: 'Invoice for trade only' });
+    // the user picks two, with words of their own: the branch on Card is asked at once, with no run
+    const before = (await feed(scope)).length;
+    const picked = await tool('decide', { idea: id, choose: [opts[0].id, opts[1].id], text: 'Invoice for trade only' });
     i = await idea(id);
     const settled = (i.props.decisions as any[]).find((x) => x.question === q.id);
-    assert.deepEqual([settled.status, settled.answer, settled.chosen], ['decided', 'Card; Invoice; Invoice for trade only', [opts[0].id, opts[1].id]]);
+    assert.deepEqual([settled.status, settled.answer, settled.chosen, settled.told], ['decided', 'Card; Invoice; Invoice for trade only', [opts[0].id, opts[1].id], false]);
     assert.deepEqual(live(i).filter((e) => [q.id, ...opts.map((o) => o.id)].includes(e.id)).map((e) => !!e.customData.decided), [true, true, true, false]);
+    const provider = live(i).find((e) => e.id === picked.led[0]);
+    assert.deepEqual([textOf(i, provider.id), provider.customData.follows, provider.customData.author, provider.customData.settles], ['Which card provider?', q.id, 'Drydock', true]);
+    assert.equal((await feed(scope)).length, before, 'nothing sent yet: a question is still open');
+    // a pick on a question that a pick settles needs no agent, and ends nothing while others are open
+    const stripe = live(i).find((e) => e.customData?.about === provider.id && textOf(i, e.id) === 'Stripe');
+    await tool('decide', { idea: id, choose: [stripe.id] });
+    assert.equal(((await idea(id)).props.decisions as any[]).find((x) => x.question === provider.id).told, undefined, 'nothing to send for it');
     // where one answer applies, one only
-    const worth = live(i).find((e) => e.customData?.kind === 'question' && textOf(i, e.id) === 'Is it worth doing?');
     const two = await tool('ask', { idea: id, question: 'Open on Sundays?', options: ['Yes', 'No'] });
     await assert.rejects(tool('decide', { idea: id, choose: two.options }), /takes one answer: choose one option/);
-    assert.ok(worth);
-    // the answer is told in the conversation, and its agent follows it up there
-    // (answers close together are told together: the supplier, answered above, may share this post)
-    await until(async () => (await feed(scope)).find((p) => p.authorName === 'Ideaboard' && /^You answered on the board:\n(- .*\n)*- “How will customers pay\?” → Card; Invoice; Invoice for trade only$/.test(p.text ?? '')) ?? null, 15_000, 'the answer told');
+    // the user sends the round: one post, one run, and its agent follows up there
+    assert.deepEqual(await tool('send', { idea: id }), { idea: id, sent: 1 });
+    await until(async () => (await feed(scope)).find((p) => p.authorName === 'Ideaboard' && p.text === 'You answered on the board:\n- “How will customers pay?” → Card; Invoice; Invoice for trade only (it led to “Which card provider?”, asked already)') ?? null, 10_000, 'the round sent');
     await answered(scope, /Followed up:/);
     await idle();
     i = await idea(id);
-    const follow = live(i).find((e) => e.customData?.kind === 'question' && textOf(i, e.id) === 'Which card provider?');
+    const follow = live(i).find((e) => e.customData?.kind === 'question' && textOf(i, e.id) === 'Who sends the invoices?');
     assert.equal(follow.customData.follows, q.id, 'it follows up the question answered');
-    assert.match((await tool('summary', { idea: id })).markdown, /### Which card provider\? \(open; follows up “How will customers pay\?”\)\n- Option: Stripe\n- Option: Square/);
+    assert.deepEqual(await tool('send', { idea: id }), { idea: id, sent: 0 }, 'nothing is sent twice');
+    assert.match((await tool('summary', { idea: id })).markdown, /### Which card provider\? \(answered; follows up “How will customers pay\?”\)\n- Decided: Stripe\n- Option: Stripe \(chosen\)\n- Option: Square/);
   });
 
   it('taken into a workspace, it is planned there (in its folder, read-only), and its PM is woken to plan it', async () => {

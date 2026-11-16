@@ -4,7 +4,7 @@
 // idea's record, the same elements the board shows; nothing is kept twice.
 import { useState, type FormEvent, type ReactNode } from 'react';
 
-export type Decision = { id: string; text: string; status: 'decided' | 'open'; answer?: string; item?: string; question?: string; chosen?: string[]; by: string; at: string };
+export type Decision = { id: string; text: string; status: 'decided' | 'open'; answer?: string; item?: string; question?: string; chosen?: string[]; told?: boolean; led?: string[]; by: string; at: string };
 
 const KINDS = ['option', 'risk', 'source', 'point', 'note'] as const;
 const GROUP: Record<string, string> = { option: 'Options', risk: 'Risks', source: 'Sources', point: 'Points', note: 'Notes' };
@@ -53,10 +53,12 @@ interface Props {
   decisions: Decision[];
   readOnly: boolean;
   decide: (args: Record<string, unknown>) => Promise<unknown>;
+  /** send the answers not yet sent to the agent, together */
+  send: () => Promise<unknown>;
   show: (ids: string[]) => void;
 }
 
-export function Outline({ elements, decisions, readOnly, decide, show }: Props) {
+export function Outline({ elements, decisions, readOnly, decide, send, show }: Props) {
   const [question, setQuestion] = useState('');
   const cards = cardsOf(elements);
   const questions = cards.filter(isQuestion);
@@ -81,8 +83,15 @@ export function Outline({ elements, decisions, readOnly, decide, show }: Props) 
       </div>
     );
 
+  const unsent = decisions.filter((d) => d.told === false).length;
   return (
     <div className="ob">
+      {!readOnly && unsent > 0 && (
+        <div className="ob-unsent" role="status">
+          <span><b>{unsent} answer{unsent === 1 ? '' : 's'} not sent yet.</b> Drydock gets your answers together: when you send them, or on their own once no question is left open.</span>
+          <button className="ib-btn primary" onClick={() => send()}>Send answers</button>
+        </div>
+      )}
       {!readOnly && <AddQuestion value={question} set={setQuestion} add={add} />}
       <Section title="Open questions" count={open.length + loose.filter((d) => d.status === 'open').length} empty="Nothing open: every question is answered.">
         {open.map((q) => <Thread key={q.id} q={q} {...{ elements, decisions, readOnly, decide, show }} />)}
@@ -149,7 +158,7 @@ function Section({ title, count, empty, children }: { title: string; count: numb
 }
 
 /** A question: where it stands, what was decided, its cards by kind, and (while open) a form to answer it. */
-function Thread({ q, elements, decisions, readOnly, decide, show }: Omit<Props, 'decisions'> & { q: any; decisions: Decision[] }) {
+function Thread({ q, elements, decisions, readOnly, decide, show }: Omit<Props, 'decisions' | 'send'> & { q: any; decisions: Decision[] }) {
   const done = isAnswered(q, decisions);
   const decided = decisions.filter((d) => d.status === 'decided' && settles(d, q));
   const col = columnOf(elements, q);
@@ -164,14 +173,14 @@ function Thread({ q, elements, decisions, readOnly, decide, show }: Omit<Props, 
         <h3>{textOf(elements, q)}</h3>
       </div>
       <div className="ob-meta">
-        {parent && <>Follows up <a className="ob-link" href={`#q-${parent.id}`} onClick={(e) => (e.preventDefault(), document.getElementById(`q-${parent.id}`)?.scrollIntoView({ behavior: 'smooth' }))}>{textOf(elements, parent)}</a> ·</>}
+        {parent && <>Follows up <a className="ob-link" href={`#q-${parent.id}`} onClick={(e) => (e.preventDefault(), document.getElementById(`q-${parent.id}`)?.scrollIntoView({ behavior: 'smooth' }))}>{textOf(elements, parent)}</a>{' · '}</>}
         {by} · <button className="ob-link" onClick={() => show(col.map((e) => e.id))}>Show on board</button>
       </div>
       {decided.map((d) => (
         <div key={d.id} className="ob-decision">
           <span className="ib-yes" aria-hidden>✓</span>
           <span className="ob-text">{d.answer ?? d.text}</span>
-          <span className="ob-meta">{d.by} · {when(d.at)}{!readOnly && <button className="ob-link quiet" aria-label={`Drop the decision ${d.answer ?? d.text}`} onClick={() => decide({ drop: d.id })}>Drop</button>}</span>
+          <span className="ob-meta">{d.told === false && <span className="ob-chip wait">not sent yet</span>}{d.by} · {when(d.at)}{!readOnly && <button className="ob-link quiet" aria-label={`Drop the decision ${d.answer ?? d.text}`} onClick={() => decide({ drop: d.id })}>Drop</button>}</span>
         </div>
       ))}
       {!readOnly && !done ? <Answer q={q} options={options} elements={elements} decide={decide} /> : null}
@@ -181,6 +190,12 @@ function Thread({ q, elements, decisions, readOnly, decide, show }: Omit<Props, 
       )}
     </article>
   );
+}
+
+/** What happens on answering: a planned pick needs no one; anything else goes to Drydock with the round. */
+function answerHint(q: any, options: any[]): string {
+  const planned = q.customData.settles || options.some((o) => o.customData.then);
+  return planned ? 'A pick is all it needs; words of your own go to Drydock with your other answers.' : 'Drydock gets this with your other answers, and asks a follow-up if that area needs more.';
 }
 
 /** Answer an open question: pick from its options (one, or any where several apply), and/or in your own words. */
@@ -208,7 +223,7 @@ function Answer({ q, options, elements, decide }: { q: any; options: any[]; elem
             <label key={o.id} className={`ob-choice${picked.includes(o.id) ? ' on' : ''}`}>
               <input type={multiple ? 'checkbox' : 'radio'} name={name} checked={picked.includes(o.id)} onChange={() => toggle(o.id)} />
               <span>{textOf(elements, o)}</span>
-              <span className="ob-meta">{o.customData.by === 'user' ? 'You' : o.customData.author}</span>
+              {o.customData.then?.question && <span className="ob-meta">then asks: {o.customData.then.question}</span>}
             </label>
           ))}
         </fieldset>
@@ -217,7 +232,7 @@ function Answer({ q, options, elements, decide }: { q: any; options: any[]; elem
       <textarea id={`${name}-w`} className="ib-input" rows={options.length ? 1 : 2} placeholder={options.length ? 'Or add your own words…' : 'Your answer…'} value={words} onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (picked.length || words.trim()) && submit(e)} />
       <div className="ob-acts">
         <button className="ib-btn primary" disabled={busy || (!picked.length && !words.trim())}>{busy ? 'Saving…' : 'Answer'}</button>
-        <span className="ob-meta">Drydock is told your answer, and asks a follow-up if that area needs more.</span>
+        <span className="ob-meta">{answerHint(q, options)}</span>
       </div>
     </form>
   );

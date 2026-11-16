@@ -118,14 +118,14 @@ agent({ name: 'fake' })
         await say(`\nDecided: ${show(a)} / ${show(b)}`);
       }
       if (said.includes('board-ask')) {
-        const r = await tool('ideaboard.ask', { question: 'How will customers pay?', options: ['Card', 'Invoice', 'Both'], multiple: true });
+        const r = await tool('ideaboard.ask', { question: 'How will customers pay?', options: [{ text: 'Card', then: { question: 'Which card provider?', options: ['Stripe', 'Square'], settles: true } }, 'Invoice', 'Both'], multiple: true });
         await say(`\nAsked: ${show(r)}`);
       }
       // told the user answered: a follow-up on the question answered, with answers to pick from
       if (said.includes('the user answered on the board') && said.includes('How will customers pay?')) {
         const board = (await tool('ideaboard.read', {})).result;
         const q = board.items.find((i: any) => i.text === 'How will customers pay?');
-        const r = await tool('ideaboard.ask', { question: 'Which card provider?', options: ['Stripe', 'Square'], follows: q.id });
+        const r = await tool('ideaboard.ask', { question: 'Who sends the invoices?', options: ['We do', 'The accountant'], follows: q.id });
         await say(`\nFollowed up: ${show(r)}`);
       }
       return { stopReason: 'end_turn' };

@@ -45,6 +45,10 @@ interface Decision {
   question?: string;
   /** the options chosen, when the user picked from a question's options */
   chosen?: string[];
+  /** false: the user's answer, not yet sent to the agent (sent in rounds) */
+  told?: boolean;
+  /** the follow-up questions its picks led to (branches the agent wrote when it asked) */
+  led?: string[];
   by: string;
   at: string;
 }
@@ -172,11 +176,11 @@ function place(els: El[], w: number, h: number, near?: El, frame?: El): { x: num
 }
 
 /** A box with its text: a note, question, source, option, risk or point. */
-function makeBox(kind: keyof typeof LOOK, text: string, author: string, at: { x: number; y: number }, w: number, extra: { url?: string; source?: string; frameId?: string | null; about?: string; general?: boolean; multiple?: boolean; follows?: string } = {}): El[] {
+function makeBox(kind: keyof typeof LOOK, text: string, author: string, at: { x: number; y: number }, w: number, extra: { url?: string; source?: string; frameId?: string | null; about?: string; general?: boolean; multiple?: boolean; settles?: boolean; follows?: string; then?: AskSpec } = {}): El[] {
   const look = LOOK[kind];
   const shown = kind === 'source' && extra.source ? `${text}\n— ${extra.source}` : text;
   const h = heightFor(shown, w, look.font);
-  const box = base('rectangle', at.x, at.y, w, h, { backgroundColor: look.bg, strokeColor: look.stroke, strokeWidth: 1, roughness: 0, roundness: { type: 3 }, frameId: extra.frameId ?? null, link: extra.url ?? null, customData: { kind, by: 'agent', author, style: 2, ...(extra.source ? { source: extra.source } : {}), ...(extra.about ? { about: extra.about } : {}), ...(extra.general ? { general: true } : {}), ...(extra.multiple ? { multiple: true } : {}), ...(extra.follows ? { follows: extra.follows } : {}) } });
+  const box = base('rectangle', at.x, at.y, w, h, { backgroundColor: look.bg, strokeColor: look.stroke, strokeWidth: 1, roughness: 0, roundness: { type: 3 }, frameId: extra.frameId ?? null, link: extra.url ?? null, customData: { kind, by: 'agent', author, style: 2, ...(extra.source ? { source: extra.source } : {}), ...(extra.about ? { about: extra.about } : {}), ...(extra.general ? { general: true } : {}), ...(extra.multiple ? { multiple: true } : {}), ...(extra.settles ? { settles: true } : {}), ...(extra.follows ? { follows: extra.follows } : {}), ...(extra.then ? { then: extra.then } : {}) } });
   const label = base('text', at.x + 12, at.y + 12, w - 24, h - 24, { text: shown, originalText: shown, fontSize: look.font, fontFamily: SANS, textAlign: 'left', verticalAlign: 'middle', roughness: 0, containerId: box.id, autoResize: true, lineHeight: 1.25, frameId: extra.frameId ?? null });
   box.boundElements = [{ id: label.id, type: 'text' }];
   return [box, label];
@@ -272,6 +276,8 @@ function describe(els: El[]): { items: Record<string, unknown>[]; links: Record<
       ...(aboutOf(els, e) ? { about: aboutOf(els, e)!.id } : {}),
       ...(e.customData?.multiple ? { multiple: true } : {}),
       ...(e.customData?.follows ? { follows: e.customData.follows } : {}),
+      ...(e.customData?.settles ? { settles: true } : {}),
+      ...(e.customData?.then ? { then: e.customData.then.question } : {}),
     });
   }
   return { items: out, links, drawings };
@@ -281,7 +287,7 @@ function board(idea: El): string {
   const els: El[] = idea.props.elements ?? [];
   const d = describe(els);
   const decisions: Decision[] = idea.props.decisions ?? [];
-  const line = (i: Record<string, unknown>) => `- [${i.id}] ${i.kind}${i.by === 'user' ? ' (the user’s)' : ''}: ${i.kind === 'frame' ? i.name : cut(String(i.text ?? '').replace(/\s+/g, ' '), 160)}${i.in ? ` · in ${i.in}` : ''}${i.url ? ` · ${i.url}` : ''}${i.decided ? ' · decided' : ''}${i.about ? ` · about [${i.about}]` : ''}${i.multiple ? ' · several answers can apply' : ''}${i.follows ? ` · follows up [${i.follows}]` : ''}`;
+  const line = (i: Record<string, unknown>) => `- [${i.id}] ${i.kind}${i.by === 'user' ? ' (the user’s)' : ''}: ${i.kind === 'frame' ? i.name : cut(String(i.text ?? '').replace(/\s+/g, ' '), 160)}${i.in ? ` · in ${i.in}` : ''}${i.url ? ` · ${i.url}` : ''}${i.decided ? ' · decided' : ''}${i.about ? ` · about [${i.about}]` : ''}${i.multiple ? ' · several answers can apply' : ''}${i.follows ? ` · follows up [${i.follows}]` : ''}${i.settles ? ' · a pick settles it' : ''}${i.then ? ` · picked, it asks “${i.then}”` : ''}`;
   return [
     d.items.length ? d.items.map(line).join('\n') : '(the board is empty)',
     d.links.length ? `Links:\n${d.links.map((l) => `- [${l.id}] ${l.from} → ${l.to}${l.label ? ` (${l.label})` : ''}`).join('\n')}` : '',
@@ -421,7 +427,7 @@ function addItems(els: El[], specs: any[], links: any[], author: string, touch: 
     const at = frame || (near && !about) ? place(els, w, heightFor(shown, w, LOOK[kind].font), near, frame) : kind === 'question' ? newColumn(els) : placeIn(els, about ?? null);
     const follows = kind === 'question' && spec.follows ? (find(String(spec.follows)) ?? fail(`there is no question ${spec.follows}`)) : undefined;
     if (follows && !isQuestion(follows)) fail(`${spec.follows} is not a question: follows names the question this one follows up`);
-    const made = makeBox(kind, text, author, at, w, { url: str(spec.url) || undefined, source: str(spec.source) || undefined, frameId: frame?.id ?? null, about: about?.id, general, multiple: kind === 'question' && spec.multiple === true, follows: follows?.id });
+    const made = makeBox(kind, text, author, at, w, { url: str(spec.url) || undefined, source: str(spec.source) || undefined, frameId: frame?.id ?? null, about: about?.id, general, multiple: kind === 'question' && spec.multiple === true, settles: kind === 'question' && spec.settles === true, follows: follows?.id, then: kind === 'option' && spec.then ? spec.then : undefined });
     els.push(...made);
     if (spec.ref) refs[String(spec.ref)] = made[0].id;
   }
@@ -435,28 +441,81 @@ function addItems(els: El[], specs: any[], links: any[], author: string, touch: 
   return refs;
 }
 
-// ── the user's answers, told to the agent ──
+// ── asking, with branches; the user's answers, sent in rounds ──
 
-// answers given close together are told together, in one run
-const TELL_MS = 2500;
-const telling = new Map<string, { lines: string[]; timer: ReturnType<typeof setTimeout> | null }>();
-/** Post the user's answer in the idea's conversation, waking whoever answers there to settle that area or ask follow-ups. */
-async function tell(ctx: any, idea: El, a: { question: string; answer: string }): Promise<void> {
-  const t = telling.get(idea.id) ?? { lines: [], timer: null };
-  t.lines.push(`“${cut(a.question.replace(/\s+/g, ' '), 200)}” → ${a.answer}`);
-  if (t.timer) clearTimeout(t.timer);
-  telling.set(idea.id, t);
-  t.timer = setTimeout(() => {
-    telling.delete(idea.id);
-    const lines = t.lines.map((l) => `- ${l}`).join('\n');
-    ctx.host
-      .post({
-        scope: `ideas/${idea.id}`,
-        text: `You answered on the board:\n${lines}`,
-        wake: `the user answered on the board of “${idea.props.title}”:\n${lines}\n\nFor each answer, decide whether that area is settled. If it is, say so in a line. If it needs more, ask the follow-up questions with ideaboard.ask (follows: that question's id), each with the answers to pick from when there are sensible ones (multiple: true when several can apply); the user answers them on the board. Do not ask again what is decided. Keep your answer in the chat short.`,
+/** A question as an agent asks it: its options, each of which may carry the follow-up a pick of it leads to. */
+interface AskSpec {
+  question: string;
+  options?: (string | { text: string; then?: AskSpec })[];
+  multiple?: boolean;
+  settles?: boolean;
+}
+
+/** An ask, checked: at most 8 options; branches at most three deep. */
+function checkAsk(spec: any, depth = 0): AskSpec {
+  const question = str(spec?.question) || fail('give the question (question)');
+  if (depth > 3) fail('follow-ups go at most three deep: ask the rest when you get there');
+  const options: unknown[] = Array.isArray(spec?.options) ? spec.options : [];
+  if (options.length > 8) fail('at most 8 options: the user can always answer in their own words');
+  return {
+    question: cut(question, 500),
+    options: options.map((o: any) => {
+      const text = (typeof o === 'string' ? str(o) : str(o?.text)) || fail('each option needs its text');
+      return o?.then ? { text, then: checkAsk(o.then, depth + 1) } : text;
+    }),
+    ...(spec?.multiple === true ? { multiple: true } : {}),
+    ...(spec?.settles === true ? { settles: true } : {}),
+  };
+}
+
+/** A question and its options on the board (each option keeping the follow-up it leads to). */
+function askOn(els: El[], spec: AskSpec, follows: string | undefined, author: string, touch: (e: El) => void): { question: string; options: string[] } {
+  const options = spec.options ?? [];
+  const specs = [
+    { kind: 'question', text: spec.question, ref: 'q', multiple: !!spec.multiple, settles: !!spec.settles, ...(follows ? { follows } : {}) },
+    ...options.map((o, i) => ({ kind: 'option', text: typeof o === 'string' ? o : o.text, about: 'q', ref: `o${i}`, ...(typeof o !== 'string' && o.then ? { then: o.then } : {}) })),
+  ];
+  const refs = addItems(els, specs, [], author, touch);
+  return { question: refs.q, options: options.map((_, i) => refs[`o${i}`]) };
+}
+
+/** Questions still open on the board: question cards not answered, and open decisions with no card. */
+function openCount(els: El[], decisions: Decision[]): number {
+  return cards(els).filter((q) => isQuestion(q) && !answered(q, decisions)).length + decisions.filter((d) => d.status === 'open' && !(d.item && byId(els, d.item))).length;
+}
+
+/**
+ * Send the user's answers not yet sent, together: posted in the idea's conversation,
+ * waking whoever answers there, once, to settle those areas or ask follow-ups.
+ */
+async function sendAnswers(ctx: any, ideaId: string): Promise<number> {
+  for (let attempt = 0; ; attempt++) {
+    const idea = (await ctx.host.get('ideas', ideaId)) ?? fail('there is no such idea');
+    const els: El[] = idea.props.elements ?? [];
+    const decisions: Decision[] = JSON.parse(JSON.stringify(idea.props.decisions ?? []));
+    const unsent = decisions.filter((d) => d.told === false);
+    if (!unsent.length) return 0;
+    for (const d of unsent) d.told = true;
+    try {
+      await ctx.host.save({ collection: 'ideas', id: idea.id, props: { ...idea.props, decisions }, ifHash: idea.hash });
+    } catch (e) {
+      if (attempt < 4 && /hash|changed|conflict/i.test(String((e as Error).message))) continue;
+      throw e;
+    }
+    const lines = unsent
+      .map((d) => {
+        const q = d.question ? byId(els, d.question) : undefined;
+        const led = (d.led ?? []).map((id) => byId(els, id)).filter(Boolean).map((f) => `“${cut(textOf(els, f!), 120)}”`);
+        return `- “${cut((q ? textOf(els, q) : d.text).replace(/\s+/g, ' '), 200)}” → ${d.answer ?? d.text}${led.length ? ` (it led to ${led.join(', ')}, asked already)` : ''}`;
       })
-      .catch((e: Error) => ctx.log('the answer was not told', { error: e.message }));
-  }, TELL_MS);
+      .join('\n');
+    await ctx.host.post({
+      scope: `ideas/${idea.id}`,
+      text: `You answered on the board:\n${lines}`,
+      wake: `the user answered on the board of “${idea.props.title}”:\n${lines}\n\nFor each answer, decide whether that area is settled. If it is, say so in a line. If it needs more, ask the follow-up questions with ideaboard.ask (follows: that question's id), each with the answers to pick from when there are sensible ones, and the follow-ups a pick leads to where you can tell (then); the user answers them on the board. Do not ask again what is decided or asked already. Keep your answer in the chat short.`,
+    });
+    return unsent.length;
+  }
 }
 
 // ── tools ──
@@ -471,7 +530,7 @@ export default {
       const idea = await ctx.host.get('ideas', scope.slice('ideas/'.length));
       if (!idea) return;
       const head = `You are talking the idea “${idea.props.title}” through with the user, on its board: a whiteboard like one in a meeting room${idea.props.status === 'planned' ? '. It is planned in its workspace now: the board is kept as it was decided, and cannot change' : ''}.`;
-      const how = `Keep the board as the meeting's whiteboard while you talk: put on it what matters, as it comes (ideaboard.add: notes for what the user says, sources with their url for what you research on the web, options, risks, questions, points). The board is organised by question: each question is a column, and every other card belongs to one, so give each option, risk, source, point and note its question (about: the question's id, or the ref of a question added in the same call), or general: true when it is about the idea as a whole. Its column shows where it belongs, so do not link a card to its own question; link only what connects across questions (ideaboard.connect). Move a card to another question, or reword your own cards, with ideaboard.update; take off what no longer holds, saying why (ideaboard.remove). Never change the user's items: add a note beside one instead. Ask the user what you need to know with ideaboard.ask: the question, and the answers to pick from as options when there are sensible ones (multiple: true when several can apply; they can always answer in their own words). They answer on the board, and you are told each answer: then decide whether that area is settled, or ask follow-up questions (ideaboard.ask with follows: the question's id). When the user answers in the chat instead, record it with ideaboard.decide: the options chosen (choose), or the question with what was decided (item and text). Keep your answer in the chat short: the board carries the detail. ideaboard.read shows the whole board.`;
+      const how = `Keep the board as the meeting's whiteboard while you talk: put on it what matters, as it comes (ideaboard.add: notes for what the user says, sources with their url for what you research on the web, options, risks, questions, points). The board is organised by question: each question is a column, and every other card belongs to one, so give each option, risk, source, point and note its question (about: the question's id, or the ref of a question added in the same call), or general: true when it is about the idea as a whole. Its column shows where it belongs, so do not link a card to its own question; link only what connects across questions (ideaboard.connect). Move a card to another question, or reword your own cards, with ideaboard.update; take off what no longer holds, saying why (ideaboard.remove). Never change the user's items: add a note beside one instead. Ask the user what you need to know with ideaboard.ask: the question, and the answers to pick from as options when there are sensible ones (multiple: true when several can apply; they can always answer in their own words). Where you can already tell what a pick leads to, give that option its follow-up (then: the question to ask next, with its own options), and say settles: true when any pick settles the question: those picks need nothing more from you. The user answers on the board and sends you the rest together: then decide, for each, whether that area is settled, or ask follow-up questions (ideaboard.ask with follows: the question's id). When the user answers in the chat instead, record it with ideaboard.decide: the options chosen (choose), or the question with what was decided (item and text). Keep your answer in the chat short: the board carries the detail. ideaboard.read shows the whole board.`;
       const now = cut(board(idea), 2600);
       return { value: { ...payload, context: [...payload.context, { source: 'ideaboard', text: `${head}\n\nThe board now (each item's id in brackets):\n${now}\n\n${how}` }] } };
     },
@@ -618,8 +677,8 @@ export default {
      * is a question card on the board (made here when it is new).
      */
     async decide(args: any, ctx: any) {
-      // a question the user answers: its agent is told, to settle that area or ask follow-ups
-      let reply: { question: string; answer: string } | null = null;
+      // the user's answers wait to be sent to the agent, together (sendAnswers); an agent's are its own
+      const told = isAgent(ctx) ? {} : { told: false };
       const out = await change(ctx, args, 'decide', (els, idea, touch) => {
         const decisions: Decision[] = JSON.parse(JSON.stringify(idea.props.decisions ?? []));
         const mark = (e: El | undefined, on: boolean) => {
@@ -641,10 +700,8 @@ export default {
         }
         if (settle) {
           const d = decisions.find((x) => x.id === settle) ?? fail(`there is no decision ${settle}`);
-          Object.assign(d, { status: 'decided', ...(str(args?.text) ? { answer: str(args.text) } : {}), by: who(ctx), at: now() });
+          Object.assign(d, { status: 'decided', ...(str(args?.text) ? { answer: str(args.text) } : {}), by: who(ctx), at: now(), ...told });
           mark(d.item ? byId(els, d.item) : undefined, true);
-          const q = d.item ? byId(els, d.item) : undefined;
-          if (isQuestion(q)) reply = { question: textOf(els, q!), answer: d.answer ?? 'answered' };
           return { summary: `Decided: ${cut(said(d), 120)}`, props: { decisions }, result: { decision: d.id } };
         }
         // options picked on a question (one, or several where several can apply), and words of the user's own
@@ -661,12 +718,15 @@ export default {
           mark(q, true);
           const words = str(args?.text);
           const answer = cut([...picked.map((o) => textOf(els, o).replace(/\s+/g, ' ')), ...(words ? [words] : [])].join('; '), 300);
-          const fields = { status: 'decided' as const, answer, chosen: picked.map((o) => o.id), item: q!.id, question: q!.id, by: who(ctx), at: now() };
+          // the follow-ups the picks lead to, asked now (by whoever wrote them), with no run
+          const led = picked.filter((o) => o.customData?.then).map((o) => askOn(els, o.customData.then, q!.id, o.customData.author ?? who(ctx), touch).question);
+          // a pick needs no agent when it asked with branches (or said a pick settles it), and the user added no words
+          const planned = !!q!.customData?.settles || column(els, q!).some((o) => o.customData?.kind === 'option' && o.customData.then);
+          const fields = { status: 'decided' as const, answer, chosen: picked.map((o) => o.id), item: q!.id, question: q!.id, by: who(ctx), at: now(), ...(planned && !words ? {} : told), ...(led.length ? { led } : {}) };
           const pending = decisions.find((d) => d.status === 'open' && (d.item === q!.id || d.question === q!.id));
           const d: Decision = pending ? Object.assign(pending, fields) : { id: uid().slice(0, 10), text: cut(textOf(els, q!).replace(/\s+/g, ' '), 300), ...fields };
           if (!pending) decisions.push(d);
-          reply = { question: textOf(els, q!), answer };
-          return { summary: `Decided: ${cut(said(d), 120)}`, props: { decisions }, result: { decision: d.id } };
+          return { summary: `Decided: ${cut(said(d), 120)}`, props: { decisions }, result: { decision: d.id, ...(led.length ? { led } : {}) } };
         }
         let item = str(args?.item) ? (byId(els, str(args.item)) ?? fail(`there is no item ${args.item}`)) : undefined;
         const open = args?.open === true;
@@ -690,17 +750,30 @@ export default {
         if (q && q !== item) mark(q, true);
         // an open question on it is settled by this
         const pending = q ? decisions.find((d) => d.status === 'open' && (d.item === q.id || d.question === q.id)) : undefined;
-        if (q) reply = { question: textOf(els, q), answer: cut(text, 300) };
         if (pending) {
-          Object.assign(pending, { status: 'decided', answer: cut(text, 300), by: who(ctx), at: now(), ...(item && item !== q ? { item: item.id, question: q!.id } : {}) });
+          Object.assign(pending, { status: 'decided', answer: cut(text, 300), by: who(ctx), at: now(), ...(item && item !== q ? { item: item.id, question: q!.id } : {}), ...told });
           return { summary: `Decided: ${cut(said(pending), 120)}`, props: { decisions }, result: { decision: pending.id } };
         }
-        const d: Decision = { id: uid().slice(0, 10), text: cut(text, 300), status: 'decided', ...(item ? { item: item.id } : {}), ...(q ? { question: q.id } : {}), by: who(ctx), at: now() };
+        const d: Decision = { id: uid().slice(0, 10), text: cut(text, 300), status: 'decided', ...(item ? { item: item.id } : {}), ...(q ? { question: q.id } : {}), by: who(ctx), at: now(), ...(q ? told : {}) };
         decisions.push(d);
         return { summary: `Decided: ${cut(text, 120)}`, props: { decisions }, result: { decision: d.id } };
       });
-      if (reply && !isAgent(ctx)) await tell(ctx, await ideaFor(args, ctx), reply);
+      // a round ends when no question is left open: what the user answered goes to the agent then
+      if (!isAgent(ctx)) {
+        const idea = await ideaFor(args, ctx);
+        if (!openCount(idea.props.elements ?? [], idea.props.decisions ?? [])) {
+          const sent = await sendAnswers(ctx, idea.id);
+          if (sent) return { ...out, sent };
+        }
+      }
       return out;
+    },
+
+    /** The user sends their answers not yet sent to the agent, together (one run for the round). */
+    async send(args: any, ctx: any) {
+      if (isAgent(ctx)) fail('the user sends their answers, from the board');
+      const idea = await ideaFor(args, ctx);
+      return { idea: idea.id, sent: await sendAnswers(ctx, idea.id) };
     },
 
     /**
@@ -709,14 +782,11 @@ export default {
      * question it follows up. The user answers on the Outline, or in their own words.
      */
     async ask(args: any, ctx: any) {
-      const text = str(args?.question) || fail('give the question (question)');
-      const options: string[] = Array.isArray(args?.options) ? args.options.map(str).filter(Boolean) : [];
-      if (options.length > 8) fail('at most 8 options: the user can always answer in their own words');
+      const spec = checkAsk(args);
       return change(ctx, args, 'add', (els, _idea, touch) => {
-        const specs = [{ kind: 'question', text, ref: 'q', multiple: args?.multiple === true, ...(str(args?.follows) ? { follows: str(args.follows) } : {}) }, ...options.map((o, i) => ({ kind: 'option', text: o, about: 'q', ref: `o${i}` }))];
-        const refs = addItems(els, specs, [], who(ctx), touch);
-        if (!isAgent(ctx)) for (const id of Object.values(refs)) for (const e of withParts(els, byId(els, id)!)) if (e.customData?.by) e.customData = { ...e.customData, by: 'user', author: 'You' };
-        return { summary: `Asked: ${cut(text, 120)}`, result: { question: refs.q, options: options.map((_, i) => refs[`o${i}`]) } };
+        const made = askOn(els, spec, str(args?.follows) || undefined, who(ctx), touch);
+        if (!isAgent(ctx)) for (const id of [made.question, ...made.options]) for (const e of withParts(els, byId(els, id)!)) if (e.customData?.by) e.customData = { ...e.customData, by: 'user', author: 'You' };
+        return { summary: `Asked: ${cut(spec.question, 120)}`, result: made };
       });
     },
 

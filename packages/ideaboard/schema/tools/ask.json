@@ -14,11 +14,48 @@
     },
     "options": {
       "type": "array",
-      "items": {
-        "type": "string"
-      },
       "maxItems": 8,
-      "description": "The answers to pick from, when there are sensible ones (the user can always answer in their own words)"
+      "description": "The answers to pick from, when there are sensible ones (the user can always answer in their own words): each a string, or { text, then } where then is the follow-up that pick leads to",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "required": [
+              "text"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "then": {
+                "type": "object",
+                "required": [
+                  "question"
+                ],
+                "description": "The follow-up a pick of this option leads to, asked as soon as the user picks it (no run needed): its question, options (strings, or objects with their own then) and multiple/settles",
+                "properties": {
+                  "question": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {}
+                  },
+                  "multiple": {
+                    "type": "boolean"
+                  },
+                  "settles": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
     },
     "multiple": {
       "type": "boolean",
@@ -27,6 +64,10 @@
     "follows": {
       "type": "string",
       "description": "The question this one follows up (its id), when an answer led to it"
+    },
+    "settles": {
+      "type": "boolean",
+      "description": "true: any pick settles the question, so a pick (with no words of the user's own) needs nothing more from you"
     }
   }
 }
