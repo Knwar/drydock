@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>Pull request</title><link rel="stylesheet" href="common.css" /></head>
+<body>
+<div id="root" class="stack" aria-live="polite"></div>
+<script src="common.js"></script>
+<script>
+// A change set's pull request on GitHub or Gitea, on Drydock's pull-request
+// page: where it is, its number and state, its CI, its reviews and line comments.
+let id = null;
+const ICON = { success: ['✓', 'g'], failure: ['✕', 'r'], cancelled: ['✕', 'r'], timed_out: ['✕', 'r'], action_required: ['!', 'a'], neutral: ['–', ''], skipped: ['–', ''] };
+async function load() {
+  const root = document.getElementById('root');
+  try {
+    const s = await tool('status', { changeset: id });
+    if (!s.onServer) return root.replaceChildren(el('span', { class: 'muted' }, 'Not on GitHub or Gitea: pushing is off for this workspace (its Code tab), or its server is not set (its Settings).'));
+    root.replaceChildren(
+      el('div', { class: 'row' }, el('b', {}, s.server), el('a', { href: s.url, target: '_blank', rel: 'noreferrer' }, `Pull request #${s.number}`), el('span', { class: `pill ${s.state === 'merged' ? 'g' : ''}` }, s.state)),
+      s.checks === null ? el('span', { class: 'muted' }, `CI could not be read from ${s.server}.`)
+        : s.checks.length ? el('div', { class: 'row' }, ...s.checks.map((c) => {
+          const [mark, cls] = c.status !== 'completed' ? ['…', 'a'] : ICON[c.conclusion] || ['?', ''];
+          return el('a', { class: `pill ${cls}`, href: c.url || s.url, target: '_blank', rel: 'noreferrer' }, `${mark} ${c.name}`);
+        }))
+        : el('span', { class: 'muted' }, `No CI on ${s.server} yet.`),
+      ...s.reviews.map((r) => el('div', { class: 'comment' }, el('b', {}, r.user), ` ${r.state.replace('_', ' ')}`, r.body ? el('div', {}, r.body) : null)),
+      ...(s.comments || []).map((c) => el('div', { class: 'comment' }, el('b', {}, c.user), c.path ? el('span', { class: 'muted' }, ` on ${c.path}${c.line ? `:${c.line}` : ''}`) : null, el('div', {}, c.body))),
+    );
+  } catch (e) {
+    root.replaceChildren(el('span', { class: 'muted' }, e.message));
+  }
+}
+window.onInit = (context) => { id = context.changeset; load(); };
+window.onChanged = (c) => { if (['forge_prs', 'changesets', '*'].includes(c.collection)) load(); };
+</script>
+</body>
+</html>

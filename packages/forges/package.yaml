@@ -1,0 +1,48 @@
+# GitHub and Gitea: a workspace's work as pull requests on the server its code
+# lives on. Each workspace has its own: found from its remote (github.com, or a
+# Gitea server you listed), or set on its Settings tab. On each version the
+# branch is pushed (with this computer's git sign-in, only in workspaces that
+# allow pushing) and its pull request opened or updated; its CI and review
+# comments show on Drydock's pull-request page; landed in Drydock, the target is
+# pushed and the pull request closed with a link to the commit. Signs in with
+# the github-token and gitea-token secrets you set. See docs/git-plan.md (step 5).
+name: forges
+version: 0.1.0
+description: Pull requests on GitHub or Gitea for a workspace's work, with their CI and review comments shown in Drydock.
+hostApi: ">=0.1 <1"
+
+collections:
+  - schema/forge_prs.json
+  - schema/forge_settings.json
+
+capabilities:
+  collections:
+    read: [changesets, cards, forge_prs, forge_settings]
+    write: [forge_prs, forge_settings]
+  secrets: [github-token, gitea-token]
+  network: internet
+  post: true
+  push: true
+
+hooks:
+  # a new version is pushed and its pull request opened or updated; landed or turned down, it is closed
+  - point: entity.save.after
+  # with CI set to block: landing waits for the server's checks to pass (and is refused when they cannot be read)
+  - point: changeset.approve.before
+
+tools:
+  - name: forges.status
+    ask: false
+    schema: schema/tools/status.json
+    description: "A change set's pull request on GitHub or Gitea: where, its number, link and state, its CI checks, its reviews and review comments."
+  - name: forges.settings
+    schema: schema/tools/settings.json
+    description: "The user's settings: for a workspace, its server (GitHub or Gitea, and the address), its repository (owner/name) and whether CI blocks landing; for all, the Gitea servers whose remotes are recognised, and GitHub Enterprise's API address."
+
+ui:
+  - slot: review.panels
+    id: pr
+    view: { kind: iframe, source: ui/panel.html }
+  - slot: workspace.overview.cards
+    id: settings
+    view: { kind: iframe, source: ui/settings.html }

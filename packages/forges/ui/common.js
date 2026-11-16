@@ -1,4 +1,4 @@
-// The bridge to Drydock for GitHub's views (calls run with the package's own
+// The bridge to Drydock for the views of GitHub and Gitea (calls run with the package's own
 // grant), and small helpers. A page sets window.onInit(context) and window.onChanged.
 (() => {
   const pending = new Map();
@@ -8,7 +8,7 @@
     parent.postMessage({ drydock: 'call', id, method, params }, '*');
     return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
   };
-  window.tool = async (name, args) => (await call('tools.call', { tool: `github.${name}`, args })).result;
+  window.tool = async (name, args) => (await call('tools.call', { tool: `forges.${name}`, args })).result;
   addEventListener('message', (e) => {
     if (e.source !== parent) return;
     const m = e.data;

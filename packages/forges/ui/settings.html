@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>GitHub and Gitea</title><link rel="stylesheet" href="common.css" /></head>
+<body>
+<div id="root" class="stack" aria-live="polite"></div>
+<script src="common.js"></script>
+<script>
+// A workspace's pull requests on GitHub or Gitea, on its Settings tab: which
+// server (found from its remote, or set), its repository, and whether CI blocks
+// landing; and the Gitea servers recognised in every workspace.
+let ws = null;
+async function load() {
+  const root = document.getElementById('root');
+  const s = await tool('settings', { workspace: ws });
+  const kind = el('select', { class: 'input', 'aria-label': 'Server' }, el('option', { value: '' }, 'From its remote'), el('option', { value: 'github' }, 'GitHub'), el('option', { value: 'gitea' }, 'Gitea'));
+  kind.value = s.kind || '';
+  const server = el('input', { class: 'input', value: s.server || '', placeholder: 'https://git.example.com (Gitea), or empty for github.com', 'aria-label': 'Server address', style: 'flex:1;min-width:220px' });
+  const repo = el('input', { class: 'input', value: s.repo || '', placeholder: 'owner/name, from the remote', 'aria-label': 'Repository' });
+  const ci = el('select', { class: 'input', 'aria-label': 'CI' }, el('option', { value: 'show' }, 'CI only shows'), el('option', { value: 'block' }, 'Landing waits for CI to pass'));
+  ci.value = s.ci;
+  const servers = el('textarea', { class: 'input', rows: '2', placeholder: 'https://git.example.com, one per line', 'aria-label': 'Gitea servers' });
+  servers.value = (s.giteaServers || []).join('\n');
+  const note = el('span', { class: 'muted' });
+  const save = async () => {
+    try {
+      await tool('settings', { workspace: ws, kind: kind.value, server: server.value.trim(), repo: repo.value.trim(), ci: ci.value, giteaServers: servers.value.split('\n').map((x) => x.trim()).filter(Boolean) });
+      note.textContent = 'Saved.';
+    } catch (e) { note.textContent = e.message; }
+  };
+  root.replaceChildren(
+    el('b', {}, 'Pull requests on GitHub or Gitea'),
+    el('span', { class: 'muted' }, 'Each version of a card is pushed and opened as a pull request on this workspace’s server, when it allows pushing (its Code tab). Set github-token and gitea-token under Settings › Providers and secrets.'),
+    el('div', { class: 'row' }, el('span', { class: 'muted' }, 'Server'), kind, server),
+    el('div', { class: 'row' }, el('span', { class: 'muted' }, 'Repository'), repo, ci),
+    el('label', { class: 'stack' }, el('span', { class: 'muted' }, 'Gitea servers you use (their remotes are recognised in every workspace)'), servers),
+    el('div', { class: 'row' }, el('button', { class: 'btn primary', onclick: save }, 'Save'), note),
+  );
+}
+window.onInit = (context) => { ws = context.workspace; load(); };
+</script>
+</body>
+</html>

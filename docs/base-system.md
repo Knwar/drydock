@@ -42,7 +42,7 @@ The core provides these slots:
 | `shell.settings` | views | a section on the Settings page |
 | `workspace.tabs` | views (`label`, `view`; optional `list`, a query with `{{workspace}}`) | a section of each workspace (in the sidebar under it); the view gets `context.workspace`. With `list`, the section shows only while the query finds something there |
 | `workspace.overview.cards` | views | a card on a workspace's Settings (and its card in a feed); gets `context.workspace` |
-| `review.panels` | views | a panel on a pull request's page, under its header; gets `context.changeset` (the GitHub package's pull request and CI) |
+| `review.panels` | views | a panel on a pull request's page, under its header; gets `context.changeset` (the GitHub and Gitea package's pull request and CI) |
 
 A package's own slots (`provides.slots`) are rendered wherever its views place a `slot` component. For example, a package's page can show `<package>.tabs` as tabs and pass an id to each tab's view, as the core's workspace page does with `workspace.tabs`.
 

@@ -1,0 +1,13 @@
+{
+  "name": "forge_settings",
+  "title": "GitHub and Gitea settings",
+  "version": 1,
+  "fields": {
+    "kind": { "type": "select", "options": ["github", "gitea"], "description": "A workspace's server (the record's id is the workspace's); found from its remote when not set" },
+    "server": { "type": "text", "description": "A workspace's server address: a Gitea server (https://git.example.com) or GitHub Enterprise's API; empty for github.com" },
+    "repo": { "type": "text", "description": "A workspace's repository there (owner/name); found from its remote when not set" },
+    "ci": { "type": "select", "options": ["show", "block"], "description": "Whether CI only shows, or blocks landing while it runs, fails, or cannot be read" },
+    "giteaServers": { "type": "text", "multiple": true, "description": "Gitea servers whose remotes are recognised in every workspace (the record 'global')" },
+    "githubApi": { "type": "text", "description": "GitHub Enterprise's API address, for github.com-less remotes set to GitHub (the record 'global')" }
+  }
+}

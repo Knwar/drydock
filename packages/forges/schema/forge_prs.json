@@ -1,12 +1,14 @@
 {
-  "name": "github_prs",
-  "title": "GitHub pull requests",
+  "name": "forge_prs",
+  "title": "Pull requests on GitHub and Gitea",
   "version": 1,
   "fields": {
     "changeset": { "type": "text", "required": true, "description": "The change set it is for (the record's id is the change set's)" },
+    "kind": { "type": "select", "options": ["github", "gitea"], "required": true, "description": "The server it is on" },
+    "api": { "type": "text", "required": true, "description": "The server's API address" },
     "repo": { "type": "text", "required": true, "description": "owner/name" },
-    "number": { "type": "number", "required": true, "description": "Its number on GitHub" },
-    "url": { "type": "text", "required": true, "description": "Its page on GitHub" },
+    "number": { "type": "number", "required": true, "description": "Its number there" },
+    "url": { "type": "text", "required": true, "description": "Its page" },
     "state": { "type": "select", "options": ["open", "closed", "merged"], "required": true, "description": "Where it stands" },
     "head": { "type": "text", "description": "The commit last pushed" }
   }

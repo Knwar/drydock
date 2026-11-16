@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "workspace": { "type": "string", "description": "The workspace these settings are for (leave out for the global ones)" },
+    "kind": { "type": "string", "enum": ["", "github", "gitea"], "description": "Its server: github or gitea (empty: found from its remote)" },
+    "server": { "type": "string", "description": "Its server's address: a Gitea server, or GitHub Enterprise's API (empty: github.com)" },
+    "repo": { "type": "string", "description": "Its repository there, owner/name (empty: found from its remote)" },
+    "ci": { "type": "string", "enum": ["show", "block"], "description": "show: CI only shows; block: landing waits for it to pass" },
+    "giteaServers": { "type": "array", "items": { "type": "string" }, "description": "Gitea servers (https://git.example.com) whose remotes are recognised in every workspace" },
+    "githubApi": { "type": "string", "description": "GitHub Enterprise's API address (empty: api.github.com)" }
+  }
+}

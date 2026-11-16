@@ -1,9 +1,0 @@
-{
-  "type": "object",
-  "properties": {
-    "workspace": { "type": "string", "description": "The workspace these settings are for (leave out for apiUrl)" },
-    "repo": { "type": "string", "description": "Its repository on GitHub, owner/name" },
-    "ci": { "type": "string", "enum": ["show", "block"], "description": "show: CI only shows; block: landing waits for it to pass" },
-    "apiUrl": { "type": "string", "description": "The API's address (GitHub Enterprise); empty for api.github.com" }
-  }
-}
