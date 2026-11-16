@@ -116,6 +116,11 @@ describe('a phase is approved together', () => {
     // squashed: one commit per card on main, authored by the agent, with the card it was for
     assert.deepEqual(git('log', '--format=%s|%an', '-2').split('\n').sort(), ['Footer|Dev (Drydock)', 'Header|Dev (Drydock)']);
     assert.match(git('log', '-1', '--format=%B'), /Drydock-Card: cards\/[\w]+\nApproved-By: /);
+    // the phase's last card landed: a milestone, with a digest in the workspace, a tag, and release notes
+    const digest = (await feed(`workspaces/${project}`)).find((p) => p.summary === 'P1 landed: 2 cards');
+    assert.match(String((digest?.card?.data as { body: string }).body), /- \*\*Header\*\*: Header done\n- \*\*Footer\*\*: Footer done[\s\S]*tagged `phase\/p1`[\s\S]*\[\[Releases\/Punjab Garage\/P1\]\]/);
+    assert.equal(git('tag', '--list', 'phase/*'), 'phase/p1');
+    assert.match((await d.client.call('entities.get', { collection: 'notes', id: 'Releases/Punjab Garage/P1' }))!.body!, /^# Punjab Garage: P1\n\n- \*\*Header\*\*/);
     await idle();
   });
 });
@@ -247,6 +252,42 @@ describe('branches kept fresh', () => {
     assert.deepEqual(((await setOf(b))!.props.fresh as { conflicts: string[]; behind: number }), { ...((await setOf(b))!.props.fresh as object), conflicts: [], behind: 0 });
     await d.client.call('changes.approve', { ids: [sb] });
     assert.equal(readFileSync(join(repo, 'shared.txt'), 'utf8'), 'From B\n');
+  });
+});
+
+describe('pull requests you start, and the Code tab', () => {
+  it('a pull request from your own branch: reviewed, new commits make new versions, a comment is kept, it lands and your branch stays', async () => {
+    git('switch', '-q', '-c', 'feature/menu');
+    writeFileSync(join(repo, 'menu.txt'), 'Menu\n');
+    git('add', '-A');
+    git('-c', 'user.name=Kanwar', '-c', 'user.email=k@x', 'commit', '-q', '-m', 'Add the menu');
+    git('switch', '-q', 'main');
+    await assert.rejects(d.client.call('changes.open', { workspace: project, branch: 'main', title: 'x' }), /main is the branch pull requests land on/);
+    await assert.rejects(d.client.call('changes.open', { workspace: project, branch: 'nope', title: 'x' }), /there is no branch nope/);
+    const pr = await d.client.call('changes.open', { workspace: project, branch: 'feature/menu', title: 'The menu', description: 'Adds the menu page' });
+    await assert.rejects(d.client.call('changes.open', { workspace: project, branch: 'feature/menu', title: 'x' }), /already has an open pull request/);
+    let info = await d.client.call('changes.get', { id: pr.id });
+    assert.deepEqual([info.title, info.changeset.props.status, info.items.map((i) => i.path)], ['The menu', 'ready', ['menu.txt']]);
+    await reviewCard('The menu');
+    // you commit again on the branch: the next look at it is version 2
+    git('switch', '-q', 'feature/menu');
+    writeFileSync(join(repo, 'menu.txt'), 'Menu, with prices\n');
+    git('-c', 'user.name=Kanwar', '-c', 'user.email=k@x', 'commit', '-qam', 'Prices on the menu');
+    git('switch', '-q', 'main');
+    info = await d.client.call('changes.get', { id: pr.id });
+    assert.deepEqual([info.changeset.props.version, info.versions.at(-1)!.summary], [2, 'New commits on feature/menu']);
+    await d.client.call('changes.comment', { id: pr.id, text: 'Looks right', anchor: 'menu.txt' });
+    assert.equal((await d.client.call('changes.get', { id: pr.id })).changeset.props.status, 'ready', 'no worker to send it back to');
+    // the Code tab: where it lands, your branch with its pull request, the history with the cards
+    const code = await d.client.call('workspaces.code', { id: project });
+    assert.deepEqual([code.target, code.landing, code.current], ['main', 'squash', 'main']);
+    const b = code.branches.find((x) => x.name === 'feature/menu')!;
+    assert.deepEqual([b.ahead, b.conflicts, b.changeset?.title, b.changeset?.pr], [2, [], 'The menu', true]);
+    assert.ok(code.log.some((l) => l.subject === 'Header' && l.cardTitle === 'Header'), 'a card’s commit names its card');
+    await d.client.call('changes.approve', { ids: [pr.id] });
+    assert.equal(readFileSync(join(repo, 'menu.txt'), 'utf8'), 'Menu, with prices\n');
+    assert.match(git('log', '-1', '--format=%s%n%b'), /^The menu\n[\s\S]*Drydock-PR: \w+/);
+    assert.ok(git('branch', '--list', 'feature/menu'), 'your branch stays');
   });
 });
 

@@ -12,9 +12,9 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { ChecksSettings, TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type DirEntry, type Entity, type FileContent, type FileEntry, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
+import { ChecksSettings, TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type CodeInfo, type DirEntry, type Entity, type FileContent, type FileEntry, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
 import { newId } from './files.js';
-import { defaultTarget, git, isRepo, revOf } from './git.js';
+import { attempt, conflicts, defaultTarget, git, isRepo, revOf } from './git.js';
 import type { HookBus } from './hook-bus.js';
 import { isInside } from './library.js';
 import type { PackageManager } from './package-manager.js';
@@ -175,6 +175,49 @@ export class Workspaces {
       }
     };
     return { path: folder, exists, git: repo, branch: repo ? quiet(['branch', '--show-current']) : null, remote: repo ? quiet(['remote', 'get-url', 'origin']) : null, target: settings.target ?? (repo ? defaultTarget(folder) : null), landing };
+  }
+
+  /** A workspace's code: the target and how cards land, your folder's branch and uncommitted files, every branch (its card or pull request, ahead/behind, conflicts), and the target's last commits. */
+  code(id: string): CodeInfo {
+    const info = this.folderInfo(id);
+    const out: CodeInfo = { git: info.git, folder: info.path, target: info.target, landing: info.landing, current: info.branch, dirty: [], branches: [], log: [] };
+    if (!info.git || !info.path || !info.target) return out;
+    const repo = info.path;
+    const target = info.target;
+    const lines = (args: string[]) => attempt(repo, args).out.split('\n').filter(Boolean);
+    out.dirty = lines(['status', '--porcelain=v1']).slice(0, 200).map((l) => ({ status: l.slice(0, 2).trim(), path: l.slice(3) }));
+    const sets = this.d.store.index.list('changesets', 10_000, 0).filter((c) => c.props.repo === repo);
+    const SEP = '\x1f';
+    const refs = lines(['for-each-ref', '--sort=-committerdate', '--count=60', `--format=%(refname:short)${SEP}%(objectname)${SEP}%(subject)${SEP}%(authorname)${SEP}%(committerdate:iso-strict)`, 'refs/heads']);
+    for (const r of refs) {
+      const [name, sha, subject, author, at] = r.split(SEP);
+      if (name === target) continue;
+      const ahead = Number(attempt(repo, ['rev-list', '--count', `${target}..${sha}`]).out || 0);
+      const cs = sets.filter((c) => c.props.branch === name).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      let files: string[] = [];
+      try {
+        files = ahead ? conflicts(repo, target, sha) : [];
+      } catch {}
+      out.branches.push({
+        name,
+        ahead,
+        behind: Number(attempt(repo, ['rev-list', '--count', `${sha}..${target}`]).out || 0),
+        conflicts: files,
+        last: { sha, subject, author, at },
+        changeset: cs ? { id: cs.id, title: cs.props.pr ? String(cs.props.title ?? name) : this.d.scopes().title(String(cs.props.scope)), status: String(cs.props.status), pr: !!cs.props.pr, worktree: typeof cs.props.worktree === 'string' ? cs.props.worktree : existsSync(join(this.d.store.lib.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-'))) ? join(this.d.store.lib.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-')) : null } : null,
+      });
+    }
+    for (const l of lines(['log', target, '-n', '40', `--format=%H${SEP}%s${SEP}%an${SEP}%aI${SEP}%(trailers:key=Drydock-Card,valueonly,separator=)${SEP}%(trailers:key=Drydock-PR,valueonly,separator=)`])) {
+      const [sha, subject, author, at, card, pr] = l.split(SEP);
+      let cardTitle: string | null = null;
+      if (card) {
+        try {
+          cardTitle = this.d.scopes().title(card.trim());
+        } catch {}
+      }
+      out.log.push({ sha, subject, author, at, card: card?.trim() || null, cardTitle, pr: pr?.trim() || null });
+    }
+    return out;
   }
 
   /** The checks a workspace runs on each version of a card (none until the user saves them). */

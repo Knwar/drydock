@@ -16,7 +16,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
 import { newId } from './files.js';
-import { behind, conflicts, defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
+import { attempt, behind, conflicts, defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
 import type { Home } from './home.js';
 import type { Packages } from './packages.js';
 import type { Scopes } from './scopes.js';
@@ -141,7 +141,8 @@ export class Changes {
 
   /** The scope's change set: the open one, else a new one. */
   private open(scope: string, worker: string | null): Entity {
-    const live = this.d.store.index.query('changesets', { scope }, 50).find((c) => !['applied', 'rejected', 'reverted'].includes(String(c.props.status)));
+    // (a pull request the user started is never where an agent's work goes)
+    const live = this.d.store.index.query('changesets', { scope }, 50).find((c) => !c.props.pr && !['applied', 'rejected', 'reverted'].includes(String(c.props.status)));
     if (live) return live;
     const ws = this.d.scopes().workspaceOf(scope);
     const id = newId();
@@ -230,7 +231,7 @@ export class Changes {
   // ── the worker submits, the reviewer looks ──
 
   private worktree(cs: Entity): string | null {
-    const dir = join(this.d.store.lib.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-'));
+    const dir = typeof cs.props.worktree === 'string' ? cs.props.worktree : join(this.d.store.lib.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-'));
     return cs.props.repo && existsSync(dir) ? dir : null;
   }
 
@@ -311,7 +312,7 @@ export class Changes {
     const checked = run && run.version === cs.props.version ? ` Checks: ${run.results.map((r) => `${r.name} ${r.ok ? 'passed' : 'FAILED'}`).join(', ')}.${run.status === 'failed' ? ` The failures (the workspace only warns on them):\n${run.results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.output.slice(-800)}`).join('\n')}` : ''}` : '';
     if (reviewer) {
       cs = this.save(cs, { status: 'in_review' });
-      scopes.wake(String(reviewer.props.profile), scope, `${this.name(worker)} submitted v${cs.props.version} of ${scopes.title(scope)} for your review: ${cs.props.summary}.${checked} Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: approve it for the user, or send it back with comments.`, true);
+      scopes.wake(String(reviewer.props.profile), scope, `${cs.props.pr ? 'The user' : this.name(worker)} submitted v${cs.props.version} of ${this.titleOf(cs)} for your review: ${cs.props.summary}.${checked} Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: approve it for the user, or send it back with comments.`, true);
     } else this.ready(this.save(cs, { status: 'ready' }));
   }
 
@@ -381,16 +382,17 @@ export class Changes {
     const phaseField = rec ? this.phaseField(rec.collection) : null;
     const phase = phaseField && typeof rec!.props[phaseField] === 'string' ? String(rec!.props[phaseField]) : null;
     const workspace = cs.props.workspace as string | undefined;
-    if (workspace) this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${scopes.title(scope)}: v${cs.props.version} ready for review${phase ? ` (phase ${phase})` : ''}` });
+    if (workspace) this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.titleOf(cs)}: v${cs.props.version} ready for review${phase ? ` (phase ${phase})` : ''}` });
     let ids = [cs.id];
-    let title = scopes.title(scope);
+    let title = this.titleOf(cs);
     if (phase && rec) {
       const siblings = this.d.store.index.query(rec.collection, { [phaseField!]: phase }, 500).filter((r) => scopes.parentOf(`${r.collection}/${r.id}`) === scopes.parentOf(scope));
       const sets = siblings.map((r) => this.d.store.index.query('changesets', { scope: `${r.collection}/${r.id}` }, 50).find((c) => c.props.status === 'ready'));
       if (sets.some((x) => !x)) return; // the phase waits for its other cards
       ids = sets.map((x) => x!.id);
       title = `${phase} (${ids.length} card${ids.length > 1 ? 's' : ''})`;
-      this.save(cs, { phase });
+      // every card of the phase knows it: its milestone is reached when they have all landed
+      for (const x of ids) this.save(this.get(x), { phase });
     }
     const items = ids.flatMap((id) => (this.d.store.index.get('changesets', id)!.props.items as ChangeItem[]) ?? []);
     const code = items.filter((i) => i.kind === 'code');
@@ -409,6 +411,11 @@ export class Changes {
     return null;
   }
 
+  /** What a change set is called: its card's title, or a pull request's own. */
+  private titleOf(cs: Entity): string {
+    return cs.props.pr ? String(cs.props.title ?? cs.props.branch) : this.d.scopes().title(String(cs.props.scope));
+  }
+
   private name(profile: string): string {
     return String(this.d.store.index.get('agent_profiles', profile)?.props.name ?? profile);
   }
@@ -422,13 +429,14 @@ export class Changes {
   }
 
   info(id: string) {
-    const cs = this.get(id);
+    const cs = this.sync(this.get(id));
     return {
       changeset: cs,
       items: (cs.props.items as ChangeItem[]) ?? [],
       versions: (cs.props.versions as Version[]) ?? [],
       comments: (cs.props.comments as Comment[]) ?? [],
-      title: this.d.scopes().title(String(cs.props.scope)),
+      title: this.titleOf(cs),
+      worktree: cs.props.pr ? ((cs.props.repo as string | undefined) ?? null) : this.worktree(cs),
     };
   }
 
@@ -467,13 +475,15 @@ export class Changes {
     const cs = this.get(id);
     const scope = String(cs.props.scope);
     const version = Number(cs.props.version);
-    this.save(cs, { status: 'changes_requested', comments: [...((cs.props.comments as Comment[]) ?? []), { at: new Date().toISOString(), text, anchor: anchor ?? null, version }] });
+    // on a pull request the user started there is no worker to send it back to: the comment is kept, it stays as it is
+    this.save(cs, { ...(cs.props.pr ? {} : { status: 'changes_requested' }), comments: [...((cs.props.comments as Comment[]) ?? []), { at: new Date().toISOString(), text, anchor: anchor ?? null, version }] });
+    if (cs.props.pr) return;
     const home = this.d.home();
     const scopes = this.d.scopes();
     home.post(scope, { author: 'user', authorName: 'You', kind: 'text', text: `${anchor ? `On ${anchor}: ` : ''}${text}` });
     const workspace = cs.props.workspace as string | undefined;
     // the order stays: the lead is told, the same worker does it
-    if (workspace) home.post(workspace, { author: 'user', authorName: 'You', kind: 'line', text: `Asked for changes on ${scopes.title(scope)} v${version}: ${text.slice(0, 160)}` });
+    if (workspace) home.post(workspace, { author: 'user', authorName: 'You', kind: 'line', text: `Asked for changes on ${this.titleOf(cs)} v${version}: ${text.slice(0, 160)}` });
     if (cs.props.worker) scopes.wake(String(cs.props.worker), scope, `The user commented on v${version}${anchor ? ` (on ${anchor})` : ''}: ${text}. Make the change, then \`submit\` again.`, true);
   }
 
@@ -490,8 +500,110 @@ export class Changes {
     } finally {
       // the target moved: every open branch on it is checked against it again
       for (const repo of repos) this.recheck(repo);
+      this.milestones(done);
     }
     return done;
+  }
+
+  // ── pull requests the user starts ──
+
+  /**
+   * Start a pull request from any branch of a workspace into its target: reviewed
+   * and landed like a card's work. The branch is the user's: its own commits make
+   * new versions as they come, and it is never deleted.
+   */
+  startPr(workspace: string, branch: string, title: string, description: string): Entity {
+    const ws = this.d.store.index.get('workspaces', workspace);
+    if (!ws) throw new ChangeError(`there is no workspace ${workspace}`, 'not-found');
+    const scope = `workspaces/${ws.id}`;
+    const repo = this.repoOf(scope);
+    if (!repo) throw new ChangeError(`${ws.props.name} has no git repository`, 'conflict');
+    const target = this.targetOf(scope, repo);
+    if (branch === target) throw new ChangeError(`${branch} is the branch pull requests land on: pick another`);
+    const head = revOf(repo, branch);
+    if (!head || branch.startsWith('-')) throw new ChangeError(`there is no branch ${branch}`, 'not-found');
+    const already = this.d.store.index.query('changesets', { scope }, 500).find((c) => c.props.pr && c.props.branch === branch && !['applied', 'rejected', 'reverted'].includes(String(c.props.status)));
+    if (already) throw new ChangeError(`${branch} already has an open pull request`, 'conflict');
+    const base = git(repo, ['merge-base', target, head]);
+    const id = newId();
+    let cs = this.d.store.write('changesets', id, { scope, workspace: scope, pr: true, title: title.trim(), status: 'open', version: 0, repo, branch, target, base, summary: description.trim(), held: [], items: [], versions: [], comments: [] }, null, { kind: 'user' });
+    cs = this.newVersion(cs, head, description.trim() || title.trim());
+    return cs;
+  }
+
+  /** A pull request's branch moved (the user committed): a new version. */
+  private sync(cs: Entity): Entity {
+    if (!cs.props.pr || ['applied', 'rejected', 'reverted'].includes(String(cs.props.status))) return cs;
+    const head = revOf(String(cs.props.repo), String(cs.props.branch));
+    const last = ((cs.props.versions as Version[]) ?? []).at(-1)?.commit;
+    return head && head !== last ? this.newVersion(cs, head, `New commits on ${cs.props.branch}`) : cs;
+  }
+
+  /** A pull request's version at `head`: what it changes, checked (in a worktree of its own, at that commit) when the workspace has checks, then ready. */
+  private newVersion(cs: Entity, head: string, summary: string): Entity {
+    const repo = String(cs.props.repo);
+    const target = String(cs.props.target);
+    const files = conflicts(repo, target, head);
+    const base = git(repo, ['merge-base', target, head]);
+    const version = Number(cs.props.version) + 1;
+    cs = this.save(cs, { base, fresh: { target, behind: behind(repo, head, target), conflicts: files, at: new Date().toISOString() } });
+    const items = this.gather(cs, head);
+    const checks = this.checksOf(String(cs.props.scope));
+    cs = this.save(cs, { items, version, versions: [...((cs.props.versions as Version[]) ?? []), { version, commit: head, summary, at: new Date().toISOString() }], status: checks ? 'checking' : 'ready', ...(checks ? { checks: { version, status: 'running', results: [], at: new Date().toISOString() } satisfies ChecksRun } : {}) });
+    if (checks) {
+      const dir = join(this.d.store.lib.data, 'worktrees', `pr-${cs.id}`);
+      if (existsSync(dir)) run(dir, ['checkout', '-q', '--detach', head]);
+      else run(repo, ['worktree', 'add', '-q', '--detach', dir, head]);
+      cs = this.save(cs, { worktree: dir });
+      void this.runChecks(cs.id, dir, version, checks).catch((e) => this.d.log('checks failed to run', { changeset: cs.id, error: String(e) }));
+    } else this.ready(cs);
+    return cs;
+  }
+
+  // ── milestones ──
+
+  /**
+   * A phase whose every card has landed is a milestone: a digest in its workspace's
+   * thread (each card and what it did, the commit range), a tag on the target
+   * (phase/<name>), and release notes (the note Releases/<workspace>/<phase>).
+   */
+  private milestones(landed: string[]): void {
+    const seen = new Set<string>();
+    const ids = (c: Entity) => landed.indexOf(c.id);
+    for (const id of landed) {
+      const cs = this.d.store.index.get('changesets', id);
+      const phase = cs?.props.phase as string | undefined;
+      const workspace = cs?.props.workspace as string | undefined;
+      if (!cs || !phase || !workspace || seen.has(`${workspace}|${phase}`)) continue;
+      seen.add(`${workspace}|${phase}`);
+      // in the order they landed
+      const all = this.d.store.index
+        .list('changesets', 10_000, 0)
+        .filter((c) => c.props.workspace === workspace && c.props.phase === phase)
+        .sort((a, b) => String(a.props.appliedAt ?? '').localeCompare(String(b.props.appliedAt ?? '')) || ids(a) - ids(b));
+      if (!all.length || all.some((c) => c.props.status !== 'applied')) continue;
+      const ws = this.d.store.index.get('workspaces', workspace.slice('workspaces/'.length));
+      const marks = ((ws?.props.git as { milestones?: Record<string, unknown> } | undefined)?.milestones ?? {}) as Record<string, unknown>;
+      if (!ws || marks[phase]) continue;
+      const scopes = this.d.scopes();
+      const commits = all.map((c) => (c.props.undo as Undo | undefined)?.merge).filter(Boolean) as string[];
+      const repo = all.find((c) => c.props.repo)?.props.repo as string | undefined;
+      let tag: string | null = null;
+      let range: string | null = null;
+      if (repo && commits.length) {
+        const order = commits.map((c) => ({ c, n: Number(attempt(repo, ['rev-list', '--count', c])) })).sort((a, b) => a.n - b.n);
+        range = `${order[0].c.slice(0, 9)}^..${order.at(-1)!.c.slice(0, 9)}`;
+        tag = `phase/${phase.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'phase'}`;
+        const t = attempt(repo, ['-c', `user.name=${this.you(repo).name}`, '-c', `user.email=${this.you(repo).email}`, 'tag', '-a', tag, order.at(-1)!.c, '-m', `${phase}: ${all.length} card${all.length === 1 ? '' : 's'}`]);
+        if (!t.ok) tag = null;
+      }
+      const lines = all.map((c) => `- **${scopes.title(String(c.props.scope))}**: ${String(c.props.summary ?? '').split('\n')[0]}`);
+      const name = String(ws.props.name);
+      const note = `Releases/${name.replace(/[\\/:*?"<>|#^[\]]+/g, ' ').trim()}/${phase.replace(/[\\/:*?"<>|#^[\]]+/g, ' ').trim()}`;
+      this.d.store.write('notes', note, {}, `# ${name}: ${phase}\n\n${lines.join('\n')}\n${range ? `\nCommits: \`${range}\`${tag ? ` · tag \`${tag}\`` : ''}\n` : ''}`, { kind: 'daemon' });
+      this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `${phase} landed: ${all.length} card${all.length === 1 ? '' : 's'}`, card: { package: null, kind: 'text', data: { title: `${phase} landed`, body: `${lines.join('\n')}\n\n${range ? `Commits \`${range}\`${tag ? `, tagged \`${tag}\`` : ''}. ` : ''}Release notes: [[${note}]]` } } });
+      this.d.store.write('workspaces', ws.id, { ...ws.props, git: { ...((ws.props.git as object) ?? {}), milestones: { ...marks, [phase]: { tag, range, note, at: new Date().toISOString() } } } }, ws.body ?? null, { kind: 'daemon' });
+    }
   }
 
   /**
@@ -523,7 +635,7 @@ export class Changes {
   private applyOne(id: string, done: string[], repos: Set<string>): void {
     {
       const cs = this.get(id);
-      if (cs.props.status !== 'ready') throw new ChangeError(`${this.d.scopes().title(String(cs.props.scope))} is ${cs.props.status === 'checking' ? 'still being checked' : cs.props.status}, not ready for approval`, 'conflict');
+      if (cs.props.status !== 'ready') throw new ChangeError(`${this.titleOf(cs)} is ${cs.props.status === 'checking' ? 'still being checked' : cs.props.status}, not ready for approval`, 'conflict');
       const undo: Undo = { merge: null, records: [] };
       const repo = cs.props.repo as string | undefined;
       const head = ((cs.props.versions as Version[]) ?? []).at(-1)?.commit;
@@ -533,7 +645,7 @@ export class Changes {
         const target = String(cs.props.target ?? this.targetOf(scope, repo));
         const mode = ((this.workspaceOf(scope)?.props.git as GitSettings | undefined)?.landing ?? 'squash') as 'squash' | 'merge';
         try {
-          const landed = land(repo, { target, head, mode, message: this.landing(cs, mode), author: this.agentWho(String(cs.props.worker ?? '')), committer: this.you(repo) });
+          const landed = land(repo, { target, head, mode, message: this.landing(cs, mode), author: cs.props.pr ? this.you(repo) : this.agentWho(String(cs.props.worker ?? '')), committer: this.you(repo) });
           undo.merge = landed.commit;
           undo.target = target;
           repos.add(repo);
@@ -550,7 +662,7 @@ export class Changes {
         } else this.d.store.write(h.collection, h.id, h.props, h.body, { kind: 'user' });
       }
       this.save(cs, { status: 'applied', undo, appliedAt: new Date().toISOString() });
-      this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Applied: ${this.d.scopes().title(String(cs.props.scope))} v${cs.props.version}`, card: { package: null, kind: 'applied', data: { changeset: id } } });
+      this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Applied: ${this.titleOf(cs)} v${cs.props.version}`, card: { package: null, kind: 'applied', data: { changeset: id } } });
       done.push(id);
     }
   }
@@ -573,14 +685,14 @@ export class Changes {
   /** The landing commit's message: the card, what it does, its versions and review, and trailers to find it by. */
   private landing(cs: Entity, mode: 'squash' | 'merge'): string {
     const scope = String(cs.props.scope);
-    const title = this.d.scopes().title(scope);
+    const title = this.titleOf(cs);
     const versions = (cs.props.versions as Version[]) ?? [];
     const reviewer = this.d.scopes().assignmentsOf(scope).find((a) => a.props.role === 'reviewer' || a.props.role === 'senior');
     const body = [
       String(cs.props.summary ?? versions.at(-1)?.summary ?? '').trim(),
       `${versions.length} version${versions.length === 1 ? '' : 's'}${cs.props.worker ? ` by ${this.name(String(cs.props.worker))}` : ''}${reviewer ? `, reviewed by ${this.name(String(reviewer.props.profile))}` : ''}.`,
     ].filter(Boolean);
-    return [mode === 'merge' ? `Merge ${cs.props.branch}: ${title}` : title, ...body, `Drydock-Card: ${scope}\nApproved-By: ${this.you(String(cs.props.repo)).name}`].join('\n\n');
+    return [mode === 'merge' ? `Merge ${cs.props.branch}: ${title}` : title, ...body, `${cs.props.pr ? `Drydock-PR: ${cs.id}` : `Drydock-Card: ${scope}`}\nApproved-By: ${this.you(String(cs.props.repo)).name}`].join('\n\n');
   }
 
   /**
@@ -596,7 +708,7 @@ export class Changes {
       if (!['applied', 'rejected', 'reverted'].includes(String(cs.props.status))) continue;
       const closed = Date.parse(String(cs.props.closedAt ?? cs.props.appliedAt ?? '')) || cs.updatedAt;
       const old = Date.now() - closed > KEEP_BRANCH_MS;
-      removeWorktree(repo, this.worktree(cs), old && cs.props.branch && cs.props.status !== 'reverted' ? String(cs.props.branch) : null);
+      removeWorktree(repo, this.worktree(cs), old && cs.props.branch && !cs.props.pr && cs.props.status !== 'reverted' ? String(cs.props.branch) : null);
     }
     for (const repo of repos) removeWorktree(repo, null);
   }
@@ -610,7 +722,7 @@ export class Changes {
       const repo = String(cs.props.repo);
       const target = u.target ?? String(cs.props.target ?? this.targetOf(String(cs.props.scope), repo));
       try {
-        unland(repo, { target, commit: u.merge, message: `Undo: ${this.d.scopes().title(String(cs.props.scope))}\n\nDrydock-Card: ${cs.props.scope}\nReverts: ${u.merge}`, committer: this.you(repo) });
+        unland(repo, { target, commit: u.merge, message: `Undo: ${this.titleOf(cs)}\n\nDrydock-Card: ${cs.props.scope}\nReverts: ${u.merge}`, committer: this.you(repo) });
       } catch (e) {
         throw new ChangeError(`it was not undone: ${(e as Error).message}`, e instanceof GitError && e.kind === 'conflict' ? 'conflict' : 'invalid');
       }

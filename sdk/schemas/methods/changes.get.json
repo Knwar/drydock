@@ -224,6 +224,13 @@
       },
       "title": {
         "type": "string"
+      },
+      "worktree": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [
@@ -231,7 +238,8 @@
       "items",
       "versions",
       "comments",
-      "title"
+      "title",
+      "worktree"
     ],
     "additionalProperties": false
   }

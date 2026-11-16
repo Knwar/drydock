@@ -4,9 +4,61 @@
 // an image); a comment goes back to the card's worker (the lead is told), and
 // the next version can show only what changed since. Keyboard: J and K move,
 // C comments, A approves.
-import type { ChangeItem } from '@drydock/sdk';
+import type { ChangeItem, ChecksRun } from '@drydock/sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
+import { CopyButton, editorLink } from './WorkspaceCode';
+
+const STATUS: Record<string, [string, string]> = { open: ['', 'open'], checking: ['', 'being checked'], in_review: ['', 'with the reviewer'], changes_requested: ['a', 'changes asked'], ready: ['a', 'waiting for you'], applied: ['g', 'landed'], rejected: ['', 'turned down'], reverted: ['', 'undone'] };
+
+/** A change set as a pull request: what it is, where it goes, its checks, how it stands against its target, its versions. */
+function PrHead({ s }: { s: Info }) {
+  const p = s.changeset.props;
+  const checks = p.checks as ChecksRun | undefined;
+  const fresh = p.fresh as { target: string; behind: number; conflicts: string[] } | undefined;
+  const st = STATUS[String(p.status)] ?? ['', String(p.status)];
+  // a card's work is in its own worktree; a pull request you started is your branch, in your folder
+  const where = s.worktree;
+  return (
+    <div className="pr-set">
+      <div className="row">
+        <span className={`pill ${st[0]}`}>{st[1]}</span>
+        <h2 className="pr-title">{s.title}</h2>
+        <span className="muted" style={{ fontSize: 12 }}>v{String(p.version)}{p.pr ? ' · pull request' : ''}</span>
+      </div>
+      {p.branch ? (
+        <div className="row muted" style={{ fontSize: 13 }}>
+          <span className="mono">{String(p.branch)}</span> → <span className="mono">{String(p.target ?? fresh?.target ?? '')}</span>
+          {fresh && (fresh.conflicts.length ? <span className="pill r">conflicts in {fresh.conflicts.join(', ')}</span> : fresh.behind ? <span className="pill">{fresh.behind} behind</span> : <span className="pill g">up to date</span>)}
+          <span style={{ flex: 1 }} />
+          {where && editorLink(where) && <a className="btn quiet" href={editorLink(where)!}>Open in editor</a>}
+          <CopyButton text={`git switch ${p.branch}`} label="Copy checkout" />
+        </div>
+      ) : null}
+      {p.summary ? <div className="pr-desc">{String(p.summary)}</div> : null}
+      {checks && checks.version === p.version && (
+        <div className="pr-checks">
+          <div className="row" style={{ fontSize: 13 }}>
+            <span className={`pill ${checks.status === 'passed' ? 'g' : checks.status === 'failed' ? 'r' : ''}`}>checks {checks.status === 'running' ? 'running' : checks.status}</span>
+            {checks.results.map((r) => <span key={r.name} className="muted">{r.ok ? '✓' : '✕'} {r.name} <span style={{ fontSize: 11 }}>({Math.round(r.ms / 100) / 10} s)</span></span>)}
+          </div>
+          {checks.results.filter((r) => !r.ok).map((r) => (
+            <details key={r.name} open>
+              <summary>{r.name}: <span className="mono">{r.command}</span></summary>
+              <pre className="mono">{r.output || '(no output)'}</pre>
+            </details>
+          ))}
+        </div>
+      )}
+      {s.versions.length > 1 && (
+        <details className="pr-versions">
+          <summary className="muted">{s.versions.length} versions</summary>
+          <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{s.versions.map((v) => <li key={v.version}>v{v.version}: {v.summary}</li>)}</ul>
+        </details>
+      )}
+    </div>
+  );
+}
 
 type Info = Awaited<ReturnType<typeof api.call<'changes.get'>>>;
 
@@ -121,9 +173,12 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
 
   return (
     <div className="rv">
-      <div className="row rv-strip">
-        {ready ? <span className="pill a">Held: nothing is applied until you approve</span> : <span className="pill">{[...status].join(', ')}</span>}
-        <span className="muted" style={{ fontSize: 13 }}>{title}</span>
+      <div className="pr-head">
+        {sets.data.map((s: Info) => <PrHead key={s.changeset.id} s={s} />)}
+        <div className="row rv-strip" style={{ padding: 0, border: 0 }}>
+          {ready ? <span className="pill a">Held: nothing is applied until you approve</span> : <span className="pill">{[...status].map((x) => STATUS[x]?.[1] ?? x).join(', ')}</span>}
+          {sets.data.length > 1 && <span className="muted" style={{ fontSize: 13 }}>{title}</span>}
+        </div>
       </div>
       <div className="rv-body">
         <nav className="rv-list" aria-label="Changes">
@@ -156,7 +211,7 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
               <Preview id={curSet.changeset.id} item={curItem} since={since} />
               {curSet.comments.map((c, i) => <div key={i} className="rv-comment"><b>You</b> <span className="muted">on v{c.version}{c.anchor ? ` · ${c.anchor}` : ''}</span><div>{c.text}</div></div>)}
               <label htmlFor="rv-c" className="sr-only">Comment</label>
-              <textarea id="rv-c" ref={box} className="input" rows={2} placeholder={`Comment on ${curItem.path}: it goes back to the worker, the lead is told`} value={comment} onChange={(e) => setComment(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical' }} />
+              <textarea id="rv-c" ref={box} className="input" rows={2} placeholder={curSet.changeset.props.pr ? `Comment on ${curItem.path}: kept on the pull request` : `Comment on ${curItem.path}: it goes back to the worker, the lead is told`} value={comment} onChange={(e) => setComment(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical' }} />
             </>
           ) : (
             <div className="muted">Nothing in this change set.</div>
@@ -167,7 +222,7 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
         <span className="muted" style={{ fontSize: 12 }}><kbd>J</kbd> <kbd>K</kbd> move · <kbd>C</kbd> comment · <kbd>A</kbd> approve</span>
         {error && <span className="error" style={{ margin: 0 }}>{error}</span>}
         <button className="btn danger" disabled={busy || closed} onClick={() => act(() => api.call('changes.reject', { ids }))}>Turn down</button>
-        <button className="btn" disabled={busy || closed || !comment.trim() || !curSet} onClick={() => act(async () => { await api.call('changes.comment', { id: curSet!.changeset.id, text: comment.trim(), anchor: curItem?.path }); setComment(''); })}>Request changes</button>
+        <button className="btn" disabled={busy || closed || !comment.trim() || !curSet} onClick={() => act(async () => { await api.call('changes.comment', { id: curSet!.changeset.id, text: comment.trim(), anchor: curItem?.path }); setComment(''); })}>{curSet?.changeset.props.pr ? 'Comment' : 'Request changes'}</button>
         <button className="btn primary" disabled={busy || !ready} onClick={() => act(() => api.call('changes.approve', { ids }))}>{busy ? 'Applying…' : `Approve${ids.length > 1 ? ` all ${ids.length}` : ''}`}</button>
       </div>
     </div>

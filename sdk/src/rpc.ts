@@ -11,7 +11,7 @@ import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
 import { ChangeItem, ChecksSettings } from './changes.js';
-import { DirEntry, FileContent, FileEntry, FolderChoice, FolderInfo, FolderSuggestion, ProposedMember, WorkspaceState } from './workspaces.js';
+import { CodeInfo, DirEntry, FileContent, FileEntry, FolderChoice, FolderInfo, FolderSuggestion, ProposedMember, WorkspaceState } from './workspaces.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -325,6 +325,7 @@ export const METHODS = {
   'workspaces.folder': m('owner', 'A workspace’s folder: whether it is there, and its git branch and remote.', z.object({ id: EntityId }), FolderInfo),
   'workspaces.setFolder': m('owner', 'Give a workspace a folder, or point it at where its folder moved. What it holds moves with it.', z.object({ id: EntityId, path: z.string().min(1), create: z.boolean().default(false) }), Entity),
   'workspaces.setGit': m('owner', 'A workspace’s git settings: the branch its cards land on (target), and how (landing: squash, one commit per card; merge, a merge commit).', z.object({ id: EntityId, target: z.string().min(1).max(250).optional(), landing: z.enum(['squash', 'merge']).optional() }), FolderInfo),
+  'workspaces.code': m('owner', 'A workspace’s code, for its Code tab: the target and landing, your folder’s branch and uncommitted files, every branch (its card or pull request, ahead/behind, conflicts), and the target’s last 40 commits with the cards they came from.', z.object({ id: EntityId }), CodeInfo),
   'workspaces.checks': m('owner', 'The checks a workspace runs on each version of a card (setup once per worktree, then each check), and whether a failure blocks approval.', z.object({ id: EntityId }), ChecksSettings),
   'workspaces.setChecks': m('owner', 'Save a workspace’s checks. Only saved checks ever run.', z.object({ id: EntityId }).merge(ChecksSettings), ChecksSettings),
   'workspaces.suggestChecks': m('owner', 'Checks the project suggests (package.json scripts, a Makefile, Python, Rust, Go): only suggested, nothing runs until saved.', z.object({ id: EntityId }), ChecksSettings),
@@ -366,6 +367,8 @@ export const METHODS = {
       versions: z.array(z.object({ version: z.number(), commit: z.string().nullable(), summary: z.string(), at: z.string() })),
       comments: z.array(z.object({ at: z.string(), text: z.string(), anchor: z.string().nullable(), version: z.number() })),
       title: z.string(),
+      /** where its work is, to open in an editor: a card's worktree, or the folder of a pull request you started */
+      worktree: z.string().nullable().default(null),
     }),
   ),
   'changes.diff': m(
@@ -375,6 +378,7 @@ export const METHODS = {
     z.object({ kind: z.string(), diff: z.string().nullable(), before: z.string().nullable(), after: z.string().nullable() }),
   ),
   'changes.file': m('granted', 'A media file of a change set, as base64 (images up to 8 MB).', z.object({ id: z.string(), path: z.string() }), z.object({ data: z.string(), mime: z.string() })),
+  'changes.open': m('owner', 'Start a pull request from a branch of a workspace into its target branch: reviewed and landed like a card’s work. The branch stays yours; new commits on it are new versions.', z.object({ workspace: EntityId, branch: z.string().min(1).max(250), title: z.string().min(1).max(200), description: z.string().max(20_000).default('') }), Entity),
   'changes.comment': m('owner', 'Comment on a change set (on an item, or on all of it): it goes back to the same worker, with the lead told; the next version shows what changed since.', z.object({ id: z.string(), text: z.string().min(1).max(10_000), anchor: z.string().optional() }), z.object({ ok: z.literal(true) })),
   'changes.approve': m('owner', 'Approve change sets: code landed on the workspace’s target branch (squashed or merged, without touching your working tree; a checkout of the target is fast-forwarded), held notes and records applied. Runs changeset.approve.before (a package may veto). Each can be undone.', z.object({ ids: z.array(z.string()).min(1) }), z.object({ applied: z.array(z.string()) })),
   'changes.reject': m('owner', 'Turn change sets down: held edits dropped, the worktree removed, the branch kept for a week.', z.object({ ids: z.array(z.string()).min(1) }), z.object({ rejected: z.array(z.string()) })),

@@ -16,6 +16,7 @@ import { clientFor, inSlot, useUi, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
 import { ChevronDown, ChevronRight, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, Settings, SquareKanban } from 'lucide-react';
 import { fill } from '../lib/template';
+import { WorkspaceCode } from './WorkspaceCode';
 import { WorkspaceFiles } from './WorkspaceFiles';
 
 const active = () => api.call('entities.query', { collection: 'workspaces', where: { status: 'active' }, limit: 100 });
@@ -437,7 +438,7 @@ const PHASE: Record<string, [string, string]> = {
 };
 
 /** A workspace: its chat with the PM (Home's layout), the Brief, its modules as tabs (workspace.tabs), and its overview. */
-/** A workspace's sections, in the order the sidebar lists them: Chat, Brief, Files, what packages add (Board, Plan), Settings. A package's section with a `list` shows only while it lists something there (a workspace's ideas). */
+/** A workspace's sections, in the order the sidebar lists them: Chat, Brief, Files, Code, what packages add (Board, Plan), Settings. A package's section with a `list` shows only while it lists something there (a workspace's ideas). */
 export function useWorkspaceSections(wsId: string): { key: string; label: string }[] {
   const ui = useUi();
   const placed = inSlot(ui.data, 'workspace.tabs');
@@ -453,6 +454,7 @@ export function useWorkspaceSections(wsId: string): { key: string; label: string
     { key: 'chat', label: 'Chat' },
     { key: 'brief', label: 'Brief' },
     { key: 'files', label: 'Files' },
+    { key: 'code', label: 'Code' },
     ...shown.map((p) => ({ key: `${p.package}.${p.id}`, label: p.label ?? p.id })),
     { key: 'settings', label: 'Settings' },
   ];
@@ -490,6 +492,7 @@ export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: st
   let body: ReactNode = null;
   if (current.key === 'brief') body = <BriefView id={id} />;
   else if (current.key === 'files') body = <WorkspaceFiles id={id} file={open} />;
+  else if (current.key === 'code') body = <WorkspaceCode id={id} />;
   else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
   else if (current.key === 'settings') body = <WorkspaceSettings ws={ws} />;
   return <WorkspaceFrame ws={ws} header={header} body={body} flush={current.key === 'files'} open={current.key === 'chat' ? open : undefined} />;

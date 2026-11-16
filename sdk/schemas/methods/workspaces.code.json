@@ -1,0 +1,223 @@
+{
+  "access": "owner",
+  "description": "A workspace’s code, for its Code tab: the target and landing, your folder’s branch and uncommitted files, every branch (its card or pull request, ahead/behind, conflicts), and the target’s last 40 commits with the cards they came from.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "git": {
+        "type": "boolean"
+      },
+      "folder": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "target": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "landing": {
+        "type": "string",
+        "enum": [
+          "squash",
+          "merge"
+        ]
+      },
+      "current": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "dirty": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "path"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "branches": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "ahead": {
+              "type": "number"
+            },
+            "behind": {
+              "type": "number"
+            },
+            "conflicts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "last": {
+              "type": "object",
+              "properties": {
+                "sha": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "author": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sha",
+                "subject",
+                "author",
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            "changeset": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "pr": {
+                      "type": "boolean"
+                    },
+                    "worktree": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "status",
+                    "pr",
+                    "worktree"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "ahead",
+            "behind",
+            "conflicts",
+            "last",
+            "changeset"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "log": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "sha": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            },
+            "card": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cardTitle": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pr": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "sha",
+            "subject",
+            "author",
+            "at",
+            "card",
+            "cardTitle",
+            "pr"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "git",
+      "folder",
+      "target",
+      "landing",
+      "current",
+      "dirty",
+      "branches",
+      "log"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -84,17 +84,17 @@ Agreed with the user on 16 Nov 2026. Drydock already holds an agent's code on it
 - Verified (`test/changes.test.ts`): two cards change the same file and are approved together. The first lands; the second is refused, saying the first was applied. It is marked as conflicting, and its worker is told, merges main in and submits again. Then it lands.
 - A submit that conflicts with the target is refused at once, with the files and the command to run. A branch only behind is merged up to date. What the card changes is measured from where it meets the target (`base`). Each change set keeps `fresh`: target, behind, conflicts.
 
-### Step 4 (G5, G7, and what you see): commits, briefs, pull requests, the Code tab
+### Step 4 (G5, G7, and what you see): commits, briefs, pull requests, the Code tab (built)
 
-- [ ] Submit commits are authored by the agent (`<Name> (Drydock) <agent+<name>@drydock.local>`), with the trailers `Drydock-Card` and `Drydock-Session`. A landing commit is committed by you (the repository's git identity), with the card's title, its brief, its versions and review, and the trailers `Drydock-Card` and `Approved-By`.
-- [ ] Each version's card in the thread shows its brief, the files with +/−, and the checks.
-- [ ] **Milestones:** when the last card of a phase lands, the workspace gets a digest card (each card's title and brief, with the commit range). The target is tagged `phase/<name>`, and the note *Releases/<workspace>/<phase>* is written.
-- [ ] **Pull requests in Drydock:**
+- [x] Submit commits are authored by the agent (`<Name> (Drydock) <agent+<name>@drydock.local>`), with the trailers `Drydock-Card` and `Drydock-Session`. A landing commit is committed by you (the repository's git identity), with the card's title, its brief, its versions and review, and the trailers `Drydock-Card` and `Approved-By`.
+- [x] Each version's card in the thread shows its brief, the files with +/−, and the checks.
+- [x] **Milestones:** when the last card of a phase lands, the workspace gets a digest card (each card's title and brief, with the commit range). The target is tagged `phase/<name>`, and the note *Releases/<workspace>/<phase>* is written.
+- [x] **Pull requests in Drydock:**
   - the review sheet becomes the pull-request page: a description, versions, files, checks, conflicts, comments, and the actions;
   - **Start a pull request** (`changes.open`) from any branch of a workspace into its target, by the user, with a title and description;
   - it has no worker to send comments back to: you or an agent you hand it to make the changes;
   - Approve lands it like any other.
-- [ ] **A Code tab in each workspace:**
+- [x] **A Code tab in each workspace:**
   - the target and landing settings;
   - your folder's branch and uncommitted files;
   - every Drydock branch (its card, ahead/behind, conflicts, last commit);
@@ -104,7 +104,18 @@ Agreed with the user on 16 Nov 2026. Drydock already holds an agent's code on it
   On a pull request:
   - *Open in editor*: a `vscode://file/` link, editor configurable;
   - the command to check its branch out. Your own commits on a card's branch become part of its next version.
-- Verify: trailers and authors in `git log`; the digest, tag and release note when a phase lands; a pull request started from a branch the user made, reviewed and landed; the Code tab's data.
+- Verified:
+  - `test/changes.test.ts`: authors and trailers in `git log`; the P1 digest, the `phase/p1` tag and *Releases/Punjab Garage/P1* when the phase landed; a pull request from the user's branch (refused for the target, an unknown branch, a second one), a new version when the user commits again, a comment kept, landed, the branch kept; the Code tab's data.
+  - In the browser, on a scratch workspace:
+    - the Code tab (landing settings, checks, your folder, branches);
+    - **Start pull request** from `feature/coupons`, on to its page (checks passed, up to date, the diff);
+    - a card's pull request with its checks.
+- The pull-request page is the review sheet with a header for each change set:
+  - its status, title and version; branch → target with up to date, behind or conflicts;
+  - *Open in editor* (VS Code, Cursor or Windsurf, chosen on the Code tab and remembered in the browser) and *Copy checkout*;
+  - its description, its checks with the failures' output, and its versions.
+
+  It is at `#/pr/<ids>`. A version's card in a card's thread shows the files with +/−, the checks and conflicts, and opens it.
 
 ### Step 5 (G6): the GitHub package
 

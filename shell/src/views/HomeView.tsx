@@ -109,12 +109,28 @@ function ChangeCard({ post, open }: { post: Post; open: () => void }) {
   const id = post.follows?.slice('changesets/'.length) ?? '';
   const cs = useQuery(() => api.call('entities.get', { collection: 'changesets', id }), [id], ['changesets']).data;
   const st = String(cs?.props.status ?? '');
-  const label: Record<string, [string, string]> = { in_review: ['', 'with the reviewer'], changes_requested: ['a', 'changes asked'], ready: ['a', 'waiting for you'], applied: ['g', 'applied'], rejected: ['', 'turned down'], reverted: ['', 'undone'], open: ['', 'open'] };
+  const label: Record<string, [string, string]> = { checking: ['', 'being checked'], in_review: ['', 'with the reviewer'], changes_requested: ['a', 'changes asked'], ready: ['a', 'waiting for you'], applied: ['g', 'landed'], rejected: ['', 'turned down'], reverted: ['', 'undone'], open: ['', 'open'] };
+  // the version's brief: what it changed, in which files, and how its checks and branch stand
+  const items = ((cs?.props.items as { kind: string; path: string; additions: number | null; deletions: number | null }[]) ?? []);
+  const code = items.filter((i) => i.kind === 'code');
+  const checks = cs?.props.checks as { version: number; status: string; results: { name: string; ok: boolean }[] } | undefined;
+  const fresh = cs?.props.fresh as { conflicts: string[] } | undefined;
   return (
     <article className="card hm-card" aria-label="Submitted work">
       <div className="row"><span className="pill">Change</span><b>{post.authorName}</b>{st && <span className={`pill ${label[st]?.[0] ?? ''}`}>{label[st]?.[1] ?? st}</span>}</div>
       <div style={{ margin: '6px 0' }}>{post.summary}</div>
-      <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={open}>See the changes</button></div>
+      {items.length > 0 && (
+        <div className="muted" style={{ fontSize: 13 }}>
+          {code.length > 0 && <span>{code.length} file{code.length === 1 ? '' : 's'} +{code.reduce((n, i) => n + (i.additions ?? 0), 0)} −{code.reduce((n, i) => n + (i.deletions ?? 0), 0)}: <span className="mono">{code.slice(0, 4).map((i) => i.path).join(', ')}{code.length > 4 ? ', …' : ''}</span></span>}
+          {items.length > code.length && <span> · {items.length - code.length} note(s) or record(s)</span>}
+        </div>
+      )}
+      <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
+        {checks && checks.version === cs?.props.version && <span className={`pill ${checks.status === 'passed' ? 'g' : checks.status === 'failed' ? 'r' : ''}`} title={checks.results.map((r) => `${r.ok ? '✓' : '✕'} ${r.name}`).join('\n')}>checks {checks.status === 'running' ? 'running' : checks.status}</span>}
+        {fresh?.conflicts?.length ? <span className="pill r">conflicts with its target</span> : null}
+        <span style={{ flex: 1 }} />
+        <button className="btn" onClick={() => go('pr', id)}>Open pull request</button>
+      </div>
     </article>
   );
 }

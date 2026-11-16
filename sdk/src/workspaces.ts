@@ -110,6 +110,28 @@ export const FolderInfo = z.object({
 });
 export type FolderInfo = z.infer<typeof FolderInfo>;
 
+/** A workspace's code, for its Code tab: where cards land, your folder's state, every branch, and the target's history. */
+export const CodeInfo = z.object({
+  git: z.boolean(),
+  folder: z.string().nullable(),
+  target: z.string().nullable(),
+  landing: z.enum(['squash', 'merge']),
+  current: z.string().nullable(),
+  dirty: z.array(z.object({ status: z.string(), path: z.string() })),
+  branches: z.array(
+    z.object({
+      name: z.string(),
+      ahead: z.number(),
+      behind: z.number(),
+      conflicts: z.array(z.string()),
+      last: z.object({ sha: z.string(), subject: z.string(), author: z.string(), at: z.string() }),
+      changeset: z.object({ id: z.string(), title: z.string(), status: z.string(), pr: z.boolean(), worktree: z.string().nullable() }).nullable(),
+    }),
+  ),
+  log: z.array(z.object({ sha: z.string(), subject: z.string(), author: z.string(), at: z.string(), card: z.string().nullable(), cardTitle: z.string().nullable(), pr: z.string().nullable() })),
+});
+export type CodeInfo = z.infer<typeof CodeInfo>;
+
 /** One folder in the folder browser. */
 export const DirEntry = z.object({ name: z.string(), path: z.string(), git: z.boolean(), workspace: z.boolean() });
 export type DirEntry = z.infer<typeof DirEntry>;
