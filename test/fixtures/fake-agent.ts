@@ -1,6 +1,7 @@
 // A fake ACP agent for tests. It answers what it was sent, and on cue asks a
 // permission, writes a note through Drydock's API with the token it was given,
 // or works until it is cancelled.
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -157,6 +158,19 @@ agent({ name: 'fake' })
     }
     // work held for review: write files in the card's worktree (write:a.txt=text), hold note edits (edit-note:id=text), submit;
     // a reviewer approves, or sends back what says needs-work; a worker sent back does what the comment says and submits again
+    // told the checks failed: it looks, and does not submit the same work again
+    if (prompt.includes('The checks failed on v')) {
+      await say('Looked at the failing check.');
+      return { stopReason: 'end_turn' };
+    }
+    // told its branch conflicts with the target: it merges the target in, keeping its own side, and submits again
+    const conflict = /now conflicts with (\S+) in /.exec(prompt);
+    if (conflict) {
+      execFileSync('git', ['-C', cwd, '-c', 'user.name=Fake', '-c', 'user.email=fake@x', 'merge', '-q', '--no-edit', '-X', 'ours', conflict[1]]);
+      const r = await drydock('changes.submit', { summary: `Merged ${conflict[1]} and resolved` });
+      await say(`\nResolved: ${r.error ?? `v${r.version} ${r.status}`}`);
+      return { stopReason: 'end_turn' };
+    }
     if (/(write:|edit-note:|submit:)/.test(said) || prompt.includes('for your review') || prompt.includes('then `submit` again')) {
       for (const m of said.matchAll(/write:(\S+?)=([^\s.,]+)/g)) writeFileSync(join(cwd, m[1]), `${m[2].replace(/_/g, ' ')}\n`);
       for (const m of said.matchAll(/edit-note:(\S+?)=([^\s.,]+)/g)) {

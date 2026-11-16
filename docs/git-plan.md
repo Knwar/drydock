@@ -76,12 +76,13 @@ Agreed with the user on 16 Nov 2026. Drydock already holds an agent's code on it
   - warn-only lets a failure through, marked.
 - A change set's status is `checking` while its checks run (`workspaces.checks`, `setChecks`, `suggestChecks`). What a check or the setup writes into the worktree is committed with the next version unless git ignores it (`node_modules/` usually is).
 
-### Step 3 (G3): branches kept fresh, conflicts early
+### Step 3 (G3): branches kept fresh, conflicts early (built)
 
-- [ ] On submit, and whenever something lands, every open change set of the repository is checked against its target (`merge-tree`): how far behind, and which files conflict, kept on the change set.
-- [ ] On submit, a branch behind its target with no conflict is brought up to date in the worktree. One that conflicts is marked, and its worker is woken to merge the target and resolve.
-- [ ] A phase lands in order, each card checked against the one before (a merge queue). One that fails stops there; the cards before it stay landed.
-- Verify: two cards touching the same lines; the second is marked as conflicting once the first lands, its worker is told, and it lands after the fix.
+- [x] On submit, and whenever something lands, every open change set of the repository is checked against its target (`merge-tree`): how far behind, and which files conflict, kept on the change set.
+- [x] On submit, a branch behind its target with no conflict is brought up to date in the worktree. One that conflicts is marked, and its worker is woken to merge the target and resolve.
+- [x] A phase lands in order, each card checked against the one before (a merge queue). One that fails stops there; the cards before it stay landed.
+- Verified (`test/changes.test.ts`): two cards change the same file and are approved together. The first lands; the second is refused, saying the first was applied. It is marked as conflicting, and its worker is told, merges main in and submits again. Then it lands.
+- A submit that conflicts with the target is refused at once, with the files and the command to run. A branch only behind is merged up to date. What the card changes is measured from where it meets the target (`base`). Each change set keeps `fresh`: target, behind, conflicts.
 
 ### Step 4 (G5, G7, and what you see): commits, briefs, pull requests, the Code tab
 

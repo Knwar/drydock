@@ -16,7 +16,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
 import { newId } from './files.js';
-import { defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
+import { behind, conflicts, defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
 import type { Home } from './home.js';
 import type { Packages } from './packages.js';
 import type { Scopes } from './scopes.js';
@@ -264,6 +264,20 @@ export class Changes {
       // the agent's own commit, saying which card and session it is for
       if (git(dir, ['status', '--porcelain'])) run(dir, ['commit', '-q', '-m', `v${Number(cs.props.version) + 1}: ${summary.split('\n')[0].slice(0, 70)}`, '-m', summary, '-m', `Drydock-Card: ${scope}\nDrydock-Session: ${s!.id}`], { author: this.agentWho(String(s!.props.profile)) });
       head = git(dir, ['rev-parse', 'HEAD']);
+      // kept fresh: a branch behind its target is brought up to date; one that conflicts with it is refused, saying where
+      const repo = String(cs.props.repo);
+      const target = String(cs.props.target ?? this.targetOf(scope, repo));
+      const files = conflicts(repo, target, head);
+      if (files.length) {
+        this.save(cs, { fresh: { target, behind: behind(repo, head, target), conflicts: files, at: new Date().toISOString() } });
+        throw new ChangeError(`your branch conflicts with ${target} in ${files.join(', ')}: merge ${target} into it in your worktree (\`git merge ${target}\`), resolve the conflicts and commit, then submit again`, 'conflict');
+      }
+      if (behind(repo, head, target) > 0) {
+        run(dir, ['merge', '-q', '--no-edit', target], { author: this.agentWho(String(s!.props.profile)) });
+        head = git(dir, ['rev-parse', 'HEAD']);
+      }
+      // what the card changes is measured from where it meets its target now
+      cs = this.save(cs, { base: git(repo, ['merge-base', target, head]), fresh: { target, behind: 0, conflicts: [], at: new Date().toISOString() } });
     }
     const items = this.gather(cs, head);
     if (!items.length) throw new ChangeError('there is nothing to submit: no code changed and no edits are held');
@@ -465,7 +479,49 @@ export class Changes {
 
   approve(ids: string[]): string[] {
     const done: string[] = [];
-    for (const id of ids) {
+    const repos = new Set<string>();
+    try {
+      // a phase lands in order, each card checked against the one before: one that fails stops there
+      for (const id of ids) this.applyOne(id, done, repos);
+    } catch (e) {
+      if (!done.length) throw e;
+      const titles = done.map((id) => this.d.scopes().title(String(this.get(id).props.scope)));
+      throw new ChangeError(`${titles.join(', ')} ${titles.length === 1 ? 'was' : 'were'} applied; then ${(e as Error).message}`, e instanceof ChangeError ? e.kind : 'invalid');
+    } finally {
+      // the target moved: every open branch on it is checked against it again
+      for (const repo of repos) this.recheck(repo);
+    }
+    return done;
+  }
+
+  /**
+   * Check a repository's open branches against their targets: how far behind, and
+   * which files conflict. One that now conflicts goes back to its worker to merge
+   * the target in and resolve.
+   */
+  recheck(repo: string): void {
+    for (const cs of this.d.store.index.list('changesets', 10_000, 0)) {
+      if (cs.props.repo !== repo || !cs.props.branch || ['applied', 'rejected', 'reverted'].includes(String(cs.props.status))) continue;
+      const head = revOf(repo, String(cs.props.branch));
+      if (!head) continue;
+      const scope = String(cs.props.scope);
+      const target = String(cs.props.target ?? this.targetOf(scope, repo));
+      let files: string[];
+      try {
+        files = conflicts(repo, target, head);
+      } catch {
+        continue;
+      }
+      const saved = this.save(cs, { fresh: { target, behind: behind(repo, head, target), conflicts: files, at: new Date().toISOString() } });
+      if (!files.length || !['ready', 'in_review', 'checking'].includes(String(saved.props.status))) continue;
+      this.save(saved, { status: 'changes_requested' });
+      this.d.home().post(scope, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${target} moved: this card now conflicts with it in ${files.join(', ')}` });
+      if (saved.props.worker) this.d.scopes().wake(String(saved.props.worker), scope, `${target} moved, and your branch now conflicts with ${target} in ${files.join(', ')}: merge ${target} into your branch in your worktree (\`git merge ${target}\`), resolve the conflicts and commit, then \`submit\` again.`, true);
+    }
+  }
+
+  private applyOne(id: string, done: string[], repos: Set<string>): void {
+    {
       const cs = this.get(id);
       if (cs.props.status !== 'ready') throw new ChangeError(`${this.d.scopes().title(String(cs.props.scope))} is ${cs.props.status === 'checking' ? 'still being checked' : cs.props.status}, not ready for approval`, 'conflict');
       const undo: Undo = { merge: null, records: [] };
@@ -477,9 +533,10 @@ export class Changes {
         const target = String(cs.props.target ?? this.targetOf(scope, repo));
         const mode = ((this.workspaceOf(scope)?.props.git as GitSettings | undefined)?.landing ?? 'squash') as 'squash' | 'merge';
         try {
-          const done = land(repo, { target, head, mode, message: this.landing(cs, mode), author: this.agentWho(String(cs.props.worker ?? '')), committer: this.you(repo) });
-          undo.merge = done.commit;
+          const landed = land(repo, { target, head, mode, message: this.landing(cs, mode), author: this.agentWho(String(cs.props.worker ?? '')), committer: this.you(repo) });
+          undo.merge = landed.commit;
           undo.target = target;
+          repos.add(repo);
         } catch (e) {
           throw new ChangeError(`${this.d.scopes().title(scope)} was not applied: ${(e as Error).message}`, e instanceof GitError && e.kind === 'conflict' ? 'conflict' : 'invalid');
         }
@@ -496,7 +553,6 @@ export class Changes {
       this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Applied: ${this.d.scopes().title(String(cs.props.scope))} v${cs.props.version}`, card: { package: null, kind: 'applied', data: { changeset: id } } });
       done.push(id);
     }
-    return done;
   }
 
   reject(ids: string[]): string[] {
@@ -558,6 +614,7 @@ export class Changes {
       } catch (e) {
         throw new ChangeError(`it was not undone: ${(e as Error).message}`, e instanceof GitError && e.kind === 'conflict' ? 'conflict' : 'invalid');
       }
+      this.recheck(repo);
     }
     for (const r of u.records) {
       const live = this.d.store.index.get(r.collection, r.id);

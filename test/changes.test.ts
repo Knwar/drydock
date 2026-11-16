@@ -223,6 +223,33 @@ describe('checks on every version', () => {
   });
 });
 
+describe('branches kept fresh', () => {
+  it('two cards change the same file: landing them together stops at the second, which goes back to its worker, who merges main in; then it lands', async () => {
+    const make = async (title: string, text: string) => {
+      const c = await cardIn(title);
+      await d.client.call('scopes.assign', { scope: `cards/${c}`, profile: ids.Dev, role: 'worker' });
+      await d.client.call('scopes.say', { scope: `cards/${c}`, to: ids.Dev, text: `write:shared.txt=${text} submit: ${title}` });
+      await until(async () => ((await setOf(c))?.props.status === 'ready' ? true : null), 30_000, `${title} ready`);
+      await idle();
+      return c;
+    };
+    const a = await make('Shared A', 'From_A');
+    const b = await make('Shared B', 'From_B');
+    const [sa, sb] = [(await setOf(a))!.id, (await setOf(b))!.id];
+    await assert.rejects(d.client.call('changes.approve', { ids: [sa, sb] }), /Shared A was applied; then Shared B was not applied: it does not merge cleanly into main: shared\.txt changed there too/);
+    assert.equal(readFileSync(join(repo, 'shared.txt'), 'utf8'), 'From A\n');
+    // main moved: B is checked again, marked, and its worker told; it merges main in and submits again
+    const fresh = (await setOf(b))!.props.fresh as { conflicts: string[] };
+    assert.deepEqual(fresh.conflicts, ['shared.txt']);
+    assert.ok((await feed(`cards/${b}`)).some((p) => p.text === 'main moved: this card now conflicts with it in shared.txt'));
+    await until(async () => ((await setOf(b))?.props.status === 'ready' && (await setOf(b))?.props.version === 2 ? true : null), 30_000, 'B resolved');
+    await idle();
+    assert.deepEqual(((await setOf(b))!.props.fresh as { conflicts: string[]; behind: number }), { ...((await setOf(b))!.props.fresh as object), conflicts: [], behind: 0 });
+    await d.client.call('changes.approve', { ids: [sb] });
+    assert.equal(readFileSync(join(repo, 'shared.txt'), 'utf8'), 'From B\n');
+  });
+});
+
 describe('notes', () => {
   let card: string;
 
