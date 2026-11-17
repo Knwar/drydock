@@ -118,7 +118,7 @@ export type ActivityRun = z.infer<typeof ActivityRun>;
 /** What is going on in a workspace right now: who works on what, what waits on you or on an agent, and what just ran. */
 export const WorkspaceActivity = z.object({
   working: z.array(ActivityRun),
-  items: z.array(StatusItem.extend({ stalled: z.boolean() })),
+  items: z.array(StatusItem.extend({ stalled: z.boolean(), nudged: z.number().int() })),
   recent: z.array(ActivityRun),
 });
 export type WorkspaceActivity = z.infer<typeof WorkspaceActivity>;

@@ -116,7 +116,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   });
   const manager = new PackageManager(lib, store, packages, bus, ext, kick, skills);
   let watcher: Watcher | null = null;
-  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, bus, log });
+  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, bus, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 10 * 60_000) });
   const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
   // the library backed up to the user's remote, daily when they ask
   const backup = new Backup(lib, log);
@@ -136,6 +136,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   } catch (e) {
     log('git housekeeping failed', { error: String(e) });
   }
+  // the keeper: work an agent has and nobody is on wakes the PM, so workspaces move on by themselves
+  const keeper = setInterval(() => void pm.keep().catch((e) => log('keeper failed', { error: String(e) })), Number(env.DRYDOCK_KEEP_MS ?? 60_000));
+  keeper.unref();
 
   const server = new ApiServer(auth, services, join(lib.data, 'log'), log, opts.webPort);
   const port = await server.listen(opts.port ?? readConfig(env).port ?? DEFAULT_PORT);
@@ -170,6 +173,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       stopping ??= (async () => {
         clearInterval(tick);
         clearInterval(rescan);
+        clearInterval(keeper);
         backup.stop();
         agents.stopAll();
         watcher?.stop();

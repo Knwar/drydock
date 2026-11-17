@@ -83,7 +83,7 @@ export function WorkspaceNow({ id }: { id: string }) {
                   {i.href ? <a href={routeOf(i.href)}>{i.text}</a> : i.text}
                   {i.stalled ? (
                     <span className="now-sub">
-                      Nobody is on it{i.since ? ` (for ${ago(i.since)})` : ''}.{' '}
+                      Nobody is on it{i.since ? ` (for ${ago(i.since)})` : ''}.{i.nudged ? ` Drydock woke the PM ${i.nudged === 1 ? 'once' : `${i.nudged} times`}.` : ' Drydock wakes the PM for it within a minute.'}{' '}
                       <button className="btn quiet now-btn" disabled={busy === `n${n}`} onClick={() => act(`n${n}`, () => api.call('workspaces.nudge', { id, text: i.text }).then(() => go('workspaces', id)))}>
                         {busy === `n${n}` ? 'Asking…' : 'Ask the PM to pick it up'}
                       </button>
