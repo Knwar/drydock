@@ -313,6 +313,9 @@ export function Sheet({ post, close }: { post: Post; close: () => void }) {
           <ReviewSheet ids={[post.follows.slice('changesets/'.length)]} title={post.summary ?? ''} />
         ) : session ? (
           <SessionView id={session} />
+        ) : post.card && post.card.kind !== 'text' ? (
+          // a core card opened on its own (a proposed vertical, a team, the Brief): the card itself, with its buttons
+          <div className="page"><PostView post={post} open={close} working={false} /></div>
         ) : (
           <div className="page"><TextCard post={post} /></div>
         )}
