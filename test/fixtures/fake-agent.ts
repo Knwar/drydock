@@ -190,7 +190,7 @@ agent({ name: 'fake' })
     }
     // woken to act on reports: roll the first one up
     const woken = /^You are the (lead|senior|reviewer|worker) of ([^.]+)\. Since you last looked:/.exec(prompt);
-    if (woken && !/(delegate-card:|report:|touch-|make-note)/.test(prompt)) {
+    if (woken && !/(delegate-card:|report:|touch-|make-note|run-command:)/.test(prompt)) {
       const first = /reports: ([^(\n]+)/.exec(prompt)?.[1]?.trim() ?? /The user says in [^:]+: (.+)/.exec(prompt)?.[1] ?? 'nothing';
       const r = await drydock('scopes.report', { headline: `Rolled up: ${first}`, summary: `As ${woken[1]} of ${woken[2]}.` });
       await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);

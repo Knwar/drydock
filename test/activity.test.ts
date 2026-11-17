@@ -142,3 +142,17 @@ describe('what an agent does without asking', () => {
     await idle();
   });
 });
+
+describe('where a permission is asked', () => {
+  it('a run Drydock started in a workspace asks in the workspace’s chat, not on Home', async () => {
+    // scopes.say wakes the PM: a run Drydock starts, not one from the chat box
+    await d.client.call('scopes.say', { scope: `workspaces/${ws}`, text: 'run-command: npm install left-pad' });
+    const woke = await until(async () => (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).find((x) => x.props.origin === 'wake' && x.props.status === 'waiting') ?? null, 20_000, 'the woken PM asking');
+    const asks = await until(async () => (await feed()).find((p) => p.card?.kind === 'approval' && p.follows === `sessions/${woke.id}`) ?? null, 20_000, 'asked in the workspace');
+    const home = (await d.client.call('home.feed', { scope: 'home', limit: 200 })) as Post[];
+    assert.ok(!home.some((p) => p.card?.kind === 'approval' && p.follows === `sessions/${woke.id}`), 'not on Home');
+    const s = woke;
+    await d.client.call('agents.permit', { session: s!.id, request: (asks.card!.data as { request: string }).request, optionId: 'reject' });
+    await idle();
+  });
+});

@@ -51,9 +51,12 @@ export class Home {
     d.agents.onWaiting((session, pending) => {
       const s = this.d.store.index.get('sessions', session);
       if (!s) return;
-      // what waits on the user is posted on Home, whatever scope the agent works in; in a conversation (a workspace's chat), there
-      const where = s.props.origin === 'home' && typeof s.props.scope === 'string' ? s.props.scope : 'home';
-      this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)} asks: ${pending.title}`, card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options } }, follows: `sessions/${session}`, session });
+      // what waits on the user is posted where they look for it: the chat of the workspace the agent works in (on a spec, a card, a team, or the chat itself), else the conversation it runs in, else Home
+      const scope = typeof s.props.scope === 'string' ? s.props.scope : 'home';
+      const ws = this.workspaceOf(scope);
+      const where = ws ?? (s.props.origin === 'home' ? scope : 'home');
+      const on = ws && scope !== ws ? ` (on ${this.d.scopes().title(scope)})` : '';
+      this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)}${on} asks: ${pending.title}`, card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options } }, follows: `sessions/${session}`, session });
     });
   }
 
@@ -65,6 +68,17 @@ export class Home {
     const scope = typeof s.props.scope === 'string' ? s.props.scope : 'home';
     const name = this.nameOf(s);
     this.post(scope, { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `${name} stopped before finishing “${s.props.title}”: ${s.props.error ?? 'the run was cut off'}`, card: { package: null, kind: 'stopped', data: { session: s.id, agent: name, title: String(s.props.title), error: String(s.props.error ?? '') } }, session: s.id });
+  }
+
+  /** The workspace a scope is in (workspaces/<id>), or null. */
+  private workspaceOf(scope: string): string | null {
+    if (scope.startsWith('workspaces/')) return scope;
+    if (scope === 'home') return null;
+    try {
+      return this.d.scopes().chain(scope).find((s) => s.startsWith('workspaces/')) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /** An agent proposed a memory: a learning card on Home, which follows the proposal. */
