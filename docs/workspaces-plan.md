@@ -122,3 +122,10 @@ Asked for by the user: as in the previous Drydock, a folder is chosen once and n
   - a manifest naming a tool it lacks refused.
 
   In the browser, on a scratch daemon: onboarding, then *Clone a repository* from GitHub. Picking `kanwar/punjab-garage` filled in *Punjab Garage* and its description.
+
+## Moving on by itself (built)
+
+- **The live panel** (`workspaces.activity`, top of the rail): what needs you, who works on what with their last step, what waits on an agent, recent runs. Packages add items through the `workspace.status` hook (Tech spec, Plan).
+- **Decisions wake the PM:** adding or turning down members or verticals wakes it to carry on; approving the Brief already did.
+- **The keeper** (every minute, `DRYDOCK_KEEP_MS`): in a workspace under way with nothing running, an item an agent has and nobody is on for 2 minutes (`DRYDOCK_STALL_MS`) wakes the PM, at most every 10 minutes (`DRYDOCK_NUDGE_MS`) and 3 times; then the thread says it needs the user. An idle workspace counts: the PM's question waits on the user, else the PM decides the next step.
+- **Runs cut off** (Drydock stopped, or the agent quit) are failed with why, posted in their thread, and can be run again once (`agents.retry`).

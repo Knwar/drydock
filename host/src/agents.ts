@@ -16,7 +16,8 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { attempt, run } from './git.js';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
+import { readOnlyCommand } from './command-check.js';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 import { SESSIONS_SCHEMA, type AgentKind, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
@@ -206,9 +207,10 @@ export const REFLECT = 'Before you finish: something in this task went wrong (an
  * Drydock's own tools an agent may use without asking: reading the library,
  * posting in its own scope, and proposing memories (the user approves those).
  * As Claude Code (mcp__drydock__read_note) and Codex (mcp.drydock.read_note) name them.
- * Writing, and handing work to other agents, still asks.
+ * Handing work to other agents (delegate) is bounded by scopes and budgets.
+ * Writing still asks, but in a worktree held for review (see `unattended`).
  */
-const SAFE_DRYDOCK_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember|post|show_card|catalog|read_brief|report_of|report|submit|changes_of|review_changes|search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|hook_points|package_guide|skill|write_brief|submit_brief|propose_members|propose_vertical|propose_team|propose_workspace)\b/;
+const SAFE_DRYDOCK_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember|post|show_card|catalog|read_brief|report_of|report|submit|changes_of|review_changes|search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|hook_points|package_guide|skill|write_brief|submit_brief|propose_members|propose_vertical|propose_team|propose_workspace|delegate)\b/;
 
 /** A user's prompt that corrects the agent. */
 const CORRECTION = /^(no\b|nope\b|wrong\b|that'?s (not|wrong)|not (what|like)|you (forgot|missed|broke)|don'?t\b|stop\b|undo\b|actually\b|instead\b)|\b(that'?s incorrect|that is wrong|you were wrong|i said|i told you)\b/i;
@@ -246,6 +248,27 @@ export interface AgentDeps {
 
 export class Agents {
   /** Is this permission for a package tool that agents use without asking? As Claude Code (mcp__drydock__plan_propose) and Codex (mcp.drydock.plan.propose) name it. */
+  /**
+   * What an agent does without asking whatever its autonomy: a shell command
+   * that only reads, and an edit inside a worktree Drydock made for its work
+   * (a card's, a spec's), which is held for the user's review before it lands.
+   */
+  private unattended(call: { kind?: string | null; title?: string | null; rawInput?: unknown }, cwd: string): boolean {
+    const input = (call.rawInput ?? {}) as { command?: unknown; file_path?: unknown; path?: unknown; notebook_path?: unknown };
+    if (call.kind === 'execute') {
+      const command = typeof input.command === 'string' ? input.command : Array.isArray(input.command) ? input.command.join(' ') : call.title;
+      return !!command && readOnlyCommand(command);
+    }
+    if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') {
+      const trees = join(this.d.store.lib.data, 'worktrees') + sep;
+      const file = [input.file_path, input.path, input.notebook_path].find((x) => typeof x === 'string') as string | undefined;
+      if (!file || !(cwd + sep).startsWith(trees)) return false;
+      const at = resolve(cwd, file);
+      return at === cwd || at.startsWith(cwd + sep);
+    }
+    return false;
+  }
+
   private unasked(title: string): boolean {
     const m = /^(?:mcp__drydock__|mcp\.drydock\.|drydock[.:/])(\S+)/.exec(title);
     if (!m) return false;
@@ -503,7 +526,7 @@ export class Agents {
             return resolve({ outcome: { outcome: 'cancelled' } });
           }
           // an agent's autonomy answers some requests by itself; keeping its memory is only ever a proposal to the user, so it is always allowed
-          const auto = profile && (SAFE_DRYDOCK_TOOL.test(params.toolCall.title ?? '') || this.unasked(params.toolCall.title ?? '')) ? 'allow' : profile ? decide(profile.autonomy, params.toolCall.kind) : 'ask';
+          const auto = profile && (SAFE_DRYDOCK_TOOL.test(params.toolCall.title ?? '') || this.unasked(params.toolCall.title ?? '') || this.unattended(params.toolCall, cwd)) ? 'allow' : profile ? decide(profile.autonomy, params.toolCall.kind) : 'ask';
           if (auto !== 'ask') {
             const pickOpt = params.options.find((o) => o.kind === (auto === 'allow' ? 'allow_once' : 'reject_once')) ?? params.options.find((o) => o.kind.startsWith(auto === 'allow' ? 'allow' : 'reject'));
             this.add(l, { kind: 'permission', text: `${params.toolCall.title ?? 'permission'}: ${auto === 'allow' ? 'allowed' : 'refused'} (${profile!.autonomy})` });
