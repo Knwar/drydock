@@ -17,7 +17,7 @@ import { attempt, run } from './git.js';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isAbsolute, join, resolve, sep } from 'node:path';
-import { readOnlyCommand } from './command-check.js';
+import { readOnlyCommand, staysInside } from './command-check.js';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 import { SESSIONS_SCHEMA, type AgentKind, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
@@ -217,9 +217,10 @@ const CORRECTION = /^(no\b|nope\b|wrong\b|that'?s (not|wrong)|not (what|like)|yo
 
 /** Which permission requests an autonomy level answers by itself: allow, refuse, or ask the user. */
 function decide(autonomy: RunProfile['autonomy'], kind: string | null | undefined): 'allow' | 'refuse' | 'ask' {
-  const reads = ['read', 'search', 'think', 'fetch'];
-  if (autonomy === 'read-only') return reads.includes(kind ?? '') ? 'allow' : 'refuse';
-  if (autonomy === 'edits') return [...reads, 'edit'].includes(kind ?? '') ? 'allow' : 'ask';
+  // reading (files, the web) changes nothing: no autonomy asks for it
+  if (['read', 'search', 'think', 'fetch'].includes(kind ?? '')) return 'allow';
+  if (autonomy === 'read-only') return 'refuse';
+  if (autonomy === 'edits') return kind === 'edit' ? 'allow' : 'ask';
   return 'ask';
 }
 
@@ -250,19 +251,20 @@ export class Agents {
   /** Is this permission for a package tool that agents use without asking? As Claude Code (mcp__drydock__plan_propose) and Codex (mcp.drydock.plan.propose) name it. */
   /**
    * What an agent does without asking whatever its autonomy: a shell command
-   * that only reads, and an edit inside a worktree Drydock made for its work
-   * (a card's, a spec's), which is held for the user's review before it lands.
+   * that only reads, and, inside a worktree Drydock made for its work (a
+   * card's, a spec's), which is held for the user's review before it lands,
+   * an edit there and a command that stays there (builds, tests, commits).
    */
   private unattended(call: { kind?: string | null; title?: string | null; rawInput?: unknown }, cwd: string): boolean {
     const input = (call.rawInput ?? {}) as { command?: unknown; file_path?: unknown; path?: unknown; notebook_path?: unknown };
+    const inTree = (cwd + sep).startsWith(join(this.d.store.lib.data, 'worktrees') + sep);
     if (call.kind === 'execute') {
       const command = typeof input.command === 'string' ? input.command : Array.isArray(input.command) ? input.command.join(' ') : call.title;
-      return !!command && readOnlyCommand(command);
+      return !!command && (readOnlyCommand(command) || (inTree && staysInside(command, cwd)));
     }
     if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') {
-      const trees = join(this.d.store.lib.data, 'worktrees') + sep;
       const file = [input.file_path, input.path, input.notebook_path].find((x) => typeof x === 'string') as string | undefined;
-      if (!file || !(cwd + sep).startsWith(trees)) return false;
+      if (!file || !inTree) return false;
       const at = resolve(cwd, file);
       return at === cwd || at.startsWith(cwd + sep);
     }

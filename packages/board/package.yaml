@@ -1,6 +1,6 @@
 # Board: a kanban board inside every workspace, with the lanes from the previous Drydock.
 name: board
-version: 0.8.0
+version: 0.9.0
 description: A kanban board for each workspace (backlog → queued → in progress → in review → done).
 hostApi: ">=0.1 <1"
 
@@ -11,7 +11,9 @@ capabilities:
   collections: { read: [cards, workspaces, changesets, sessions], write: [cards] }
 
 tools:
+  # moving a card is workflow, not content (see provides.review): agents do it without asking
   - name: board.move
+    ask: false
     description: "Move a card to another lane. Runs board.card.move.before, then emits board.card.move.after. A card whose acceptance criteria are not all met cannot be moved to done (the user can, with force: true)."
   # ticking a criterion is progress, not content: agents do it without asking
   - name: board.check
