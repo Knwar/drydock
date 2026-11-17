@@ -120,6 +120,7 @@ async function roundsOf(ctx: any, workspace: string): Promise<number> {
   return Number.isInteger(n) && n > 0 ? n : ROUNDS;
 }
 
+const ordinal = (n: number) => ['first', 'second', 'third', 'fourth', 'fifth'][n - 1] ?? `${n}th`;
 const specsOf = (ctx: any, workspace: string) => ctx.host.query('specs', { workspace }, { limit: 500 });
 const newest = (xs: any[]) => [...xs].sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
 const inProgress = async (ctx: any, workspace: string) => newest((await specsOf(ctx, workspace)).filter((s: any) => IN_PROGRESS.includes(s.props.status)));
@@ -170,7 +171,7 @@ async function pmContext(ctx: any, workspace: string): Promise<string | null> {
   const lines = ['Tech specs: new work is planned only from an approved tech spec. Before you plan a piece of work (plan.propose, or plan.revise for new work), start its spec with techspec.start (size note: a half-page design note for a small change; full: a new system or a big change).'];
   lines.push(architects.length ? `Your architect: ${architects.join(', ')}. Have them write it: delegate with scope specs/<id>.` : 'Your team has no architect: for software work of any size, propose one with propose_members (role senior, skill architect); until then, write the spec yourself in its scope.');
   lines.push(reviewers.length ? `Your reviewer${reviewers.length > 1 ? 's' : ''} (${reviewers.join(', ')}) review${reviewers.length > 1 ? '' : 's'} it before the user.` : 'With no reviewer on the team, a submitted spec goes straight to the user.');
-  if (open) lines.push(`In progress: "${open.props.title}" (specs/${open.id}, ${open.props.size}), ${STATUS[open.props.status]}${open.props.status === 'changes' && (open.props.reviewComments || open.props.comments) ? `: ${cut(String(open.props.comments ?? open.props.reviewComments), 600)}` : ''}. Plans wait for it.`);
+  if (open) lines.push(`In progress: "${open.props.title}" (specs/${open.id}, ${open.props.size}), ${STATUS[open.props.status]}${open.props.status === 'checked' ? ` (its ${ordinal(Number(open.props.readings ?? 1))} reading, of its current text: it waits until its author${open.props.by ? `, ${open.props.by},` : ''} compares it; hand it over with delegate unless they are at it now)` : ''}${open.props.status === 'changes' && (open.props.reviewComments || open.props.comments) ? `: ${cut(String(open.props.comments ?? open.props.reviewComments), 600)}` : ''}. Plans wait for it.`);
   const ready = all.filter((s: any) => s.props.status === 'approved' && !s.props.planned);
   if (ready.length) lines.push(`Approved and not yet planned: ${ready.map((s: any) => `"${s.props.title}" (specs/${s.id})`).join(', ')}. Plan from it: read it with techspec.read; make each unknown it lists a spike card in the first phase; point each card's description at the section it implements; take criteria from its testing section.`);
   return lines.join('\n');
@@ -265,9 +266,11 @@ async function check(ctx: any, id: string, avoid: string | undefined, who: strin
     return;
   }
   const guesses = (comprehension.guesses as string[]).length;
-  await ctx.host.save({ collection: 'specs', id, props: { ...cur.props, status: 'checked', comprehension, checkingSince: undefined }, ifHash: cur.hash });
-  await post(ctx, cur.props.workspace, `A fresh reader read the tech spec "${cur.props.title}"${guesses ? `, and had to guess ${guesses} point${guesses === 1 ? '' : 's'}` : ''}: back to its author to compare`, {
-    wake: `A fresh reader read the tech spec "${cur.props.title}" (specs/${id}) alone${guesses ? ` and had to guess ${guesses} point${guesses === 1 ? '' : 's'}` : ''}. Hand it back to its author${cur.props.by ? ` (${cur.props.by})` : ''} with delegate (scope specs/${id}) to compare the reading with what it meant: revise and submit again, or submit with checked: true. If you wrote it yourself, do that now.`,
+  const readings = Number(cur.props.readings ?? 0) + 1;
+  const nth = ordinal(readings);
+  await ctx.host.save({ collection: 'specs', id, props: { ...cur.props, status: 'checked', comprehension, readings, checkingSince: undefined }, ifHash: cur.hash });
+  await post(ctx, cur.props.workspace, `A fresh reader read the tech spec "${cur.props.title}" (its ${nth} reading)${guesses ? `, and had to guess ${guesses} point${guesses === 1 ? '' : 's'}` : ''}: back to its author to compare`, {
+    wake: `The ${nth} fresh reading of the tech spec "${cur.props.title}" (specs/${id}) is back, of the text as it is now${guesses ? `; the reader had to guess ${guesses} point${guesses === 1 ? '' : 's'}` : ''}. This is a new reading: nothing has been done with it yet, and the spec waits until its author acts. Hand it back to its author${cur.props.by ? ` (${cur.props.by})` : ''} with delegate (scope specs/${id}) to compare the reading with what it meant: revise and submit again, or submit with checked: true. If you wrote it yourself, do that now.`,
   });
 }
 
@@ -312,6 +315,30 @@ export default {
       }
       if (!text) return;
       return { value: { ...payload, context: [...payload.context, { source: 'techspec', text }] } };
+    },
+
+    async 'workspace.status'(payload: any, ctx: any) {
+      const ws = String(payload.workspace);
+      const items: any[] = [];
+      const pm = (await ctx.host.query('agent_profiles', { pm: ws }, { limit: 1 }))[0];
+      const pmName = pm ? String(pm.props.name) : 'The PM';
+      const team = await teamOf(ctx, ws);
+      const reviewer = team.find((m) => m.role === 'reviewer')?.name ?? 'The reviewer';
+      for (const s of await specsOf(ctx, ws)) {
+        const p = s.props;
+        const t = `the tech spec “${p.title}”`;
+        const at = { href: `p/techspec/spec/${s.id}`, since: new Date(s.updatedAt).toISOString(), source: 'techspec' };
+        const author = String(p.by ?? pmName);
+        if (p.status === 'draft') items.push({ text: `${author} writes ${t}`, waiting: 'agent', agent: author, scope: `specs/${s.id}`, ...at });
+        else if (p.status === 'checking') items.push({ text: `A fresh reader reads ${t}, to see whether it says enough on its own`, waiting: 'agent', agent: 'A fresh reader', ...at });
+        else if (p.status === 'checked') items.push({ text: `${t[0].toUpperCase()}${t.slice(1)} is back with ${author}, to compare its ${ordinal(Number(p.readings ?? 1))} fresh reading with what was meant`, waiting: 'agent', agent: author, scope: `specs/${s.id}`, ...at });
+        else if (p.status === 'in_review') items.push({ text: `${reviewer} reviews ${t}`, waiting: 'agent', agent: reviewer, scope: `specs/${s.id}`, ...at });
+        else if (p.status === 'changes') items.push({ text: `${author} revises ${t}: changes were asked for`, waiting: 'agent', agent: author, scope: `specs/${s.id}`, ...at });
+        else if (p.status === 'awaiting_user') items.push({ text: `${t[0].toUpperCase()}${t.slice(1)} waits for your approval; plans start from it`, waiting: 'you', ...at });
+        else if (p.status === 'approved' && !p.planned) items.push({ text: `${pmName} plans the work from ${t}`, waiting: 'agent', agent: pmName, scope: `workspaces/${ws}`, ...at, href: `workspaces/${ws}` });
+      }
+      if (!items.length) return;
+      return { value: { ...payload, items: [...payload.items, ...items] } };
     },
 
     async 'tool.call.before'(payload: any, ctx: any) {

@@ -35,7 +35,7 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
   name: 'sessions',
   title: 'Agent sessions',
   owner: 'core',
-  version: 5,
+  version: 6,
   views: [],
   fields: {
     title: { type: 'text', required: true, multiple: false, description: 'The first prompt, shortened' },
@@ -59,6 +59,11 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
     contextSources: { type: 'text', required: false, multiple: true, description: 'Packages that added context' },
     skills: { type: 'text', required: false, multiple: true, description: 'Skills it was given in its instructions or opened with the skill tool' },
     error: { type: 'text', required: false, multiple: false, description: 'Why it failed' },
+    startedAt: { type: 'text', required: false, multiple: false, description: 'When it started (ISO)' },
+    endedAt: { type: 'text', required: false, multiple: false, description: 'When it ended (ISO)' },
+    interrupted: { type: 'boolean', required: false, multiple: false, description: 'It stopped mid-turn (Drydock stopped, or the agent quit) and can be run again' },
+    told: { type: 'boolean', required: false, multiple: false, description: 'Its thread was told it was cut off' },
+    retried: { type: 'text', required: false, multiple: false, description: 'The session that ran it again, after it was cut off' },
   },
 };
 

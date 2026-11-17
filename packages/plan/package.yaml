@@ -6,7 +6,7 @@
 # bigger than the largest size allowed, nor a phase than its cap (Settings ›
 # Planning, or per workspace on its Plan tab).
 name: plan
-version: 0.2.0
+version: 0.3.0
 description: Phases and their cards, planned by the PM and sized in points.
 hostApi: ">=0.1 <1"
 
@@ -53,6 +53,8 @@ tools:
 hooks:
   # a phase's progress follows its cards; a card split into parts is done when they are
   - point: entity.save.after
+  # on the workspace's live panel: a plan or a phase that waits for you, and how far the phase under way is
+  - point: workspace.status
 
 provides:
   cards:

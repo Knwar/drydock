@@ -12,7 +12,7 @@
 import { z } from 'zod';
 import { Entity, EntityInput } from './entities.js';
 import { Caller } from './grants.js';
-import { WorkspaceDraft } from './workspaces.js';
+import { StatusItem, WorkspaceDraft } from './workspaces.js';
 
 export const HOST_API_VERSION = '0.1.0';
 
@@ -50,6 +50,7 @@ export const HOOK_POINTS = {
   'workspace.create.after': point('event', 'A workspace was created.', z.object({ workspace: WorkspaceDraft, caller: Caller })),
   'workspace.archive.before': point('filter', 'Before a workspace is archived. Veto to keep it open.', z.object({ workspace: WorkspaceDraft, caller: Caller })),
   'workspace.archive.after': point('event', 'A workspace was archived.', z.object({ workspace: WorkspaceDraft, caller: Caller })),
+  'workspace.status': point('filter', 'What is under way in a workspace, for its live panel. Add items of your own (a spec with its architect, a plan waiting for approval): what it is, who it waits on, where to open it.', z.object({ workspace: z.string(), items: z.array(StatusItem) })),
 
   'view.render.before': point('filter', 'Before a view renders. Return changed params or veto.', z.object({ view: z.string(), package: z.string(), params: z.record(z.string(), z.unknown()), caller: Caller })),
   'view.render.after': point('event', 'A view rendered.', z.object({ view: z.string(), package: z.string(), caller: Caller })),

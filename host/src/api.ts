@@ -533,6 +533,7 @@ const HANDLERS: Handlers = {
   'agents.prompt': ({ session, prompt }, p, s) => agentCall(() => (s.agents.prompt(session, prompt, callerOf(p), allowed('owner', p)), { ok: true as const })),
   'agents.permit': ({ session, request, optionId }, _p, s) => agentCall(() => (s.agents.permit(session, request, optionId), { ok: true as const })),
   'agents.cancel': ({ session }, p, s) => agentCall(() => (s.agents.cancel(session, callerOf(p), allowed('owner', p)), { ok: true as const })),
+  'agents.retry': ({ session }, p, s) => agentCall(async () => ({ session: await s.agents.retry(session, callerOf(p)) })),
   'agents.close': ({ session }, p, s) => agentCall(() => (s.agents.close(session, callerOf(p), allowed('owner', p)), { ok: true as const })),
 
   'agents.transcript': ({ session, after }, p, s) => {
@@ -708,6 +709,8 @@ Answer with one JSON object and nothing else:
     return { workspace: ws, name: String(w.props.name), text: pmCall(() => s.pm.brief(ws)) };
   },
   'workspaces.state': ({ id }, _p, s) => pmCall(() => s.pm.state(id)),
+  'workspaces.activity': ({ id }, _p, s) => pmCall(() => s.pm.activity(id)),
+  'workspaces.nudge': ({ id, text }, _p, s) => pmCall(async () => ({ session: await s.pm.pickUp(id, text) })),
   'workspaces.send': ({ id, text, to, attachments }, _p, s) => pmCall(() => s.pm.send(id, text, to, attachments)),
   'workspaces.setBrief': ({ id, text }, _p, s) => pmCall(() => (s.pm.setBrief(id, text), { ok: true as const })),
   'workspaces.approveBrief': ({ id }, _p, s) => pmCall(() => s.pm.approveBrief(id)),

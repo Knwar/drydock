@@ -45,6 +45,9 @@ export class Home {
     if ((d.store.schema('posts')?.version ?? 0) < POSTS_SCHEMA.version) d.store.defineCollection(POSTS_SCHEMA);
     d.profiles.ensureMain();
     d.agents.onTurnEnd((session, end) => this.turnEnded(session, end));
+    // a run cut off (Drydock stopped, or the agent quit) is said where it worked, with a way to run it again
+    d.agents.onInterrupted((session) => this.cutOff(session));
+    for (const s of d.store.index.list('sessions', 1000, 0)) if (s.props.interrupted === true && !s.props.told) this.cutOff(s.id);
     d.agents.onWaiting((session, pending) => {
       const s = this.d.store.index.get('sessions', session);
       if (!s) return;
@@ -52,6 +55,16 @@ export class Home {
       const where = s.props.origin === 'home' && typeof s.props.scope === 'string' ? s.props.scope : 'home';
       this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)} asks: ${pending.title}`, card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options } }, follows: `sessions/${session}`, session });
     });
+  }
+
+  private cutOff(session: string): void {
+    const s = this.d.store.index.get('sessions', session);
+    if (!s || s.props.told) return;
+    this.d.store.write('sessions', s.id, { ...s.props, told: true }, null, { kind: 'daemon' });
+    if (s.props.origin === 'agents') return; // the Agents page shows its own sessions
+    const scope = typeof s.props.scope === 'string' ? s.props.scope : 'home';
+    const name = this.nameOf(s);
+    this.post(scope, { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `${name} stopped before finishing “${s.props.title}”: ${s.props.error ?? 'the run was cut off'}`, card: { package: null, kind: 'stopped', data: { session: s.id, agent: name, title: String(s.props.title), error: String(s.props.error ?? '') } }, session: s.id });
   }
 
   /** An agent proposed a memory: a learning card on Home, which follows the proposal. */

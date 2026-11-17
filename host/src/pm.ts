@@ -10,7 +10,9 @@
 // private data for a workspace with no folder).
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { Caller, Entity, MemberCard, Phase, ProposedMember, WorkspaceState } from '@drydock/sdk';
+import { StatusItem, type ActivityRun, type Caller, type Entity, type MemberCard, type Phase, type ProposedMember, type WorkspaceActivity, type WorkspaceState } from '@drydock/sdk';
+import type { Agents } from './agents.js';
+import type { HookBus } from './hook-bus.js';
 import { newId, writeAtomic } from './files.js';
 import type { Home } from './home.js';
 import type { Profiles } from './profiles.js';
@@ -67,7 +69,25 @@ export interface PmDeps {
   profiles: () => Profiles;
   scopes: () => Scopes;
   home: () => Home;
+  agents: () => Agents;
+  bus: HookBus;
   log: (msg: string, data?: object) => void;
+}
+
+const LIVE = ['starting', 'running', 'waiting'];
+/** An item with an agent and no run on it for this long has stalled: handoffs (a wake, a delegation) take seconds. */
+const STALL_MS = 2 * 60_000;
+
+/** A transcript step in words: what a run is doing now. */
+function stepOf(e: { kind: string; text?: string } | undefined): string | null {
+  if (!e) return null;
+  if (e.kind === 'thought') return 'Thinking';
+  if (e.kind === 'text') return 'Writing its answer';
+  if (e.kind !== 'tool' || !e.text) return null;
+  const mcp = /^mcp__[^_]+__(.+)$/.exec(e.text);
+  if (mcp) return `Using ${mcp[1].replace('_', '.')}`;
+  if (/^(Read|Write|Edit|Grep|Glob|ToolSearch|Search|Fetch)\b/.test(e.text)) return e.text.slice(0, 120);
+  return `Running ${e.text.replace(/\s+/g, ' ').slice(0, 100)}`;
 }
 
 export class Pm {
@@ -145,6 +165,106 @@ export class Pm {
     const w = this.ws(wsId);
     const pm = this.pmOf(wsId);
     return { phase: this.phaseOf(w), brief: this.brief(wsId), pm: pm ? { id: pm.id, name: String(pm.props.name) } : null, verticals: (w.props.verticals as string[] | undefined) ?? [], teams: this.teams(wsId).map((t) => ({ id: t.id, name: String(t.props.name), vertical: String(t.props.vertical) })) };
+  }
+
+  /** What is going on in a workspace now: who works on what, what waits on the user or on an agent, and what just ran. */
+  async activity(wsId: string): Promise<WorkspaceActivity> {
+    const w = this.ws(wsId);
+    const home = `workspaces/${wsId}`;
+    const scopes = this.d.scopes();
+    const agents = this.d.agents();
+    const inside = (scope: unknown) => typeof scope === 'string' && (scope === home || (scope !== 'home' && scopes.chain(scope).includes(home)));
+    const sessions = this.d.store.index.list('sessions', 1000, 0).filter((s) => inside(s.props.scope));
+    const nameOf = (s: Entity) => {
+      const p = s.props.profile ? this.d.store.index.get('agent_profiles', String(s.props.profile)) : null;
+      return p ? String(p.props.name) : String(s.props.label ?? 'An agent').split(' · ')[0];
+    };
+    const runOf = (s: Entity): ActivityRun => {
+      const live = LIVE.includes(String(s.props.status));
+      let doing: string | null = null;
+      if (live) {
+        try {
+          const t = agents.transcript(s.id, 0);
+          doing = t.pending[0] ? `Asks you: ${t.pending[0].title}` : (stepOf([...t.entries].reverse().find((e) => ['tool', 'text', 'thought'].includes(e.kind))) ?? 'Starting');
+        } catch {
+          doing = null;
+        }
+      }
+      const scope = String(s.props.scope);
+      return {
+        session: s.id,
+        agent: nameOf(s),
+        title: String(s.props.title ?? ''),
+        status: String(s.props.status),
+        scope,
+        where: scope === home ? 'Chat' : scopes.title(scope),
+        started: s.props.startedAt ? String(s.props.startedAt) : null,
+        ended: s.props.endedAt ? String(s.props.endedAt) : live ? null : new Date(s.updatedAt).toISOString(),
+        doing,
+        error: s.props.status === 'failed' && s.props.error ? String(s.props.error) : null,
+        retry: agents.retryable(s),
+      };
+    };
+    const working = sessions.filter((s) => LIVE.includes(String(s.props.status))).map(runOf).sort((a, b) => String(a.started).localeCompare(String(b.started)));
+    const day = Date.now() - 24 * 3600_000;
+    const recent = sessions
+      .filter((s) => !LIVE.includes(String(s.props.status)))
+      .map(runOf)
+      .filter((r) => Date.parse(r.ended ?? '') > day)
+      .sort((a, b) => String(b.ended).localeCompare(String(a.ended)))
+      .slice(0, 6);
+
+    // what the core knows waits: the Brief, the team, changes to review, permissions asked
+    const pm = this.pmOf(wsId);
+    const pmName = pm ? String(pm.props.name) : 'The PM';
+    const posts = this.d.store.index.query('posts', { scope: home }, 2000);
+    const cards = (kind: string) => posts.filter((p) => (p.props.card as { kind?: string } | undefined)?.kind === kind);
+    const items: StatusItem[] = [];
+    const phase = this.phaseOf(w);
+    if (phase !== 'active') {
+      if (cards('brief').length) items.push({ text: 'The Brief is ready: read it, and approve it to start the work', waiting: 'you', href: `workspaces/${wsId}/brief`, source: 'core' });
+      else items.push({ text: `${phase === 'discovery' ? 'Discovery' : 'Kickoff'}: answer ${pmName} in Chat; it writes the Brief from what you say`, waiting: 'you', href: `workspaces/${wsId}`, source: 'core' });
+    }
+    for (const p of cards('team')) {
+      const n = ((p.props.card as { data?: { members?: MemberCard[] } }).data?.members ?? []).filter((m) => m.status === 'proposed').length;
+      if (n) items.push({ text: `${n === 1 ? 'A proposed team member waits' : `${n} proposed team members wait`} for you to add or turn down`, waiting: 'you', href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at ?? ''), source: 'core' });
+    }
+    for (const p of cards('vertical')) {
+      const d = (p.props.card as { data?: { name?: string; status?: string } }).data;
+      if (d?.status === 'proposed') items.push({ text: `A proposed vertical, ${d.name}, waits for you`, waiting: 'you', href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at ?? ''), source: 'core' });
+    }
+    const team = scopes.assignmentsOf(home).filter((a) => a.props.role !== 'lead');
+    if (phase === 'active' && pm && !team.length && !cards('team').some((p) => ((p.props.card as { data?: { members?: MemberCard[] } }).data?.members ?? []).length)) {
+      const approved = posts.filter((p) => p.props.kind === 'line' && p.props.text === 'Approved the Brief').at(-1);
+      items.push({ text: `${pmName} proposes the first team for the approved Brief`, waiting: 'agent', agent: pmName, scope: home, ...(approved ? { since: String(approved.props.at) } : {}), source: 'core' });
+    }
+    for (const c of this.d.store.index.query('changesets', { workspace: home }, 500)) {
+      const card = scopes.title(String(c.props.scope));
+      if (c.props.status === 'ready') items.push({ text: `Changes on “${card}” are ready for your review`, waiting: 'you', href: `pr/${c.id}`, source: 'core' });
+      else if (c.props.status === 'in_review') items.push({ text: `The reviewer reads the changes on “${card}”`, waiting: 'agent', agent: 'The reviewer', scope: String(c.props.scope), since: new Date(c.updatedAt).toISOString(), source: 'core' });
+      else if (c.props.status === 'changes_requested') items.push({ text: `Changes were asked for on “${card}”`, waiting: 'agent', agent: 'Its agent', scope: String(c.props.scope), since: new Date(c.updatedAt).toISOString(), source: 'core' });
+    }
+    for (const r of working.filter((r) => r.status === 'waiting')) items.push({ text: `${r.agent} asks your permission: ${r.doing?.replace(/^Asks you: /, '') ?? 'a tool'}`, waiting: 'you', href: r.scope === home ? `workspaces/${wsId}` : `agents/${r.session}`, source: 'core' });
+
+    // and what packages know (a spec with its architect, a plan to approve)
+    let all = items;
+    const out = await this.d.bus.filter('workspace.status', { workspace: wsId, items });
+    if ('value' in out) all = (out.value.items as unknown[]).flatMap((i) => {
+      const ok = StatusItem.safeParse(i);
+      return ok.success ? [ok.data] : [];
+    });
+    const busy = (scope: string) => working.some((r) => r.scope === scope || inside(r.scope) && scopes.chain(r.scope).includes(scope)) || working.some((r) => r.scope === home && r.agent === pmName);
+    return {
+      working,
+      items: all.map((i) => ({ ...i, stalled: i.waiting === 'agent' && !!i.scope && !busy(i.scope) && (!i.since || Date.now() - Date.parse(i.since) > STALL_MS) })),
+      recent,
+    };
+  }
+
+  /** The user asks the PM to pick up something that stalled. */
+  async pickUp(wsId: string, text: string): Promise<string> {
+    const out = await this.send(wsId, `This looks stalled: ${text}. Pick it up: hand it to whoever has it (or do it yourself), and tell me in a line what happens next.`, undefined, []);
+    return out.session;
   }
 
   teams(wsId: string): Entity[] {

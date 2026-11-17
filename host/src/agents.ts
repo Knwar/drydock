@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import { isAbsolute, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
-import { SESSIONS_SCHEMA, type AgentKind, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
+import { SESSIONS_SCHEMA, type AgentKind, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
 import type { Auth } from './auth.js';
 import { claudePlanUsage, type PlanUsage } from './claude-usage.js';
 import { codexPlanUsage } from './codex-usage.js';
@@ -37,6 +37,9 @@ const CLAUDE_ADAPTER = join(createRequire(import.meta.url).resolve('@agentclient
 export const CONTEXT_PER_SOURCE = 4000;
 export const CONTEXT_TOTAL = 12000;
 const TOKEN_TTL_MS = 24 * 3600_000;
+const INTERRUPTED = 'Drydock stopped while it was working';
+/** Runs that may be run again after they were cut off: a conversation's, or a wake's (a delegated task follows its own run). */
+const RETRYABLE = ['home', 'wake'];
 /** Plan usage is read again after this long, or after a run on that plan. */
 const PLAN_USAGE_TTL_MS = 5 * 60_000;
 
@@ -253,11 +256,18 @@ export class Agents {
   private listeners = new Set<(session: string) => void>();
   private turnListeners = new Set<(session: string, end: TurnEnd) => void>();
   private waitListeners = new Set<(session: string, pending: PendingPermission) => void>();
+  private interruptListeners = new Set<(session: string) => void>();
 
   /** After every turn (and its reflection): what the agent said. */
   onTurnEnd(fn: (session: string, end: TurnEnd) => void): () => void {
     this.turnListeners.add(fn);
     return () => this.turnListeners.delete(fn);
+  }
+
+  /** When a run stops before its turn ended (Drydock stopped, or the agent quit): it is marked interrupted. */
+  onInterrupted(fn: (session: string) => void): () => void {
+    this.interruptListeners.add(fn);
+    return () => this.interruptListeners.delete(fn);
   }
 
   /** When a session starts waiting for the user on a permission. */
@@ -269,9 +279,10 @@ export class Agents {
 
   constructor(private d: AgentDeps) {
     if ((d.store.schema('sessions')?.version ?? 0) < SESSIONS_SCHEMA.version) d.store.defineCollection(SESSIONS_SCHEMA);
-    // sessions that were running when the daemon stopped have no process any more
+    // sessions that were running when the daemon stopped have no process any more; one mid-turn was cut off
     for (const s of d.store.index.list('sessions', 1000, 0)) {
-      if (s.props.status !== 'closed' && s.props.status !== 'failed') this.record(s.id, { status: 'closed' });
+      if (['starting', 'running', 'waiting'].includes(String(s.props.status))) this.record(s.id, { status: 'failed', error: INTERRUPTED, interrupted: true, endedAt: new Date().toISOString() });
+      else if (s.props.status !== 'closed' && s.props.status !== 'failed') this.record(s.id, { status: 'closed' });
     }
   }
 
@@ -464,6 +475,7 @@ export class Agents {
       ...(profile ? { profile: profile.id } : {}),
       ...(profile?.skills?.length ? { skills: profile.skills } : {}),
       status: 'starting',
+      startedAt: new Date().toISOString(),
       cwd,
       ...(branch ? { worktree: branch } : {}),
       startedBy: who(caller),
@@ -522,7 +534,8 @@ export class Agents {
     this.live.set(id, l);
     proc.on('exit', (code) => {
       if (!this.live.has(id)) return;
-      this.end(l, code === 0 ? 'closed' : 'failed', code === 0 ? undefined : `the agent stopped (exit ${code}): ${stderr.trim().split('\n').slice(-3).join(' ')}`);
+      if (code === 0 && l.busy) this.end(l, 'failed', 'the agent quit before it finished', true);
+      else this.end(l, code === 0 ? 'closed' : 'failed', code === 0 ? undefined : `the agent stopped (exit ${code}): ${stderr.trim().split('\n').slice(-3).join(' ')}`, l.busy);
     });
 
     try {
@@ -781,7 +794,7 @@ export class Agents {
     this.end(this.get(id, caller, owner), 'closed');
   }
 
-  private end(l: Live, status: 'closed' | 'failed', error?: string): void {
+  private end(l: Live, status: 'closed' | 'failed', error?: string, interrupted = false): void {
     this.live.delete(l.id);
     for (const p of [...l.pending.values()]) p.answer(null);
     if (error) l.entries.push({ at: new Date().toISOString(), kind: 'error', text: error });
@@ -790,9 +803,10 @@ export class Agents {
     this.d.auth.revoke(l.token);
     l.conn?.close();
     l.proc.kill();
-    this.record(l.id, { status, ...(error ? { error: error.slice(0, 2000) } : {}) });
+    this.record(l.id, { status, endedAt: new Date().toISOString(), ...(error ? { error: error.slice(0, 2000) } : {}), ...(interrupted ? { interrupted: true } : {}) });
     if (l.busy) this.d.store.index.appendEvent('agent.run.after', { session: l.id, agent: l.option.id, ok: false });
     this.updated(l.id);
+    if (interrupted) for (const fn of this.interruptListeners) fn(l.id);
   }
 
   transcript(id: string, after: number): { entries: TranscriptEntry[]; next: number; pending: PendingPermission[] } {
@@ -807,7 +821,26 @@ export class Agents {
     return { entries: entries.slice(after), next: entries.length, pending: l ? [...l.pending.values()].map(({ answer: _, ...p }) => p) : [] };
   }
 
+  /** Whether a run that was cut off can be run again from its first prompt. */
+  retryable(s: Entity): boolean {
+    return s.props.interrupted === true && RETRYABLE.includes(String(s.props.origin)) && !s.props.worktree && !s.props.retried;
+  }
+
+  /** Run again a run that was cut off: the same agent, scope, folder and first prompt, as a new session. */
+  async retry(id: string, caller: Caller): Promise<string> {
+    const s = this.d.store.index.get('sessions', id);
+    if (!s) throw new AgentError(`no session ${id}`, 'not-found');
+    if (!this.retryable(s)) throw new AgentError(s.props.retried ? 'that run was run again already' : 'only a conversation’s or a wake’s run that was cut off can be run again');
+    const first = this.transcript(id, 0).entries.find((e) => e.kind === 'user');
+    if (!first?.text) throw new AgentError('that run has no prompt to run again');
+    const props: Record<string, unknown> = {};
+    for (const k of ['scope', 'origin', 'role', 'delegatedBy']) if (s.props[k] !== undefined) props[k] = s.props[k];
+    const out = await this.run({ prompt: first.text, ...(s.props.profile ? { profile: String(s.props.profile) } : { option: String(s.props.option) }), cwd: String(s.props.cwd), worktree: false }, caller, true, true, { title: String(s.props.title), props, ...(s.props.role === 'lead' ? { delegates: true } : {}) });
+    this.record(id, { retried: out.session });
+    return out.session;
+  }
+
   stopAll(): void {
-    for (const l of [...this.live.values()]) this.end(l, 'closed');
+    for (const l of [...this.live.values()]) l.busy ? this.end(l, 'failed', INTERRUPTED, true) : this.end(l, 'closed');
   }
 }

@@ -116,7 +116,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   });
   const manager = new PackageManager(lib, store, packages, bus, ext, kick, skills);
   let watcher: Watcher | null = null;
-  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, log });
+  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, bus, log });
   const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
   // the library backed up to the user's remote, daily when they ask
   const backup = new Backup(lib, log);

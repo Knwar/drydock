@@ -13,7 +13,7 @@
 # reviewer handed the spec without its memory; and when a phase is done, a
 # fresh reviewer lists where the code drifted from the spec.
 name: techspec
-version: 0.2.1
+version: 0.3.0
 description: Technical specs and their decisions, written by the architect, reviewed, and approved before work is planned.
 hostApi: ">=0.1 <1"
 
@@ -41,6 +41,8 @@ hooks:
   - point: tool.call.before
   # an approved plan uses up the spec it was made from; a phase done has its code checked against the spec
   - point: entity.save.after
+  # each spec in progress on the workspace's live panel: who has it, or that it waits for your approval
+  - point: workspace.status
 
 provides:
   scopes:

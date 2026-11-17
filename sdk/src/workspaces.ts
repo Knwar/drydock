@@ -72,6 +72,57 @@ export const WorkspaceState = z.object({
 });
 export type WorkspaceState = z.infer<typeof WorkspaceState>;
 
+/**
+ * One thing under way in a workspace, as its live panel shows it: what it is,
+ * who it waits on (you, or an agent by name), and where to open it. Core adds
+ * its own (the Brief, a proposed team, changes to review); packages add theirs
+ * through the workspace.status hook.
+ */
+export const StatusItem = z.object({
+  text: z.string().min(1).max(400),
+  /** you: only the user moves it on; agent: the agent named in `agent` has it */
+  waiting: z.enum(['you', 'agent']),
+  /** the agent who has it, by name, when waiting on an agent */
+  agent: z.string().max(200).optional(),
+  /** the shell route that opens it, e.g. workspaces/<id>/brief or p/techspec/spec/<id> */
+  href: z.string().max(500).optional(),
+  /** the scope an agent works on it in (specs/<id>, cards/<id>): with no run there, it has stalled */
+  scope: z.string().max(200).optional(),
+  /** since when, ISO */
+  since: z.string().optional(),
+  /** who added it: core or a package's name */
+  source: z.string().max(100).default('core'),
+});
+export type StatusItem = z.infer<typeof StatusItem>;
+
+/** An agent run in a workspace, for its live panel. */
+export const ActivityRun = z.object({
+  session: z.string(),
+  agent: z.string(),
+  title: z.string(),
+  status: z.string(),
+  scope: z.string(),
+  /** what the scope is, in words (the spec's title, a card's) */
+  where: z.string(),
+  started: z.string().nullable(),
+  ended: z.string().nullable(),
+  /** running: its last step (a tool, or that it is writing); waiting: the permission it asks for */
+  doing: z.string().nullable(),
+  /** why it stopped, when it failed */
+  error: z.string().nullable(),
+  /** a run that stopped before it finished can be run again */
+  retry: z.boolean(),
+});
+export type ActivityRun = z.infer<typeof ActivityRun>;
+
+/** What is going on in a workspace right now: who works on what, what waits on you or on an agent, and what just ran. */
+export const WorkspaceActivity = z.object({
+  working: z.array(ActivityRun),
+  items: z.array(StatusItem.extend({ stalled: z.boolean() })),
+  recent: z.array(ActivityRun),
+});
+export type WorkspaceActivity = z.infer<typeof WorkspaceActivity>;
+
 /** Where the main agent suggests a proposed workspace's folder comes from; the user chooses on the card. */
 export const FolderSuggestion = z.object({ mode: z.enum(['new', 'existing', 'clone']), path: z.string().optional(), url: z.string().optional() });
 export type FolderSuggestion = z.infer<typeof FolderSuggestion>;

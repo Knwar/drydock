@@ -104,6 +104,31 @@ function LearningCard({ post }: { post: Post }) {
   );
 }
 
+/** A run cut off before it finished (Drydock stopped, or the agent quit): what it was doing, and a way to run it again. */
+function StoppedCard({ post }: { post: Post }) {
+  const d = (post.card?.data ?? {}) as { session: string; agent: string; title: string; error: string };
+  const s = useQuery(() => api.call('entities.get', { collection: 'sessions', id: d.session }), [d.session], ['sessions']).data;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const again = s?.props.retried ? String(s.props.retried) : null;
+  const can = s?.props.interrupted === true && !again && ['home', 'wake'].includes(String(s.props.origin)) && !s.props.worktree;
+  const retry = () => {
+    setBusy(true);
+    api.call('agents.retry', { session: d.session }).then(() => setError(null), (e) => setError(message(e))).finally(() => setBusy(false));
+  };
+  return (
+    <article className={`card hm-card${can ? ' hm-wait' : ''}`} aria-label="A run stopped">
+      <div className="row"><span className={`pill ${again ? 'g' : 'r'}`}>{again ? 'Run again' : 'Stopped'}</span><b>{d.agent}</b><span className="muted">“{d.title}”</span></div>
+      <p style={{ margin: '6px 0' }}>{d.agent} stopped before finishing: {d.error || 'the run was cut off'}. Nothing it was asked to do here has happened yet.</p>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <a className="btn quiet" href={href('agents', again ?? d.session)}>{again ? 'See the new run' : 'See what it did'}</a>
+        {can && <button className="btn primary" disabled={busy} onClick={retry}>{busy ? 'Starting…' : 'Run it again'}</button>}
+      </div>
+      {error && <div className="error">{error}</div>}
+    </article>
+  );
+}
+
 /** Work on a card, submitted: its version and where its review stands. */
 function ChangeCard({ post, open }: { post: Post; open: () => void }) {
   const id = post.follows?.slice('changesets/'.length) ?? '';
@@ -249,6 +274,7 @@ export function PostView({ post, open, working }: { post: Post; open: () => void
   if (c.kind === 'approval') return <ApprovalCard post={post} />;
   if (c.kind === 'text') return <TextCard post={post} />;
   if (c.kind === 'learning') return <LearningCard post={post} />;
+  if (c.kind === 'stopped') return <StoppedCard post={post} />;
   if (c.kind === 'findings') return <FindingsCard post={post} />;
   if (c.kind === 'report') return <ReportCard post={post} />;
   if (c.kind === 'workspace') return <WorkspaceCard id={String((c.data as { workspace?: unknown })?.workspace ?? '')} />;

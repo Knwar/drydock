@@ -105,6 +105,10 @@
     "checkingSince": {
       "type": "date",
       "description": "When a fresh reader started reading it"
+    },
+    "readings": {
+      "type": "number",
+      "description": "Fresh readings it has had"
     }
   }
 }

@@ -130,8 +130,12 @@ describe('the fresh reading', () => {
     const asked = sessions.find((x) => /A fresh reading of "Garage bookings"/.test(String(x.props.title)))!;
     const submitted = sessions.find((x) => /spec-submit/.test(String(x.props.title)))!;
     assert.notEqual(asked.props.option, submitted.props.option, 'another provider than the author’s read it');
-    await until(async () => (await feed()).find((p) => /A fresh reader read the tech spec "Garage bookings", and had to guess 1 point: back to its author/.test(p.text ?? '')) ?? null, 10_000, 'the reading posted');
+    await until(async () => (await feed()).find((p) => /A fresh reader read the tech spec "Garage bookings" \(its first reading\), and had to guess 1 point: back to its author/.test(p.text ?? '')) ?? null, 10_000, 'the reading posted');
     await idle();
+    // on the live panel: with its author, to compare the reading
+    const item = (await d.client.call('workspaces.activity', { id: ws })).items.find((i) => i.source === 'techspec')!;
+    assert.match(item.text, /^The tech spec “Garage bookings” is back with .+, to compare its first fresh reading with what was meant$/);
+    assert.deepEqual([item.waiting, item.scope, item.href], ['agent', `specs/${spec}`, `p/techspec/spec/${spec}`]);
   });
 
   it('its author says it compared before it goes to the reviewer', async () => {
@@ -205,6 +209,8 @@ describe('the review', () => {
     const s = (await specRec()).props;
     assert.deepEqual([s.status, s.reviewer, s.verdict, (s.findings as any[]).map((f) => f.status)], ['awaiting_user', 'Rita', 'approve', ['closed', 'closed', 'nit']]);
     await until(async () => (await feed()).find((p) => p.card?.kind === 'spec' && /Rita reviewed the tech spec "Garage bookings": it waits for your approval/.test(p.summary ?? '')) ?? null, 10_000, 'the review card');
+    const item = (await d.client.call('workspaces.activity', { id: ws })).items.find((i) => i.source === 'techspec')!;
+    assert.deepEqual([item.text, item.waiting, item.stalled], ['The tech spec “Garage bookings” waits for your approval; plans start from it', 'you', false]);
   });
 });
 
@@ -217,6 +223,7 @@ describe('approved', () => {
     const planned = await answered(/Planned: \{"plan"/);
     const plan = JSON.parse(/Planned: (\{.*\})/.exec(planned.text!)![1]).plan;
     await idle();
+    assert.ok((await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.source === 'plan' && i.waiting === 'you' && /waits for your approval$/.test(i.text)), 'the plan waits for the user on the live panel');
     await d.client.call('tools.call', { tool: 'plan.approve', args: { plan } });
     await until(async () => ((await specRec()).props.planned === plan ? true : null), 10_000, 'the spec used up by the plan');
     await idle();

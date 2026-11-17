@@ -160,6 +160,26 @@ async function progress(ctx: any, phaseId: string) {
 
 export default {
   hooks: {
+    async 'workspace.status'(payload: any, ctx: any) {
+      const ws = String(payload.workspace);
+      const tab = `workspaces/${ws}/plan.plan`;
+      const items: any[] = [];
+      for (const p of await ctx.host.query('plans', { workspace: ws, status: 'proposed' }, { limit: 20 }))
+        items.push({ text: `${p.props.revision ? 'A revised plan' : 'The plan'} “${p.props.title}” waits for your approval`, waiting: 'you', href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' });
+      for (const p of await phasesOf(ctx, ws)) {
+        const at = { href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' };
+        if (p.props.status === 'ready') items.push({ text: `${p.props.name} is ready: start it from its card on the plan`, waiting: 'you', ...at });
+        else if (p.props.status === 'review') items.push({ text: `${p.props.name} is in review: its changes wait for you`, waiting: 'you', ...at });
+        else if (p.props.status === 'active') {
+          const cards = await ctx.host.query('cards', { phase: p.id }, { limit: 500 });
+          const done = cards.filter((c: any) => c.props.lane === 'done').length;
+          items.push({ text: `${p.props.name} is under way: ${done} of ${cards.length} card${cards.length === 1 ? '' : 's'} done`, waiting: 'agent', agent: 'The PM', scope: `workspaces/${ws}`, ...at });
+        }
+      }
+      if (!items.length) return;
+      return { value: { ...payload, items: [...payload.items, ...items] } };
+    },
+
     async 'entity.save.after'(event: any, ctx: any) {
       const card = event.payload.entity;
       if (card.collection !== 'cards' || event.payload.previous?.props.lane === card.props.lane) return;

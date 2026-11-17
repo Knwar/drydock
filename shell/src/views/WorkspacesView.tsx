@@ -19,15 +19,20 @@ import { fill } from '../lib/template';
 import { WorkspaceCode } from './WorkspaceCode';
 import { useWorkspaceSource } from './WorkspaceStart';
 import { WorkspaceFiles } from './WorkspaceFiles';
+import { WorkspaceNow } from './WorkspaceNow';
 
 const active = () => api.call('entities.query', { collection: 'workspaces', where: { status: 'active' }, limit: 100 });
 
 export function WorkspacesSection({ route }: { route: string[] }) {
   const list = useQuery(active, [], ['workspaces']);
-  const here = route[0] === 'workspaces' ? route[1] : undefined;
-  // the workspace being shown is open; others open and close by their arrow
+  const here = route[0] === 'workspaces' && route[1] !== 'new' ? route[1] : undefined;
+  // the workspace you are in stays open while you look at its pages (a spec, a board), until you open another
+  const [last, setLast] = useState(here);
+  useEffect(() => {
+    if (here) setLast(here);
+  }, [here]);
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
-  const isOpen = (id: string) => toggled[id] ?? id === here;
+  const isOpen = (id: string) => toggled[id] ?? id === (here ?? last);
   const section = route[2] === 'overview' ? 'settings' : (route[2] ?? 'chat');
   return (
     <section>
@@ -496,6 +501,7 @@ function WorkspaceRail({ ws, state, team, posts }: { ws: Entity; state: Workspac
   const setV = (list: string[]) => api.call('workspaces.setVerticals', { id: ws.id, verticals: list }).then(() => setError(null), (e) => setError(message(e)));
   return (
     <aside className="hm-rail" aria-label="About this workspace">
+      <WorkspaceNow id={ws.id} />
       <section>
         <div className="row hm-rail-h"><b>Phase</b><span className={`pill ${state?.phase === 'active' ? 'g' : 'a'}`}>{phase[0]}</span></div>
         <div className="card hm-rail-card stack" style={{ gap: 6, fontSize: 13 }}>

@@ -12,7 +12,7 @@ import { Catalog, Post } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
 import { ChangeItem, ChecksSettings } from './changes.js';
 import { BackupInfo } from './library.js';
-import { CodeInfo, DirEntry, FileContent, FileEntry, FolderChoice, FolderInfo, PlannedFolder, SetupStatus, FolderSuggestion, ProposedMember, WorkspaceState } from './workspaces.js';
+import { CodeInfo, DirEntry, FileContent, FileEntry, FolderChoice, FolderInfo, PlannedFolder, SetupStatus, FolderSuggestion, ProposedMember, WorkspaceActivity, WorkspaceState } from './workspaces.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 
 export const RpcRequest = z.object({
@@ -352,6 +352,9 @@ export const METHODS = {
     z.object({ workspace: z.string(), name: z.string(), text: z.string() }),
   ),
   'workspaces.state': m('owner', 'A workspace’s phase, Brief, PM and verticals.', z.object({ id: EntityId }), WorkspaceState),
+  'workspaces.activity': m('owner', 'What is going on in a workspace now: the agents at work (and their last step), what waits on you or on an agent (from the core and the workspace.status hook; an agent’s item with no run on it is stalled), and the runs that just ended.', z.object({ id: EntityId }), WorkspaceActivity),
+  'workspaces.nudge': m('owner', 'Ask a workspace’s PM to pick up something that stalled: posted in its chat, and the PM runs on it.', z.object({ id: EntityId, text: z.string().min(1).max(600) }), z.object({ session: z.string() })),
+  'agents.retry': m('owner', 'Run again, from the start, a run that stopped before it finished (Drydock stopped, or the agent quit): same agent, scope and prompt.', z.object({ session: EntityId }), z.object({ session: z.string() })),
   'workspaces.send': m('owner', 'Say something in a workspace: to its PM unless `to` names another agent. A fresh run with what the workspace says about itself; the answer is posted in the workspace.', z.object({ id: EntityId, text: z.string().min(1).max(20_000), to: z.string().optional(), attachments: z.array(z.string()).max(10).default([]) }), z.object({ post: z.string(), session: z.string() })),
   'workspaces.setBrief': m('owner', 'Change a workspace’s Brief (Markdown).', z.object({ id: EntityId, text: z.string().max(100_000) }), z.object({ ok: z.literal(true) })),
   'workspaces.approveBrief': m('owner', 'Approve the Brief: the first phase ends and the PM is told to propose the team.', z.object({ id: EntityId }), WorkspaceState),
