@@ -24,7 +24,7 @@ A workspace whose project can run (a web app, an API, a site) gets environments:
 ### 1.3 Principles (each one rules out a class of blunder)
 1. **Every deploy is of a commit, never of a working folder.** What runs can always be found again: the commit, and the image or archive built from it. A dirty folder can't be deployed remotely (Local may run the folder as it is, saying so).
 2. **Nothing reaches beyond this machine without the user.** A remote deploy, a rollback, a destroy, attaching a provider: a click by the user, in the UI. Agents prepare and propose. Production asks for the environment's name typed, the first time each session.
-3. **Credentials go only through Settings forms into the encrypted store.** Drydock's code never prints them, puts them in URLs, logs or prompts, or hands them to agents. Logs are redacted for every secret value of the environment before they are written or shown.
+3. **Keys are out of every model's reach (11).** Values go in only through the screen and never come out, not even to the shell. Provider packages use them through the daemon without reading them. Credentials that aren't stored keys are offered first. Protected actions need the user present. The OS sandbox is the wall; the guard is only a speed bump. Logs and errors are redacted for every value before they are written or shown.
 4. **The least a provider needs.** For each provider the plan names the narrowest token, role or policy, and the shell shows it (copyable) when connecting.
 5. **One deploy at a time per environment;** others queue. A deploy can be cancelled before release; after release it is rolled back instead.
 6. **Health decides "live".** A release counts only when its health check passes within a time limit; otherwise the previous release stays (or is put back) and the deploy is marked failed.
@@ -114,7 +114,7 @@ A provider declares itself with a contribution to `deploy`'s slot `deploy.provid
 - **Risk:** low (nothing leaves the machine), so agents may start and stop Local (their commands still pass the guard).
 
 ### 5.3 SSH server (`deploy-ssh`)
-- **Connection:** host, port, user; a private key (pasted into Settings, stored encrypted) or the user's ssh-agent (`SSH_AUTH_SOCK`, nothing stored). Host key: shown on first connect with its fingerprint, the user accepts it, it is pinned; a changed key stops every deploy with a warning, never auto-accepted.
+- **Connection:** host, port, user; the user's ssh-agent first (`SSH_AUTH_SOCK` of the daemon, never of agents; nothing stored; 1Password or Secretive ask with Touch ID), or a private key pasted into Settings as the fallback (stored encrypted, 11.3 L3). Host key: shown on first connect with its fingerprint, the user accepts it, it is pinned; a changed key stops every deploy with a warning, never auto-accepted.
 - **Check:** connects, runs `uname -a`, `docker --version`, free disk, whether the user may run docker; says what is missing ("Docker isn't installed: run the setup" with the exact commands shown).
 - **Setup (optional, user-run):** installs Docker and Caddy (TLS) from their official packages; shown as a script to read, then run with a click.
 - **Deploy:** the release is a container image: built on this machine (`docker build`, for the server's architecture) and sent (`docker save | ssh docker load`), or built on the server from the commit's archive (setting). Runs as `docker run` with a fixed name per environment (`drydock-<workspace>-<env>`), restart policy, variables from an env file written with mode 600 in `~/.drydock-deploy/<workspace>-<env>/`. Caddy routes the domain to it and gets the certificate. Old container kept stopped until the new one passes health, then removed (zero-downtime by switching Caddy's upstream).
@@ -123,20 +123,20 @@ A provider declares itself with a contribution to `deploy`'s slot `deploy.provid
 - **Least privilege:** a `deploy` user in the docker group; no root login; the plan says so in the form.
 
 ### 5.4 DigitalOcean (`deploy-digitalocean`)
-- **Connection:** a personal access token with the scopes App Platform and Container Registry need (named in the form: `app:create, app:read, app:update, app:delete, registry:*`; full-access tokens are accepted with a warning).
+- **Connection:** a personal access token with the scopes App Platform and Container Registry need (named in the form: `app:create, app:read, app:update, app:delete, registry:*`; full-access tokens are accepted with a warning), with an expiry (90 days suggested; none is flagged amber). Or a password-manager reference (11.3 L3).
 - **Product:** App Platform from a container image in DigitalOcean Container Registry (a registry created on first deploy, named `drydock-<account>` unless one exists). (Droplets are covered by the SSH provider.)
 - **Deploy:** build the image here, push to the registry, create or update the app's spec (service, instance size, region, port, health path, env vars as encrypted `SECRET` type), wait for the deployment's phase to be ACTIVE, then Drydock's own health check.
 - **Logs and status:** the apps API (deployments, logs: build, deploy, run).
 - **Cost:** shown from the chosen instance size before the first deploy.
 
 ### 5.5 AWS (`deploy-aws`)
-- **Connection:** an access key of an IAM user made for Drydock, with a policy the form shows (App Runner create/update/describe/delete, ECR repository and push, CloudWatch Logs read, IAM pass-role for the App Runner access role only); region. Root keys refused.
+- **Connection:** first, IAM Identity Center sign-in (device flow in the browser) to a permission set with the policy the form shows. Drydock holds hour-long role credentials and renews them while the sign-in lasts. Fallback: an access key of an IAM user made for Drydock with that policy (App Runner create/update/describe/delete, ECR repository and push, CloudWatch Logs read, IAM pass-role for the App Runner access role only). Region. Root keys refused.
 - **Product:** App Runner from an ECR image (simplest managed container service). **(to decide)** Lightsail containers as a cheaper option later.
-- **Deploy:** ECR repository per workspace, build and push here, create or update the App Runner service (CPU, memory, port, health check path, env vars; secrets through Secrets Manager when the user enables it, else plain env vars with a warning), wait for RUNNING, then Drydock's check.
+- **Deploy:** ECR repository per workspace, build and push here, create or update the App Runner service (CPU, memory, port, health check path, env vars; secrets always through Secrets Manager, 11.3 L2), wait for RUNNING, then Drydock's check.
 - **Logs:** CloudWatch log groups of the service. **Status:** describe-service.
 
 ### 5.6 Google Cloud (`deploy-gcp`)
-- **Connection:** a service account key (JSON, pasted into Settings) with roles Cloud Run Admin, Artifact Registry Writer, Service Account User, Logs Viewer; project id; region. The form shows the `gcloud` commands that create it.
+- **Connection:** a service account key (JSON, pasted into Settings) with roles Cloud Run Admin, Artifact Registry Writer, Service Account User, Logs Viewer; project id; region. The form shows the `gcloud` commands that create it, and one that sets a key expiry. Drydock mints short-lived access tokens from the key in the daemon; the package never reads it (11.3 L2). Variables go into Secret Manager.
 - **Product:** Cloud Run from an Artifact Registry image.
 - **Deploy:** repository per project, build and push here (or Cloud Build when local Docker is missing), deploy a revision with traffic 100% after it is ready, then Drydock's check; rollback moves traffic to the previous revision (no rebuild).
 - **Logs:** Cloud Logging for the service. **Status:** the service's conditions.
@@ -148,8 +148,8 @@ A provider declares itself with a contribution to `deploy`'s slot `deploy.provid
 - A build is cached per commit and profile: deploying the same commit to Production after Staging reuses the release (promote), it doesn't rebuild.
 
 ### 5.8 Attaching a provider (Settings › Deployment providers)
-1. A card per installed provider package; "Connect" opens its form (the provider's view): the fields, the narrowest permissions with a copy button, a link to where the token is made.
-2. Saving stores the secrets (encrypted, named per connection), then runs `<p>.check` and shows the result inline (account, region, what's allowed, what's missing).
+1. A card per installed provider package; "Connect" opens its form (the provider's view). First it asks how the key is held, safest first (11.3 L3): sign-in or ssh-agent, then a password-manager reference, then a stored key. Then the fields, the narrowest permissions with a copy button, and a link to where the token is made.
+2. Saving needs a user session and, once a passkey is registered, a presence check (11.3 L4). It stores the secrets (encrypted, named per connection, write-only), then runs `<p>.check` and shows the result inline (account, region, what's allowed, what's missing, when it expires).
 3. A connection lists the workspaces using it and their environments; it can be limited to some workspaces (default: all).
 4. Removing a connection refuses while environments use it (they are listed, with "move" or "destroy").
 
@@ -211,12 +211,14 @@ A provider declares itself with a contribution to `deploy`'s slot `deploy.provid
 - **Processes for packages:** a capability `processes` (approved with the package) letting a package run commands in a workspace's folder or a build worktree, every command passing the command guard, output streamed to the package. Today only agents run commands.
 - **Proxy:** the daemon proxies `<workspace>.localhost:7800` to a port a package registers (`ctx.host.preview(workspace, port)`), with websockets.
 - **Network allowlist per package:** already in the manifest (`network`); providers list their API domains (`api.digitalocean.com`, `*.amazonaws.com`, `run.googleapis.com`…).
+- **Requests with a key, without reading it** (11.3 L2): `ctx.host.request(connection, req)` and `ctx.host.ssh(connection, command, stdin)`, where the daemon adds the auth only for the connection's provider domains. Any package can use them; the AI providers' keys can move to the same path later.
+- **Presence check** (11.3 L4): passkeys registered in Settings; RPC methods marked `presence` need a fresh assertion.
 - **Long jobs:** a package tool may run for minutes, reporting progress (`ctx.host.progress`) and stopping when cancelled; the ext-host keeps it alive across the call.
 
 ### 8.2 Records
 | Collection | Where | Fields |
 |---|---|---|
-| `deploy_connections` | library | provider, label, account or host, region, secret names, allowed workspaces, last check result, created |
+| `deploy_connections` | library | provider, label, account or host, region, held by (agent, sign-in, reference, stored), the reference when there is one, secret names, expires, allowed workspaces, last check result, created |
 | `run_profiles` | workspace | kind, build, start, dev, port, health path, variables (name, required, seen where), services, source lines, confirmed |
 | `environments` | workspace | name, provider, connection, settings (provider's), domain, url, health path and thresholds, variable names set, auto-deploy, protected, status, live release, stopped |
 | `releases` | workspace | commit, built at, image digest or checksum, size, profile hash, kept |
@@ -261,7 +263,9 @@ A provider declares itself with a contribution to `deploy`'s slot `deploy.provid
 4. **Not deployable:** says why (4.1 §8) and what would make it deployable.
 
 ### 9.4 Settings › Deployment providers
-- Provider cards (installed provider packages): Connect, or the connections under it (label, account or host, region, check status, used by n environments, Check again, Edit, Remove). Not installed providers listed with Install.
+- Under the title: "Agents can see that a key is set and whether it works, never what it is", and the sandbox warning when sessions aren't sandboxed (11.3 L5 §4).
+- Provider cards (installed provider packages): Connect, or the connections under it (label, account or host, region, held by and expiry, check status, used by n environments, Check again, Edit, Remove). Not installed providers listed with Install.
+- The Connect form: how the key is held first (11.3 L3), then the fields and the narrowest permissions.
 
 ### 9.5 Workspace settings › Deploy
 - Run profile form; environments (each: settings, variables, health, auto-deploy, protection); who may deploy (the user; agents may only propose).
@@ -270,12 +274,88 @@ A provider declares itself with a contribution to `deploy`'s slot `deploy.provid
 - Checks run while the daemon runs. On a laptop that sleeps, gaps show as "Not watched" and are left out of uptime. **(to decide)** An optional outside watcher (a tiny cloud function per account) in a later phase.
 
 ## 10. Agents and the deploy module
-- Agents see environments and statuses (`deploy.status`), redacted logs (`deploy.logs`), may start and stop Local, and may propose a deploy with a reason. They never see variable values or credentials.
+- Agents see environments and statuses (`deploy.status`), redacted logs (`deploy.logs`), may start and stop Local, and may propose a deploy with a reason. They never see variable values or credentials, and can't reach them by other routes (11).
 - The PM's context gains one line per environment: name, status, release, open incident.
 - On an incident, the PM is woken to investigate (logs, the last deploy's diff) and report in the chat; it may propose a rollback (a card), never do it.
 - Commands that deploy by other means (8.3, guard rules) always ask, auto mode or not.
 
-## 11. Security and privacy (checklist, each verified in a test)
+## 11. Keys and the models: values always out of reach
+
+Users must be able to attach a cloud account without trusting a model with it. This section is the design for that; 12 is its checklist.
+
+### 11.1 The rule
+A model may know that a key exists: its name, what it allows, when it was checked, when it expires. **Never its value.** A value moves only from the user's keyboard (or their password manager) to the daemon, then to the provider's API, through code that no agent can call and no package can read.
+
+### 11.2 The threat, plainly
+- Anything in a model's context goes to the model's provider, and a prompt injection (a README, an issue, a web page) can steer what the model does with it.
+- Natively, agents run as the user, so a script an agent writes can read anything the user's account can. The command guard reads the command's text; "write a script, then run it" passes it (`docs/agent-safety-plan.md`). The guard is a speed bump, not a wall.
+
+Where a value could reach an agent today (checked in the code on 18 Nov 2026):
+| Path | Today | Closed by |
+|---|---|---|
+| The secrets key in the Keychain (`Drydock` / `secrets-key`, `host/src/secrets.ts`) | Made with `security`, so any program the user runs reads it without a prompt. The guard refuses `security` by name | L5: item limited to the signed Drydock app; the sandbox |
+| `~/.drydock/token` and `session.key` | Mode 600, but agents are the same user. The guard refuses reads of `~/.drydock` by path | L4: the token alone can't do a remote action; L5: the sandbox denies the folder |
+| `secrets.get` for packages | A package with `capabilities.secrets` gets raw values in its own code | L2: provider packages use keys through the daemon and never read them |
+| The agent's environment | `DRYDOCK_TOKEN` is already removed (`host/src/agents.ts`); `SSH_AUTH_SOCK` is passed through, so an agent could ssh to a deploy server with the user's keys | L5: removed from agent sessions |
+| Provider CLIs signed in on the Mac (`~/.aws`, `~/.config/doctl`, `~/.config/gcloud`) | An agent can use them directly | The guard asks (8.3); L5: the sandbox denies those folders. Drydock never uses them |
+| A Local app's environment | Its variables are in the process environment (`ps eww`) | Local gets its own dev values, never remote ones (L5) |
+| Logs, errors, chat, tool output | Redaction is planned (1.3 §3) | L1 |
+| The user pasting a key into a chat | Sent to the agent as written | L1: a check before sending |
+
+### 11.3 Five layers (each one holds if the one above fails)
+
+**L1. In only through the screen; out never.**
+1. Connection forms and `deploy.setVariable` take a user session only. Agents and packages are refused at the RPC level.
+2. Deploy secrets are **write-only**. No RPC returns a `deploy:` value to anyone, the shell included. The shell shows "set · updated 3 days ago" with Replace and Remove.
+3. Agent tools return names and states only: "MAPS_API_KEY: missing", "DigitalOcean: token works, expires 12 Feb".
+4. Redaction covers every value of the environment and its connection, in four more forms besides as typed: base64, base64url, URL-encoded and hex. It runs before anything is written or shown: deploy logs, the live log stream, error messages (provider APIs sometimes echo a request), incidents, chat posts, `workspace.status` items and the index. A value shorter than 8 characters is stored with a warning that it can't be redacted reliably.
+5. **Pasted keys.** Before a message the user typed is sent to an agent, Drydock checks it for known stored values and for key shapes: `AKIA…`, `dop_v1_…`, `ghp_…`, `sk-…`, `-----BEGIN … PRIVATE KEY-----`, a service-account JSON. A match asks: "This looks like a key. Put it in Settings instead, or send it anyway?"
+
+**L2. Use a key without reading it (the daemon is the broker).**
+1. Provider packages don't list `deploy:` secrets in `capabilities.secrets`. They call `ctx.host.request(connection, { method, url, headers, body })`, and the daemon adds the auth: a bearer token for DigitalOcean, SigV4 signing for AWS, and for Google, an access token the daemon mints from the service account key. The package sees the response, never the key. (A core addition, 8.1.)
+2. The daemon only adds the auth when the URL is on the connection's provider domains (`api.digitalocean.com`, `*.amazonaws.com`, `*.googleapis.com`). A package can't aim a key at another host.
+3. **Registry logins** use the provider's short-lived registry token, written to a throwaway `DOCKER_CONFIG` in the build worktree and deleted with it. The user's `~/.docker/config.json` is never used or changed.
+4. **SSH:** the daemon holds the connection and the package sends commands through `ctx.host.ssh(connection, command, stdin)`. File contents (the env file) go through stdin, never argv.
+5. **App variables** go from the daemon into the provider's own secret store: DigitalOcean `SECRET` env vars, AWS Secrets Manager (the default; 5.5 changes accordingly), Google Secret Manager. On SSH, they go into an env file with mode 600, written through stdin. They never go into the image, the repo, `drydock.deploy.yaml` (names only) or a compose file.
+
+**L3. Prefer credentials that aren't stored keys, and offer them first.**
+| Provider | Offered first (nothing long-lived stored) | Fallback (stored encrypted, with a warning) |
+|---|---|---|
+| SSH | The user's ssh-agent, including 1Password's or Secretive's, which ask with Touch ID per use | A pasted private key |
+| AWS | IAM Identity Center sign-in in the browser (device flow): Drydock holds role credentials that last an hour and renews them while the sign-in lasts | An access key of a narrow IAM user (5.5) |
+| DigitalOcean | A scoped token with an expiry (DigitalOcean offers 30 to 90 days, or none) | The same token with no expiry, flagged amber |
+| Google Cloud | **(to decide)** Google has no simple short-lived option for a desktop app. Assumed: a service account key with an expiry policy, plus a reminder | The key without an expiry |
+| Any of them | A password-manager reference, e.g. `op://Deploy/DigitalOcean/token` (1Password CLI, Touch ID per read). Only the reference is stored; the value is read when used, used, then dropped | — |
+
+- Each connection says how it is held: "ssh-agent", "1Password, asks with Touch ID", "AWS sign-in, renews hourly", or "Stored key, expires 12 Feb" (amber when it never expires).
+- An expiring key gets a reminder 7 days before. Once it has expired, the check fails and deploys stop with "Replace the token".
+- An unexpected Touch ID prompt is the signal: the prompt only appears during a deploy the user started. The page says so next to a password-manager connection. Agents can't run `op`, `bw` or `security` (the guard refuses them; L5 denies their sockets).
+- **(to decide)** Which password managers: assumed 1Password first, Bitwarden later.
+
+**L4. Remote actions need the user, provably.**
+1. Agents already run with a scoped token, and deploy tools refuse them for anything but Local (8.3).
+2. The user's token on disk is the side door. So on protected environments, these actions also need a **presence check**: a fresh passkey assertion (WebAuthn with the platform authenticator, Touch ID on a Mac, Face ID on a phone), at most 5 minutes old, verified by the daemon. A script holding the token can't produce one. The actions: deploy, rollback, stop, destroy, adding or changing a connection, replacing a variable.
+3. The passkey is registered once in Settings, per origin the shell is opened from. Until one is registered, protected actions ask for the typed name (6.2) and say a passkey would be stronger.
+4. **(to verify in D4b)** Whether the desktop app's window can use the platform passkey. If it can't, the desktop app uses Touch ID (`systemPreferences.promptTouchID`) to sign the request with a key in the Keychain limited to the app.
+
+**L5. The OS is the wall.**
+1. **The per-session sandbox** (agent-safety plan, Phase B) comes before any remote provider. Agent sessions are denied `~/.drydock`, `~/.ssh`, `~/.aws`, `~/.config/gcloud`, `~/.config/doctl`, `~/.config/op`, `~/.docker` and `~/Library/Keychains`, and the ssh-agent and 1Password sockets. The OS refuses however the command is phrased. In Docker (Phase E), these simply aren't in the agent's container.
+2. `SSH_AUTH_SOCK` and password-manager variables are removed from agent sessions' environment. **(to verify in D4b)** that no agent workflow depends on SSH: Drydock's git module does fetches and pushes, not agents.
+3. **The Keychain item** is limited to the signed Drydock app, so any other program reading it gets the macOS prompt. That needs the daemon to run from a signed executable (the desktop app's helper, or a packaged daemon): trusting `node` would trust every node script. **(to verify in D4b)** Until then, the item stays as it is and the sandbox is the wall.
+4. **When a session can't be sandboxed** (it shows "not sandboxed", agent-safety B5), the Deployment providers page and the deploy dialog say so: "Agents on this machine aren't sandboxed: they can reach what you can." **(to decide)** Whether to also refuse protected deploys then. Assumed: a warning only.
+5. **Local gets its own values.** Its variables are separate secrets (`deploy:<ws>:local:<VAR>`), and the dialog won't copy a remote environment's values into Local. The Local card says agents in the workspace can see the running app's values.
+
+### 11.4 What this doesn't cover (said in the docs, not hidden)
+- **The app's own code.** Code an agent wrote can read its variables at runtime once deployed. Review covers that: the change review before landing, and the deploy review's list of commits (6.2).
+- **A compromised machine or user account** is outside Drydock's reach.
+- **What the user sends.** Despite L1 §5, a user can still send a key on purpose.
+
+### 11.5 Where it shows (mockup: Providers)
+- Each connection has a "held by" line and its expiry. The Connect form offers the safer options first, the stored key last.
+- One line under the page title: "Agents can see that a key is set and whether it works, never what it is."
+- The variables in the deploy dialog and on an environment's Settings tab are write-only: set, updated when, Replace.
+
+## 12. Security and privacy (checklist, each verified in a test)
 - [ ] No credential or variable value in: logs, transcripts, prompts, posts, URLs, the index, error messages (a canary secret in tests is searched for everywhere after a full deploy).
 - [ ] Secrets readable only by the provider package named in `capabilities.secrets`; agents' tokens can't read them.
 - [ ] SSH host keys pinned; a changed key stops and warns.
@@ -284,12 +364,19 @@ A provider declares itself with a contribution to `deploy`'s slot `deploy.provid
 - [ ] Build worktrees contain only the commit; `.env*` files that git ignores are never in an image (checked by listing the build context).
 - [ ] Provider network access only to its declared domains.
 - [ ] A deploy can't target another workspace's environment (ids checked against the workspace).
+- [ ] No RPC returns a `deploy:` value to any principal (every method is called as the user, an agent and a package, and the canary is searched for in the responses).
+- [ ] Provider packages never receive a value: the fake provider fails the test if a value shows up in its inputs. The daemon refuses to add auth for a URL outside the connection's domains.
+- [ ] An agent session (the fake agent) tries each route in 11.2 and gets nothing: reading the token, `security find-generic-password`, a script that reads the token and then calls `secrets.get`, `op read`, `ssh` with the user's agent (no `SSH_AUTH_SOCK`), `ps eww` on a Local app (only dev values). Sandboxed, the OS refuses; unsandboxed, the guard refuses and the warning shows.
+- [ ] Protected actions with the user token but no fresh passkey assertion are refused.
+- [ ] A pasted key shape in a chat message asks before it is sent.
+- [ ] Registry logins leave nothing in `~/.docker`.
 
-## 12. Phases (each built, verified, committed before the next)
+## 13. Phases (each built, verified, committed before the next)
 
 ### D0. Decisions with the user
 - [ ] The **(to decide)** points: deploy place before a profile is confirmed; AWS product (App Runner, assumed); outside watcher; notifications outside Drydock; Docker as a requirement for remote builds.
 - [ ] Which providers first (assumed: Local, SSH, then DigitalOcean, Google Cloud, AWS).
+- [ ] Keys (11): which password managers (assumed: 1Password first); Google Cloud's credential (assumed: a key with an expiry); refuse or only warn about protected deploys while agents aren't sandboxed (assumed: warn).
 
 ### D1. Core additions (8.1)
 - [ ] `processes` capability with the guard on every command; streamed output; cancel.
@@ -315,8 +402,17 @@ A provider declares itself with a contribution to `deploy`'s slot `deploy.provid
 - [ ] A fake provider package in `test-packages/` that succeeds, fails at a chosen step, or hangs.
 - Verify: deploy, fail at release (previous stays live), cancel during build, rollback, a daemon restart mid-deploy, a canary secret never appears anywhere.
 
+### D4b. Keys out of reach (11); the gate for D5
+- [ ] `ctx.host.request` and `ctx.host.ssh` with domain checks; the fake provider moved onto them.
+- [ ] Write-only deploy secrets; redaction in all forms (11.3 L1 §4); the pasted-key check.
+- [ ] Agent sessions without `SSH_AUTH_SOCK` and password-manager variables; check that nothing depends on them.
+- [ ] Passkeys: registration in Settings, `presence` on protected RPCs. Check whether the desktop window can use them; if not, the Touch ID fallback (11.3 L4 §4).
+- [ ] The per-session sandbox (agent-safety plan, Phase B) with the folders and sockets in 11.3 L5 §1, or the "not sandboxed" warning where it can't start.
+- [ ] Look into limiting the Keychain item to the signed app (11.3 L5 §3): do it if the daemon can run from a signed executable, else record why not.
+- Verify: the checklist items 12 adds for 11 pass; the Providers page shows "held by" and the warning.
+
 ### D5. SSH (`deploy-ssh`)
-- [ ] Connection form, host key pinning, check, optional setup script, image build and transfer, Caddy routing, zero-downtime switch, logs, status.
+- [ ] ssh-agent first, a pasted key as the fallback; connection form, host key pinning, check, optional setup script, image build and transfer, Caddy routing, zero-downtime switch, logs, status.
 - Verify: against a throwaway server (a Linux container with sshd and Docker in tests): deploy, redeploy, rollback, a changed host key stops it.
 
 ### D6. Watching
@@ -327,23 +423,23 @@ A provider declares itself with a contribution to `deploy`'s slot `deploy.provid
 - [ ] Live tail, stored deployment logs, search, filter, download, redaction.
 
 ### D8. DigitalOcean, D9. Google Cloud, D10. AWS
-- [ ] Each: connection form with narrowest permissions shown, check, options, plan with cost, build and push, release, status, logs, rollback, destroy.
+- [ ] Each: connection form with the ways to hold the key (11.3 L3: AWS sign-in, DigitalOcean expiry, a 1Password reference) and the narrowest permissions shown, all requests through `ctx.host.request`, variables into the provider's secret store, check, options, plan with cost, build and push, release, status, logs, rollback, destroy.
 - Verify: each against a real account the user provides, on its cheapest size, in a throwaway project/app, destroyed after; the user enters the credentials.
 
 ### D11. Triggers and agents
 - [ ] Auto-deploy on landing, promote, agent proposals (`deploy.propose` cards), PM context lines, the guard's new rules, wake on incident.
 
 ### D12. Hardening
-- [ ] The security checklist (11) as tests; phone layouts (9.1 §7); empty and error states for every section; docs in `docs/base-system.md` (the `processes` capability, the slots) and the package guide.
+- [ ] The security checklist (12) as tests; phone layouts (9.1 §7); empty and error states for every section; docs in `docs/base-system.md` (the `processes` capability, the slots) and the package guide.
 
-## 13. Testing approach
+## 14. Testing approach
 - Unit: detection per fixture, the state machine, redaction, uptime maths, the guard's new rules.
 - Integration (through the daemon's socket, as every gate test): the fake provider for every deploy path; a local sshd+Docker container for SSH (skipped when Docker is missing, said in the output).
 - Real providers: a manual checklist per provider (D8-D10), with the user's credentials entered by the user, resources destroyed after; never in the automated suite.
 
-## 14. Blunders to avoid (read before each phase)
+## 15. Blunders to avoid (read before each phase)
 1. Deploying a folder instead of a commit (1.3 §1).
-2. A secret in a log, an image layer, a URL or a prompt (11).
+2. A secret in a log, an image layer, a URL or a prompt (11, 12).
 3. Marking a deploy live before its health check passes (1.3 §6).
 4. Two deploys racing on one environment (1.3 §5).
 5. A daemon restart losing what is live (6.3: ask the provider).
@@ -354,3 +450,4 @@ A provider declares itself with a contribution to `deploy`'s slot `deploy.provid
 10. An agent reaching production by a side door: tools refuse agent callers; the guard asks for provider CLIs (8.3).
 11. Hiding cost: the plan step shows it before the first deploy of a size (5.4-5.6).
 12. A mobile project shown as deployable (4.1 §8).
+13. A key a script could reach: an agent able to read the token, the Keychain item, the user's ssh-agent or a provider CLI's sign-in, or a package holding a raw value. "The guard blocks it" is not an answer; the sandbox and the broker are (11).
