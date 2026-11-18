@@ -1,6 +1,6 @@
 # Board: a kanban board inside every workspace, with the lanes from the previous Drydock.
 name: board
-version: 0.12.0
+version: 0.13.0
 description: A kanban board for each workspace (backlog → queued → in progress → in review → done).
 hostApi: ">=0.1 <1"
 
@@ -20,7 +20,12 @@ tools:
   - name: board.check
     ask: false
     schema: schema/tools/check.json
-    description: "Tick an acceptance criterion of the card you are working on as it is met (item: its number, from 1), or untick one that does not hold (done: false). Only the agents working on the card, and the user."
+    description: "Tick an acceptance criterion of the card you are working on as it is met (item: its number, from 1), with the evidence: the command you ran and what it showed, or the file and line that shows it. Or untick one that does not hold (done: false). Only the agents working on the card, and the user."
+  # recording how a bug shows itself is part of fixing it: agents do it without asking
+  - name: board.repro
+    ask: false
+    schema: schema/tools/repro.json
+    description: "On a bug card: record its reproduction, the test command that fails because of the bug (and the test files your branch adds). Drydock runs it on the target branch, where it must fail, and on yours, where it must pass, before the change goes on."
 
 hooks:
   # a workspace with unfinished cards cannot be archived

@@ -5,9 +5,11 @@
 // approved → done.
 //
 // A card has a description and acceptance criteria: a checklist the agent
-// working on it ticks (board.check) as each is met, and the reviewer or the
-// user can untick. A card with unchecked criteria is not done: agents cannot
-// move it there; the user can, saying so (force).
+// working on it ticks (board.check) as each is met, with the evidence (what it
+// ran and what that showed), and the reviewer or the user can untick. A card
+// with unchecked criteria is not done: agents cannot move it there; the user
+// can, saying so (force). A bug card names its reproduction (board.repro): a
+// command Drydock runs to prove it fails before the fix and passes after.
 
 // a change set's status → the lane its card belongs in
 const LANE_OF: Record<string, string> = { in_review: 'in_review', ready: 'in_review', changes_requested: 'in_progress', applied: 'done', rejected: 'in_progress', reverted: 'in_progress' };
@@ -17,13 +19,15 @@ interface Criterion {
   done: boolean;
   by?: string;
   at?: string;
+  /** how it was checked: what was run, and what it showed */
+  evidence?: string;
 }
 
 /** A card's criteria as a clean list: text items (a plain string is one not yet met). */
 export function criteriaOf(v: unknown): Criterion[] {
   if (!Array.isArray(v)) return [];
   return v
-    .map((c: any) => (typeof c === 'string' ? { text: c, done: false } : { text: String(c?.text ?? ''), done: c?.done === true, ...(c?.done && c?.by ? { by: String(c.by) } : {}), ...(c?.done && c?.at ? { at: String(c.at) } : {}) }))
+    .map((c: any) => (typeof c === 'string' ? { text: c, done: false } : { text: String(c?.text ?? ''), done: c?.done === true, ...(c?.done && c?.by ? { by: String(c.by) } : {}), ...(c?.done && c?.at ? { at: String(c.at) } : {}), ...(c?.done && c?.evidence ? { evidence: String(c.evidence) } : {}) }))
     .map((c) => ({ ...c, text: c.text.trim() }))
     .filter((c) => c.text);
 }
@@ -83,11 +87,30 @@ export default {
       const card = await ctx.host.get('cards', scope.slice('cards/'.length));
       if (!card) return;
       const criteria = criteriaOf(card.props.criteria);
-      const lines = [`The card: ${card.props.title} (lane: ${card.props.lane}${card.props.size ? `, size ${card.props.size}` : ''})`];
+      const role = String(session?.props.role ?? '');
+      const reviewing = role === 'reviewer' || role === 'senior';
+      const lines = [`The card: ${card.props.title} (${card.props.kind === 'bug' ? 'a bug, ' : ''}lane: ${card.props.lane}${card.props.size ? `, size ${card.props.size}` : ''})`];
       if (card.props.description) lines.push(`Description:\n${card.props.description}`);
+      // where it sits: its phase's goal, what that phase waits for, what else is in it
+      const phase = card.props.phase ? await ctx.host.get('phases', String(card.props.phase)).catch(() => null) : null;
+      if (phase) {
+        lines.push(`It is part of the phase "${phase.props.name}": ${phase.props.goal ?? ''}`.trim());
+        const others = (await ctx.host.query('cards', { phase: phase.id }, { limit: 200 })).filter((c: any) => c.id !== card.id);
+        if (others.length) lines.push('The other cards in it:', ...others.slice(0, 30).map((c: any) => `- ${c.props.title} (${c.props.lane === 'done' ? 'done' : c.props.lane})`));
+      }
+      // how a change is checked here
+      const checks = (await ctx.host.get('workspaces', String(card.props.workspace)).catch(() => null))?.props.git?.checks;
+      if (checks?.checks?.length) lines.push(`Drydock runs these checks on every version you submit, and a failure comes back to you: ${checks.checks.map((c: any) => `${c.name} (\`${c.command}\`)`).join(', ')}. Run them yourself before you submit.`);
+      else lines.push('This workspace runs no checks on submitted work: nothing verifies it but you and the reviewer. Run the tests that cover what you changed, and say what you ran.');
       if (criteria.length) {
-        lines.push(`Acceptance criteria (${progress(criteria)} met):`, ...criteria.map((c, i) => `${i + 1}. [${c.done ? 'x' : ' '}] ${c.text}`));
-        lines.push('As you meet each one, tick it with board.check (its number). Untick one that turns out not to hold. The card is not done until every one is ticked.');
+        lines.push(`Acceptance criteria (${progress(criteria)} met):`, ...criteria.map((c, i) => `${i + 1}. [${c.done ? 'x' : ' '}] ${c.text}${c.done && c.evidence ? `\n   evidence (${c.by ?? 'unknown'}): ${c.evidence}` : ''}`));
+        lines.push(reviewing ? 'Each tick comes with its evidence. Send the change back for a tick whose evidence does not show it (a claim with no command or output, or output that does not match), and untick it with board.check (done: false).' : 'As you meet each one, tick it with board.check (its number) and the evidence: the command you ran and what it showed, or the file and line that shows it. A tick without evidence is refused. Untick one that turns out not to hold. The card is not done until every one is ticked.');
+      }
+      if (card.props.kind === 'bug') {
+        const r = card.props.repro;
+        lines.push(r?.command
+          ? `The bug's reproduction: \`${r.command}\`${r.files?.length ? ` (with ${r.files.join(', ')} from your branch)` : ''}. Drydock runs it on the target branch, where it must fail, and on yours, where it must pass, before the change goes on.`
+          : 'This is a bug. First reproduce it: write a test that fails because of it, and record it with board.repro (command, and the test files). Then find the cause, fix it, and see the test pass. Drydock runs the test on the target branch, where it must fail, and on your branch, where it must pass: a change without a reproduction is not accepted.');
       }
       return { value: { ...payload, context: [...payload.context, { source: 'board', text: lines.join('\n') }] } };
     },
@@ -125,9 +148,27 @@ export default {
       const n = Number(args?.item);
       if (!Number.isInteger(n) || n < 1 || n > criteria.length) throw new Error(criteria.length ? `item must be 1 to ${criteria.length}` : 'this card has no acceptance criteria');
       const done = args?.done !== false;
-      criteria[n - 1] = done ? { text: criteria[n - 1].text, done: true, by: who(caller), at: new Date().toISOString() } : { text: criteria[n - 1].text, done: false };
+      // an agent says how it checked: the command it ran and what that showed, or what it read and where
+      const evidence = String(args?.evidence ?? '').trim();
+      if (done && caller?.kind === 'agent' && evidence.length < 12) throw new Error('say how you checked it (evidence): the command you ran and what it showed, or the file and line that shows it');
+      criteria[n - 1] = done ? { text: criteria[n - 1].text, done: true, by: who(caller), at: new Date().toISOString(), ...(evidence ? { evidence: evidence.slice(0, 2000) } : {}) } : { text: criteria[n - 1].text, done: false };
       await ctx.host.save({ collection: 'cards', id: card.id, props: { ...card.props, criteria }, ifHash: card.hash });
       return { card: card.id, item: n, done, progress: progress(criteria), open: open(criteria) };
+    },
+
+    /** A bug card's reproduction: the command that fails before the fix and passes after, and the test files it runs (from the fix's branch). */
+    async repro(args: any, ctx: any) {
+      const caller = ctx.caller;
+      const fromScope = String(caller?.scope ?? '').startsWith('cards/') ? String(caller.scope).slice('cards/'.length) : undefined;
+      const card = await ctx.host.get('cards', String(args?.card ?? fromScope ?? ''));
+      if (!card) throw new Error(args?.card ? 'there is no such card' : 'name the card: you are not working on one');
+      if (caller?.kind === 'agent' && fromScope !== card.id) throw new Error('only the agents working on this card set its reproduction');
+      const command = String(args?.command ?? '').trim();
+      if (!command) throw new Error('command: the test command that shows the bug (it must fail before your fix, and pass after)');
+      const files = (Array.isArray(args?.files) ? args.files : []).map(String).map((f: string) => f.trim()).filter(Boolean);
+      if (files.some((f: string) => f.startsWith('/') || f.split('/').includes('..'))) throw new Error('files are paths in the project, from its top folder');
+      await ctx.host.save({ collection: 'cards', id: card.id, props: { ...card.props, kind: 'bug', repro: { command, files, by: who(caller), at: new Date().toISOString() } }, ifHash: card.hash });
+      return { card: card.id, repro: { command, files } };
     },
   },
 };

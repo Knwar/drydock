@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "required": [
+    "command"
+  ],
+  "properties": {
+    "card": {
+      "type": "string",
+      "description": "The card's id (by default the card you are working on)"
+    },
+    "command": {
+      "type": "string",
+      "description": "The test command that shows the bug: it must fail on the target branch and pass on yours"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The test files it runs that your branch adds or changes (paths from the project's top folder): Drydock puts them on the target branch to show the test fails there"
+    }
+  }
+}

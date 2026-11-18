@@ -587,6 +587,7 @@ function showCard() {
   const edge = edgeOf(c.props.vertical);
   document.getElementById('cm-meta').replaceChildren(...[
     c.props.vertical && el('span', { class: 'tag', style: edge ? `--edge: ${edge}` : undefined }, c.props.vertical),
+    c.props.kind === 'bug' && el('span', { class: 'tag', style: '--edge: var(--r-fg)' }, 'Bug'),
     el('span', {}, LANE_NAME[c.props.lane] ?? c.props.lane),
     c.props.size && el('span', {}, `Size ${c.props.size}`),
     phases.find((p) => p.id === c.props.phase) && el('span', {}, phases.find((p) => p.id === c.props.phase).props.name),
@@ -601,6 +602,11 @@ function showCard() {
   live.classList.toggle('asks', run?.props.status === 'waiting');
   if (run) live.replaceChildren(el('b', {}, `● ${agent}`), run.props.status === 'waiting' ? ' waits for your answer in the workspace chat.' : ` is working on it${run.props.headline ? `: ${run.props.headline}` : '.'}`);
   document.getElementById('cm-desc').innerHTML = markdown(c.props.description);
+  // a bug: how it is reproduced (Drydock proves it fails before the fix and passes after)
+  if (c.props.kind === 'bug') {
+    const r = c.props.repro;
+    document.getElementById('cm-desc').append(el('div', { class: 'box' }, el('b', {}, 'Reproduction: '), r?.command ? el('code', {}, r.command) : 'not recorded yet: the change is not accepted without one', r?.files?.length ? el('div', { class: 'muted' }, `with ${r.files.join(', ')}`) : ''));
+  }
   const criteria = criteriaOf(c);
   const met = criteria.filter((x) => x.done).length;
   document.getElementById('cm-n').textContent = criteria.length ? `${met} of ${criteria.length}` : '';
@@ -610,7 +616,7 @@ function showCard() {
   const now = run && c.props.lane === 'in_progress' ? criteria.findIndex((x) => !x.done) : -1;
   document.getElementById('cm-subs').replaceChildren(...(criteria.length ? criteria.map((x, i) => el('li', { class: `${x.done ? 'done' : ''}${i === now ? ' active' : ''}` },
     el('button', { class: 'ck', 'aria-label': `${x.done ? 'Untick' : 'Tick'}: ${x.text}`, 'aria-pressed': String(!!x.done), onclick: () => tick(c, i) }, x.done ? '✓' : ''),
-    el('span', { class: 'txt' }, x.text),
+    el('span', { class: 'txt' }, x.text, x.done && x.evidence ? el('span', { class: 'evidence muted', style: 'display:block;font-size:12px;margin-top:2px' }, `How it was checked: ${x.evidence}`) : null),
     i === now ? el('span', { class: 'now' }, 'working') : x.done && x.by ? el('span', { class: 'by' }, x.by) : null)) : [el('li', { class: 'empty' }, 'No acceptance criteria yet')]));
   const lane = document.getElementById('cm-lane');
   lane.replaceChildren(...LANES.map(([v, l]) => el('option', { value: v }, l)));

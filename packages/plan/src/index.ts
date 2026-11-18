@@ -14,6 +14,14 @@ type Settings = typeof DEFAULTS & { overridden: boolean };
 interface DraftCard {
   title: string;
   what?: string;
+  /** where the work is: files, folders, part of the app, the spec section */
+  where?: string;
+  /** how to check it is done: the tests or commands, or what to look at */
+  verify?: string;
+  outOfScope?: string;
+  kind?: string;
+  /** a bug: how it shows itself */
+  repro?: string;
   /** acceptance criteria; `done` is the single line plans had before */
   criteria?: string[];
   done?: string;
@@ -61,7 +69,7 @@ function check(raw: unknown, s: Settings, known: Set<string>): { phases: DraftPh
       if (!SIZES.includes(size)) fail(`${title}: size must be one of ${SIZES.join(', ')}`);
       if (s.scale[size] > max) fail(`${title} is ${size}: the largest card allowed is ${s.maxCard}; split it into smaller cards`);
       const criteria = criteriaOf(c);
-      return { title, size, ...(str(c.what) ? { what: str(c.what) } : {}), ...(criteria.length ? { criteria } : {}), ...(str(c.vertical) ? { vertical: str(c.vertical) } : {}), ...(str(c.agent) ? { agent: str(c.agent) } : {}) };
+      return { title, size, ...briefOf(c, title, criteria), criteria, ...(str(c.vertical) ? { vertical: str(c.vertical) } : {}), ...(str(c.agent) ? { agent: str(c.agent) } : {}) };
     });
     const points = cards.reduce((n, c) => n + s.scale[c.size], 0);
     if (points > s.phaseCap) fail(`${name} holds ${points} points: a phase may hold at most ${s.phaseCap}; split it into two phases`);
@@ -103,14 +111,38 @@ function criteriaOf(c: any): string[] {
   return [...list, str(c?.done)].filter(Boolean);
 }
 
+const KINDS = ['feature', 'bug', 'chore', 'spike'];
+
+/**
+ * What a card must say: it is most of what the agent who picks it up is told.
+ * What to do and why, where the work is, how to check it is done, and checkable
+ * criteria; a bug says how it shows itself. Refused when one is missing.
+ */
+function briefOf(c: any, title: string, criteria: string[]) {
+  const what = str(c?.what);
+  const where = str(c?.where);
+  const verify = str(c?.verify);
+  if (what.split(/\s+/).filter(Boolean).length < 8) fail(`${title}: say what to do and why (what), in a sentence or more: it is most of what the agent who picks it up is told`);
+  if (!where) fail(`${title}: say where the work is (where): the files, folders or part of the app, or the spec section`);
+  if (!verify) fail(`${title}: say how to check it is done (verify): the tests or commands to run, or what to look at`);
+  if (!criteria.length) fail(`${title}: give its acceptance criteria, each a checkable statement`);
+  const kind = KINDS.includes(String(c?.kind)) ? String(c.kind) : undefined;
+  if (kind === 'bug' && !str(c?.repro)) fail(`${title} is a bug: say how it shows itself (repro): the steps, or the command that fails`);
+  return { what, where, verify, ...(str(c?.outOfScope) ? { outOfScope: str(c.outOfScope) } : {}), ...(kind ? { kind } : {}), ...(kind === 'bug' ? { repro: str(c.repro) } : {}) };
+}
+
+/** A card's description, from its brief: what, then where, how to verify, what is out of scope, how a bug shows itself. */
+const describe = (c: any) =>
+  [c.what, c.where && `**Where:** ${c.where}`, c.verify && `**Verify:** ${c.verify}`, c.outOfScope && `**Out of scope:** ${c.outOfScope}`, c.repro && `**How it shows:** ${c.repro}`, c.agent && `Suggested: ${c.agent}`].filter(Boolean).join('\n\n');
+
 /** Put a phase's cards on the board and make it active; the PM is told to hand them out. */
 async function start(ctx: any, phase: any) {
   const draft: DraftCard[] = phase.props.draft ?? [];
   const made: string[] = [];
   for (const c of draft) {
-    const description = [c.what, c.agent ? `Suggested: ${c.agent}` : ''].filter(Boolean).join('\n\n');
+    const description = describe(c);
     const criteria = criteriaOf(c).map((text) => ({ text, done: false }));
-    const card = await ctx.host.save({ collection: 'cards', props: { title: c.title, workspace: phase.props.workspace, lane: 'queued', phase: phase.id, size: c.size, order: Date.now() + made.length, ...(c.vertical ?? phase.props.vertical ? { vertical: c.vertical ?? phase.props.vertical } : {}), ...(description ? { description } : {}), ...(criteria.length ? { criteria } : {}) } });
+    const card = await ctx.host.save({ collection: 'cards', props: { title: c.title, workspace: phase.props.workspace, lane: 'queued', phase: phase.id, size: c.size, order: Date.now() + made.length, ...(c.vertical ?? phase.props.vertical ? { vertical: c.vertical ?? phase.props.vertical } : {}), ...(description ? { description } : {}), ...(criteria.length ? { criteria } : {}), ...(c.kind ? { kind: c.kind } : {}) } });
     made.push(card.id);
   }
   await ctx.host.save({ collection: 'phases', id: phase.id, props: { ...phase.props, status: 'active', started: now() }, ifHash: phase.hash });
@@ -301,11 +333,12 @@ export default {
         const size = String(p?.size ?? '').toUpperCase() as Size;
         if (!SIZES.includes(size)) fail(`${title}: size must be one of ${SIZES.join(', ')}`);
         if (s.scale[size] > s.scale[s.maxCard]) fail(`${title} is ${size}: the largest card allowed is ${s.maxCard}`);
-        return { title, size, what: str(p.what), criteria: criteriaOf(p) };
+        const criteria = criteriaOf(p);
+        return { title, size, ...briefOf(p, title, criteria), criteria };
       });
       const made: string[] = [];
       for (const p of parts) {
-        const x = await ctx.host.save({ collection: 'cards', props: { title: p.title, workspace, lane: 'queued', parent: card.id, size: p.size, order: Date.now() + made.length, ...(card.props.phase ? { phase: card.props.phase } : {}), ...(card.props.vertical ? { vertical: card.props.vertical } : {}), ...(p.what ? { description: p.what } : {}), ...(p.criteria.length ? { criteria: p.criteria.map((text: string) => ({ text, done: false })) } : {}) } });
+        const x = await ctx.host.save({ collection: 'cards', props: { title: p.title, workspace, lane: 'queued', parent: card.id, size: p.size, order: Date.now() + made.length, ...(card.props.phase ? { phase: card.props.phase } : {}), ...(card.props.vertical ? { vertical: card.props.vertical } : {}), description: describe(p), ...(p.criteria.length ? { criteria: p.criteria.map((text: string) => ({ text, done: false })) } : {}), ...(p.kind ? { kind: p.kind } : {}) } });
         made.push(x.id);
       }
       return { parts: made };

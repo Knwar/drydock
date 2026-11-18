@@ -1,12 +1,80 @@
 {
   "type": "object",
-  "required": ["card", "into"],
+  "required": [
+    "card",
+    "into"
+  ],
   "properties": {
-    "card": { "type": "string", "description": "The card's id" },
+    "card": {
+      "type": "string",
+      "description": "The card's id"
+    },
     "into": {
       "type": "array",
       "minItems": 2,
-      "items": { "type": "object", "required": ["title", "size"], "properties": { "title": { "type": "string" }, "what": { "type": "string" }, "criteria": { "type": "array", "items": { "type": "string" } }, "size": { "type": "string", "enum": ["XS", "S", "M", "L", "XL"] } } }
+      "items": {
+        "type": "object",
+        "required": [
+          "title",
+          "size",
+          "what",
+          "where",
+          "verify",
+          "criteria"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string",
+            "description": "What to do and why, in a sentence or more: it is most of what the agent who picks the card up is told"
+          },
+          "criteria": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "XS",
+              "S",
+              "M",
+              "L",
+              "XL"
+            ]
+          },
+          "where": {
+            "type": "string",
+            "description": "Where the work is: the files, folders or part of the app, or the tech spec section"
+          },
+          "verify": {
+            "type": "string",
+            "description": "How to check it is done: the tests or commands to run, or what to look at"
+          },
+          "outOfScope": {
+            "type": "string",
+            "description": "What it leaves alone, when that isn't obvious"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "feature",
+              "bug",
+              "chore",
+              "spike"
+            ],
+            "description": "A bug must say how it shows itself (repro); its worker records a failing test, which Drydock runs before and after the fix"
+          },
+          "repro": {
+            "type": "string",
+            "description": "For a bug: how it shows itself (the steps, or the command that fails)"
+          }
+        }
+      }
     }
   }
 }

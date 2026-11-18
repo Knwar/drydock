@@ -28,6 +28,15 @@ The defaults are in **Settings › Planning**; a workspace can set its own on it
 - The PM plans each card with its criteria as a list (`criteria: [...]`; a single `done` line is still taken).
 - The agent working on a card is told its description and criteria (Board adds them to the run with `agent.run.before`) and ticks each with `board.check` as it is met; it may untick one that does not hold, and so may the reviewer or the user. `board.check` does not ask the user: ticking is progress, not content. Only agents on that card tick it; an agent cannot tick by saving the card.
 - A card with criteria not met is not done: agents cannot move it there (`board.move` or saving its lane); the user can, by saying so (`force`; the board asks first).
+
+## Cards that say enough, and work that proves itself (Board 0.13, Plan 0.5; 18 Nov 2026)
+
+- **A card's brief is most of what its worker is told**, so the plan tool refuses a thin one: every card says what to do and why (`what`, a sentence or more), where the work is (`where`: files, folders, part of the app, the spec section), how to check it (`verify`), and at least one acceptance criterion; `outOfScope` when it isn't obvious. They become its description. `plan.split_card` asks the same of each part.
+- **What every card's run is told besides** (Board, `agent.run.before`), so cards don't repeat it: its phase's goal and the other cards in the phase with their lanes, and the workspace's checks (or that there are none, so the worker runs the tests itself and says what it ran).
+- **Evidence on every tick:** an agent ticking a criterion with `board.check` gives `evidence`, the command it ran and what that showed, or the file and line; without it the tick is refused. The evidence shows under the criterion on the card, and the reviewer is told to send back a tick its evidence doesn't show.
+- **Bugs prove their fix:** a card of `kind: bug` (a plan's bug card says how it shows itself, `repro`) is not submitted until its worker records a reproduction with `board.repro`: the test command, and the test files the branch adds. Drydock runs it on the card's branch, where it must pass, and on the target branch with those test files, where it must fail; either not holding sends the work back, whatever the workspace's gate (`host/src/changes.ts`).
+- **Checks set up:** until a workspace under way has saved its checks (or saved none), Needs you says nothing verifies the agents' changes, the reviewer is told no checks ran, and the review card says "nothing checks this change".
+- Not added: debugging or verification skills for agents. As instructions alone nothing would enforce them; the rules above are checked by Drydock instead.
 - Tests: `test/criteria.test.ts`.
 
 ## What the core gained for it

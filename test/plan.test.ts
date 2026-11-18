@@ -58,6 +58,15 @@ describe('sizing', () => {
     await idle();
   });
 
+  it('a card must say what and why, where, and how to check it; a bug, how it shows itself', async () => {
+    await d.client.call('workspaces.send', { id: ws, text: 'plan-thin' });
+    const a = await answered(/Thin:[\s\S]*Thin:[\s\S]*Thin:/);
+    assert.match(a.text!, /Thin: Booking page: say where the work is \(where\)/);
+    assert.match(a.text!, /Thin: Booking page: say what to do and why \(what\)/);
+    assert.match(a.text!, /Thin: Slots overlap is a bug: say how it shows itself \(repro\)/);
+    await idle();
+  });
+
   it('the defaults change in Settings; a workspace can keep its own', async () => {
     await tool('save_settings', { scale: { XS: 1, S: 2, M: 3, L: 5, XL: 8 }, maxCard: 'S', phaseCap: 20, parallel: true });
     await d.client.call('workspaces.send', { id: ws, text: 'plan-it' });
@@ -90,7 +99,7 @@ describe('a plan', () => {
     const foundations = (await phases())[0];
     const cards = await cardsOf(foundations.id);
     assert.deepEqual(cards.map((c) => [c.props.title, c.props.size, c.props.lane]).sort(), [['Booking data model', 'M', 'queued'], ['Stack and hosting', 'S', 'queued']]);
-    assert.equal(cards[0].props.description, `Build ${String(cards[0].props.title).toLowerCase()}.`);
+    assert.equal(cards[0].props.description, `Build ${String(cards[0].props.title).toLowerCase()}, so that the garage can take bookings online.\n\n**Where:** src/\n\n**Verify:** npm test`);
     assert.deepEqual(cards[0].props.criteria, [{ text: 'tests pass', done: false }, { text: 'it works', done: false }], 'its criteria, and the single "done" line plans had before');
     assert.equal(cards[0].props.progress, '0/2');
     await answered(/Plan: Foundations has started: 2 cards are queued on the board/);

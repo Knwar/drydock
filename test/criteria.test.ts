@@ -53,12 +53,14 @@ describe('acceptance criteria', () => {
 
   it('the agent on the card is told them, and ticks them with board.check', async () => {
     await d.client.call('scopes.assign', { scope: `cards/${card}`, profile: ids.Dev, role: 'worker' });
-    await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: 'card-brief check:2' });
+    await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: 'card-brief check-bare:1 check:2' });
     const a = await answered(`cards/${card}`, /Checked:/);
+    assert.match(a.text!, /Checked bare: .*say how you checked it \(evidence\)/);
+    assert.match(a.text!, /This workspace runs no checks on submitted work/);
     assert.match(a.text!, /Brief: <context source="board">\nThe card: Booking form[\s\S]*Description:\nWhy Booking form\.[\s\S]*Acceptance criteria \(0\/2 met\):\n1\. \[ \] Shows the free slots\n2\. \[ \] Sends a confirmation email/);
     assert.match(a.text!, /Checked: \{"card":"[^"]+","item":2,"done":true,"progress":"1\/2","open":1\}/);
     const c = await get(card);
-    assert.deepEqual([(c.props.criteria as any[])[1].done, (c.props.criteria as any[])[1].by, c.props.progress], [true, 'Dev', '1/2']);
+    assert.deepEqual([(c.props.criteria as any[])[1].done, (c.props.criteria as any[])[1].by, (c.props.criteria as any[])[1].evidence, c.props.progress], [true, 'Dev', 'ran npm test: booking.test.ts, 12 passing', '1/2']);
     await idle();
   });
 

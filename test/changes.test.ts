@@ -197,6 +197,11 @@ describe('checks on every version', () => {
     assert.deepEqual(await d.client.call('workspaces.suggestChecks', { id: project }), { setup: 'npm install', checks: [{ name: 'Lint', command: 'npm run lint' }, { name: 'Tests', command: 'npm run test' }], gate: 'block' });
     assert.deepEqual((await d.client.call('workspaces.checks', { id: project })).checks, [], 'only suggested');
     execFileSync('rm', [join(repo, 'package.json')]);
+    // a Flutter app
+    writeFileSync(join(repo, 'pubspec.yaml'), 'name: app\ndependencies:\n  flutter:\n    sdk: flutter\n');
+    mkdirSync(join(repo, 'test'));
+    assert.deepEqual(await d.client.call('workspaces.suggestChecks', { id: project }), { setup: 'flutter pub get', checks: [{ name: 'Analyze', command: 'flutter analyze' }, { name: 'Tests', command: 'flutter test' }], gate: 'block' });
+    execFileSync('rm', ['-r', join(repo, 'pubspec.yaml'), join(repo, 'test')]);
   });
 
   it('a version that fails a check goes back to its worker with the output; one that passes goes on; approving waits for them', async () => {
@@ -224,6 +229,44 @@ describe('checks on every version', () => {
     assert.equal((ready.props.checks as { status: string }).status, 'failed');
     await d.client.call('changes.approve', { ids: [ready.id] });
     await d.client.call('workspaces.setChecks', { id: project, setup: null, checks: [], gate: 'block' });
+    await idle();
+  });
+});
+
+describe('a bug is fixed when its reproduction proves it', () => {
+  const bug = async (title: string) => (await d.client.call('entities.save', { collection: 'cards', props: { title, workspace: project, lane: 'queued', kind: 'bug' } })).id;
+  const settled = (c: string, status: string) => until(async () => ((await setOf(c))?.props.status === status ? setOf(c) : null), 30_000, `${status}`);
+
+  it('no reproduction, no submit', async () => {
+    const c = await bug('Slots double-booked');
+    await d.client.call('scopes.assign', { scope: `cards/${c}`, profile: ids.Dev, role: 'worker' });
+    await d.client.call('scopes.say', { scope: `cards/${c}`, to: ids.Dev, text: 'write:slots.txt=fixed submit: Fixed the double booking' });
+    const said = await until(async () => (await feed(`cards/${c}`)).find((p) => /Submitted:/.test(p.text ?? '')), 30_000, 'the refusal');
+    assert.match(said.text!, /this card is a bug: reproduce it first/);
+    await idle();
+  });
+
+  it('it must fail on main and pass with the fix: then it goes on', async () => {
+    const c = await bug('Hours shown in UTC');
+    await d.client.call('tools.call', { tool: 'board.repro', args: { card: c, command: 'test "$(cat hours.txt 2>/dev/null)" = local' } });
+    await d.client.call('scopes.assign', { scope: `cards/${c}`, profile: ids.Dev, role: 'worker' });
+    await d.client.call('scopes.say', { scope: `cards/${c}`, to: ids.Dev, text: 'write:hours.txt=local submit: Hours in local time' });
+    const ready = await settled(c, 'ready');
+    const run = ready.props.checks as { results: { name: string; ok: boolean }[] };
+    assert.deepEqual(run.results.map((r) => [r.name, r.ok]), [['Reproduction passes with the fix', true], ['Reproduction fails on main', true]]);
+    await d.client.call('changes.approve', { ids: [ready.id] });
+    await idle();
+  });
+
+  it('a reproduction that passes on main too doesn’t show the bug: it goes back', async () => {
+    const c = await bug('Logo too small');
+    await d.client.call('tools.call', { tool: 'board.repro', args: { card: c, command: 'true' } });
+    await d.client.call('scopes.assign', { scope: `cards/${c}`, profile: ids.Dev, role: 'worker' });
+    await d.client.call('scopes.say', { scope: `cards/${c}`, to: ids.Dev, text: 'write:logo.txt=big submit: Bigger logo' });
+    const back = await settled(c, 'changes_requested');
+    const run = back.props.checks as { results: { name: string; ok: boolean; output: string }[] };
+    assert.deepEqual(run.results.map((r) => [r.name, r.ok]), [['Reproduction passes with the fix', true], ['Reproduction fails on main', false]]);
+    assert.match(run.results[1].output, /passes on main too: the test doesn't show the bug/);
     await idle();
   });
 });

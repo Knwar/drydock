@@ -76,6 +76,8 @@ Agreed with the user on 16 Nov 2026; all six steps built the same day. Drydock a
   - warn-only lets a failure through, marked.
 - A change set's status is `checking` while its checks run (`workspaces.checks`, `setChecks`, `suggestChecks`). What a check or the setup writes into the worktree is committed with the next version unless git ignores it (`node_modules/` usually is).
 
+A bug card's reproduction runs with the checks (18 Nov 2026): it must pass on the card's branch and fail on the target (in a worktree of its own, with the test files the branch adds); see `docs/plan.md`, "Cards that say enough, and work that proves itself".
+
 ### Step 3 (G3): branches kept fresh, conflicts early (built)
 
 - [x] On submit, and whenever something lands, every open change set of the repository is checked against its target (`merge-tree`): how far behind, and which files conflict, kept on the change set.

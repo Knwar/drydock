@@ -12,7 +12,8 @@
 // A comment goes back to the same worker (the lead is told), and the next
 // version shows what changed since the comment. Approving can be undone.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
 import { newId } from './files.js';
@@ -288,12 +289,47 @@ export class Changes {
     const reviewer = scopes.assignmentsOf(scope).find((a) => (a.props.role === 'reviewer' || a.props.role === 'senior') && a.props.profile !== worker);
     // the workspace's checks run first, on the code as submitted; then the reviewer, or the user
     const checks = dir ? this.checksOf(scope) : null;
-    const status = checks ? 'checking' : reviewer ? 'in_review' : 'ready';
+    // a bug is fixed when its reproduction fails without the fix and passes with it: Drydock runs it both ways
+    const repro = dir ? this.reproOf(scope) : null;
+    if (repro === 'missing') throw new ChangeError('this card is a bug: reproduce it first. Write a test that fails because of the bug, record it with board.repro (the command, and the test files), fix the bug, then submit');
+    const status = checks || repro ? 'checking' : reviewer ? 'in_review' : 'ready';
     cs = this.save(cs, { items, version, status, summary, worker, versions: [...((cs.props.versions as Version[]) ?? []), { version, commit: head, summary, at: new Date().toISOString() }], ...(checks ? { checks: { version, status: 'running', results: [], at: new Date().toISOString() } satisfies ChecksRun } : {}) });
     this.d.home().post(scope, { author: `agent:${worker}`, authorName: this.name(worker), kind: 'card', summary: `v${version}: ${summary.split('\n')[0]}`, card: { package: null, kind: 'change', data: { changeset: cs.id, version } }, follows: `changesets/${cs.id}`, session: s!.id });
-    if (checks) void this.runChecks(cs.id, dir!, version, checks).catch((e) => this.d.log('checks failed to run', { changeset: cs.id, error: String(e) }));
+    if (checks || repro) void this.runChecks(cs.id, dir!, version, checks ?? { setup: null, checks: [], gate: 'block' }, repro ? { ...repro, repo: String(cs.props.repo), target: String(cs.props.target ?? this.targetOf(scope, String(cs.props.repo))) } : null).catch((e) => this.d.log('checks failed to run', { changeset: cs.id, error: String(e) }));
     else this.route(cs);
     return { id: cs.id, version, status };
+  }
+
+  /** A bug card's reproduction: its command and the test files it runs; 'missing' when the bug has none yet; null for other work. */
+  private reproOf(scope: string): { command: string; files: string[] } | 'missing' | null {
+    if (!scope.startsWith('cards/')) return null;
+    const card = this.d.store.index.get('cards', scope.slice('cards/'.length));
+    if (card?.props.kind !== 'bug') return null;
+    const r = card.props.repro as { command?: unknown; files?: unknown } | undefined;
+    return typeof r?.command === 'string' && r.command.trim() ? { command: r.command, files: Array.isArray(r.files) ? r.files.map(String) : [] } : 'missing';
+  }
+
+  /** The reproduction on the target branch, with the fix's test files: in a worktree of its own, set up as the checks are. */
+  private async reproWithout(r: { command: string; files: string[]; repo: string; target: string }, fixed: string, setup: string | null): Promise<{ ok: boolean; ms: number; output: string }> {
+    const tmp = mkdtempSync(join(tmpdir(), 'drydock-repro-'));
+    try {
+      git(r.repo, ['worktree', 'add', '-q', '--detach', tmp, r.target]);
+      if (r.files.length) run(tmp, ['checkout', fixed, '--', ...r.files]);
+      if (setup) {
+        const s = await sh(setup, tmp);
+        if (!s.ok) return { ...s, ok: true, output: `The setup failed on ${r.target}, so the reproduction couldn't run there:\n${s.output}` };
+      }
+      return await sh(r.command, tmp);
+    } catch (e) {
+      return { ok: true, ms: 0, output: `The reproduction couldn't be put on ${r.target}: ${(e as Error).message}` };
+    } finally {
+      try {
+        git(r.repo, ['worktree', 'remove', '--force', tmp]);
+      } catch {
+        // gone already
+      }
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }
 
   /** The workspace's checks, when it has any. */
@@ -309,7 +345,10 @@ export class Changes {
     const scopes = this.d.scopes();
     const reviewer = scopes.assignmentsOf(scope).find((a) => (a.props.role === 'reviewer' || a.props.role === 'senior') && a.props.profile !== worker);
     const run = cs.props.checks as ChecksRun | undefined;
-    const checked = run && run.version === cs.props.version ? ` Checks: ${run.results.map((r) => `${r.name} ${r.ok ? 'passed' : 'FAILED'}`).join(', ')}.${run.status === 'failed' ? ` The failures (the workspace only warns on them):\n${run.results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.output.slice(-800)}`).join('\n')}` : ''}` : '';
+    const checked =
+      run && run.version === cs.props.version
+        ? ` Checks: ${run.results.map((r) => `${r.name} ${r.ok ? 'passed' : 'FAILED'}`).join(', ')}.${run.status === 'failed' ? ` The failures (the workspace only warns on them):\n${run.results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.output.slice(-800)}`).join('\n')}` : ''}`
+        : ' No checks ran: this workspace has none set up, so nothing has verified this change but you. Run the tests that cover it before you approve, and send back any criterion whose evidence doesn’t show it.';
     if (reviewer) {
       cs = this.save(cs, { status: 'in_review' });
       scopes.wake(String(reviewer.props.profile), scope, `${cs.props.pr ? 'The user' : this.name(worker)} submitted v${cs.props.version} of ${this.titleOf(cs)} for your review: ${cs.props.summary}.${checked} Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: approve it for the user, or send it back with comments.`, true);
@@ -321,7 +360,7 @@ export class Changes {
    * per worktree). Passed: it goes on. Failed: back to the worker with the output
    * when the workspace blocks on failures, else on, marked.
    */
-  private async runChecks(id: string, dir: string, version: number, c: ChecksSettings): Promise<void> {
+  private async runChecks(id: string, dir: string, version: number, c: ChecksSettings, repro: { command: string; files: string[]; repo: string; target: string } | null = null): Promise<void> {
     const results: ChecksRun['results'] = [];
     const current = () => {
       const cs = this.d.store.index.get('changesets', id);
@@ -343,11 +382,21 @@ export class Changes {
         results.push({ name: check.name, command: check.command, ...(await sh(check.command, dir)) });
         record('running');
       }
+    // a bug: its reproduction passes with the fix, and fails on the target without it
+    if (repro && !results.some((r) => r.name === 'setup') && current()) {
+      const fixed = git(dir, ['rev-parse', 'HEAD']);
+      const after = await sh(repro.command, dir);
+      results.push({ name: 'Reproduction passes with the fix', command: repro.command, ...after });
+      record('running');
+      const before = await this.reproWithout(repro, fixed, c.setup);
+      results.push({ name: `Reproduction fails on ${repro.target}`, command: repro.command, ok: !before.ok, ms: before.ms, output: before.ok ? `It passes on ${repro.target} too: the test doesn't show the bug.\n${before.output}` : before.output });
+    }
     const failed = results.filter((r) => !r.ok);
     cs = record(failed.length ? 'failed' : 'passed');
     if (!cs) return;
     const scope = String(cs.props.scope);
-    if (failed.length && c.gate === 'block') {
+    // a reproduction that doesn't hold always sends it back: it is the proof of the fix, whatever the workspace's gate
+    if (failed.length && (c.gate === 'block' || failed.some((r) => r.name.startsWith('Reproduction')))) {
       this.save(cs, { status: 'changes_requested' });
       this.d.home().post(scope, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `Checks failed on v${version}: ${failed.map((r) => r.name).join(', ')}` });
       if (cs.props.worker) this.d.scopes().wake(String(cs.props.worker), scope, `The checks failed on v${version}:\n${failed.map((r) => `${r.name} (\`${r.command}\`):\n${r.output.slice(-1500)}`).join('\n\n')}\n\nFix it, then \`submit\` again.`, true);

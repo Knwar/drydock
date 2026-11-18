@@ -134,14 +134,19 @@ agent({ name: 'fake' })
       return { stopReason: 'end_turn' };
     }
     // on a card: what Board told it (card-brief), tick or untick criteria (check:2, uncheck:1), try to tick by saving the card, or finish it
-    if (/(card-brief|check:\d|tick-by-save|finish-card)/.test(said)) {
+    if (/(card-brief|check:\d|check-bare:\d|tick-by-save|finish-card)/.test(said)) {
       const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
       const scope = (await drydock('profiles.me', {})).profile?.scope as string;
       const id = scope?.slice('cards/'.length);
       if (said.includes('card-brief')) await say(`\nBrief: ${texts.slice(0, -1).find((t) => t.includes('Acceptance criteria')) ?? 'none'}`);
       for (const m of said.matchAll(/(un)?check:(\d+)(?:@(\w+))?/g)) {
-        const r = await tool('board.check', { item: Number(m[2]), done: !m[1], ...(m[3] ? { card: m[3] } : {}) });
+        const r = await tool('board.check', { item: Number(m[2]), done: !m[1], ...(m[1] ? {} : { evidence: 'ran npm test: booking.test.ts, 12 passing' }), ...(m[3] ? { card: m[3] } : {}) });
         await say(`\nChecked: ${r.error ?? JSON.stringify(r.result)}`);
+      }
+      // check-bare:<n>: tick with no evidence (refused)
+      for (const m of said.matchAll(/check-bare:(\d+)/g)) {
+        const r = await tool('board.check', { item: Number(m[1]) });
+        await say(`\nChecked bare: ${r.error ?? JSON.stringify(r.result)}`);
       }
       if (said.includes('tick-by-save')) {
         const c = await drydock('entities.get', { collection: 'cards', id });
@@ -231,9 +236,9 @@ agent({ name: 'fake' })
       }
     }
     // a workspace's PM: the Brief, the team, verticals (words_with_underscores become spaces)
-    if (said.includes('The user says:') && /(brief:|submit-brief|propose-team|propose-vertical:|propose-workspace:|vertical-team:|lead-member|plan-it|plan-too-big|plan-revise|split:|approve-own-plan)/.test(said)) {
+    if (said.includes('The user says:') && /(brief:|submit-brief|propose-team|propose-vertical:|propose-workspace:|vertical-team:|lead-member|plan-it|plan-too-big|plan-thin|plan-revise|split:|approve-own-plan)/.test(said)) {
       const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
-      const card = (title: string, size: string, vertical?: string) => ({ title, size, what: `Build ${title.toLowerCase()}.`, criteria: ['tests pass'], done: 'it works', ...(vertical ? { vertical } : {}) });
+      const card = (title: string, size: string, vertical?: string) => ({ title, size, what: `Build ${title.toLowerCase()}, so that the garage can take bookings online.`, where: 'src/', verify: 'npm test', criteria: ['tests pass'], done: 'it works', ...(vertical ? { vertical } : {}) });
       if (said.includes('plan-it') || said.includes('plan-too-big')) {
         const big = said.includes('plan-too-big');
         const r = await tool('plan.propose', {
@@ -246,6 +251,13 @@ agent({ name: 'fake' })
           ],
         });
         await say(`\nPlanned: ${r.error ?? JSON.stringify(r.result)}`);
+      }
+      // plan-thin: cards that say too little (no where, a one-word what, a bug with no repro)
+      if (said.includes('plan-thin')) {
+        for (const c of [{ ...card('Booking page', 'S'), where: undefined }, { ...card('Booking page', 'S'), what: 'Build it.' }, { ...card('Slots overlap', 'S'), kind: 'bug' }]) {
+          const r = await tool('plan.propose', { title: 'Thin', phases: [{ key: 't', name: 'Thin', goal: 'Something works.', cards: [c] }] });
+          await say(`\nThin: ${r.error ?? 'accepted'}`);
+        }
       }
       if (said.includes('plan-revise')) {
         const r = await tool('plan.revise', { title: 'Reminders first', why: 'The garage wants reminders sooner.', phases: [{ key: 'reminders2', name: 'Reminders', goal: 'Customers get a reminder.', dependsOn: ['foundations'], cards: [card('Send the SMS', 'S')] }] });

@@ -69,6 +69,16 @@
     "laneSince": {
       "type": "text",
       "description": "When it entered its lane (ISO), kept by Board: how long it has been there"
+    },
+    "kind": {
+      "type": "select",
+      "options": [
+        "feature",
+        "bug",
+        "chore",
+        "spike"
+      ],
+      "description": "What kind of work: a bug needs a reproduction (board.repro) that fails before the fix and passes after"
     }
   }
 }

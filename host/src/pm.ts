@@ -244,6 +244,8 @@ export class Pm {
       const approved = posts.filter((p) => p.props.kind === 'line' && p.props.text === 'Approved the Brief').at(-1);
       items.push({ text: `${pmName} proposes the first team for the approved Brief`, waiting: 'agent', agent: pmName, scope: home, ...(approved ? { since: String(approved.props.at) } : {}), source: 'core' });
     }
+    // nothing verifies agents' changes until the workspace has checks: the user sets them up (or saves none, for work that has nothing to run)
+    if (phase === 'active' && typeof w.props.folder === 'string' && (w.props.git as { checks?: unknown } | undefined)?.checks === undefined) items.push({ text: 'No checks are set up, so nothing verifies the agents’ changes: set them up in Code (Drydock suggests them from the project), or save none', waiting: 'you', href: `workspaces/${wsId}/code`, source: 'core' });
     for (const c of this.d.store.index.query('changesets', { workspace: home }, 500)) {
       const card = scopes.title(String(c.props.scope));
       if (c.props.status === 'ready') items.push({ text: `Changes on “${card}” are ready for your review`, waiting: 'you', href: `pr/${c.id}`, source: 'core' });

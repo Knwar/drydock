@@ -251,7 +251,7 @@ export class Workspaces {
 
   /**
    * Checks the project suggests, read from its files: package.json scripts, a
-   * Makefile, Python, Rust, Go. Only suggested: nothing runs until the user saves it.
+   * Makefile, Python, Rust, Go, Flutter and Dart. Only suggested: nothing runs until the user saves it.
    */
   suggestChecks(id: string): ChecksSettings {
     const folder = this.get(id).props.folder;
@@ -279,6 +279,13 @@ export class Workspaces {
     if ((has('pyproject.toml') || has('pytest.ini') || has('setup.py')) && !out.checks.some((c) => c.name === 'Tests')) out.checks.push({ name: 'Tests', command: 'python -m pytest -q' });
     if (has('Cargo.toml')) out.checks.push({ name: 'Rust tests', command: 'cargo test --quiet' });
     if (has('go.mod')) out.checks.push({ name: 'Go tests', command: 'go test ./...' });
+    if (has('pubspec.yaml')) {
+      // Flutter when it depends on the Flutter SDK, else plain Dart
+      const tool = /^\s*flutter:\s*\n\s*sdk:\s*flutter/m.test(read('pubspec.yaml')) ? 'flutter' : 'dart';
+      out.setup ??= `${tool} pub get`;
+      out.checks.push({ name: 'Analyze', command: `${tool} analyze` });
+      if (has('test')) out.checks.push({ name: 'Tests', command: `${tool} test` });
+    }
     return out;
   }
 

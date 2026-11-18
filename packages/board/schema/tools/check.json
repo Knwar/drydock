@@ -1,9 +1,26 @@
 {
   "type": "object",
-  "required": ["item"],
+  "required": [
+    "item"
+  ],
   "properties": {
-    "card": { "type": "string", "description": "The card's id (by default the card you are working on)" },
-    "item": { "type": "integer", "minimum": 1, "description": "The criterion's number, from 1" },
-    "done": { "type": "boolean", "default": true, "description": "true when it is met; false to untick one that does not hold" }
+    "card": {
+      "type": "string",
+      "description": "The card's id (by default the card you are working on)"
+    },
+    "item": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The criterion's number, from 1"
+    },
+    "done": {
+      "type": "boolean",
+      "default": true,
+      "description": "true when it is met; false to untick one that does not hold"
+    },
+    "evidence": {
+      "type": "string",
+      "description": "How you checked it: the command you ran and what it showed (a line of output), or the file and line that shows it. Required when an agent ticks one."
+    }
   }
 }
