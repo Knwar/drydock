@@ -59,6 +59,9 @@ activation:
     assert.deepEqual(m.ui, [], 'no contributions unless declared');
     assert.equal(Manifest.safeParse({ ...m, hooks: [{ point: 'x', timeout_ms: 5000 }] }).success, false, 'filters cap at 2 s');
     assert.equal(Manifest.safeParse({ ...m, tools: [{ name: 'move_card' }] }).success, false, 'tools are namespaced');
+    const tab = { slot: 'workspace.tabs', id: 'roadmap', label: 'Roadmap', view: { kind: 'iframe', source: 'ui/r.html' } };
+    assert.equal(Manifest.parse({ ...m, ui: [{ ...tab, place: 'board' }] }).ui[0].place, 'board', 'a workspace page may name the place it belongs to');
+    assert.equal(Manifest.safeParse({ ...m, ui: [{ ...tab, place: 'sidebar' }] }).success, false, 'only board, docs or code');
   });
 
   it('ids are file name stems and map to paths', () => {

@@ -1,9 +1,10 @@
 // A workspace's overview: where the work is (Brief → Tech spec → Plan →
 // Build → Review → Ship), what needs you with its action at hand, who is at
-// work, what changed today, and the PM docked beside it. (Packages' sections
-// in workspace.overview.cards are settings, and stay in Workspace settings.)
+// work, what changed today, packages' summaries (workspace.widgets), and the
+// PM docked beside it.
 import type { ActivityRun, Entity, StatusItem } from '@drydock/sdk';
 import { useState } from 'react';
+import { View } from '../components/Catalog';
 import { LiveReplies, useLiveRuns } from '../components/LiveReply';
 import { api, message, useQuery } from '../lib/api';
 import { useFeed } from '../lib/feed';
@@ -32,6 +33,7 @@ export function WorkspaceOverview({ ws }: { ws: Entity }) {
 
   const a = activity.data;
   const you = a?.items.filter((i) => i.waiting === 'you') ?? [];
+  const widgets = inSlot(ui.data, 'workspace.widgets');
   const steps = lifecycle(ws, state.data?.brief ?? '', specs.data ?? [], phases.data ?? [], cards.data ?? [], you, id, tab);
 
   return (
@@ -56,6 +58,17 @@ export function WorkspaceOverview({ ws }: { ws: Entity }) {
           {you.map((i, n) => <NeedsYou key={n} item={i} ws={id} onError={setError} />)}
           {error && <div className="error">{error}</div>}
         </section>
+
+        {widgets.length > 0 && (
+          <div className="ov-two">
+            {widgets.map((p) => (
+              <section key={`${p.package}:${p.id}`} className="card ov-widget" aria-label={`${p.label ?? p.id}, from ${p.package}`}>
+                <div className="ov-src">{p.package}</div>
+                <View pkg={p.package} view={p.view!} context={{ workspace: id }} />
+              </section>
+            ))}
+          </div>
+        )}
 
         <div className="ov-two">
           <section className="card ov-list" aria-labelledby="ov-work">

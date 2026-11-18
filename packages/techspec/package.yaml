@@ -13,7 +13,7 @@
 # reviewer handed the spec without its memory; and when a phase is done, a
 # fresh reviewer lists where the code drifted from the spec.
 name: techspec
-version: 0.3.0
+version: 0.4.0
 description: Technical specs and their decisions, written by the architect, reviewed, and approved before work is planned.
 hostApi: ">=0.1 <1"
 
@@ -101,7 +101,9 @@ ui:
   # a workspace's specs: the section shows once one is started there
   - slot: workspace.tabs
     id: specs
-    label: Tech spec
+    # documents: in the workspace's Docs, beside the Brief
+    label: Tech specs
+    place: docs
     order: 12
     view: { kind: catalog, source: ui/ws-specs.json }
     list:

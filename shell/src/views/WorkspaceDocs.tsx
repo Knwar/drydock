@@ -1,6 +1,6 @@
-// A workspace's documents in one place: the Brief and the tech specs (each
-// with where it stands), and the one picked beside the list, where it is read,
-// approved or sent back.
+// A workspace's documents in one place: the Brief, the tech specs (each with
+// where it stands) and other packages' documents (pages whose place is docs),
+// and the one picked beside the list, where it is read, approved or sent back.
 import type { Entity } from '@drydock/sdk';
 import { View } from '../components/Catalog';
 import { api, useQuery } from '../lib/api';
@@ -20,6 +20,8 @@ export function WorkspaceDocs({ ws, pick }: { ws: Entity; pick?: string }) {
   const state = useQuery(() => api.call('workspaces.state', { id }), [id], ['workspaces']);
   const specs = useQuery(() => api.call('entities.query', { collection: 'specs', where: { workspace: id }, limit: 200 }).catch(() => [] as Entity[]), [id], ['specs']);
   const specTab = inSlot(ui.data, 'workspace.tabs').find((p) => p.package === 'techspec' && p.id === 'specs');
+  // other packages' documents: their pages that name Docs as their place
+  const others = inSlot(ui.data, 'workspace.tabs').filter((p) => p.place === 'docs' && p !== specTab);
   const list = (specs.data ?? []).filter((s) => s.props.status !== 'dropped').sort((a, b) => b.updatedAt - a.updatedAt);
   const brief = state.data?.brief.trim() ?? '';
   const open = pick ?? 'brief';
@@ -44,11 +46,14 @@ export function WorkspaceDocs({ ws, pick }: { ws: Entity; pick?: string }) {
             {row('specs', 'All tech specs, and starting one', null)}
           </>
         )}
+        {others.length > 0 && <h3 className="ib-sub">From packages</h3>}
+        {others.map((p) => row(`page:${p.package}.${p.id}`, p.label ?? p.id, null, p.package))}
       </section>
       <section className="ib-detail" aria-label="The document">
         {open === 'brief' && <div className="ib-pad"><BriefView id={id} /></div>}
         {open.startsWith('spec:') && <PackagePage key={open} pkg="techspec" id="spec" params={[open.slice(5)]} />}
         {open === 'specs' && specTab && <div className="ib-pad"><View pkg={specTab.package} view={specTab.view!} context={{ workspace: id }} /></div>}
+        {others.filter((p) => open === `page:${p.package}.${p.id}`).map((p) => <div key={p.id} className="ib-pad"><View pkg={p.package} view={p.view!} context={{ workspace: id }} /></div>)}
       </section>
     </div>
   );

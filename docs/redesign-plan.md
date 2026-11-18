@@ -74,9 +74,9 @@ Each phase is built, checked in the user's running Drydock, and committed before
 - [x] Settings: grouped (Workspace, How work gets done, Code, Danger zone) with an index, each group saying what it holds; packages' sections in the group they are about (git's with Code). A search across settings is still to come
 - Verify: every existing workspace setting is still there, in its group
 
-### R9. Packages in their places
-- [ ] `workspace.tabs` may name a core place (`board`, `docs`, `code`); Plan's page becomes Board's Roadmap, Tech spec's goes in Docs
-- [ ] `workspace.widgets`: a package's summary on Overview (Board's lanes, git's open pull requests), apart from its settings, which `workspace.overview.cards` holds today (renamed `workspace.settings`, the old name kept)
-- [ ] `inbox.items`: packages add what waits on the user; it shows in Needs you and the Inbox
-- [ ] The base-system doc and the package guide (`skills/drydock-package`) describe the nine places
-- Verify: a test package that names `docs` shows in Docs, and its inbox item in the Inbox
+### R9. Packages in their places (built)
+- [x] `workspace.tabs` may name a core place (`place: board | docs | code`); Plan 0.4.0's page is Board's Roadmap, Tech spec 0.4.0's specs are in Docs; Code opens a package's panel in a tab. Plan's and Tech spec's older versions keep these places until upgraded
+- [x] `workspace.widgets`: a package's summary on Overview, labelled with it (Board 0.11.0's cards in progress); `workspace.settings` for settings sections, `workspace.overview.cards` kept as its old name
+- [x] What waits on the user needs no new slot: the `workspace.status` hook (Tech spec's and Plan's items use it) already feeds Needs you and the Inbox
+- [x] The base-system doc and the package guide (`skills/drydock-package`) describe the nine places
+- Verify: the manifest takes `place` (board, docs, code) and refuses others; Board's summary lands in `workspace.widgets`; Plan and Tech spec stay in Board and Docs in the user's Drydock

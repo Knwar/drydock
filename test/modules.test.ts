@@ -35,7 +35,7 @@ describe('modules as packages', () => {
     const ui = await d.client.call('ui.contributions');
     const at = (slot: string) => ui.items.filter((i) => i.slot === slot).map((i) => `${i.package}:${i.id}`);
     assert.deepEqual(at('workspace.tabs'), ['board:board']);
-    assert.deepEqual(at('workspace.overview.cards'), ['board:in-progress']);
+    assert.deepEqual(at('workspace.widgets'), ['board:in-progress'], 'a summary, on the workspace’s Overview');
     assert.ok(ui.slots.some((s) => s.id === 'workspace.tabs' && s.provider === null), 'the core provides it');
   });
 

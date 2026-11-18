@@ -165,12 +165,15 @@ Slots the core provides:
 
 | Slot | Takes | Needs |
 | --- | --- | --- |
-| `shell.sidebar` | a link | `label`, `page`; optional `action` (+ button) and `list` (items under it) |
+| `shell.sidebar` | a link | `label`, `page`; optional `icon`, `action` (+ button) and `list` (items under it); an app in the app rail |
 | `shell.pages` | a view | `view`; shown at `#/p/<package>/<id>` |
 | `shell.commands` | a command in ⌘K | `label`, `action` |
 | `shell.settings` | a view | `view`; a section in Settings |
-| `workspace.tabs` | a view | `label`, `view`; a tab on each workspace's page (the view gets `context.workspace`, its id) |
-| `workspace.overview.cards` | a view | `view`; a card on a workspace's Overview (gets `context.workspace`) |
+| `workspace.tabs` | a view | `label`, `view`; a page of each workspace, under "More from packages" (the view gets `context.workspace`, its id). Add `place: board`, `docs` or `code` when it belongs there instead: a view beside Board, a document in Docs, a panel in Code |
+| `workspace.widgets` | a view | `view`; a short summary on a workspace's Overview (gets `context.workspace`) |
+| `workspace.settings` | a view | `view`; a section of a workspace's settings (gets `context.workspace`) |
+
+What waits on the user (a review, an approval, a question) is not a slot: add it with the `workspace.status` hook, and it shows in the workspace's Overview and Inbox.
 
 Workspaces are built into Drydock: their hooks are the core's (`workspace.create.before`/`.after`, `workspace.archive.before`/`.after`; the payload's `workspace` has `id`, `name`, `description`, `status`, `folder`). Other packages provide slots too; fill them only if you `require` that package.
 

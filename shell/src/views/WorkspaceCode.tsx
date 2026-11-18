@@ -8,6 +8,8 @@ import { useEffect, useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
 import { go } from '../lib/router';
 import { ReviewSheet } from './ReviewSheet';
+import { View } from '../components/Catalog';
+import { inSlot, useUi, type Item } from '../lib/ui';
 import { FileView, FilesTree } from './WorkspaceFiles';
 
 /** The editor a folder opens in: remembered in this browser. */
@@ -37,12 +39,15 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 const OPEN_STATUS = ['ready', 'in_review', 'checking', 'changes_requested', 'open'];
 
 /** What is open in the editor: a change (c:<id>), a file (f:<path>), the branches, your folder, the history. */
-type Open = { kind: 'change'; id: string; title: string } | { kind: 'file'; path: string } | { kind: 'branches' | 'folder' | 'history' };
-const keyOf = (o: Open) => (o.kind === 'change' ? `c:${o.id}` : o.kind === 'file' ? `f:${o.path}` : o.kind);
-const labelOf = (o: Open) => (o.kind === 'change' ? o.title : o.kind === 'file' ? o.path.split('/').pop()! : o.kind === 'branches' ? 'Branches' : o.kind === 'folder' ? 'Your folder' : 'History');
+type Open = { kind: 'change'; id: string; title: string } | { kind: 'file'; path: string } | { kind: 'page'; page: Item } | { kind: 'branches' | 'folder' | 'history' };
+const keyOf = (o: Open) => (o.kind === 'change' ? `c:${o.id}` : o.kind === 'file' ? `f:${o.path}` : o.kind === 'page' ? `p:${o.page.package}.${o.page.id}` : o.kind);
+const labelOf = (o: Open) => (o.kind === 'change' ? o.title : o.kind === 'file' ? o.path.split('/').pop()! : o.kind === 'page' ? (o.page.label ?? o.page.id) : o.kind === 'branches' ? 'Branches' : o.kind === 'folder' ? 'Your folder' : 'History');
 
 export function WorkspaceCode({ id, open }: { id: string; open?: string }) {
   const code = useQuery(() => api.call('workspaces.code', { id }), [id], ['changesets', 'workspaces']);
+  const ui = useUi();
+  // packages' panels: their pages that name Code as their place
+  const panels = inSlot(ui.data, 'workspace.tabs').filter((p) => p.place === 'code');
   const [error, setError] = useState<string | null>(null);
   const [tabs, setTabs] = useState<Open[]>([]);
   const c = code.data;
@@ -50,6 +55,10 @@ export function WorkspaceCode({ id, open }: { id: string; open?: string }) {
   const parse = (key?: string): Open | null => {
     if (!key) return null;
     if (key.startsWith('f:')) return { kind: 'file', path: key.slice(2) };
+    if (key.startsWith('p:')) {
+      const page = panels.find((p) => `${p.package}.${p.id}` === key.slice(2));
+      return page ? { kind: 'page', page } : null;
+    }
     if (key.startsWith('c:')) {
       const b = (c?.branches ?? []).find((x) => x.changeset?.id === key.slice(2));
       return { kind: 'change', id: key.slice(2), title: b?.changeset?.title ?? 'Change' };
@@ -102,6 +111,15 @@ export function WorkspaceCode({ id, open }: { id: string; open?: string }) {
             </button>
           ))}
         </details>
+        {panels.length > 0 && (
+          <details open>
+            <summary>From packages</summary>
+            {panels.map((p) => {
+              const o: Open = { kind: 'page', page: p };
+              return <button key={`${p.package}.${p.id}`} className={`ide-row${on(o) ? ' on' : ''}`} onClick={() => show(o)}><span className="ide-name">{p.label ?? p.id}</span><span className="muted ide-meta">{p.package}</span></button>;
+            })}
+          </details>
+        )}
         <a className="ide-row ide-settings" href={`#/workspaces/${id}/settings`}>Where work lands, and checks · Settings</a>
       </nav>
       <section className="ide-main" aria-label={labelOf(current)}>
@@ -120,6 +138,7 @@ export function WorkspaceCode({ id, open }: { id: string; open?: string }) {
           {current.kind === 'branches' && <div className="ide-pad"><Branches id={id} c={c} setError={setError} /></div>}
           {current.kind === 'history' && <div className="ide-pad"><History c={c} /></div>}
           {current.kind === 'folder' && <div className="ide-pad"><Folder c={c} /></div>}
+          {current.kind === 'page' && <div className="ide-pad"><View pkg={current.page.package} view={current.page.view!} context={{ workspace: id }} /></div>}
         </div>
       </section>
     </div>

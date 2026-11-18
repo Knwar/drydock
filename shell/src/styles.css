@@ -667,3 +667,4 @@ a.ov-row:hover { background: var(--hover); }
 .set-group h2 { margin: 0; font-size: 17px; }
 .set-about { margin: 4px 0 14px; font-size: 13.5px; }
 @media (max-width: 900px) { .set { flex-direction: column; } .set-index { position: static; flex-direction: row; flex-wrap: wrap; } }
+.ov-src { float: right; font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }

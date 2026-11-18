@@ -38,13 +38,16 @@ The core provides these slots:
 
 | Slot | Accepts | Rendered as |
 | --- | --- | --- |
-| `shell.sidebar` | links (`label`, `page`; optional `action` for a + button and `list` for items under it) | a sidebar entry, optionally listing items under its heading |
+| `shell.sidebar` | links (`label`, `page`; optional `icon`, `action` for a + button and `list` for items under it) | an app in the app rail; with `list`, its page has a sidebar listing the items |
 | `shell.pages` | views (`view`; optional `chat`, a scope such as `ideas/{{params.0}}`) | a page at `#/p/<package>/<id>/…`; with `chat`, it fills the window and that scope's conversation shows beside it (answered by the PM of the workspace the scope is in, or the main agent) |
 | `shell.commands` | commands (`label`, `action`) | an entry in ⌘K |
 | `shell.settings` | views | a section on the Settings page |
-| `workspace.tabs` | views (`label`, `view`; optional `list`, a query with `{{workspace}}`) | a section of each workspace (in the sidebar under it); the view gets `context.workspace`. With `list`, the section shows only while the query finds something there |
-| `workspace.overview.cards` | views | a card on a workspace's Settings (and its card in a feed); gets `context.workspace` |
+| `workspace.tabs` | views (`label`, `view`; optional `place`, `list`, a query with `{{workspace}}`) | a page of each workspace, under "More from packages" in its sidebar; with `place` (`board`, `docs`, `code`), part of that place instead: a view beside Board (Plan's Roadmap), a document in Docs (Tech spec's specs), a panel in Code. The view gets `context.workspace`. With `list`, it shows only while the query finds something there |
+| `workspace.widgets` | views | a summary on a workspace's Overview, labelled with the package (Board's cards in progress); gets `context.workspace` |
+| `workspace.settings` | views | a section of a workspace's settings, in the group it is about (git's with Code, the rest with How work gets done); gets `context.workspace`. `workspace.overview.cards` is its old name |
 | `review.panels` | views | a panel on a pull request's page, under its header; gets `context.changeset` (the GitHub and Gitea package's pull request and CI) |
+
+Where a package shows up, then, is one of nine places a person already looks: an app in the rail (`shell.sidebar`, `shell.pages`); part of a workspace's Board, Docs or Code (`workspace.tabs` with `place`); "More from packages" (`workspace.tabs`); a summary on Overview (`workspace.widgets`); what needs the user, in Overview and the Inbox (the `workspace.status` hook); a card in a conversation (`provides.cards`); a panel when reviewing changes (`review.panels`); ⌘K (`shell.commands`); and a settings section (`shell.settings`, `workspace.settings`). See `docs/redesign-plan.md`.
 
 A package's own slots (`provides.slots`) are rendered wherever its views place a `slot` component. For example, a package's page can show `<package>.tabs` as tabs and pass an id to each tab's view, as the core's workspace page does with `workspace.tabs`.
 

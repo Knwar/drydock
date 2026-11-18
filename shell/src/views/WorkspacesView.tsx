@@ -14,7 +14,7 @@ import { api, message, useQuery } from '../lib/api';
 import { useFeed } from '../lib/feed';
 import { FeedFilter, LiveReplies, isDecision, useLiveRuns } from '../components/LiveReply';
 import { go, href } from '../lib/router';
-import { clientFor, inSlot, useUi, type Ui } from '../lib/ui';
+import { clientFor, inSlot, useUi, type Item, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
 import { ChevronsUpDown, Code2, Gauge, Inbox, Users, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban } from 'lucide-react';
 import { fill } from '../lib/template';
@@ -39,9 +39,19 @@ export function lastWorkspace(): string | null {
 
 /** Where a workspace's places sit: its core ones, then what packages add, then its settings. */
 const CORE: Record<string, string> = { overview: 'Overview', inbox: 'Inbox', chat: 'Chat', 'board.board': 'Board', docs: 'Docs', code: 'Code', team: 'Team' };
-/** Pages that are another view of a place: Plan's roadmap is Board's. */
-const VIEW_OF: Record<string, string> = { 'plan.plan': 'board.board', 'techspec.specs': 'docs' };
-const VIEWS: Record<string, { key: string; label: string }[]> = { 'board.board': [{ key: 'board.board', label: 'Board' }, { key: 'plan.plan', label: 'Roadmap' }] };
+/** The place a package's page names (its manifest's place) as the key of that place. */
+const PLACE_KEY: Record<string, string> = { board: 'board.board', docs: 'docs', code: 'code' };
+/** Where Plan's and Tech spec's pages go in their versions from before manifests named a place (until they are upgraded). */
+const BEFORE_PLACE: Record<string, 'board' | 'docs'> = { 'plan.plan': 'board', 'techspec.specs': 'docs' };
+/** Packages' pages that belong to a place (a view of Board, a document in Docs, a panel in Code), and the views each place switches between. */
+export function placesOf(placed: Item[]) {
+  const viewOf: Record<string, string> = {};
+  const placeOf = (p: Item) => p.place ?? BEFORE_PLACE[`${p.package}.${p.id}`];
+  for (const p of placed) if (placeOf(p)) viewOf[`${p.package}.${p.id}`] = PLACE_KEY[placeOf(p)!];
+  const onBoard = placed.filter((p) => placeOf(p) === 'board');
+  const views: Record<string, { key: string; label: string }[]> = onBoard.length ? { 'board.board': [{ key: 'board.board', label: 'Board' }, ...onBoard.map((p) => ({ key: `${p.package}.${p.id}`, label: p.package === 'plan' && p.label === 'Plan' ? 'Roadmap' : (p.label ?? p.id) }))] } : {};
+  return { viewOf, views };
+}
 
 /** The sidebar of the workspace you are in: a switcher, its places with what is going on in each, and the pages packages add. */
 export function WorkspaceSidebar({ route }: { route: string[] }) {
@@ -73,6 +83,7 @@ export function WorkspaceSidebar({ route }: { route: string[] }) {
 }
 
 function WorkspacePlaces({ ws, all, section }: { ws: Entity; all: Entity[]; section: string | null }) {
+  const ui = useUi();
   const sections = useWorkspaceSections(ws.id);
   const activity = useQuery(() => api.call('workspaces.activity', { id: ws.id }), [ws.id], ['sessions', 'posts', 'cards', 'changesets', 'specs', 'workspaces']);
   const cards = useQuery(() => api.call('entities.query', { collection: 'cards', where: { workspace: ws.id }, limit: 1000 }).catch(() => [] as Entity[]), [ws.id], ['cards']);
@@ -85,9 +96,10 @@ function WorkspacePlaces({ ws, all, section }: { ws: Entity; all: Entity[]; sect
     'board.board': cards.data?.length ? `${done}/${cards.data.length}` : null,
     code: review ? `${review} in review` : null,
   };
+  const { viewOf } = placesOf(inSlot(ui.data, 'workspace.tabs'));
   const core = Object.keys(CORE).filter((k) => sections.some((t) => t.key === k));
-  const more = sections.filter((t) => !(t.key in CORE) && !(t.key in VIEW_OF) && t.key !== 'settings');
-  const lit = section && VIEW_OF[section] && core.includes(VIEW_OF[section]) ? VIEW_OF[section] : section;
+  const more = sections.filter((t) => !(t.key in CORE) && !(t.key in viewOf) && t.key !== 'settings');
+  const lit = section && viewOf[section] && core.includes(viewOf[section]) ? viewOf[section] : section;
   const place = (key: string, label: string) => {
     const Icon = SECTION_ICON[key] ?? LayoutGrid;
     return (
@@ -450,6 +462,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
   if (!w.data) return <div className="page muted">Loading…</div>;
   const ws = w.data;
   const placed = inSlot(ui.data, 'workspace.tabs');
+  const { viewOf, views: placeViews } = placesOf(placed);
   // a listed section opened directly (its address) still opens, though the sidebar hides it while it is empty
   const sections = listedSections;
   const asked = tab;
@@ -461,7 +474,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
       <div className="row" style={{ gap: 10 }}>
         <h1 style={{ margin: 0, fontSize: 20 }}>
           <a href={href('workspaces', id)} style={{ color: 'inherit', textDecoration: 'none' }}>{String(ws.props.name)}</a>
-          {current.key !== 'overview' && <span className="ws-crumb"> / {VIEW_OF[current.key] ? CORE[VIEW_OF[current.key]] ?? current.label : current.label}</span>}
+          {current.key !== 'overview' && <span className="ws-crumb"> / {viewOf[current.key] ? CORE[viewOf[current.key]] ?? current.label : current.label}</span>}
         </h1>
         <span className={`pill ${ws.props.phase === 'active' ? 'g' : 'a'}`} title={phase[1]}>{phase[0]}</span>
         {ws.props.status !== 'active' && <span className="muted">{String(ws.props.status)}</span>}
@@ -478,7 +491,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
   else if (current.key === 'code') body = <WorkspaceCode id={id} open={open} />;
   else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
   // a place with more than one view (Board and its Roadmap): switch between them above it
-  const views = (VIEWS[VIEW_OF[current.key] ?? current.key] ?? []).filter((v) => sections.some((t) => t.key === v.key));
+  const views = (placeViews[viewOf[current.key] ?? current.key] ?? []).filter((v) => sections.some((t) => t.key === v.key));
   if (body && views.length > 1) {
     body = (
       <>
@@ -506,8 +519,8 @@ function WorkspaceSettings({ ws }: { ws: Entity }) {
       () => (setError(null), setSaved(true)),
       (e) => setError(message(e)),
     );
-  // Board's card is a summary (what is in progress), which Overview shows; the rest are settings
-  const placed = inSlot(ui.data, 'workspace.overview.cards').filter((p) => p.package !== 'board');
+  // packages' settings sections (workspace.settings, and its old name)
+  const placed = [...inSlot(ui.data, 'workspace.settings'), ...inSlot(ui.data, 'workspace.overview.cards')];
   // a package's settings go with what they are about: git's with Code, the rest with how work gets done
   const codeFrom = (p: { package: string }) => p.package === 'git';
   const groups: { id: string; title: string; about: string; body: ReactNode }[] = [

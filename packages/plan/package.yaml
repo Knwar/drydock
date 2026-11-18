@@ -6,7 +6,7 @@
 # bigger than the largest size allowed, nor a phase than its cap (Settings ›
 # Planning, or per workspace on its Plan tab).
 name: plan
-version: 0.3.0
+version: 0.4.0
 description: Phases and their cards, planned by the PM and sized in points.
 hostApi: ">=0.1 <1"
 
@@ -70,7 +70,9 @@ provides:
 ui:
   - slot: workspace.tabs
     id: plan
-    label: Plan
+    # the phases and their cards: a view of the workspace's Board (its Roadmap)
+    label: Roadmap
+    place: board
     order: 10
     view: { kind: iframe, source: ui/plan.html }
   - slot: shell.settings
