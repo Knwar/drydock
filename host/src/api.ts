@@ -618,7 +618,7 @@ Answer with one JSON object and nothing else:
     return profileCall(() => s.profiles.propose(p.id, kind, text, why));
   },
 
-  'home.feed': ({ scope, limit }, p, s) => (readable(p, 'posts'), s.home.feed(scope, limit)),
+  'home.feed': ({ scope, limit, before, from }, p, s) => (readable(p, 'posts'), s.home.feed(scope, limit, { before, from })),
   'chat.send': ({ scope, text, to, attachments }, _p, s) => {
     const ws = chatPlace(scope, s);
     return ws ? pmCall(() => agentCall(() => s.pm.send(ws, text, to, attachments, scope))) : homeCall(() => agentCall(() => s.home.send(text, to, attachments, scope)));

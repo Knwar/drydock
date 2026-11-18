@@ -9,8 +9,9 @@ import type { Entity, FolderChoice, FolderSuggestion, MemberCard, Post, ScopeInf
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { View } from '../components/Catalog';
 import { Markdown } from '../components/Markdown';
-import { Composer, PostView, Sheet } from './HomeView';
+import { Composer, Older, PostView, Sheet } from './HomeView';
 import { api, message, useQuery } from '../lib/api';
+import { useFeed } from '../lib/feed';
 import { go, href } from '../lib/router';
 import { clientFor, inSlot, useUi, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
@@ -451,22 +452,23 @@ function WorkspaceSettings({ ws }: { ws: Entity }) {
 /** Every tab in one frame: the header and the rail (or an open post) stay where they are; the chat or the tab's page fills the middle. */
 function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header: ReactNode; body: ReactNode; flush?: boolean; open?: string }) {
   const scope = `workspaces/${ws.id}`;
-  const feed = useQuery(() => api.call('home.feed', { scope, limit: 200 }), [scope], ['posts']);
+  const feed = useFeed(scope);
   const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 200 }), [], ['sessions']);
   const state = useQuery(() => api.call('workspaces.state', { id: ws.id }), [ws.id, String(ws.props.phase)], ['workspaces', 'agent_profiles']);
   const team = useQuery(() => api.call('scopes.get', { scope }), [scope], ['assignments', 'agent_profiles']);
-  const end = useRef<HTMLDivElement>(null);
-  const posts = feed.data ?? [];
+  const posts = feed.posts ?? [];
   const sheet = open ? posts.find((p) => p.id === open) : undefined;
+  // a post opened from a link, older than what is loaded: load back to it
+  const reached = useRef<string | null>(null);
+  useEffect(() => {
+    if (open && feed.posts && !sheet && reached.current !== open) (reached.current = open), feed.reach(open);
+  }, [open, feed.posts, sheet, feed.reach]);
   const mine = (sessions.data ?? []).filter((s) => s.props.scope === scope);
   const busy = new Set(mine.filter((s) => ['starting', 'running', 'waiting'].includes(String(s.props.status))).map((s) => s.id));
   const answered = new Set(posts.filter((p) => p.author !== 'user' && p.kind === 'text' && p.session).map((p) => p.session));
   const pm = state.data?.pm ?? null;
   // the PM speaks first (no message of the user's before it): say so while it does
   const opening = mine.find((s) => busy.has(s.id) && !answered.has(s.id) && !posts.some((p) => p.author === 'user' && p.session === s.id));
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' });
-  }, [posts.length, !body]);
   return (
     <div className="hm">
       <div className="hm-main">
@@ -475,22 +477,26 @@ function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header:
           <div className={flush ? 'ws-body flush' : 'ws-body'}>{body}</div>
         ) : (
           <>
-            <section className="hm-feed" aria-label="Conversation" aria-live="polite">
-              {feed.data && posts.length === 0 && !opening && <div className="muted hm-empty">{pm ? `Talk to ${pm.name}, this workspace’s PM: what you want, decisions, questions.` : 'This workspace has no PM.'}</div>}
+            <section ref={feed.box} className="hm-feed" aria-label="Conversation" aria-live="polite">
+              {feed.error && <div className="error">{feed.error}</div>}
+              <Older feed={feed} />
+              {feed.posts && posts.length === 0 && !opening && <div className="muted hm-empty">{pm ? `Talk to ${pm.name}, this workspace’s PM: what you want, decisions, questions.` : 'This workspace has no PM.'}</div>}
               {posts.map((p) => <PostView key={p.id} post={p} open={() => go('workspaces', ws.id, 'chat', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
               {opening && <div className="muted hm-typing">{pm?.name ?? 'The PM'} is {posts.some((p) => p.author !== 'user') ? 'working' : ws.props.phase === 'discovery' ? 'reading the folder' : 'getting started'}…</div>}
-              <div ref={end} />
             </section>
             <Composer workspace={ws.id} pm={pm?.id ?? null} team={(team.data?.assignments ?? []).map((a) => a.profile)} />
           </>
         )}
       </div>
-      {sheet ? <Sheet post={sheet} close={() => go('workspaces', ws.id, 'chat')} /> : <WorkspaceRail ws={ws} state={state.data} team={team.data} posts={posts} />}
+      {sheet ? <Sheet post={sheet} close={() => go('workspaces', ws.id, 'chat')} /> : <WorkspaceRail ws={ws} state={state.data} team={team.data} />}
     </div>
   );
 }
 
-function WorkspaceRail({ ws, state, team, posts }: { ws: Entity; state: WorkspaceState | undefined; team: ScopeInfo | undefined; posts: Post[] }) {
+function WorkspaceRail({ ws, state, team }: { ws: Entity; state: WorkspaceState | undefined; team: ScopeInfo | undefined }) {
+  // team proposals can be further back than the chat has loaded
+  const recent = useQuery(() => api.call('home.feed', { scope: `workspaces/${ws.id}`, limit: 200 }), [ws.id], ['posts']);
+  const posts = recent.data ?? [];
   const phase = PHASE[state?.phase ?? 'kickoff'];
   const [vertical, setVertical] = useState('');
   const [error, setError] = useState<string | null>(null);

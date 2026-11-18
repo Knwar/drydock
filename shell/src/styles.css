@@ -264,7 +264,9 @@ span.wiki { text-decoration: none; border-bottom: 1px dashed var(--muted); curso
 .hm{display:flex;flex-wrap:wrap;min-height:100vh}
 .hm-main{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;max-height:100vh}
 .hm-head{padding:18px 28px 6px;max-width:860px;width:100%;box-sizing:border-box;margin:0 auto}
-.hm-feed{flex:1;overflow-y:auto;padding:10px 28px 18px;display:flex;flex-direction:column;gap:14px;max-width:860px;width:100%;box-sizing:border-box;margin:0 auto}
+.hm-feed{flex:1;overflow-y:auto;padding:10px 28px 18px;display:flex;flex-direction:column;gap:14px;max-width:860px;width:100%;box-sizing:border-box;margin:0 auto;overflow-anchor:none}
+/* the top of a long conversation: older messages load here as it is scrolled up */
+.hm-older{align-self:center;font-size:12.5px;min-height:28px;display:flex;align-items:center}
 .hm-empty{margin:40px auto;max-width:520px;text-align:center;line-height:1.6}
 .hm-you-wrap{align-self:flex-end;max-width:76%;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .hm-you{background:var(--accent);color:var(--accent-ink);border-radius:14px 14px 4px 14px;padding:9px 13px;white-space:pre-wrap}

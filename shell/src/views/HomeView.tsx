@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { View } from '../components/Catalog';
 import { Markdown } from '../components/Markdown';
 import { api, message, onAgentUpdate, useQuery } from '../lib/api';
+import { useFeed } from '../lib/feed';
 import { go, href } from '../lib/router';
 import { useUi } from '../lib/ui';
 import { SessionView } from './AgentsView';
@@ -406,25 +407,31 @@ export function Composer({ workspace, pm, team = [], scope, lead }: { workspace?
   );
 }
 
+/** The top of a conversation: where older messages load as it is scrolled up. */
+export function Older({ feed }: { feed: ReturnType<typeof useFeed> }) {
+  if (!feed.more) return null;
+  return (
+    <div ref={feed.top} className="muted hm-older">
+      {feed.loadingOlder ? 'Loading earlier messages…' : <button className="btn quiet" onClick={() => void feed.loadOlder()}>Load earlier messages</button>}
+    </div>
+  );
+}
+
 /** A scope's conversation beside a package page (an idea's board): its posts, and the message box to whoever answers there. */
 export function ScopeChat({ scope }: { scope: string }) {
-  const feed = useQuery(() => api.call('home.feed', { scope, limit: 200 }), [scope], ['posts']);
+  const feed = useFeed(scope);
   const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 200 }), [], ['sessions']);
   const lead = useQuery(() => api.call('chat.agent', { scope }), [scope], ['agent_profiles']);
-  const end = useRef<HTMLDivElement>(null);
-  const posts = feed.data ?? [];
+  const posts = feed.posts ?? [];
   const busy = new Set((sessions.data ?? []).filter((s) => s.props.scope === scope && ['starting', 'running', 'waiting'].includes(String(s.props.status))).map((s) => s.id));
   const answered = new Set(posts.filter((p) => p.author !== 'user' && p.kind === 'text' && p.session).map((p) => p.session));
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' });
-  }, [posts.length]);
   return (
     <aside className="chat-side" aria-label="Discussion">
-      <section className="hm-feed" aria-label="Conversation" aria-live="polite">
+      <section ref={feed.box} className="hm-feed" aria-label="Conversation" aria-live="polite">
         {feed.error && <div className="error">{feed.error}</div>}
-        {feed.data && posts.length === 0 && <div className="muted hm-empty">{lead.data ? `Talk it through with ${lead.data.name}. What you discuss goes on the board.` : ''}</div>}
+        <Older feed={feed} />
+        {feed.posts && posts.length === 0 && <div className="muted hm-empty">{lead.data ? `Talk it through with ${lead.data.name}. What you discuss goes on the board.` : ''}</div>}
         {posts.map((p) => <PostView key={p.id} post={p} open={() => {}} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
-        <div ref={end} />
       </section>
       <Composer scope={scope} lead={lead.data?.profile ?? null} />
     </aside>
@@ -498,20 +505,19 @@ function PlanMeter({ option, label }: { option: string; label: string }) {
 // ── the page ──
 
 export function HomeView({ open }: { open?: string }) {
-  const feed = useQuery(() => api.call('home.feed', { scope: 'home', limit: 150 }), [], ['posts']);
+  const feed = useFeed('home');
   const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 100 }), [], ['sessions']);
-  const end = useRef<HTMLDivElement>(null);
-  const posts = feed.data ?? [];
+  const posts = feed.posts ?? [];
   const sheet = open ? posts.find((p) => p.id === open) : undefined;
+  // a post opened from a link, older than what is loaded: load back to it
+  const reached = useRef<string | null>(null);
+  useEffect(() => {
+    if (open && feed.posts && !sheet && reached.current !== open) (reached.current = open), feed.reach(open);
+  }, [open, feed.posts, sheet, feed.reach]);
   const busy = new Set((sessions.data ?? []).filter((s) => ['starting', 'running', 'waiting'].includes(String(s.props.status))).map((s) => s.id));
   const answered = new Set(posts.filter((p) => p.author !== 'user' && p.kind === 'text' && p.session).map((p) => p.session));
   const working = (sessions.data ?? []).filter((s) => ['running', 'starting'].includes(String(s.props.status))).length;
   const waiting = (sessions.data ?? []).filter((s) => s.props.status === 'waiting').length;
-
-  // braces: scrollIntoView may return a promise, and an effect must return nothing or a cleanup
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' });
-  }, [posts.length]);
 
   return (
     <div className="hm">
@@ -520,12 +526,13 @@ export function HomeView({ open }: { open?: string }) {
           <div style={{ fontSize: 20, fontWeight: 600 }}>{greeting()}</div>
           <div className="muted">{working} agent{working === 1 ? '' : 's'} working · {waiting} waiting on you</div>
         </header>
-        <section className="hm-feed" aria-label="Conversation" aria-live="polite">
-          {feed.data && posts.length === 0 && (
+        <section ref={feed.box} className="hm-feed" aria-label="Conversation" aria-live="polite">
+          {feed.error && <div className="error">{feed.error}</div>}
+          <Older feed={feed} />
+          {feed.posts && posts.length === 0 && (
             <div className="muted hm-empty">Ask Drydock anything, or hand it a task. It knows your workspaces and agents, gives work to the right agent, and tells you what changed and what needs you.</div>
           )}
           {posts.map((p) => <PostView key={p.id} post={p} open={() => go('home', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
-          <div ref={end} />
         </section>
         <Composer />
       </div>

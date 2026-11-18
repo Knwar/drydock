@@ -4,7 +4,7 @@ The home page is where the user talks to one **main agent**, which runs an organ
 
 ## Decisions
 
-- **Home:** the chat in the middle, the "Pulse" sidebar on the right (needs you, working, up next, plans). One continuous feed.
+- **Home:** the chat in the middle, the "Pulse" sidebar on the right (needs you, working, up next, plans). One continuous feed. A conversation (Home, a workspace's chat, the chat beside a package page) loads its last 50 posts and 50 older ones each time it is scrolled near the top, keeping the place (`home.feed` with `before`; it then follows changes `from` the oldest post loaded; `shell/src/lib/feed.ts`).
 - **Talk to:** a dropdown in the message box; the main agent by default, any agent on request. A direct conversation also shows in that agent's own scope.
 - **Cards** in the feed come in three sizes: compact (inline), expanded (a sheet over the chat that hides the right sidebar; Esc closes; its own link), full page (pop out).
 - **Cards come from packages.** A package declares card kinds with a compact and an expanded view (catalog or iframe, as today). The core provides the shared ones (task, approval, learning, findings, text). Every card carries a plain-text summary, so the feed reads right when its package is off.

@@ -270,7 +270,7 @@ export const METHODS = {
     z.object({ id: z.string(), status: z.enum(['proposed', 'approved']) }),
   ),
 
-  'home.feed': m('granted', 'The posts of a scope (home, or workspaces/<id>…), oldest first: the last `limit`. Needs read access to posts.', z.object({ scope: z.string().default('home'), limit: z.number().int().positive().max(500).default(100) }), z.array(Post)),
+  'home.feed': m('granted', 'The posts of a scope (home, or workspaces/<id>…), oldest first: the last `limit`; with `before` (a post id) the last `limit` before it, for loading older pages; with `from`, every post from that one on. Needs read access to posts.', z.object({ scope: z.string().default('home'), limit: z.number().int().positive().max(500).default(100), before: z.string().optional(), from: z.string().optional() }), z.array(Post)),
   'home.send': m(
     'owner',
     'Send a message on Home, to the main agent or the agent named. It runs fresh on it, with a digest of what is going on, and its answer is posted back.',

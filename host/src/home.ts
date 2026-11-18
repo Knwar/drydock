@@ -120,9 +120,19 @@ export class Home {
     return id;
   }
 
-  feed(scope: string, limit: number): Post[] {
-    const all = this.d.store.index.query('posts', { scope }, 5000).map((e) => this.toPost(e));
-    return all.sort((a, b) => a.at.localeCompare(b.at)).slice(-limit);
+  /**
+   * A scope's posts, oldest first: the last `limit`; with `before` (a post id),
+   * the last `limit` before it; with `from`, every post from it on (what a
+   * conversation shows once older pages were loaded). A cursor that is gone
+   * reads as none.
+   */
+  feed(scope: string, limit: number, at: { before?: string; from?: string } = {}): Post[] {
+    const all = this.d.store.index.query('posts', { scope }, 5000).map((e) => this.toPost(e)).sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+    const from = at.from ? all.findIndex((p) => p.id === at.from) : -1;
+    if (from !== -1) return all.slice(from);
+    const before = at.before ? all.findIndex((p) => p.id === at.before) : -1;
+    if (at.before && before !== -1) return all.slice(Math.max(0, before - limit), before);
+    return all.slice(-limit);
   }
 
   /** What the main agent is told is going on. Kept by Drydock, small, fresh each time. */
