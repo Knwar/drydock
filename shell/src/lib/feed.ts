@@ -120,7 +120,10 @@ export function useFeed(scope: string) {
       seen.current.height = node.scrollHeight;
     });
     for (const c of Array.from(node.children)) heights.set(c, c.getBoundingClientRect().height), ro.observe(c);
-    return () => ro.disconnect();
+    // a reply streaming in grows without a new post: at the end, follow it
+    const mo = new MutationObserver(() => pinned.current && (node.scrollTop = node.scrollHeight));
+    mo.observe(node, { childList: true, subtree: true, characterData: true });
+    return () => (ro.disconnect(), mo.disconnect());
   }, [posts, node]);
   useEffect(() => {
     const t = top.current;

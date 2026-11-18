@@ -386,6 +386,18 @@ agent({ name: 'fake' })
       const r = await drydock('skills.load', { name: useSkill[1], ...(useSkill[2] ? { file: useSkill[2] } : {}) });
       await say(`\nSkill: ${r.error ? `refused: ${r.error}` : `${r.name} [${r.files.join(',')}] ${r.text.slice(0, 40)}`}`);
     }
+    // a reply written over a few seconds, after two steps: what a conversation shows as it streams
+    if (said.includes('stream-words')) {
+      for (const [id, title] of [['r1', 'Read lib/main.dart'], ['r2', 'flutter test']]) {
+        await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: id, title, kind: id === 'r1' ? 'read' : 'execute', status: 'in_progress' } });
+        await new Promise((r) => setTimeout(r, Number(process.env.FAKE_STREAM_MS ?? 400)));
+        await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed' } });
+      }
+      for (const word of 'Streamed: the tests pass, and the change is ready for the reviewer to look at.'.split(' ')) {
+        await say(`${word} `);
+        await new Promise((r) => setTimeout(r, Number(process.env.FAKE_STREAM_MS ?? 400) / 2));
+      }
+    }
     if (said.includes('slow')) {
       await new Promise<void>((r) => (cancelled = r));
       return { stopReason: 'cancelled' };

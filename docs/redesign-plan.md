@@ -34,11 +34,11 @@ Each phase is built, checked in the user's running Drydock, and committed before
 - [x] The workspace's right rail leaves every page but Chat (until R6); Board and the rest get the full width
 - Verify: every page still opens from the new places (Chat, Brief, Files, Code, Board, Plan, Tech spec, Ideas, Settings, Notes, Ideaboard, Packing list, Agents, Settings); nothing is reachable only from the old sidebar
 
-### R2. Streaming chat
-- [ ] A run at work in a scope shows its reply as it is written (from its live transcript), with a caret, until its post lands
-- [ ] Its steps (tools) fold into one line ("Read 2 files · ran flutter test"), opened on click
-- [ ] Decisions (posts that ask the user, approvals) are marked and keep their buttons; a filter for All · Decisions
-- Verify: with real Claude Code, a PM reply streams in the workspace chat and on Home; the finished post replaces it without a jump
+### R2. Streaming chat (built)
+- [x] A run at work in a scope shows its reply as it is written (from its live transcript), with a caret, until its post lands
+- [x] Its steps (tools) fold into one line ("Read 2 files · ran flutter test"), opened on click
+- [x] Decisions (posts that ask the user, approvals) are marked and keep their buttons; a filter for All · Decisions
+- Verify: with real Claude Code, a PM reply streams in the workspace chat and on Home; the finished post replaces it without a jump. Checked with the fake agent's `stream-words` cue (two steps, then words over a few seconds): the steps fold, the words stream with a caret, the post replaces it
 
 ### R3. Board
 - [ ] Board is the kanban, full width; Roadmap (Plan's page) is a view beside it, not a separate place

@@ -12,6 +12,7 @@ import { Markdown } from '../components/Markdown';
 import { Composer, Older, PostView, Sheet } from './HomeView';
 import { api, message, useQuery } from '../lib/api';
 import { useFeed } from '../lib/feed';
+import { FeedFilter, LiveReplies, isDecision, useLiveRuns } from '../components/LiveReply';
 import { go, href } from '../lib/router';
 import { clientFor, inSlot, useUi, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
@@ -525,8 +526,11 @@ function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header:
   const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 200 }), [], ['sessions']);
   const state = useQuery(() => api.call('workspaces.state', { id: ws.id }), [ws.id, String(ws.props.phase)], ['workspaces', 'agent_profiles']);
   const team = useQuery(() => api.call('scopes.get', { scope }), [scope], ['assignments', 'agent_profiles']);
-  const posts = feed.posts ?? [];
-  const sheet = open ? posts.find((p) => p.id === open) : undefined;
+  const all = feed.posts ?? [];
+  const live = useLiveRuns(scope);
+  const [show, setShow] = useState<'all' | 'decisions'>('all');
+  const posts = show === 'decisions' ? all.filter(isDecision) : all;
+  const sheet = open ? all.find((p) => p.id === open) : undefined;
   // a post opened from a link, older than what is loaded: load back to it
   const reached = useRef<string | null>(null);
   useEffect(() => {
@@ -534,10 +538,10 @@ function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header:
   }, [open, feed.posts, sheet, feed.reach]);
   const mine = (sessions.data ?? []).filter((s) => s.props.scope === scope);
   const busy = new Set(mine.filter((s) => ['starting', 'running', 'waiting'].includes(String(s.props.status))).map((s) => s.id));
-  const answered = new Set(posts.filter((p) => p.author !== 'user' && p.kind === 'text' && p.session).map((p) => p.session));
+  const answered = new Set(all.filter((p) => p.author !== 'user' && p.kind === 'text' && p.session).map((p) => p.session));
   const pm = state.data?.pm ?? null;
   // the PM speaks first (no message of the user's before it): say so while it does
-  const opening = mine.find((s) => busy.has(s.id) && !answered.has(s.id) && !posts.some((p) => p.author === 'user' && p.session === s.id));
+  const opening = mine.find((s) => busy.has(s.id) && !answered.has(s.id) && !all.some((p) => p.author === 'user' && p.session === s.id)) && !live.runs.length;
   return (
     <div className="hm">
       <div className="hm-main">
@@ -550,7 +554,10 @@ function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header:
               {feed.error && <div className="error">{feed.error}</div>}
               <Older feed={feed} />
               {feed.posts && posts.length === 0 && !opening && <div className="muted hm-empty">{pm ? `Talk to ${pm.name}, this workspace’s PM: what you want, decisions, questions.` : 'This workspace has no PM.'}</div>}
-              {posts.map((p) => <PostView key={p.id} post={p} open={() => go('workspaces', ws.id, 'chat', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
+              <FeedFilter value={show} onChange={setShow} count={all.filter(isDecision).length} />
+              {show === 'decisions' && posts.length === 0 && <div className="muted hm-empty">Nothing here asks you anything.</div>}
+              {posts.map((p) => <PostView key={p.id} post={p} open={() => go('workspaces', ws.id, 'chat', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session) && !live.runs.some((r) => r.id === p.session)} />)}
+              {show === 'all' && <LiveReplies live={live} posts={all} />}
               {opening && <div className="muted hm-typing">{pm?.name ?? 'The PM'} is {posts.some((p) => p.author !== 'user') ? 'working' : ws.props.phase === 'discovery' ? 'reading the folder' : 'getting started'}…</div>}
             </section>
             <Composer workspace={ws.id} pm={pm?.id ?? null} team={(team.data?.assignments ?? []).map((a) => a.profile)} />

@@ -10,6 +10,7 @@ import { View } from '../components/Catalog';
 import { Markdown } from '../components/Markdown';
 import { api, message, onAgentUpdate, useQuery } from '../lib/api';
 import { useFeed } from '../lib/feed';
+import { FeedFilter, LiveReplies, isDecision, useLiveRuns } from '../components/LiveReply';
 import { go, href } from '../lib/router';
 import { useUi } from '../lib/ui';
 import { SessionView } from './AgentsView';
@@ -423,6 +424,7 @@ export function ScopeChat({ scope }: { scope: string }) {
   const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 200 }), [], ['sessions']);
   const lead = useQuery(() => api.call('chat.agent', { scope }), [scope], ['agent_profiles']);
   const posts = feed.posts ?? [];
+  const live = useLiveRuns(scope);
   const busy = new Set((sessions.data ?? []).filter((s) => s.props.scope === scope && ['starting', 'running', 'waiting'].includes(String(s.props.status))).map((s) => s.id));
   const answered = new Set(posts.filter((p) => p.author !== 'user' && p.kind === 'text' && p.session).map((p) => p.session));
   return (
@@ -431,7 +433,8 @@ export function ScopeChat({ scope }: { scope: string }) {
         {feed.error && <div className="error">{feed.error}</div>}
         <Older feed={feed} />
         {feed.posts && posts.length === 0 && <div className="muted hm-empty">{lead.data ? `Talk it through with ${lead.data.name}. What you discuss goes on the board.` : ''}</div>}
-        {posts.map((p) => <PostView key={p.id} post={p} open={() => {}} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
+        {posts.map((p) => <PostView key={p.id} post={p} open={() => {}} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session) && !live.runs.some((r) => r.id === p.session)} />)}
+        <LiveReplies live={live} posts={posts} />
       </section>
       <Composer scope={scope} lead={lead.data?.profile ?? null} />
     </aside>
@@ -507,7 +510,10 @@ function PlanMeter({ option, label }: { option: string; label: string }) {
 export function HomeView({ open }: { open?: string }) {
   const feed = useFeed('home');
   const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 100 }), [], ['sessions']);
-  const posts = feed.posts ?? [];
+  const live = useLiveRuns('home');
+  const [show, setShow] = useState<'all' | 'decisions'>('all');
+  const all = feed.posts ?? [];
+  const posts = show === 'decisions' ? all.filter(isDecision) : all;
   const sheet = open ? posts.find((p) => p.id === open) : undefined;
   // a post opened from a link, older than what is loaded: load back to it
   const reached = useRef<string | null>(null);
@@ -524,7 +530,10 @@ export function HomeView({ open }: { open?: string }) {
       <div className="hm-main">
         <header className="hm-head">
           <div style={{ fontSize: 20, fontWeight: 600 }}>{greeting()}</div>
-          <div className="muted">{working} agent{working === 1 ? '' : 's'} working · {waiting} waiting on you</div>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <div className="muted">{working} agent{working === 1 ? '' : 's'} working · {waiting} waiting on you</div>
+            <FeedFilter value={show} onChange={setShow} count={all.filter(isDecision).length} />
+          </div>
         </header>
         <section ref={feed.box} className="hm-feed" aria-label="Conversation" aria-live="polite">
           {feed.error && <div className="error">{feed.error}</div>}
@@ -532,7 +541,9 @@ export function HomeView({ open }: { open?: string }) {
           {feed.posts && posts.length === 0 && (
             <div className="muted hm-empty">Ask Drydock anything, or hand it a task. It knows your workspaces and agents, gives work to the right agent, and tells you what changed and what needs you.</div>
           )}
-          {posts.map((p) => <PostView key={p.id} post={p} open={() => go('home', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session)} />)}
+          {posts.map((p) => <PostView key={p.id} post={p} open={() => go('home', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session) && !live.runs.some((r) => r.id === p.session)} />)}
+          {show === 'decisions' && posts.length === 0 && <div className="muted hm-empty">Nothing here asks you anything.</div>}
+          {show === 'all' && <LiveReplies live={live} posts={all} />}
         </section>
         <Composer />
       </div>

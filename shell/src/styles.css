@@ -545,3 +545,20 @@ a.now-item:hover{background:var(--hover);margin:0 -6px;padding-left:6px;padding-
 .now-dot.a{background:var(--a-fg)}
 @keyframes now-pulse{0%,100%{opacity:1}50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){.now-dot{animation:none}}
+
+/* a reply as it is written */
+.live-reply { display: flex; flex-direction: column; gap: 6px; }
+.live-reply .hm-who span:last-child { color: var(--muted); }
+.live-steps { border: 1px solid var(--border); border-radius: 8px; background: var(--side); font-size: 12.5px; align-self: stretch; }
+.live-steps-head { width: 100%; display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 6px 10px; cursor: pointer; color: var(--text2); text-align: left; }
+.live-steps-head .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.live-steps ol { margin: 0; padding: 0 10px 8px 30px; color: var(--text2); display: flex; flex-direction: column; gap: 2px; }
+.live-steps li.ok::marker { color: var(--g-fg); }
+.live-steps li.bad { color: var(--r-fg); }
+.live-text.typing > :last-child > :last-child::after { content: ''; display: inline-block; width: 7px; height: 1.05em; margin-left: 2px; vertical-align: -0.15em; background: var(--text); animation: caret 1s steps(2) infinite; }
+@keyframes caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .live-text.typing > :last-child > :last-child::after { animation: none; } }
+.feed-filter { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); align-self: flex-end; }
+.hm-feed > .feed-filter { position: sticky; top: 0; z-index: 2; }
+.feed-filter button { border: 0; background: none; border-radius: 6px; padding: 2px 10px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.feed-filter button[aria-pressed='true'] { background: var(--hover); color: var(--text); }
