@@ -114,7 +114,7 @@ A provider declares itself with a contribution to `deploy`'s slot `deploy.provid
 - **Risk:** low (nothing leaves the machine), so agents may start and stop Local (their commands still pass the guard).
 
 ### 5.3 SSH server (`deploy-ssh`)
-- **Connection:** host, port, user; the user's ssh-agent first (`SSH_AUTH_SOCK` of the daemon, never of agents; nothing stored; 1Password or Secretive ask with Touch ID), or a private key pasted into Settings as the fallback (stored encrypted, 11.3 L3). Host key: shown on first connect with its fingerprint, the user accepts it, it is pinned; a changed key stops every deploy with a warning, never auto-accepted.
+- **Connection:** host, port, user; the user's ssh-agent first (`SSH_AUTH_SOCK` of the daemon, never of agents; nothing stored; 1Password's agent asks with Touch ID; in Docker, the host's agent socket forwarded into the daemon's container only), or a private key pasted into Settings as the fallback (stored encrypted, 11.3 L3). Host key: shown on first connect with its fingerprint, the user accepts it, it is pinned; a changed key stops every deploy with a warning, never auto-accepted.
 - **Check:** connects, runs `uname -a`, `docker --version`, free disk, whether the user may run docker; says what is missing ("Docker isn't installed: run the setup" with the exact commands shown).
 - **Setup (optional, user-run):** installs Docker and Caddy (TLS) from their official packages; shown as a script to read, then run with a click.
 - **Deploy:** the release is a container image: built on this machine (`docker build`, for the server's architecture) and sent (`docker save | ssh docker load`), or built on the server from the commit's archive (setting). Runs as `docker run` with a fixed name per environment (`drydock-<workspace>-<env>`), restart policy, variables from an env file written with mode 600 in `~/.drydock-deploy/<workspace>-<env>/`. Caddy routes the domain to it and gets the certificate. Old container kept stopped until the new one passes health, then removed (zero-downtime by switching Caddy's upstream).
@@ -293,7 +293,7 @@ A model may know that a key exists: its name, what it allows, when it was checke
 Where a value could reach an agent today (checked in the code on 18 Nov 2026):
 | Path | Today | Closed by |
 |---|---|---|
-| The secrets key in the Keychain (`Drydock` / `secrets-key`, `host/src/secrets.ts`) | Made with `security`, so any program the user runs reads it without a prompt. The guard refuses `security` by name | L5: item limited to the signed Drydock app; the sandbox |
+| The secrets key in the Keychain (`Drydock` / `secrets-key`, `host/src/secrets.ts`) | Made with `security`, so any program the user runs reads it without a prompt. The guard refuses `security` by name | Natively: the sandbox (there is no signed app to limit the item to, L5 §3). In Docker: a Docker secret only the daemon's container has |
 | `~/.drydock/token` and `session.key` | Mode 600, but agents are the same user. The guard refuses reads of `~/.drydock` by path | L4: the token alone can't do a remote action; L5: the sandbox denies the folder |
 | `secrets.get` for packages | A package with `capabilities.secrets` gets raw values in its own code | L2: provider packages use keys through the daemon and never read them |
 | The agent's environment | `DRYDOCK_TOKEN` is already removed (`host/src/agents.ts`); `SSH_AUTH_SOCK` is passed through, so an agent could ssh to a deploy server with the user's keys | L5: removed from agent sessions |
@@ -321,27 +321,27 @@ Where a value could reach an agent today (checked in the code on 18 Nov 2026):
 **L3. Prefer credentials that aren't stored keys, and offer them first.**
 | Provider | Offered first (nothing long-lived stored) | Fallback (stored encrypted, with a warning) |
 |---|---|---|
-| SSH | The user's ssh-agent, including 1Password's or Secretive's, which ask with Touch ID per use | A pasted private key |
+| SSH | The user's ssh-agent, including 1Password's, which asks with Touch ID per use | A pasted private key |
 | AWS | IAM Identity Center sign-in in the browser (device flow): Drydock holds role credentials that last an hour and renews them while the sign-in lasts | An access key of a narrow IAM user (5.5) |
 | DigitalOcean | A scoped token with an expiry (DigitalOcean offers 30 to 90 days, or none) | The same token with no expiry, flagged amber |
-| Google Cloud | **(to decide)** Google has no simple short-lived option for a desktop app. Assumed: a service account key with an expiry policy, plus a reminder | The key without an expiry |
-| Any of them | A password-manager reference, e.g. `op://Deploy/DigitalOcean/token` (1Password CLI, Touch ID per read). Only the reference is stored; the value is read when used, used, then dropped | — |
+| Google Cloud | **(to decide)** Google has no simple short-lived option for a program on the user's machine. Assumed: a service account key with an expiry policy, plus a reminder | The key without an expiry |
+| Any of them | A password-manager reference: Bitwarden, Bitwarden Secrets Manager or 1Password (11.6). Only the reference is stored; the value is read when used, used, then dropped | — |
 
-- Each connection says how it is held: "ssh-agent", "1Password, asks with Touch ID", "AWS sign-in, renews hourly", or "Stored key, expires 12 Feb" (amber when it never expires).
+- Each connection says how it is held: "ssh-agent", "Bitwarden, unlocked until 14:35", "Bitwarden Secrets Manager", "1Password", "AWS sign-in, renews hourly", or "Stored key, expires 12 Feb" (amber when it never expires).
 - An expiring key gets a reminder 7 days before. Once it has expired, the check fails and deploys stop with "Replace the token".
-- An unexpected Touch ID prompt is the signal: the prompt only appears during a deploy the user started. The page says so next to a password-manager connection. Agents can't run `op`, `bw` or `security` (the guard refuses them; L5 denies their sockets).
-- **(to decide)** Which password managers: assumed 1Password first, Bitwarden later.
+- Agents can't run `bw`, `bws`, `op` or `security`: the guard refuses them, and L5 denies their data folders and sockets.
 
 **L4. Remote actions need the user, provably.**
 1. Agents already run with a scoped token, and deploy tools refuse them for anything but Local (8.3).
-2. The user's token on disk is the side door. So on protected environments, these actions also need a **presence check**: a fresh passkey assertion (WebAuthn with the platform authenticator, Touch ID on a Mac, Face ID on a phone), at most 5 minutes old, verified by the daemon. A script holding the token can't produce one. The actions: deploy, rollback, stop, destroy, adding or changing a connection, replacing a variable.
-3. The passkey is registered once in Settings, per origin the shell is opened from. Until one is registered, protected actions ask for the typed name (6.2) and say a passkey would be stronger.
-4. **(to verify in D4b)** Whether the desktop app's window can use the platform passkey. If it can't, the desktop app uses Touch ID (`systemPreferences.promptTouchID`) to sign the request with a key in the Keychain limited to the app.
+2. The user's token on disk is the side door. So on protected environments, these actions also need a **presence check**: a fresh passkey assertion in the browser (WebAuthn: Touch ID on a Mac, Windows Hello, Face ID on a phone, or a security key, or a passkey in Bitwarden or 1Password), at most 5 minutes old, verified by the daemon. A script holding the token can't produce one. The actions: deploy, rollback, stop, destroy, adding or changing a connection, replacing a variable.
+3. The passkey is registered once in Settings, per origin the shell is opened from. Browsers allow passkeys only on `localhost` or HTTPS, so: the native install and Docker on `localhost:7800` work as they are; the shell opened from another device needs HTTPS (e.g. Tailscale Serve, or Caddy in front of the container). Without a passkey, protected actions ask for the typed name (6.2), and the page says a passkey would be stronger and why it can't be used here.
 
 **L5. The OS is the wall.**
-1. **The per-session sandbox** (agent-safety plan, Phase B) comes before any remote provider. Agent sessions are denied `~/.drydock`, `~/.ssh`, `~/.aws`, `~/.config/gcloud`, `~/.config/doctl`, `~/.config/op`, `~/.docker` and `~/Library/Keychains`, and the ssh-agent and 1Password sockets. The OS refuses however the command is phrased. In Docker (Phase E), these simply aren't in the agent's container.
-2. `SSH_AUTH_SOCK` and password-manager variables are removed from agent sessions' environment. **(to verify in D4b)** that no agent workflow depends on SSH: Drydock's git module does fetches and pushes, not agents.
-3. **The Keychain item** is limited to the signed Drydock app, so any other program reading it gets the macOS prompt. That needs the daemon to run from a signed executable (the desktop app's helper, or a packaged daemon): trusting `node` would trust every node script. **(to verify in D4b)** Until then, the item stays as it is and the sandbox is the wall.
+1. **The per-session sandbox** (agent-safety plan, Phase B) comes before any remote provider. Agent sessions are denied `~/.drydock`, `~/.ssh`, `~/.aws`, `~/.config/gcloud`, `~/.config/doctl`, `~/.config/op`, Bitwarden CLI's data (`~/Library/Application Support/Bitwarden CLI`, `~/.config/Bitwarden CLI`), `~/.docker` and `~/Library/Keychains`, and the ssh-agent and 1Password sockets. The OS refuses however the command is phrased. In Docker (Phase E), these simply aren't in the agent's container.
+2. `SSH_AUTH_SOCK` and the password managers' variables (`BW_SESSION`, `BWS_ACCESS_TOKEN`, `OP_SERVICE_ACCOUNT_TOKEN`, `OP_SESSION_*`) are removed from agent sessions' environment. **(to verify in D4b)** that no agent workflow depends on SSH: Drydock's git module does fetches and pushes, not agents.
+3. **The secrets key.** Drydock ships two ways, Docker or `npm install`, with no desktop app. So there is no signed app to limit the Keychain item to: trusting `node` would trust every node script.
+   - **Docker** (the stronger setup): the key is a Docker secret (`DRYDOCK_SECRETS_KEY_FILE`, agent-safety C2) mounted only into the daemon's container. Agents run in workspace containers (Phase E) that have neither the key, the secrets file nor the token.
+   - **npm install:** the key stays in the Keychain, where any program the user runs can read it. The sandbox is the wall, and Settings says so: "Agents run as you on this machine. Drydock sandboxes them; Docker separates them fully."
 4. **When a session can't be sandboxed** (it shows "not sandboxed", agent-safety B5), the Deployment providers page and the deploy dialog say so: "Agents on this machine aren't sandboxed: they can reach what you can." **(to decide)** Whether to also refuse protected deploys then. Assumed: a warning only.
 5. **Local gets its own values.** Its variables are separate secrets (`deploy:<ws>:local:<VAR>`), and the dialog won't copy a remote environment's values into Local. The Local card says agents in the workspace can see the running app's values.
 
@@ -355,6 +355,25 @@ Where a value could reach an agent today (checked in the code on 18 Nov 2026):
 - One line under the page title: "Agents can see that a key is set and whether it works, never what it is."
 - The variables in the deploy dialog and on an environment's Settings tab are write-only: set, updated when, Replace.
 
+### 11.6 Password managers (all three from the start)
+A "Where keys come from" card at the top of Settings › Deployment providers. A manager connected there can be picked as the source of a connection's key or an environment's variable.
+
+| Manager | Best for | How the daemon reads it | What Drydock holds | Reference |
+|---|---|---|---|---|
+| **Bitwarden** (personal or organisation vault; bitwarden.com, EU or self-hosted) | A person's own keys | The `bw` CLI: `bw get item <id>`, then the field | Nothing on disk. The user signs in once in a terminal (`bw login`, or `docker compose exec drydock bw login`), so Drydock never sees the sign-in. Unlocking is done from Settings (below). The session key lives in the daemon's memory only | `bw://<item id>/<field>` (password, a custom field's name, or notes) |
+| **Bitwarden Secrets Manager** | Keys for machines: the recommended source for deploys | Its CLI `bws secret get <id>` (or its API), from the daemon | One machine-account access token, stored encrypted and write-only. The form says to scope it to one project, read-only, with an expiry: one key to guard instead of many, and it can only read that project | `bws://<secret id>` |
+| **1Password** | Either | npm install: `op read` through the 1Password app's CLI integration (Touch ID per read). Docker: a service account token, since there is no app in a container | npm install: nothing. Docker: the service account token (one vault, read-only), stored encrypted and write-only | `op://<vault>/<item>/<field>` |
+
+- **Unlocking Bitwarden.** The `bw` CLI can't unlock with Touch ID, so there are two ways:
+  - the unlock form in Settings: the master password goes to `bw unlock --passwordenv` in that one child process's environment, and is never stored or logged;
+  - or the user runs `bw unlock --raw` in their own terminal and pastes the session key.
+
+  The form says plainly that this is the only place Drydock takes the master password. It locks after 15 idle minutes (a setting) and when the daemon stops. While it is locked, a deploy that needs it stops at "Unlock Bitwarden to deploy", and auto-deploys wait in Needs attention.
+- **Values** read from a manager are held in memory for the step that uses them, then dropped. They are never cached on disk. Redaction (L1 §4) covers them like any other value.
+- **Checking a source:** each reference is read without showing its value, and reported as found, missing or no access, with the item's name.
+- **The CLIs:** for npm install, found on PATH, like the agent CLIs (Settings › Providers and secrets). The Docker image includes `bw`, `bws` and `op`.
+- **Testing:** fake `bw`, `bws` and `op` executables in test fixtures return a canary value, for the automated suite. A manual check uses the user's Bitwarden and a Bitwarden Secrets Manager machine account (both on Bitwarden's free plans); the user signs in and unlocks themselves.
+
 ## 12. Security and privacy (checklist, each verified in a test)
 - [ ] No credential or variable value in: logs, transcripts, prompts, posts, URLs, the index, error messages (a canary secret in tests is searched for everywhere after a full deploy).
 - [ ] Secrets readable only by the provider package named in `capabilities.secrets`; agents' tokens can't read them.
@@ -366,7 +385,7 @@ Where a value could reach an agent today (checked in the code on 18 Nov 2026):
 - [ ] A deploy can't target another workspace's environment (ids checked against the workspace).
 - [ ] No RPC returns a `deploy:` value to any principal (every method is called as the user, an agent and a package, and the canary is searched for in the responses).
 - [ ] Provider packages never receive a value: the fake provider fails the test if a value shows up in its inputs. The daemon refuses to add auth for a URL outside the connection's domains.
-- [ ] An agent session (the fake agent) tries each route in 11.2 and gets nothing: reading the token, `security find-generic-password`, a script that reads the token and then calls `secrets.get`, `op read`, `ssh` with the user's agent (no `SSH_AUTH_SOCK`), `ps eww` on a Local app (only dev values). Sandboxed, the OS refuses; unsandboxed, the guard refuses and the warning shows.
+- [ ] An agent session (the fake agent) tries each route in 11.2 and gets nothing: reading the token, `security find-generic-password`, a script that reads the token and then calls `secrets.get`, `bw get`, `bws secret get`, `op read`, `ssh` with the user's agent (no `SSH_AUTH_SOCK`), `ps eww` on a Local app (only dev values). Sandboxed, the OS refuses; unsandboxed, the guard refuses and the warning shows.
 - [ ] Protected actions with the user token but no fresh passkey assertion are refused.
 - [ ] A pasted key shape in a chat message asks before it is sent.
 - [ ] Registry logins leave nothing in `~/.docker`.
@@ -376,7 +395,7 @@ Where a value could reach an agent today (checked in the code on 18 Nov 2026):
 ### D0. Decisions with the user
 - [ ] The **(to decide)** points: deploy place before a profile is confirmed; AWS product (App Runner, assumed); outside watcher; notifications outside Drydock; Docker as a requirement for remote builds.
 - [ ] Which providers first (assumed: Local, SSH, then DigitalOcean, Google Cloud, AWS).
-- [ ] Keys (11): which password managers (assumed: 1Password first); Google Cloud's credential (assumed: a key with an expiry); refuse or only warn about protected deploys while agents aren't sandboxed (assumed: warn).
+- [ ] Keys (11): Google Cloud's credential (assumed: a key with an expiry); refuse or only warn about protected deploys while agents aren't sandboxed (assumed: warn).
 
 ### D1. Core additions (8.1)
 - [ ] `processes` capability with the guard on every command; streamed output; cancel.
@@ -406,9 +425,10 @@ Where a value could reach an agent today (checked in the code on 18 Nov 2026):
 - [ ] `ctx.host.request` and `ctx.host.ssh` with domain checks; the fake provider moved onto them.
 - [ ] Write-only deploy secrets; redaction in all forms (11.3 L1 §4); the pasted-key check.
 - [ ] Agent sessions without `SSH_AUTH_SOCK` and password-manager variables; check that nothing depends on them.
-- [ ] Passkeys: registration in Settings, `presence` on protected RPCs. Check whether the desktop window can use them; if not, the Touch ID fallback (11.3 L4 §4).
+- [ ] Passkeys: registration in Settings, `presence` on protected RPCs. The HTTPS note for other devices (11.3 L4 §3).
 - [ ] The per-session sandbox (agent-safety plan, Phase B) with the folders and sockets in 11.3 L5 §1, or the "not sandboxed" warning where it can't start.
-- [ ] Look into limiting the Keychain item to the signed app (11.3 L5 §3): do it if the daemon can run from a signed executable, else record why not.
+- [ ] In Docker, the secrets key only from a Docker secret, and workspace containers without the key, the secrets file or the token (11.3 L5 §3). Natively, the Settings note.
+- [ ] Password managers (11.6): Bitwarden, Bitwarden Secrets Manager and 1Password references, unlock and lock, the CLIs in the Docker image.
 - Verify: the checklist items 12 adds for 11 pass; the Providers page shows "held by" and the warning.
 
 ### D5. SSH (`deploy-ssh`)
@@ -423,7 +443,7 @@ Where a value could reach an agent today (checked in the code on 18 Nov 2026):
 - [ ] Live tail, stored deployment logs, search, filter, download, redaction.
 
 ### D8. DigitalOcean, D9. Google Cloud, D10. AWS
-- [ ] Each: connection form with the ways to hold the key (11.3 L3: AWS sign-in, DigitalOcean expiry, a 1Password reference) and the narrowest permissions shown, all requests through `ctx.host.request`, variables into the provider's secret store, check, options, plan with cost, build and push, release, status, logs, rollback, destroy.
+- [ ] Each: connection form with the ways to hold the key (11.3 L3: AWS sign-in, DigitalOcean expiry, a password-manager reference) and the narrowest permissions shown, all requests through `ctx.host.request`, variables into the provider's secret store, check, options, plan with cost, build and push, release, status, logs, rollback, destroy.
 - Verify: each against a real account the user provides, on its cheapest size, in a throwaway project/app, destroyed after; the user enters the credentials.
 
 ### D11. Triggers and agents
