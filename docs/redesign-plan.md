@@ -75,3 +75,7 @@ Each phase is built, checked in the user's running Drydock, and committed before
 - [x] What waits on the user needs no new slot: the `workspace.status` hook (Tech spec's and Plan's items use it) already feeds Needs you and the Inbox
 - [x] The base-system doc and the package guide (`skills/drydock-package`) describe the nine places
 - Verify: the manifest takes `place` (board, docs, code) and refuses others; Board's summary lands in `workspace.widgets`; Plan and Tech spec stay in Board and Docs in the user's Drydock
+
+### On a phone (built 18 Nov 2026)
+
+Up to 820px wide (phones, a tablet upright): the sidebar is a drawer behind a top bar (☰, Drydock, search), closed when you go somewhere, by tapping outside it or by Escape; tap targets are at least 40px. The chat fills the screen with its message box kept in view (the workbench is for a wider screen; what agents ask also comes as a card in the chat). Inbox and Docs show the list, or the item picked with a way back. Overview's steps sit in two columns, settings' index wraps, tabs scroll, long paths wrap, a card opened from the feed takes the screen, and a package page's conversation opens over it from a Chat button. Board 0.12.0: lanes stack open on a narrow screen (folding is remembered either way), and a card's dialog opens where the card was. Checked at 390 × 800 through the shell's dev server (`npm run dev` in shell/, the daemon started with `--web-port 5190`, which main.ts now reads).

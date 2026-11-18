@@ -30,7 +30,7 @@ export function WorkspaceInbox({ ws, pick }: { ws: Entity; pick?: string }) {
   const select = (i: StatusItem) => go('workspaces', id, 'inbox', keyOf(i));
 
   return (
-    <div className="ib">
+    <div className={`ib${pick ? ' has-pick' : ''}`}>
       <section className="ib-list" aria-label="Inbox">
         <div className="ib-head">
           <h2>Inbox</h2>
@@ -66,6 +66,7 @@ export function WorkspaceInbox({ ws, pick }: { ws: Entity; pick?: string }) {
         )}
       </section>
       <section className="ib-detail" aria-label="The item">
+        <a className="m-back" href={href('workspaces', id, 'inbox')}>‹ Inbox</a>
         {open ? <Detail item={open} ws={ws} pm={state.data?.pm ?? null} /> : <div className="muted ib-empty">{items.length ? 'Pick an item on the left.' : 'When something needs you, it shows here with what to do about it.'}</div>}
       </section>
     </div>

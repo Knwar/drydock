@@ -97,16 +97,13 @@
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--g-fg) 60%, transparent); } 100% { box-shadow: 0 0 0 12px transparent; } }
   @keyframes blink { 50% { opacity: .3; } }
 
-  /* narrow: lanes stack, each a header that opens (an accordion) */
+  /* narrow: lanes stack, open, each folding to its header */
   @media (max-width: 720px) {
     .lanes { flex-direction: column; overflow-x: visible; }
     .lane, .lane.collapsed { flex: none; width: 100%; min-width: 0; min-height: 0; padding: 10px; }
     .lane.collapsed .lane-head { flex-direction: row; gap: 8px; }
     .lane.collapsed .lane-name { writing-mode: horizontal-tb; flex: 1; }
-    .lane .cards, .lane.collapsed .cards { display: none; }
-    .lane.open .cards { display: flex; }
-    .lane .lane-chevron::before, .lane:not(.collapsed) .lane-chevron::before { transform: none; }
-    .lane.open .lane-chevron::before { transform: rotate(90deg); }
+    .lane.collapsed .cards { display: none; }
     .phases { margin-left: 0; width: 100%; order: 3; }
   }
 
@@ -279,8 +276,6 @@ let drag = null;
 
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 const collapsed = new Set(store.get('board.collapsed', []));
-const opened = new Set(store.get('board.open', []));
-const narrow = () => matchMedia('(max-width: 720px)').matches;
 
 function toast(msg) {
   const t = document.getElementById('toast');
@@ -419,12 +414,12 @@ function render() {
     // done: freshest first; the rest in their order
     mine.sort(lane === 'done' ? (a, b) => sinceOf(b) - sinceOf(a) : (a, b) => (a.props.order ?? 0) - (b.props.order ?? 0));
     const laneEl = el('section', {
-      class: `lane${collapsed.has(lane) ? ' collapsed' : ''}${opened.has(lane) ? ' open' : ''}`, 'data-lane': lane, 'aria-label': label,
+      class: `lane${collapsed.has(lane) ? ' collapsed' : ''}`, 'data-lane': lane, 'aria-label': label,
       ondragover: (e) => { if (drag) e.preventDefault(), e.currentTarget.classList.add('drop'); },
       ondragleave: (e) => e.currentTarget.classList.remove('drop'),
       ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('drop'); if (drag) move(drag, lane); drag = null; },
     });
-    const head = el('button', { class: 'lane-head', 'aria-expanded': String(narrow() ? opened.has(lane) : !collapsed.has(lane)), onclick: () => toggle(lane, laneEl, head) },
+    const head = el('button', { class: 'lane-head', 'aria-expanded': String(!collapsed.has(lane)), onclick: () => toggle(lane, laneEl, head) },
       el('span', { class: 'lane-chevron', 'aria-hidden': 'true' }), el('span', { class: 'lane-name' }, label), el('span', { class: 'lane-count' }, String(mine.length)));
     const body = el('div', { class: 'cards' }, ...mine.map(cardEl));
     if (!mine.length) body.append(el('div', { class: 'lane-empty' }, lane === 'backlog' ? 'Nothing waiting' : ' '));
@@ -444,12 +439,10 @@ function render() {
 }
 
 function toggle(lane, laneEl, head) {
-  const set = narrow() ? opened : collapsed;
-  set.has(lane) ? set.delete(lane) : set.add(lane);
-  store.set(narrow() ? 'board.open' : 'board.collapsed', [...set]);
+  collapsed.has(lane) ? collapsed.delete(lane) : collapsed.add(lane);
+  store.set('board.collapsed', [...collapsed]);
   laneEl.classList.toggle('collapsed', collapsed.has(lane));
-  laneEl.classList.toggle('open', opened.has(lane));
-  head.setAttribute('aria-expanded', String(narrow() ? opened.has(lane) : !collapsed.has(lane)));
+  head.setAttribute('aria-expanded', String(!collapsed.has(lane)));
 }
 
 // "2 cards in planned phases hidden · Show"
@@ -543,12 +536,17 @@ function confirm(text, yes, then) {
 }
 document.getElementById('ask-no').addEventListener('click', () => closeOverlay(ask));
 
-// overlays: the frame is as tall as the board, so make room while one is open
+// overlays: the frame is as tall as the board (the page scrolls, not the frame), so a dialog opens where it was asked for, and the frame makes room for it
 let opener = null;
+let at = 0;
 function openOverlay(o) {
-  if (!document.querySelector('.overlay:not(.hidden)')) opener = document.activeElement;
+  if (!document.querySelector('.overlay:not(.hidden)')) {
+    opener = document.activeElement;
+    at = Math.max(16, Math.round((opener && opener !== document.body ? opener.getBoundingClientRect().top : 0) - 40));
+  }
+  o.style.paddingTop = `${at}px`;
   o.classList.remove('hidden');
-  document.body.style.minHeight = '640px';
+  document.body.style.minHeight = `${at + 640}px`;
 }
 function closeOverlay(o) {
   o.classList.add('hidden');

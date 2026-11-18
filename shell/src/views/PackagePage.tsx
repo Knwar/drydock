@@ -8,7 +8,12 @@ import { ScopeChat } from './HomeView';
 
 export function PackagePage({ pkg, id, params }: { pkg: string; id: string; params: string[] }) {
   const ui = useUi();
-  const [chat, setChat] = useChatShown();
+  const [wide, setWide] = useChatShown();
+  // on a narrow screen the conversation opens over the page, so it starts hidden there
+  const [narrowChat, setNarrowChat] = useState(false);
+  const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 820px)').matches;
+  const chat = narrow ? narrowChat : wide;
+  const setChat = narrow ? setNarrowChat : setWide;
   if (!ui.data) return <div className="page muted">Loading…</div>;
   const page = inSlot(ui.data, 'shell.pages').find((i) => i.package === pkg && i.id === id);
   if (!page) return <div className="page"><div className="error">There is no page “{id}” from {pkg}. It may be turned off.</div></div>;

@@ -1,7 +1,9 @@
-// The shell: one sidebar, one view at a time, and the command palette. It
-// holds no state of its own; everything it shows comes from the daemon's API.
+// The shell: one sidebar, one view at a time, and the command palette. On a
+// narrow screen (a phone) the sidebar is a drawer behind a top bar. It holds
+// no state of its own; everything it shows comes from the daemon's API.
 import { useEffect, useState } from 'react';
 import { CommandPalette } from './components/CommandPalette';
+import { Menu, Search } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { useRoute } from './lib/router';
 import { useTheme } from './lib/theme';
@@ -25,9 +27,14 @@ export function App() {
   const [theme, toggleTheme] = useTheme();
   useThemeTokens();
   const [palette, setPalette] = useState(false);
+  // the sidebar as a drawer, on a narrow screen: it closes when you go somewhere
+  const [drawer, setDrawer] = useState(false);
+  const at = route.join('/');
+  useEffect(() => setDrawer(false), [at]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawer(false);
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPalette((p) => !p);
@@ -44,7 +51,7 @@ export function App() {
   const [section, a, b] = route;
   let view;
   if (section === 'notes' && a) view = <NoteView key={a} id={a} />;
-  else if (section === 'notes') view = <div className="page"><h1>Notes</h1><p className="muted">Pick a note on the left, or start one with its +.</p></div>;
+  else if (section === 'notes') view = <div className="page"><h1>Notes</h1><p className="muted">Pick a note in the sidebar, or start one with the + beside Notes.</p></div>;
   else if (section === 'c' && a && b) view = <RecordView key={`${a}/${b}`} collection={a} id={b} />;
   else if (section === 'c' && a) view = <CollectionView key={a} collection={a} />;
   else if (section === 'p' && a && b) view = <PackagePage key={route.join('/')} pkg={a} id={b} params={route.slice(3)} />;
@@ -65,8 +72,14 @@ export function App() {
   else view = <HomeView />;
 
   return (
-    <div className="app">
-      <Sidebar route={route} theme={theme} toggleTheme={toggleTheme} openPalette={() => setPalette(true)} />
+    <div className={`app${drawer ? ' drawer-open' : ''}`}>
+      <header className="mbar">
+        <button className="mbar-btn" aria-label="Open the menu" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={20} aria-hidden /></button>
+        <a href="#/" className="mbar-brand">Drydock</a>
+        <button className="mbar-btn" aria-label="Search or run a command" onClick={() => setPalette(true)}><Search size={19} aria-hidden /></button>
+      </header>
+      {drawer && <button className="drawer-scrim" aria-label="Close the menu" onClick={() => setDrawer(false)} />}
+      <Sidebar route={route} theme={theme} toggleTheme={toggleTheme} openPalette={() => (setDrawer(false), setPalette(true))} />
       <main className="main">{view}</main>
       {palette && <CommandPalette close={() => setPalette(false)} toggleTheme={toggleTheme} />}
     </div>

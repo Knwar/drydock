@@ -4,7 +4,7 @@
 import type { Entity } from '@drydock/sdk';
 import { View } from '../components/Catalog';
 import { api, useQuery } from '../lib/api';
-import { go } from '../lib/router';
+import { go, href } from '../lib/router';
 import { inSlot, useUi } from '../lib/ui';
 import { PackagePage } from './PackagePage';
 import { BriefView } from './WorkspacesView';
@@ -34,7 +34,7 @@ export function WorkspaceDocs({ ws, pick }: { ws: Entity; pick?: string }) {
     </button>
   );
   return (
-    <div className="ib">
+    <div className={`ib${pick ? ' has-pick' : ''}`}>
       <section className="ib-list" aria-label="Documents">
         <div className="ib-head"><h2>Docs</h2><span className="muted">What the work follows</span></div>
         {row('brief', 'The Brief', briefStatus, brief ? `${brief.split(/\s+/).length} words · what the workspace is for` : 'The PM writes it from Kickoff')}
@@ -50,6 +50,7 @@ export function WorkspaceDocs({ ws, pick }: { ws: Entity; pick?: string }) {
         {others.map((p) => row(`page:${p.package}.${p.id}`, p.label ?? p.id, null, p.package))}
       </section>
       <section className="ib-detail" aria-label="The document">
+        <a className="m-back" href={href('workspaces', id, 'docs')}>‹ Docs</a>
         {open === 'brief' && <div className="ib-pad"><BriefView id={id} /></div>}
         {open.startsWith('spec:') && <PackagePage key={open} pkg="techspec" id="spec" params={[open.slice(5)]} />}
         {open === 'specs' && specTab && <div className="ib-pad"><View pkg={specTab.package} view={specTab.view!} context={{ workspace: id }} /></div>}

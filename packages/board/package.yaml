@@ -1,6 +1,6 @@
 # Board: a kanban board inside every workspace, with the lanes from the previous Drydock.
 name: board
-version: 0.11.0
+version: 0.12.0
 description: A kanban board for each workspace (backlog → queued → in progress → in review → done).
 hostApi: ">=0.1 <1"
 
