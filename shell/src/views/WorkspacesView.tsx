@@ -16,7 +16,7 @@ import { FeedFilter, LiveReplies, isDecision, useLiveRuns } from '../components/
 import { go, href } from '../lib/router';
 import { clientFor, inSlot, useUi, type Item, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
-import { ChevronsUpDown, Code2, Gauge, Inbox, Users, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban } from 'lucide-react';
+import { ChevronDown, ChevronRight, Code2, Gauge, Inbox, Users, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban } from 'lucide-react';
 import { fill } from '../lib/template';
 import { CodeSettings, WorkspaceCode } from './WorkspaceCode';
 import { useWorkspaceSource } from './WorkspaceStart';
@@ -53,8 +53,8 @@ export function placesOf(placed: Item[]) {
   return { viewOf, views };
 }
 
-/** The sidebar of the workspace you are in: a switcher, its places with what is going on in each, and the pages packages add. */
-export function WorkspaceSidebar({ route }: { route: string[] }) {
+/** Workspaces as a tree: the one you are in (or were last in) open with its places, the others folded; a caret opens or folds any. */
+export function WorkspacesTree({ route }: { route: string[] }) {
   const list = useQuery(active, [], ['workspaces']);
   const inRoute = route[0] === 'workspaces' && route[1] && route[1] !== 'new' ? route[1] : null;
   useEffect(() => {
@@ -65,24 +65,35 @@ export function WorkspaceSidebar({ route }: { route: string[] }) {
       /* a convenience only */
     }
   }, [inRoute]);
-  const known = (id: string | null) => !!id && (list.data ?? []).some((w) => w.id === id);
-  const id = inRoute ?? (known(lastWorkspace()) ? lastWorkspace() : null);
-  const ws = (list.data ?? []).find((w) => w.id === id);
-  if (!list.data) return null;
-  if (!ws) {
-    return (
-      <section>
-        <div className="ctx-title">Workspaces</div>
-        {list.data.length === 0 && <div className="empty">None yet</div>}
-        {list.data.map((w) => <a key={w.id} href={href('workspaces', w.id)}>{String(w.props.name)}</a>)}
-        <a href={href('workspaces', 'new')} className="muted">+ New workspace</a>
-      </section>
-    );
-  }
-  return <WorkspacePlaces ws={ws} all={list.data} section={inRoute ? (route[2] ?? 'overview') : null} />;
+  const here = inRoute ?? lastWorkspace();
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const isOpen = (id: string) => toggled[id] ?? id === here;
+  return (
+    <section>
+      <h4>
+        <a href={href('workspaces')} style={{ padding: 0, color: 'inherit' }}>Workspaces</a>
+        <button title="New workspace" aria-label="New workspace" onClick={() => go('workspaces', 'new')}>+</button>
+      </h4>
+      {list.data?.length === 0 && <div className="empty">None yet</div>}
+      {(list.data ?? []).map((w) => {
+        const open = isOpen(w.id);
+        const name = String(w.props.name);
+        return (
+          <div key={w.id}>
+            <div className={`ws-node${w.id === inRoute ? ' here' : ''}`}>
+              <button className="ws-caret" aria-expanded={open} aria-label={`${open ? 'Fold' : 'Open'} ${name}`} onClick={() => setToggled((t) => ({ ...t, [w.id]: !open }))}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>
+              <a href={href('workspaces', w.id)}>{name}</a>
+              <span className={`ws-phase ${w.props.phase === 'active' ? 'g' : 'a'}`}>{(PHASE[String(w.props.phase ?? 'kickoff')] ?? PHASE.kickoff)[0]}</span>
+            </div>
+            {open && <div className="ws-sub"><WorkspacePlaces ws={w} section={w.id === inRoute ? (route[2] ?? 'overview') : null} /></div>}
+          </div>
+        );
+      })}
+    </section>
+  );
 }
 
-function WorkspacePlaces({ ws, all, section }: { ws: Entity; all: Entity[]; section: string | null }) {
+function WorkspacePlaces({ ws, section }: { ws: Entity; section: string | null }) {
   const ui = useUi();
   const sections = useWorkspaceSections(ws.id);
   const activity = useQuery(() => api.call('workspaces.activity', { id: ws.id }), [ws.id], ['sessions', 'posts', 'cards', 'changesets', 'specs', 'workspaces']);
@@ -112,52 +123,15 @@ function WorkspacePlaces({ ws, all, section }: { ws: Entity; all: Entity[]; sect
   };
   return (
     <>
-      <WorkspaceSwitcher ws={ws} all={all} />
       <section className="places">{core.map((k) => place(k, CORE[k]))}</section>
       {more.length > 0 && (
         <section className="places">
-          <h4>More from packages</h4>
+          <h4 className="places-h">From packages</h4>
           {more.map((t) => place(t.key, t.label))}
         </section>
       )}
       <section className="places">{place('settings', 'Workspace settings')}</section>
     </>
-  );
-}
-
-/** The workspace's name and phase; opened, every workspace, a new one, and the list. */
-function WorkspaceSwitcher({ ws, all }: { ws: Entity; all: Entity[] }) {
-  const [open, setOpen] = useState(false);
-  const menu = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => !menu.current?.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', esc);
-    return () => (document.removeEventListener('mousedown', close), document.removeEventListener('keydown', esc));
-  }, [open]);
-  const phase = PHASE[String(ws.props.phase ?? 'kickoff')] ?? PHASE.kickoff;
-  return (
-    <div className="ws-switch" ref={menu}>
-      <button className="ws-switch-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="ws-switch-mark" aria-hidden>{String(ws.props.name).slice(0, 1).toUpperCase()}</span>
-        <span className="ws-switch-name"><b>{String(ws.props.name)}</b><span className={ws.props.phase === 'active' ? 'g' : 'a'}>{phase[0]}</span></span>
-        <ChevronsUpDown size={14} aria-hidden />
-      </button>
-      {open && (
-        <div className="ws-switch-menu" role="menu">
-          {all.map((w) => (
-            <a key={w.id} role="menuitem" href={href('workspaces', w.id)} className={w.id === ws.id ? 'on' : undefined} onClick={() => setOpen(false)}>
-              {String(w.props.name)}<span className="muted">{(PHASE[String(w.props.phase ?? 'kickoff')] ?? PHASE.kickoff)[0]}</span>
-            </a>
-          ))}
-          <div className="ws-switch-sep" />
-          <a role="menuitem" href={href('workspaces', 'new')} onClick={() => setOpen(false)}>New workspace</a>
-          <a role="menuitem" href={href('workspaces')} onClick={() => setOpen(false)}>All workspaces</a>
-        </div>
-      )}
-    </div>
   );
 }
 

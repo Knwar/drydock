@@ -1,9 +1,8 @@
-// The shell's navigation, in two columns. The app rail: Drydock's own places
-// (Home, Workspaces, Notes), the apps packages add (shell.sidebar), Add, and
-// Agents, search, theme and Settings. Beside it, a sidebar for where you are:
-// a workspace's places, the notes, or an app's own list. Home, Agents and
-// Settings have none.
-import { Bot, Home, LayoutGrid, Lightbulb, Moon, NotebookText, Package, Plus, Search, Settings, Sun } from 'lucide-react';
+// The shell's one sidebar, everything in one tree: Home; the workspaces, the
+// one you are in open with its places; the apps packages add (shell.sidebar,
+// with their own lists when you are in one); the notes with the graph,
+// collections and tags; then the agents' usage, Agents and Settings.
+import { Bot, Home, Lightbulb, LayoutGrid, Moon, NotebookText, Package, Settings, Sun } from 'lucide-react';
 import { api, useQuery } from '../lib/api';
 import { AgentWidget } from './AgentWidget';
 import { FileTree } from './FileTree';
@@ -11,117 +10,103 @@ import { href } from '../lib/router';
 import { fill, text } from '../lib/template';
 import { clientFor, findPage, inSlot, pageRoute, useUi, type Item, type Ui } from '../lib/ui';
 import { runAction } from './Catalog';
-import { WorkspaceSidebar, lastWorkspace } from '../views/WorkspacesView';
+import { WorkspacesTree } from '../views/WorkspacesView';
 
 /** Icons a package may name for its app (its `icon`); others show their first letter. */
 const ICONS: Record<string, typeof Package> = { lightbulb: Lightbulb, idea: Lightbulb, package: Package, notebook: NotebookText, grid: LayoutGrid };
+const APP_ICON: Record<string, typeof Package> = { ideaboard: Lightbulb };
 
-/** Where a route belongs: a rail place, or an app (a package's sidebar link). */
-export type Place = { kind: 'home' | 'workspaces' | 'notes' | 'agents' | 'settings' } | { kind: 'app'; app: Item };
-
-export function placeOf(route: string[], ui: Ui | undefined): Place {
-  const [section, a] = route;
-  if (!section || section === 'home') return { kind: 'home' };
-  if (section === 'workspaces' || section === 'pr') return { kind: 'workspaces' };
-  if (section === 'notes' || section === 'tags' || section === 'graph' || section === 'c') return { kind: 'notes' };
-  if (section === 'agents') return { kind: 'agents' };
-  if (section === 'settings' || section === 'packages' || section === 'inspector') return { kind: 'settings' };
-  if (section === 'p') {
-    // a package's page: its app, when the package has one in the rail; else it belongs to the workspace you were in (a spec, a card)
-    const app = inSlot(ui, 'shell.sidebar').find((l) => l.package === a);
-    if (app) return { kind: 'app', app };
-    return { kind: 'workspaces' };
-  }
-  return { kind: 'home' };
-}
-
-const appRoute = (ui: Ui | undefined, link: Item): string[] | null => {
-  const page = link.page ? findPage(ui, link.page, link.package) : undefined;
-  return page ? pageRoute(page.package, page.id) : null;
-};
-
-interface RailProps {
-  place: Place;
+interface Props {
+  route: string[];
   theme: string;
   toggleTheme: () => void;
   openPalette: () => void;
 }
 
-export function AppRail({ place, theme, toggleTheme, openPalette }: RailProps) {
+export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
   const ui = useUi();
   const apps = inSlot(ui.data, 'shell.sidebar');
-  const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 200 }), [], ['sessions']);
-  const working = (sessions.data ?? []).filter((s) => ['starting', 'running'].includes(String(s.props.status))).length;
-  const waiting = (sessions.data ?? []).filter((s) => s.props.status === 'waiting').length;
-  const last = lastWorkspace();
-  const item = (key: string, label: string, to: string, Icon: typeof Package, on: boolean, badge?: number) => (
-    <a key={key} href={to} className={`rail-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined}>
-      <Icon size={18} aria-hidden />
-      <span>{label}</span>
-      {badge ? <b className="rail-badge">{badge}</b> : null}
-    </a>
-  );
+  const at = (...r: string[]) => r.every((x, i) => route[i] === x) && route.length === r.length;
   return (
-    <nav className="rail" aria-label="Drydock">
-      <a href="#/" className="rail-brand" aria-label="Drydock home">D</a>
-      {item('home', 'Home', '#/', Home, place.kind === 'home')}
-      {item('workspaces', 'Workspaces', last ? href('workspaces', last) : href('workspaces'), LayoutGrid, place.kind === 'workspaces')}
-      {item('notes', 'Notes', href('notes'), NotebookText, place.kind === 'notes')}
-      {apps.length > 0 && <div className="rail-sep" />}
-      {apps.map((link) => {
-        const to = appRoute(ui.data, link);
-        if (!to) return null;
-        const Icon = ICONS[link.icon ?? ''] ?? null;
-        const on = place.kind === 'app' && place.app.package === link.package && place.app.id === link.id;
-        return (
-          <a key={`${link.package}:${link.id}`} href={href(...to)} className={`rail-item${on ? ' on' : ''}`} aria-current={on ? 'page' : undefined}>
-            {Icon ? <Icon size={18} aria-hidden /> : <span className="rail-letter" aria-hidden>{(link.label ?? link.id).slice(0, 1).toUpperCase()}</span>}
-            <span>{link.label ?? link.id}</span>
-          </a>
-        );
-      })}
-      {item('add', 'Add', href('settings', 'packages'), Plus, false)}
-      <div className="rail-end">
-        {item('agents', 'Agents', href('agents'), Bot, place.kind === 'agents', working + waiting || undefined)}
-        <button className="rail-item" onClick={openPalette} title="Search or run a command (⌘K)"><Search size={18} aria-hidden /><span>Search</span></button>
-        <button className="rail-item" onClick={toggleTheme} title="Switch light and dark">{theme === 'dark' ? <Moon size={18} aria-hidden /> : <Sun size={18} aria-hidden />}<span>Theme</span></button>
-        {item('settings', 'Settings', href('settings'), Settings, place.kind === 'settings')}
+    <nav className="side" aria-label="Drydock">
+      <div className="brand">
+        <a href="#/" className="brand-mark" aria-label="Drydock home">D</a>
+        <a href="#/" style={{ padding: 0, fontWeight: 600, color: 'var(--text)', flex: 1 }}>Drydock</a>
+        <button className="btn quiet brand-btn" onClick={toggleTheme} title="Switch light and dark" aria-label="Switch light and dark">{theme === 'dark' ? <Moon size={14} /> : <Sun size={14} />}</button>
       </div>
+      <button className="search" onClick={openPalette}>Search or run…  <span className="muted" style={{ float: 'right' }}>⌘K</span></button>
+
+      <section className="places">
+        <a href="#/" className={!route[0] || route[0] === 'home' ? 'on' : undefined}><Home size={15} aria-hidden /> <span className="place-label">Home</span></a>
+      </section>
+
+      <WorkspacesTree route={route} />
+
+      {ui.data && (
+        <section className="places">
+          <h4>
+            Apps
+            <a href={href('settings', 'packages')} className="h4-add" title="Add an app" aria-label="Add an app">+</a>
+          </h4>
+          {apps.map((link) => <AppNode key={`${link.package}:${link.id}`} link={link} ui={ui.data!} route={route} />)}
+          {apps.length === 0 && <div className="empty">None yet</div>}
+        </section>
+      )}
+
+      <FileTree current={route[0] === 'notes' && route[1] ? route[1] : null} />
+      <NotesMore route={route} />
+
+      <section className="places side-foot">
+        <AgentWidget on={route[0] === 'agents'} />
+        <a href={href('agents')} className={route[0] === 'agents' ? 'on' : undefined}><Bot size={15} aria-hidden /> <span className="place-label">Agents</span></a>
+        <a href={href('settings')} className={route[0] === 'settings' || at('packages') ? 'on' : undefined}><Settings size={15} aria-hidden /> <span className="place-label">Settings</span></a>
+      </section>
     </nav>
   );
 }
 
-/** A package's sidebar link with the items it lists under it (Ideaboard's ideas). */
-function AppList({ link, ui, route }: { link: Item; ui: Ui; route: string[] }) {
-  const list = link.list;
-  const items = useQuery(() => (list ? clientFor(link.package).call(list.data.method as 'entities.list', list.data.params as never) : Promise.resolve([])), [link.package, link.id]);
-  const page = findPage(ui, link.page!, link.package);
+/** An app a package adds: its page, and, while you are in it, the items it lists (Ideaboard's ideas). */
+function AppNode({ link, ui, route }: { link: Item; ui: Ui; route: string[] }) {
+  const page = link.page ? findPage(ui, link.page, link.package) : undefined;
   if (!page) return null;
-  const at = (to: string[]) => to.every((x, i) => route[i] === x) && route.length === to.length;
-  const head = pageRoute(page.package, page.id);
-  const add = link.action;
-  const rows = (Array.isArray(items.data) ? items.data : []) as unknown[];
+  const to = pageRoute(page.package, page.id);
+  const inside = route[0] === 'p' && route[1] === link.package;
+  const Icon = ICONS[link.icon ?? ''] ?? APP_ICON[link.package];
   return (
-    <section>
-      <h4>
-        <a href={href(...head)} style={{ padding: 0, color: 'inherit' }}>{link.label}</a>
-        {add && <button title={`New in ${link.label}`} onClick={() => runAction(add, { pkg: link.package, scope: { params: [], context: {} }, ui }).catch(() => {})}>+</button>}
-      </h4>
-      <a href={href(...head)} className={at(head) ? 'on' : undefined}>All</a>
-      {list && rows.length === 0 && <div className="empty">None yet</div>}
-      {list && rows.map((item: any, i) => {
+    <>
+      <div className="app-node">
+        <a href={href(...to)} className={inside && route.length === to.length ? 'on' : undefined}>
+          {Icon ? <Icon size={15} aria-hidden /> : <span className="app-letter" aria-hidden>{(link.label ?? link.id).slice(0, 1).toUpperCase()}</span>}
+          <span className="place-label">{link.label ?? link.id}</span>
+        </a>
+        {link.action && <button className="place-add" title={`New in ${link.label}`} aria-label={`New in ${link.label}`} onClick={() => runAction(link.action!, { pkg: link.package, scope: { params: [], context: {} }, ui }).catch(() => {})}>+</button>}
+      </div>
+      {inside && link.list && <div className="ws-sub"><AppList link={link} ui={ui} route={route} /></div>}
+    </>
+  );
+}
+
+function AppList({ link, ui, route }: { link: Item; ui: Ui; route: string[] }) {
+  const list = link.list!;
+  const items = useQuery(() => clientFor(link.package).call(list.data.method as 'entities.list', list.data.params as never), [link.package, link.id]);
+  const rows = (Array.isArray(items.data) ? items.data : []) as unknown[];
+  const at = (to: string[]) => to.every((x, i) => route[i] === x) && route.length === to.length;
+  if (items.data && rows.length === 0) return <div className="empty">None yet</div>;
+  return (
+    <>
+      {rows.map((item: any, i) => {
         const scope = { item };
         const target = findPage(ui, text(list.page, scope), link.package);
         if (!target) return null;
         const to = pageRoute(target.package, target.id, list.params.map((p) => String(fill(p, scope) ?? '')));
-        return <a key={item?.id ?? i} href={href(...to)} className={at(to) ? 'on' : undefined}>{text(list.label, scope) || item?.id}</a>;
+        return <a key={item?.id ?? i} href={href(...to)} className={at(to) ? 'on' : undefined}><span className="place-label">{text(list.label, scope) || item?.id}</span></a>;
       })}
-    </section>
+    </>
   );
 }
 
-/** The notes: the tree, tags, the graph and the user's collections. */
-function NotesSidebar({ route }: { route: string[] }) {
+/** Under the notes: the graph, the user's collections and the tags. */
+function NotesMore({ route }: { route: string[] }) {
   const tags = useQuery(() => api.call('notes.tags'), [], ['notes']);
   const collections = useQuery(() => api.call('collections.list'), []);
   const packages = useQuery(() => api.call('packages.list'), []);
@@ -131,8 +116,7 @@ function NotesSidebar({ route }: { route: string[] }) {
   const on = (...r: string[]) => (r.every((x, i) => route[i] === x) && route.length === r.length ? 'on' : undefined);
   return (
     <>
-      <FileTree current={route[0] === 'notes' && route[1] ? route[1] : null} />
-      <a href={href('graph')} className={on('graph')}>Graph</a>
+      <section className="places notes-more"><a href={href('graph')} className={on('graph')}><span className="place-label">Graph</span></a></section>
       {listed.length > 0 && (
         <section>
           <h4>Collections</h4>
@@ -140,31 +124,11 @@ function NotesSidebar({ route }: { route: string[] }) {
         </section>
       )}
       {!!tags.data?.length && (
-        <details className="side-tags" open>
+        <details className="side-tags">
           <summary><h4>Tags</h4></summary>
           {tags.data.slice(0, 40).map((t) => <a key={t.tag} href={href('tags', t.tag)} className={on('tags', t.tag)}>#{t.tag} <span className="muted">{t.count}</span></a>)}
         </details>
       )}
     </>
-  );
-}
-
-/** The sidebar beside the rail, for where you are; null where there is none. */
-export function ContextSidebar({ route, place }: { route: string[]; place: Place }) {
-  const ui = useUi();
-  let body = null;
-  if (place.kind === 'workspaces') body = <WorkspaceSidebar route={route} />;
-  else if (place.kind === 'notes') body = <NotesSidebar route={route} />;
-  else if (place.kind === 'app' && place.app.list && ui.data) body = <AppList link={place.app} ui={ui.data} route={route} />;
-  if (!body) return null;
-  return (
-    <nav className="side" aria-label={place.kind === 'workspaces' ? 'Workspace' : place.kind === 'notes' ? 'Notes' : 'App'}>
-      {body}
-      {place.kind !== 'app' && (
-        <section style={{ marginTop: 'auto' }}>
-          <AgentWidget on={route[0] === 'agents'} />
-        </section>
-      )}
-    </nav>
   );
 }

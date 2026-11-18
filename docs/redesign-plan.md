@@ -15,19 +15,14 @@ Agreed with the user on 18 Nov 2026, from testers' feedback and the design canva
 
 ## The shell
 
-- **App rail** (far left, dark): Home, Workspaces, Notes, then apps from packages (`shell.sidebar`: Ideaboard, Packing list), Add (install or make a package), and at the bottom Agents, Search, theme and Settings.
-- **Context sidebar** (beside the rail), by where you are:
-  - in a workspace: its switcher, then Overview, Inbox, Chat, Board, Docs, Code, Team, "More from packages", Workspace settings;
-  - in Notes: the note tree, tags and collections;
-  - in an app with a list (Ideaboard's ideas): that list;
-  - Home, Agents and Settings have none.
+- **One sidebar, a tree** (chosen 18 Nov 2026 over the first build's app rail beside a second sidebar, which looked odd; option 3 of the navigation variations on the canvas): Home; Workspaces, the one you are in open with its places (Overview, Inbox, Chat, Board, Docs, Code, Team, From packages, Workspace settings) under a guide line, the others folded with their phase; Apps from packages (`shell.sidebar`: Ideaboard, Packing list), an app's own list under it while you are in it, + to add one; Notes with the graph, collections and tags; and at the foot the agents' usage, Agents and Settings.
 - **Where packages appear** (nine places, from the canvas): app rail; core places (Board, Docs, Code) extended by a package; More from packages; Overview widgets (`workspace.overview.cards`); Needs you items (new `inbox.items`); chat cards (`provides.cards`); review panels (`review.panels`); ⌘K commands (`shell.commands`); Settings sections (`shell.settings`).
 
 ## Phases
 
 Each phase is built, checked in the user's running Drydock, and committed before the next.
 
-### R1. The shell: app rail and context sidebar (built)
+### R1. The shell: app rail and context sidebar (built, then replaced by one sidebar)
 - [x] App rail with Home, Workspaces, Notes, the `shell.sidebar` apps, Add, Agents, Search, theme, Settings; the current place lit
 - [x] Workspace sidebar: a switcher (every workspace, New, All workspaces), the fixed places, "More from packages" for the other `workspace.tabs`, Workspace settings; counts beside places (cards done, in review)
 - [x] Notes sidebar: the tree, tags, collections; an app's own list for apps with one

@@ -1,9 +1,8 @@
-// The shell: the app rail, a sidebar for where you are, one view at a time,
-// and the command palette. It holds no state of its own; everything it shows
-// comes from the daemon's API.
+// The shell: one sidebar, one view at a time, and the command palette. It
+// holds no state of its own; everything it shows comes from the daemon's API.
 import { useEffect, useState } from 'react';
 import { CommandPalette } from './components/CommandPalette';
-import { AppRail, ContextSidebar, placeOf } from './components/Sidebar';
+import { Sidebar } from './components/Sidebar';
 import { useRoute } from './lib/router';
 import { useTheme } from './lib/theme';
 import { useThemeTokens } from './lib/theme-tokens';
@@ -20,14 +19,12 @@ import { TagView } from './views/TagView';
 import { NewWorkspace, WorkspaceList, WorkspacePage } from './views/WorkspacesView';
 import { Onboarding } from './views/WorkspaceStart';
 import { api, useQuery } from './lib/api';
-import { useUi } from './lib/ui';
 
 export function App() {
   const route = useRoute();
   const [theme, toggleTheme] = useTheme();
   useThemeTokens();
   const [palette, setPalette] = useState(false);
-  const ui = useUi();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -67,11 +64,9 @@ export function App() {
   else if (section === 'home') view = <HomeView open={a} />;
   else view = <HomeView />;
 
-  const place = placeOf(route, ui.data);
   return (
     <div className="app">
-      <AppRail place={place} theme={theme} toggleTheme={toggleTheme} openPalette={() => setPalette(true)} />
-      <ContextSidebar route={route} place={place} />
+      <Sidebar route={route} theme={theme} toggleTheme={toggleTheme} openPalette={() => setPalette(true)} />
       <main className="main">{view}</main>
       {palette && <CommandPalette close={() => setPalette(false)} toggleTheme={toggleTheme} />}
     </div>
