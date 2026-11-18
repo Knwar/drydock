@@ -163,6 +163,8 @@ describe('DigitalOcean App Platform (D8)', () => {
     nowhere(TOKEN_DO);
     nowhere(SECRET);
     nowhere('registry-login-55');
+    // the registry login was in a throwaway config: the user's own docker config is untouched
+    assert.ok(!existsSync(join(box.env.HOME, '.docker', 'config.json')));
   });
 });
 

@@ -76,6 +76,12 @@ function draw() {
     table.replaceChildren(h('div', { class: 'card stack' }, h('h2', {}, 'Nothing deployed yet'),
       h('p', { class: 'muted', style: { margin: 0 } }, ready.length ? 'Run a workspace on this machine from its Deploy page, or attach a provider to deploy to a server.' : 'Open a workspace’s Deploy page: Drydock finds out how its project runs, and you confirm it.'),
       h('div', { class: 'row' }, ready.map((p) => h('button', { class: 'btn', onclick: () => Deploy.navigate('env', [p.workspace, 'local']) }, `Run ${p.workspaceName} here`)))));
+  } else if (matchMedia('(max-width: 640px)').matches) {
+    // a phone: a card for each environment
+    table.replaceChildren(h('h3', {}, 'Environments'), h('div', { class: 'stack', style: { gap: '8px' } }, rows.map((e) => h('div', { class: 'card stack', style: { gap: '6px', padding: '10px 12px', cursor: 'pointer' }, onclick: () => Deploy.navigate('env', [e.workspace, e.key]) },
+      h('div', { class: 'row' }, h('b', { class: 'grow' }, `${e.workspaceName} · ${e.name}`), Deploy.status(e.status || 'new')),
+      e.url ? h('a', { class: 'small', href: e.url, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); Deploy.open(e.url); } }, e.url.replace(/^https?:\/\//, '').replace(/\/$/, '')) : null,
+      h('div', { class: 'row small muted' }, h('span', { class: 'grow' }, [e.provider.replace(/^deploy-/, ''), e.liveCommit ? e.liveCommit.slice(0, 7) : null, e.uptime7 != null ? `${e.uptime7}% up 7 d` : null].filter(Boolean).join(' · ')), e.key !== 'local' ? h('button', { class: 'btn small', onclick: (ev) => { ev.stopPropagation(); Deploy.dialog(e, { onClose: load }); } }, 'Deploy') : null)))));
   } else {
     table.replaceChildren(h('h3', {}, 'Environments'), h('div', { class: 'card', style: { padding: '4px 6px', overflowX: 'auto' } }, h('table', { class: 't' },
       h('thead', {}, h('tr', {}, ['Workspace', 'Environment', 'Where', 'Status', 'Address', 'Release', 'Last deploy', 'Uptime 7 d', 'p95', ''].map((t, i) => h('th', { class: i > 5 && i < 9 ? 'hide-phone' : '' }, t)))),
@@ -108,6 +114,7 @@ async function load() {
   }
 }
 document.getElementById('q').addEventListener('input', () => data && draw());
+matchMedia('(max-width: 640px)').addEventListener('change', () => data && draw());
 document.getElementById('fstatus').addEventListener('change', () => data && draw());
 Deploy.start(() => load(), (c) => { if (['environments', 'deployments', 'incidents'].includes(c.collection) && !document.querySelector('dialog[open]')) load(); });
 // a deploy under way moves on its own

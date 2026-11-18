@@ -272,6 +272,19 @@ describe('deploy: the engine and the centre, with a fake provider (D4)', () => {
     assert.notEqual(env.status, 'live');
   });
 
+  it('no answer holds the canary, the provider was never given it, and another workspace can’t reach these environments', async () => {
+    // a deploy after the restart: the fake has been given its variables since
+    await call('deploy.update_environment', { workspace: ws, env: 'staging', settings: {} });
+    assert.equal((await call('deploy.run', { workspace: ws, env: 'staging' })).status, 'live');
+    const answers = await Promise.all([call('deploy.overview'), call('deploy.environments', { workspace: ws }), call('deploy.environment', { workspace: ws, env: 'staging' }), call('deploy.deployments', { workspace: ws }), call('deploy.logs', { workspace: ws, env: 'staging' }).catch(() => null), d.client.call('entities.list', { collection: 'environments', limit: 100 }), d.client.call('secrets.list')]);
+    assert.ok(!JSON.stringify(answers).includes(CANARY));
+    assert.ok(!JSON.stringify(await call('deploy-fake.inputs')).includes(CANARY), 'the provider got {{secret:…}}, never the value');
+    assert.match(JSON.stringify(await call('deploy-fake.inputs')), /\{\{secret:deploy:/);
+    const other = ((await d.client.call('workspaces.create', { name: 'Other', folder: { mode: 'new', path: join(box.dir, 'other') } })) as any).id;
+    await assert.rejects(call('deploy.run', { workspace: other, env: 'staging' }), /not an environment of this workspace/);
+    await assert.rejects(call('deploy.destroy', { workspace: ws, env: 'staging' }), /type its name/);
+  });
+
   it('the canary secret is nowhere: not in records, logs, the index or the daemon’s log', () => {
     const files = readdirSync(box.dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && e.name !== 'secrets.sqlite');
     for (const f of files) {

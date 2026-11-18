@@ -25,6 +25,8 @@ tools:
   - name: deploy-fake.destroy
   - name: deploy-fake.ask_api
     description: "A request through Drydock with a key in a header: url, secret (a name), and the answer as it came back."
+  - name: deploy-fake.inputs
+    description: Everything the fake was called with (tests search it for keys' values).
   - name: deploy-fake.echo_env
     description: "How long a variable's value is, in a command given it as {{secret:<name>}}, and what the command printed."
 ui:

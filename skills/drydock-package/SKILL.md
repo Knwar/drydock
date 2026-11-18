@@ -142,6 +142,10 @@ export default {
 | `post({ scope, text?, summary?, card?: { kind, data }, wake? })` (capability `post`): in a workspace's, team's or card's thread; `wake` also wakes whoever leads there | no | yes |
 | `processes.run({ workspace, command, cwd?, env?, stdin? }, onLine?)`, `processes.start(…)` (`keep: true` outlives the call), `read(id, from)`, `stop(id)`, `list()` (capability `processes`): argv, no shell, in the workspace's folder; the command guard checks each one, and what it would ask about runs only in a tool call the user made | no | yes |
 | `previews.set(workspace, port)`, `previews.remove(workspace)` (capability `processes`): show what listens on a loopback port at `http://<workspace>.localhost:<port>/` | no | yes |
+| `files.list(workspace, path)`, `files.read(workspace, path)` (capability `processes`): a workspace's files, never ones that hold keys | no | yes |
+| `secrets.put(name, value)`, `remove(name)`, `names(prefix)` (capability `secretSpace`): write-only secrets under `<space>:`, used as `{{secret:<name>}}` in commands' env and stdin and in requests | no | yes |
+| `request({ method, url, headers, body, auth, capture, redact })` (capability `domains`): HTTP with keys filled in by the daemon, only to the listed domains | no | yes |
+| `call(tool, args)`: a tool of a package that fills one of its slots; `contributions(slot)`; `cancel(call)`; `running(call)`; `standing.grant/revoke` | no | yes |
 
 Also `ctx.package` (its name) and `ctx.log(message, data?)`. A tool also gets `ctx.call` (its call's id), `ctx.signal` (aborts when the call is cancelled or runs out of time) and `ctx.progress(message, data?)` (sent to whoever follows the call). A tool also gets `ctx.caller`: `{ kind }` (user, local, package, agent), and for an agent its `profile`, `name`, `scope`, `role`, `workspace`, and `pm` (whether it is that workspace's PM). Check it when only some callers may use a tool. Records are `{ id, collection, props, body, hash, updatedAt, links }`.
 

@@ -15,9 +15,10 @@ const failAt = (a: any, step: string) => {
 const servers = async (ctx: any, a: any) =>
   (await ctx.host.processes.list()).filter((p: any) => p.workspace === a.workspace && p.command.includes(`env=${a.environment.id}`)).sort((x: any, y: any) => y.startedAt.localeCompare(x.startedAt));
 const current = new Map<string, { release: string; port: number; process: string }>();
+/** everything the fake was called with, for tests to search: a provider must never be given a key's value */
+const inputs: unknown[] = [];
 
-export default {
-  tools: {
+const tools: Record<string, (a: any, ctx: any) => Promise<unknown>> = {
     'deploy-fake.describe': async () => ({ label: 'Fake server', connection: false, remote: true, summary: 'Pretend releases, on this machine.' }),
     'deploy-fake.check': async () => ({ ok: true, account: 'fake', problems: [] }),
     'deploy-fake.plan': async (a: any) => ({ build: 'provider', push: true, steps: ['build here', 'push', 'start a server'], create: a.environment.url ? [] : ['a pretend server'], cost: 'free (it is pretend)' }),
@@ -81,5 +82,11 @@ export default {
       current.delete(a.environment.id);
       return { removed: ['a pretend server'] };
     },
+};
+
+export default {
+  tools: {
+    ...Object.fromEntries(Object.entries(tools).map(([name, fn]) => [name, (a: any, ctx: any) => (inputs.push(a), fn(a, ctx))])),
+    'deploy-fake.inputs': async () => inputs,
   },
 };

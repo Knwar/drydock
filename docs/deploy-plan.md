@@ -1,6 +1,8 @@
 # Deployments: running a workspace's project, here and on servers
 
-Asked for on 18 Nov 2026. Mockups: the design canvas (https://claude.ai/artifact/DmRRLFGb9QexELr9qCj89j), row "Deployments". Nothing here is built yet. Decisions marked **(to decide)** are the user's; the plan says what it assumes until then.
+Asked for on 18 Nov 2026. Mockups: the design canvas (https://claude.ai/artifact/DmRRLFGb9QexELr9qCj89j), row "Deployments". Decisions marked **(to decide)** are the user's; the plan says what it assumes until then.
+
+**Status (18 Nov 2026): built, D1 to D12.** Packages `deploy`, `deploy-local`, `deploy-ssh`, `deploy-digitalocean`, `deploy-gcp`, `deploy-aws`; tests `test/deploy*.test.ts`, `test/processes.test.ts`. Each phase below says what was built and what was left. Left for the user: checking each provider against a real account or server (the tests use pretend ones: Docker isn't running on this machine), and the decisions in D0. Not built: the per-session sandbox (agent-safety plan, Phase B; the warning shows instead), AWS's IAM Identity Center sign-in, and a dot on Deployments in the sidebar.
 
 ## 1. What it is
 
@@ -393,9 +395,7 @@ A "Where keys come from" card at the top of Settings › Deployment providers. A
 ## 13. Phases (each built, verified, committed before the next)
 
 ### D0. Decisions with the user
-- [ ] The **(to decide)** points: deploy place before a profile is confirmed; AWS product (App Runner, assumed); outside watcher; notifications outside Drydock; Docker as a requirement for remote builds.
-- [ ] Which providers first (assumed: Local, SSH, then DigitalOcean, Google Cloud, AWS).
-- [ ] Keys (11): Google Cloud's credential (assumed: a key with an expiry); refuse or only warn about protected deploys while agents aren't sandboxed (assumed: warn).
+- [x] Built on the assumptions, which stand until the user says otherwise: the Deploy place shows for every workspace with a folder (the page says when a project isn't deployable); AWS is App Runner; no outside watcher and no notifications outside Drydock yet; Docker builds images for remote providers; the providers in the order Local, SSH, DigitalOcean, Google Cloud, AWS; Google Cloud with a service account key and an expiry policy; a warning, not a refusal, while agents aren't sandboxed. Password managers: Bitwarden, Bitwarden Secrets Manager and 1Password from the start (the user tests with Bitwarden). No desktop app: Docker or npm install.
 
 ### D1. Core additions (8.1)
 - [x] `processes` capability with the guard on every command; streamed output; cancel. (`host/src/processes.ts`: argv with no shell, a minimal environment, the workspace's folder only; what the guard would ask about runs only in a tool call the user made; reads of where keys live never run.)
@@ -450,7 +450,7 @@ A "Where keys come from" card at the top of Settings › Deployment providers. A
 - [x] Auto-deploy on landing, promote, agent proposals (`deploy.propose` cards), PM context lines, the guard's new rules, wake on incident. (Auto-deploy: the scheduled check sees the target branch move and deploys under a standing approval, `host/src/standing.ts`, which the user's switch records and turning it off removes; nobody else can act under it. Proposals: a line in the chat, Needs you, Review or Not now in the centre; agents never deploy to a server. The PM gets a line per environment through `agent.run.before`. The guard asks for doctl, aws, gcloud, kubectl, helm, terraform, pulumi, fly, vercel, netlify, heroku and railway deploys, and any command run over ssh.)
 
 ### D12. Hardening
-- [ ] The security checklist (12) as tests; phone layouts (9.1 §7); empty and error states for every section; docs in `docs/base-system.md` (the `processes` capability, the slots) and the package guide.
+- [x] The security checklist (12) as tests (`test/deploy.test.ts`, `deploy-keys`, `deploy-ssh`, `deploy-cloud`, `guard`; the agent-session routes through the guard, not a sandbox); phone layouts (the centre's environments as cards under 640 px, checked at 390 px); empty and error states (no profile, not deployable, no provider, nothing deployed, a server that doesn't answer, a provider's error in words); docs in `docs/base-system.md` (what a package reaches: processes, previews, files, requests, secret spaces, schedules, standing approvals, places) and the package guide.
 
 ## 14. Testing approach
 - Unit: detection per fixture, the state machine, redaction, uptime maths, the guard's new rules.
