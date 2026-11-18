@@ -94,6 +94,27 @@ function connectForm(p) {
     p.permissions ? h('div', { class: 'stack', style: { gap: '8px' } }, h('div', { class: 'small' }, h('b', {}, p.permissions.title), p.permissions.note ? ` ${p.permissions.note}` : ''), pre, h('div', { class: 'row' }, copy(p.permissions.text), p.permissions.help ? h('a', { href: p.permissions.help.url, class: 'small', onclick: (e) => { e.preventDefault(); Deploy.open(p.permissions.help.url); } }, `${p.permissions.help.label} ›`) : null)) : null);
 }
 
+/** A server's host key, the first time: what it is, to accept and pin (never accepted on its own). */
+function hostKeyRow(c) {
+  const k = c.lastCheck?.details?.hostKey;
+  if (!k) return null;
+  return h('div', { class: 'note small stack', style: { flexBasis: '100%', gap: '6px' } },
+    h('div', {}, h('b', {}, `${c.values?.host} says its host key is:`)),
+    h('div', { class: 'mono' }, k.fingerprint),
+    h('div', {}, 'Check it matches what the server shows (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there), then accept it. If it ever changes, deploys stop until you look.'),
+    h('div', { class: 'row' }, h('button', { class: 'btn small primary', onclick: (e) => act(e.target, async () => { await Deploy.guarded('deploy.update_connection', { id: c.id, values: { knownHost: k.line } }); const r = await tool('deploy.check_connection', { id: c.id }); toast(r.ok ? 'It works' : r.problems.join('; '), !r.ok); draw(); }) }, 'Accept and pin it')));
+}
+
+/** What the check found about the account or server, and how to fix what's missing. */
+function detailsRow(c) {
+  const d = c.lastCheck?.details;
+  if (!d || d.hostKey) return null;
+  const facts = [d.os, d.arch, d.docker && d.docker !== 'none' ? `Docker ${d.docker}` : null, d.caddy === true ? 'Caddy ✓' : d.caddy === false ? 'no Caddy (a brief gap on each deploy)' : null, d.freeGb != null ? `${d.freeGb} GB free` : null].filter(Boolean);
+  return h('div', { class: 'small muted stack', style: { flexBasis: '100%', gap: '6px' } },
+    facts.length ? h('div', {}, facts.join(' · ')) : null,
+    d.setup ? h('details', {}, h('summary', {}, 'What to run on the server'), h('pre', { class: 'log', style: { margin: '6px 0 0' } }, d.setup)) : null);
+}
+
 async function providers() {
   const list = await tool('deploy.providers');
   const conns = await tool('deploy.connections');
@@ -110,7 +131,8 @@ async function providers() {
         c.account ? h('span', { class: 'small muted' }, c.account) : null,
         h('span', { class: 'small muted grow', style: { textAlign: 'right' } }, c.usedBy.length ? c.usedBy.map((u) => u.name).join(', ') : 'not used yet'),
         h('button', { class: 'btn small', onclick: (e) => act(e.target, async () => { const r = await tool('deploy.check_connection', { id: c.id }); toast(r.ok ? 'It works' : r.problems.join('; '), !r.ok); draw(); }) }, 'Check again'),
-        h('button', { class: 'btn small danger', onclick: (e) => act(e.target, async () => { await Deploy.guarded('deploy.remove_connection', { id: c.id }); draw(); }) }, 'Remove'))),
+        h('button', { class: 'btn small danger', onclick: (e) => act(e.target, async () => { await Deploy.guarded('deploy.remove_connection', { id: c.id }); draw(); }) }, 'Remove'),
+        hostKeyRow(c), detailsRow(c))),
       connecting === p.package ? connectForm(p) : null);
   });
   const absent = KNOWN.filter(([pkg]) => !list.some((p) => p.package === pkg));

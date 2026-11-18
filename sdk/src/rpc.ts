@@ -199,6 +199,7 @@ export const METHODS = {
         ])
         .optional(),
       timeoutMs: z.number().int().min(1000).max(600_000).default(60_000),
+      redact: z.array(SecretName).max(500).optional(),
     }),
     z.object({ status: z.number().int(), headers: z.record(z.string(), z.string()), body: z.string() }),
   ),
@@ -226,15 +227,18 @@ export const METHODS = {
 
   'processes.start': m(
     'granted',
-    'For a package with the processes capability: run a command (argv, no shell) in a workspace’s folder or a folder inside it, after the command guard: what it refuses never runs; what it would ask about runs only inside a tool call the user made. `call`: the tool call it belongs to (it stops when the call ends, unless `keep`). The environment is a minimal one plus `env`.',
+    'For a package with the processes capability: run a command (argv, no shell) in a workspace’s folder or a folder inside it (with no workspace, in an empty folder of its own), after the command guard: what it refuses never runs; what it would ask about runs only inside a tool call the user made. `call`: the tool call it belongs to (it stops when the call ends, unless `keep`). The environment is a minimal one plus `env`.',
     z.object({
-      workspace: EntityId,
+      workspace: EntityId.optional(),
       command: z.array(z.string().min(1).max(10_000)).min(1).max(200),
       cwd: z.string().max(1000).default('.'),
       env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(100_000)).default({}),
       stdin: z.string().max(10_000_000).optional(),
+      stdinFile: z.string().max(1000).optional(),
+      redact: z.array(SecretName).max(500).optional(),
       call: CallId.optional(),
       keep: z.boolean().default(false),
+      remote: z.object({ host: z.string().max(255), port: z.number().int().default(22), user: z.string().max(64), knownHost: z.string().max(4000), key: SecretName.optional() }).optional(),
     }),
     z.object({ id: z.string() }),
   ),

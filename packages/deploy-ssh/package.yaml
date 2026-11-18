@@ -1,0 +1,47 @@
+# SSH servers: any Linux server you can reach, a provider of deploy's. The
+# app runs in Docker there; Caddy, when it is installed, gives it HTTPS on its
+# domain and switches releases without a gap. docs/deploy-plan.md 5.3.
+name: deploy-ssh
+version: 0.1.0
+description: Deploy to your own Linux server over SSH, in Docker, behind Caddy.
+hostApi: ">=0.1 <1"
+requires: { deploy: ">=0.1" }
+
+capabilities:
+  # images are built and saved here; commands on the server go through Drydock's ssh, with the host key pinned
+  processes: true
+
+tools:
+  - name: deploy-ssh.describe
+    ask: false
+    description: What this provider is and what it needs.
+  - name: deploy-ssh.check
+    timeout_s: 90
+    description: "Check a server: its host key (to pin, the first time), whether it answers, Docker, Caddy, free disk, its CPU."
+  - name: deploy-ssh.plan
+    description: What a deploy would do on the server.
+  - name: deploy-ssh.push
+    timeout_s: 1800
+    description: Send a release's image to the server (docker save, then docker load there).
+  - name: deploy-ssh.release
+    timeout_s: 900
+    description: Run a release on the server, with its variables in an env file only the deploy user reads, and route to it.
+  - name: deploy-ssh.status
+    timeout_s: 60
+    description: What runs for an environment on the server.
+  - name: deploy-ssh.logs
+    timeout_s: 60
+    description: The running release's output on the server.
+  - name: deploy-ssh.control
+    timeout_s: 120
+    description: Restart, stop or start an environment's container.
+  - name: deploy-ssh.destroy
+    timeout_s: 300
+    description: Remove an environment's containers, env file and route from the server.
+
+ui:
+  - slot: deploy.providers
+    id: ssh
+    label: SSH servers
+    order: 20
+    view: { kind: iframe, source: ui/about.html }

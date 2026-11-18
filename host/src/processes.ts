@@ -10,8 +10,9 @@
 // lines, the last KEEP_LINES of each, for the package to read from where it
 // left off.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { realpathSync, statSync } from 'node:fs';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { createReadStream, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { ProcessInfo, ProcessLine } from '@drydock/sdk';
 import { checkCommand } from './command-guard.js';
 import { newId } from './files.js';
@@ -37,13 +38,20 @@ export class ProcessError extends Error {
 }
 
 export interface StartInput {
-  workspace: string;
+  /** none: an empty folder of its own (checking a server from Settings) */
+  workspace?: string;
   command: string[];
   cwd: string;
   env: Record<string, string>;
   stdin?: string;
+  /** a file in the workspace's folder, as stdin (an image to load on a server) */
+  stdinFile?: string;
   call?: string;
   keep: boolean;
+  /** secrets (by name) to show as •••• in its output, though it isn't given them: an app's log may print its own variables */
+  redact?: string[];
+  /** run `command` on another machine over ssh: its host key pinned, the key the user's ssh-agent or a secret's */
+  remote?: { host: string; port: number; user: string; knownHost: string; key?: string };
 }
 
 export interface ProcessDeps {
@@ -63,7 +71,7 @@ export interface ProcessDeps {
 interface Proc {
   id: string;
   pkg: string;
-  workspace: string;
+  workspace: string | null;
   command: string[];
   cwd: string;
   call: string | null;
@@ -101,7 +109,7 @@ export class Processes {
   constructor(private d: ProcessDeps) {}
 
   async start(pkg: string, input: StartInput): Promise<{ id: string }> {
-    const folder = this.d.folderOf(input.workspace);
+    const folder = input.workspace ? this.d.folderOf(input.workspace) : mkdtempSync(join(tmpdir(), 'drydock-run-'));
     if (!folder) throw new ProcessError('not-found', `the workspace ${input.workspace} has no folder on this machine`);
     let root: string;
     let cwd: string;
@@ -117,10 +125,21 @@ export class Processes {
 
     const call = input.call ? this.d.callOf(input.call) : null;
     if (input.call && call?.pkg !== pkg) throw new ProcessError('invalid', `no call ${input.call} of ${pkg} is running`);
-    const verdict = checkCommand(shellLine(input.command), { cwd, home: this.d.home, worktree: false, allow: this.d.allowOf(input.workspace) });
-    if (verdict?.level === 'refuse') throw new ProcessError('forbidden', `the command guard refuses it: ${verdict.reason}`);
-    if (verdict && NEVER.has(verdict.rule)) throw new ProcessError('forbidden', `packages never run it: ${verdict.reason}`);
-    if (verdict && !call?.user) throw new ProcessError('forbidden', `it needs you (${verdict.reason}): it runs only from something you started`);
+    if (input.remote) {
+      // another machine: only ever from something the user started (a deploy, a check they clicked)
+      if (!call?.user) throw new ProcessError('forbidden', 'commands on another machine run only from something you started');
+    } else {
+      const verdict = checkCommand(shellLine(input.command), { cwd, home: this.d.home, worktree: false, allow: input.workspace ? this.d.allowOf(input.workspace) : [] });
+      if (verdict?.level === 'refuse') throw new ProcessError('forbidden', `the command guard refuses it: ${verdict.reason}`);
+      if (verdict && NEVER.has(verdict.rule)) throw new ProcessError('forbidden', `packages never run it: ${verdict.reason}`);
+      if (verdict && !call?.user) throw new ProcessError('forbidden', `it needs you (${verdict.reason}): it runs only from something you started`);
+    }
+    let stdinPath: string | null = null;
+    if (input.stdinFile) {
+      stdinPath = resolve(root, input.stdinFile);
+      const r = relative(root, stdinPath);
+      if (r.startsWith('..') || isAbsolute(r)) throw new ProcessError('forbidden', `${input.stdinFile} is outside the workspace's folder`);
+    }
     if ([...this.procs.values()].filter((p) => p.pkg === pkg && !p.exit).length >= MAX_RUNNING) throw new ProcessError('busy', `${pkg} already runs ${MAX_RUNNING} processes`);
 
     // secrets go in as {{secret:<name>}} in env and stdin, never on the command line (it shows in the process list)
@@ -141,13 +160,33 @@ export class Processes {
     for (const k of BASE_ENV) if (this.d.env[k] !== undefined) env[k] = this.d.env[k]!;
     for (const [k, v] of Object.entries(input.env)) env[k] = await fill(v);
     const stdin = input.stdin === undefined ? undefined : await fill(input.stdin);
+    for (const name of input.redact ?? []) {
+      const v = await this.d.secret(pkg, name).catch(() => undefined);
+      if (typeof v === 'string') used.push(v);
+    }
+    // ssh: the host key pinned in a file of its own, the key (when not the user's ssh-agent) in another, both gone when it ends
+    let argv = input.command;
+    let scratch: string | null = null;
+    if (input.remote) {
+      const r = input.remote;
+      if (!/^[A-Za-z0-9.-]+$|^\[?[0-9A-Fa-f:.]+\]?$/.test(r.host) || !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(r.user) || !Number.isInteger(r.port) || r.port < 1 || r.port > 65535) throw new ProcessError('invalid', 'host, user and port must be a plain host name or address, a user name and a port');
+      if (!r.knownHost.trim() || /[\r\n]./.test(r.knownHost.trim())) throw new ProcessError('invalid', 'the server’s host key must be pinned first (one known_hosts line)');
+      scratch = mkdtempSync(join(tmpdir(), 'drydock-ssh-'));
+      writeFileSync(join(scratch, 'known_hosts'), `${r.knownHost.trim()}\n`, { mode: 0o600 });
+      const opts = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile=${join(scratch, 'known_hosts')}`, '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15'];
+      if (r.key) {
+        writeFileSync(join(scratch, 'key'), `${(await fill(`{{secret:${r.key}}}`)).trim()}\n`, { mode: 0o600 });
+        opts.push('-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none', '-i', join(scratch, 'key'));
+      } else if (this.d.env.SSH_AUTH_SOCK) env.SSH_AUTH_SOCK = this.d.env.SSH_AUTH_SOCK;
+      argv = ['ssh', ...opts, '-p', String(r.port), '-l', r.user, r.host, '--', shellLine(input.command)];
+    }
     if ([...this.procs.values()].filter((p) => p.pkg === pkg && !p.exit).length >= MAX_RUNNING) throw new ProcessError('busy', `${pkg} already runs ${MAX_RUNNING} processes`);
-    const child = spawn(input.command[0], input.command.slice(1), { cwd, env, detached: true, stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: [stdin === undefined && !stdinPath ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     let done!: () => void;
     const p: Proc = {
       id: `p${newId()}`,
       pkg,
-      workspace: input.workspace,
+      workspace: input.workspace ?? null,
       command: input.command,
       cwd: rel || '.',
       call: input.call ?? null,
@@ -165,6 +204,8 @@ export class Processes {
     this.procs.set(p.id, p);
     const finish = (code: number | null, signal: string | null) => {
       if (p.exit) return;
+      if (scratch) rmSync(scratch, { recursive: true, force: true });
+      if (!input.workspace) rmSync(folder, { recursive: true, force: true });
       for (const s of ['stdout', 'stderr'] as const) if (p.partial[s]) this.line(p, s, p.partial[s]);
       p.exit = { code, signal };
       p.child = null;
@@ -179,6 +220,15 @@ export class Processes {
     });
     child.on('close', (code, signal) => finish(code, signal));
     if (stdin !== undefined) child.stdin!.end(stdin);
+    else if (stdinPath) {
+      const file = createReadStream(stdinPath);
+      file.on('error', (e) => {
+        this.line(p, 'stderr', `could not read ${input.stdinFile}: ${e.message}`);
+        child.stdin!.end();
+      });
+      child.stdin!.on('error', () => file.destroy());
+      file.pipe(child.stdin!);
+    }
     this.d.log('package process started', { package: pkg, id: p.id, command: input.command[0], workspace: input.workspace });
     return { id: p.id };
   }
@@ -211,7 +261,7 @@ export class Processes {
   }
 
   private info(p: Proc): ProcessInfo {
-    return { id: p.id, workspace: p.workspace, command: p.command, cwd: p.cwd, pid: p.pid, call: p.call, keep: p.keep, startedAt: p.startedAt, running: !p.exit, exit: p.exit };
+    return { id: p.id, workspace: p.workspace ?? '', command: p.command, cwd: p.cwd, pid: p.pid, call: p.call, keep: p.keep, startedAt: p.startedAt, running: !p.exit, exit: p.exit };
   }
 
   list(pkg: string): ProcessInfo[] {

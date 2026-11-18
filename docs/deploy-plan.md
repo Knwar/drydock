@@ -432,8 +432,8 @@ A "Where keys come from" card at the top of Settings › Deployment providers. A
 - Verify: the checklist items 12 adds for 11 pass; the Providers page shows "held by" and the warning.
 
 ### D5. SSH (`deploy-ssh`)
-- [ ] ssh-agent first, a pasted key as the fallback; connection form, host key pinning, check, optional setup script, image build and transfer, Caddy routing, zero-downtime switch, logs, status.
-- Verify: against a throwaway server (a Linux container with sshd and Docker in tests): deploy, redeploy, rollback, a changed host key stops it.
+- [x] ssh-agent first, a pasted key (or a password-manager reference) as the fallback; connection form, host key pinning, check, setup script (shown to run yourself), image build and transfer, Caddy routing, zero-downtime switch with Caddy (a brief gap without it, said in the plan), logs, status. (`packages/deploy-ssh`. Commands on the server go through Drydock's own ssh, `processes.start` with `remote`: the host key pinned in a file of its own, the key the user's ssh-agent or a secret written for that one command, always from something the user started. Fetched logs show every variable of the environment as ••••.)
+- Verify: against a throwaway server (a Linux container with sshd and Docker in tests): deploy, redeploy, rollback, a changed host key stops it. (Docker isn't running on this machine, so `test/deploy-ssh.test.ts` uses a pretend ssh, ssh-keyscan and docker, `test/fixtures/server`; a check against a real server is on the user's list.)
 
 ### D6. Watching
 - [ ] Checks, incidents, uptime, response time, notifications (7), not watched gaps, the charts.

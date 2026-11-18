@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+// A pretend docker for tests, here and on the pretend server (its state under
+// $HOME): images are records, and a container is a small web server on its
+// published port that answers its health path and says which release it runs.
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const dir = path.join(process.env.HOME, '.fake-docker');
+fs.mkdirSync(dir, { recursive: true });
+const file = path.join(dir, 'state.json');
+const st = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { images: {}, containers: {} };
+const save = () => fs.writeFileSync(file, JSON.stringify(st, null, 2));
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const state = (c) => (c.pid && alive(c.pid) ? 'running' : 'exited');
+const flag = (args, name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
+const all = (args, name) => args.flatMap((a, i) => (a === name ? [args[i + 1]] : []));
+const [cmd, ...args] = process.argv.slice(2);
+
+function start(c) {
+  const env = { PATH: process.env.PATH };
+  for (const line of fs.readFileSync(c.envFile, 'utf8').split('\n')) { const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line); if (m) env[m[1]] = m[2]; }
+  const broken = /broken/.test(c.image);
+  const code = `const env = process.env; require('node:http').createServer((q, r) => { if (q.url === ${JSON.stringify(c.health || '/health')} && ${broken}) { r.statusCode = 500; return r.end('broken'); } r.end('release ' + ${JSON.stringify(c.labels['drydock.release'] || '')}); }).listen(${c.hostPort}, ${JSON.stringify(c.ip)}, () => console.log('listening; token ' + (env.SECRET_TOKEN || 'none')));`;
+  const log = fs.openSync(path.join(dir, `${c.name}.log`), 'a');
+  const child = spawn(process.execPath, ['-e', code], { env, detached: true, stdio: ['ignore', log, log] });
+  child.unref();
+  c.pid = child.pid;
+}
+
+switch (cmd) {
+  case 'version':
+    console.log('27.3.1');
+    break;
+  case 'buildx': {
+    const tag = flag(args, '-t');
+    const ctx = args[args.length - 1];
+    const files = fs.readdirSync(ctx).sort();
+    st.images[tag] = { id: `sha256:${crypto.createHash('sha256').update(tag + files.join(',')).digest('hex')}`, size: 52_000_000, platform: flag(args, '--platform'), dockerfile: flag(args, '-f'), files };
+    save();
+    console.log(`#1 [internal] load build definition from ${flag(args, '-f')}`);
+    console.log(`#9 naming to ${tag} done`);
+    break;
+  }
+  case 'image': {
+    const img = st.images[args[args.length - 1]];
+    if (!img) { console.error('No such image'); process.exit(1); }
+    console.log(`${img.id} ${img.size}`);
+    break;
+  }
+  case 'save': {
+    const tag = args[args.length - 1];
+    fs.writeFileSync(flag(args, '-o'), JSON.stringify({ tag, image: st.images[tag] }));
+    break;
+  }
+  case 'load': {
+    const { tag, image } = JSON.parse(fs.readFileSync(0, 'utf8'));
+    st.images[tag] = image;
+    save();
+    console.log(`Loaded image: ${tag}`);
+    break;
+  }
+  case 'run': {
+    const name = flag(args, '--name');
+    const image = args[args.length - 1];
+    if (!st.images[image]) { console.error(`Unable to find image '${image}' locally`); process.exit(125); }
+    const p = flag(args, '-p').split(':');
+    const labels = Object.fromEntries(all(args, '--label').map((l) => l.split('=')));
+    const c = { name, image, labels, envFile: flag(args, '--env-file'), ip: p.length === 3 ? p[0] : '127.0.0.1', hostPort: Number(p[p.length - 2]), health: process.env.FAKE_HEALTH };
+    start(c);
+    st.containers[name] = c;
+    save();
+    console.log(crypto.randomBytes(12).toString('hex'));
+    break;
+  }
+  case 'ps': {
+    const f = flag(args, '--filter');
+    const [k, v] = f ? f.replace(/^label=/, '').split('=') : [];
+    const list = Object.values(st.containers).filter((c) => !f || c.labels[k] === v).filter((c) => args.includes('-a') || state(c) === 'running');
+    const fmt = flag(args, '--format');
+    for (const c of list) console.log(args.includes('-q') || args.includes('-aq') ? c.name : fmt.replace('{{.Names}}', c.name).replace('{{.State}}', state(c)).replace('{{.Label "drydock.release"}}', c.labels['drydock.release'] || ''));
+    break;
+  }
+  case 'rm':
+  case 'stop': {
+    for (const n of args.filter((a) => !a.startsWith('-'))) {
+      const c = st.containers[n];
+      if (!c) continue;
+      if (c.pid && alive(c.pid)) process.kill(c.pid);
+      if (cmd === 'rm') delete st.containers[n];
+      else c.pid = null;
+    }
+    save();
+    break;
+  }
+  case 'start':
+  case 'restart': {
+    for (const n of args) { const c = st.containers[n]; if (!c) continue; if (c.pid && alive(c.pid)) process.kill(c.pid); start(c); }
+    save();
+    break;
+  }
+  case 'logs': {
+    const n = args[args.length - 1];
+    const text = fs.existsSync(path.join(dir, `${n}.log`)) ? fs.readFileSync(path.join(dir, `${n}.log`), 'utf8') : '';
+    for (const l of text.split('\n').filter(Boolean)) console.log(args.includes('--timestamps') ? `${new Date().toISOString()} ${l}` : l);
+    break;
+  }
+  default:
+    console.error(`pretend docker does not know ${cmd}`);
+    process.exit(1);
+}

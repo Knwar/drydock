@@ -23,6 +23,8 @@ export interface NetRequest {
   body?: string;
   auth?: { kind: 'aws4'; accessKey: string; secretKey: string; sessionToken?: string; region: string; service: string } | { kind: 'google'; key: string; scopes: string[] };
   timeoutMs: number;
+  /** secrets to show as •••• in the answer though the request doesn't use them (an app's logs) */
+  redact?: string[];
 }
 
 const SECRET_REF = /\{\{secret:([A-Za-z0-9][A-Za-z0-9_.:-]*)\}\}/g;
@@ -142,6 +144,10 @@ export class Net {
       Object.assign(headers, aws4({ method: r.method, url, headers, body }, k));
     } else if (r.auth?.kind === 'google') {
       headers.authorization = `Bearer ${await this.google(pkg, r.auth.key, r.auth.scopes, used)}`;
+    }
+    for (const name of r.redact ?? []) {
+      const v = await this.d.secret(pkg, name).catch(() => undefined);
+      if (typeof v === 'string') used.push(v);
     }
     const forms = [...new Set(used.flatMap(redactions))].sort((a, b) => b.length - a.length);
     let res: Response;

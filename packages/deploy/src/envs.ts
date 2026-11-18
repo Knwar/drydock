@@ -115,6 +115,8 @@ export const tools = {
     const e = await ctx.host.get('environments', `${w.id}-${key}`);
     if (!e) fail(`no environment ${key}`);
     const env = { id: e.id, ...e.props };
-    return ctx.host.call(`${env.provider}.logs`, { workspace: w.id, environment: envForProvider(env), connection: await connectionOf(ctx, env), from: args?.from ?? 0, since: args?.since ?? null }, { timeoutMs: 60_000 });
+    // every variable of the environment shows as •••• in what the app wrote
+    const redact = (await ctx.host.secrets.names(`deploy:${w.id}:${key}:`)).map((x: any) => x.name);
+    return ctx.host.call(`${env.provider}.logs`, { workspace: w.id, environment: envForProvider(env), connection: await connectionOf(ctx, env), from: args?.from ?? 0, since: args?.since ?? null, redact }, { timeoutMs: 60_000 });
   },
 };

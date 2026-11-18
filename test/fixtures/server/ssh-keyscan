@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+// A pretend ssh-keyscan: the pretend server's host key, from server.json.
+const conf = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, 'server.json'), 'utf8'));
+const host = process.argv[process.argv.length - 1];
+process.stdout.write(`# ${host}:22 SSH-2.0-OpenSSH_9.6\n${host} ${conf.key.split(/\s+/).slice(0, 2).join(' ')}\n`);
