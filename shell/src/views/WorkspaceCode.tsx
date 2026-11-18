@@ -1,11 +1,14 @@
-// A workspace's code: where cards land and how, the checks each version runs,
-// your folder's state, every branch (its card or pull request, how far it is
-// from the target, conflicts), the target's history with the cards it came
-// from, and starting a pull request from a branch of yours.
+// A workspace's code, as in an IDE: an explorer (what waits for review, the
+// files, the branches, your folder, the history) and what you opened beside
+// it in tabs: a change's review, a file, the branches (with starting a pull
+// request from one of yours), the history. Where cards land and the checks
+// each version runs are settings (Landing, Checks: in Workspace settings).
 import type { ChecksSettings, CodeInfo } from '@drydock/sdk';
 import { useEffect, useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
 import { go } from '../lib/router';
+import { ReviewSheet } from './ReviewSheet';
+import { FileView, FilesTree } from './WorkspaceFiles';
 
 /** The editor a folder opens in: remembered in this browser. */
 export const EDITORS: Record<string, string> = { vscode: 'VS Code', cursor: 'Cursor', windsurf: 'Windsurf' };
@@ -31,51 +34,151 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-export function WorkspaceCode({ id }: { id: string }) {
+const OPEN_STATUS = ['ready', 'in_review', 'checking', 'changes_requested', 'open'];
+
+/** What is open in the editor: a change (c:<id>), a file (f:<path>), the branches, your folder, the history. */
+type Open = { kind: 'change'; id: string; title: string } | { kind: 'file'; path: string } | { kind: 'branches' | 'folder' | 'history' };
+const keyOf = (o: Open) => (o.kind === 'change' ? `c:${o.id}` : o.kind === 'file' ? `f:${o.path}` : o.kind);
+const labelOf = (o: Open) => (o.kind === 'change' ? o.title : o.kind === 'file' ? o.path.split('/').pop()! : o.kind === 'branches' ? 'Branches' : o.kind === 'folder' ? 'Your folder' : 'History');
+
+export function WorkspaceCode({ id, open }: { id: string; open?: string }) {
   const code = useQuery(() => api.call('workspaces.code', { id }), [id], ['changesets', 'workspaces']);
   const [error, setError] = useState<string | null>(null);
-  if (code.error) return <div className="page error">{code.error}</div>;
-  if (!code.data) return <div className="page muted">Loading…</div>;
+  const [tabs, setTabs] = useState<Open[]>([]);
   const c = code.data;
+  const waiting = (c?.branches ?? []).filter((b) => b.changeset && OPEN_STATUS.includes(b.changeset.status)).sort((a, b) => OPEN_STATUS.indexOf(a.changeset!.status) - OPEN_STATUS.indexOf(b.changeset!.status));
+  const parse = (key?: string): Open | null => {
+    if (!key) return null;
+    if (key.startsWith('f:')) return { kind: 'file', path: key.slice(2) };
+    if (key.startsWith('c:')) {
+      const b = (c?.branches ?? []).find((x) => x.changeset?.id === key.slice(2));
+      return { kind: 'change', id: key.slice(2), title: b?.changeset?.title ?? 'Change' };
+    }
+    return key === 'branches' || key === 'folder' || key === 'history' ? { kind: key } : null;
+  };
+  // what opens with no address: the first change waiting for you, else your folder
+  const first = waiting.find((b) => b.changeset!.status === 'ready') ?? waiting[0];
+  const current = parse(open) ?? (first ? { kind: 'change' as const, id: first.changeset!.id, title: first.changeset!.title } : { kind: 'folder' as const });
+  useEffect(() => {
+    if (c) setTabs((t) => (t.some((x) => keyOf(x) === keyOf(current)) ? t : [...t, current].slice(-6)));
+  }, [keyOf(current), !!c]);
+  const show = (o: Open) => go('workspaces', id, 'code', keyOf(o));
+  const close = (o: Open) => {
+    const rest = tabs.filter((x) => keyOf(x) !== keyOf(o));
+    setTabs(rest);
+    if (keyOf(o) === keyOf(current)) show(rest.at(-1) ?? { kind: 'folder' });
+  };
+  if (code.error) return <div className="page error">{code.error}</div>;
+  if (!c) return <div className="page muted">Loading…</div>;
   if (!c.git) return <div className="page"><p className="muted">This workspace’s folder is not a git repository yet. Set a remote under Settings (it sets git up), or run <code>git init</code> in {c.folder ?? 'its folder'}.</p></div>;
+  const on = (o: Open) => keyOf(o) === keyOf(current);
   return (
-    <div className="stack code-tab">
-      {error && <div className="error">{error}</div>}
-      <Landing id={id} c={c} reload={code.reload} setError={setError} />
-      <Checks id={id} setError={setError} />
-      <section className="card stack">
-        <b>Your folder</b>
-        <div className="row muted" style={{ fontSize: 13 }}>
-          <span>On <span className="mono">{c.current ?? '(detached)'}</span></span>
-          <span>·</span>
-          <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.folder}</span>
-          {c.folder && editorLink(c.folder) && <a className="btn quiet" href={editorLink(c.folder)!}>Open in editor</a>}
-        </div>
-        {c.dirty.length ? (
-          <details>
-            <summary>{c.dirty.length} uncommitted file{c.dirty.length === 1 ? '' : 's'}</summary>
-            <ul className="code-files">{c.dirty.map((f) => <li key={f.path}><span className="mono code-st">{f.status}</span> <span className="mono">{f.path}</span></li>)}</ul>
-          </details>
-        ) : (
-          <span className="muted" style={{ fontSize: 13 }}>Nothing uncommitted.</span>
-        )}
-      </section>
-      <Branches id={id} c={c} setError={setError} />
-      <section className="card stack">
-        <b>History of <span className="mono">{c.target}</span></b>
-        <ul className="code-log">
-          {c.log.map((l) => (
-            <li key={l.sha}>
-              <span className="mono muted">{l.sha.slice(0, 7)}</span>
-              <span className="code-subj">{l.subject}</span>
-              {l.card && <a className="pill" href={`#/c/${l.card}`} title="The card it came from">{l.cardTitle ?? l.card}</a>}
-              {l.pr && <a className="pill" href={`#/pr/${l.pr}`}>pull request</a>}
-              <span className="muted">{l.author} · {ago(l.at)}</span>
-            </li>
+    <div className="ide">
+      <nav className="ide-side" aria-label="Explorer">
+        <details open>
+          <summary>Changes <span className="muted">{waiting.filter((b) => b.changeset!.status === 'ready').length ? `${waiting.filter((b) => b.changeset!.status === 'ready').length} for you` : ''}</span></summary>
+          {waiting.length === 0 && <div className="muted ide-empty">No work in progress or in review.</div>}
+          {waiting.map((b) => {
+            const o: Open = { kind: 'change', id: b.changeset!.id, title: b.changeset!.title };
+            return (
+              <button key={b.name} className={`ide-row${on(o) ? ' on' : ''}`} onClick={() => show(o)} title={b.name}>
+                <span className={`ide-dot ${b.changeset!.status === 'ready' ? 'you' : ''}`} aria-hidden />
+                <span className="ide-name">{b.changeset!.title}</span>
+                <span className="muted ide-meta">{STATUS[b.changeset!.status] ?? b.changeset!.status}</span>
+              </button>
+            );
+          })}
+        </details>
+        <details open>
+          <summary>Files</summary>
+          <FilesTree id={id} file={current.kind === 'file' ? current.path : undefined} onPick={(path) => show({ kind: 'file', path })} />
+        </details>
+        <details>
+          <summary>More</summary>
+          {(['folder', 'branches', 'history'] as const).map((k) => (
+            <button key={k} className={`ide-row${current.kind === k ? ' on' : ''}`} onClick={() => show({ kind: k })}>
+              <span className="ide-name">{labelOf({ kind: k })}</span>
+              <span className="muted ide-meta">{k === 'branches' ? c.branches.length : k === 'folder' ? (c.dirty.length ? `${c.dirty.length} uncommitted` : c.current ?? '') : c.target}</span>
+            </button>
           ))}
-        </ul>
+        </details>
+        <a className="ide-row ide-settings" href={`#/workspaces/${id}/settings`}>Where work lands, and checks · Settings</a>
+      </nav>
+      <section className="ide-main" aria-label={labelOf(current)}>
+        <div className="ide-tabs" role="tablist" aria-label="Open">
+          {tabs.map((o) => (
+            <span key={keyOf(o)} className={`ide-tab${on(o) ? ' on' : ''}`}>
+              <button role="tab" aria-selected={on(o)} onClick={() => show(o)} title={o.kind === 'file' ? o.path : labelOf(o)}>{labelOf(o)}</button>
+              <button className="ide-x" aria-label={`Close ${labelOf(o)}`} onClick={() => close(o)}>×</button>
+            </span>
+          ))}
+        </div>
+        {error && <div className="error" style={{ margin: 12 }}>{error}</div>}
+        <div className="ide-body">
+          {current.kind === 'change' && <ReviewSheet key={current.id} ids={[current.id]} title={current.title} />}
+          {current.kind === 'file' && <FileView key={current.path} id={id} path={current.path} />}
+          {current.kind === 'branches' && <div className="ide-pad"><Branches id={id} c={c} setError={setError} /></div>}
+          {current.kind === 'history' && <div className="ide-pad"><History c={c} /></div>}
+          {current.kind === 'folder' && <div className="ide-pad"><Folder c={c} /></div>}
+        </div>
       </section>
     </div>
+  );
+}
+
+const STATUS: Record<string, string> = { open: 'open', checking: 'being checked', in_review: 'with the reviewer', changes_requested: 'changes asked', ready: 'waiting for you', applied: 'landed', rejected: 'turned down', reverted: 'undone' };
+
+/** Your folder: its branch and what is uncommitted in it. */
+function Folder({ c }: { c: CodeInfo }) {
+  return (
+    <section className="card stack">
+      <b>Your folder</b>
+      <div className="row muted" style={{ fontSize: 13 }}>
+        <span>On <span className="mono">{c.current ?? '(detached)'}</span></span>
+        <span>·</span>
+        <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.folder}</span>
+        {c.folder && editorLink(c.folder) && <a className="btn quiet" href={editorLink(c.folder)!}>Open in editor</a>}
+      </div>
+      {c.dirty.length ? (
+        <ul className="code-files">{c.dirty.map((f) => <li key={f.path}><span className="mono code-st">{f.status}</span> <span className="mono">{f.path}</span></li>)}</ul>
+      ) : (
+        <span className="muted" style={{ fontSize: 13 }}>Nothing uncommitted.</span>
+      )}
+    </section>
+  );
+}
+
+/** The target's last commits, with the cards and pull requests they came from. */
+function History({ c }: { c: CodeInfo }) {
+  return (
+    <section className="card stack">
+      <b>History of <span className="mono">{c.target}</span></b>
+      <ul className="code-log">
+        {c.log.map((l) => (
+          <li key={l.sha}>
+            <span className="mono muted">{l.sha.slice(0, 7)}</span>
+            <span className="code-subj">{l.subject}</span>
+            {l.card && <a className="pill" href={`#/c/${l.card}`} title="The card it came from">{l.cardTitle ?? l.card}</a>}
+            {l.pr && <a className="pill" href={`#/pr/${l.pr}`}>pull request</a>}
+            <span className="muted">{l.author} · {ago(l.at)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Where work lands and the checks each version runs: in Workspace settings. */
+export function CodeSettings({ id }: { id: string }) {
+  const code = useQuery(() => api.call('workspaces.code', { id }), [id], ['changesets', 'workspaces']);
+  const [error, setError] = useState<string | null>(null);
+  if (!code.data?.git) return null;
+  return (
+    <>
+      {error && <div className="error">{error}</div>}
+      <Landing id={id} c={code.data} reload={code.reload} setError={setError} />
+      <Checks id={id} setError={setError} />
+    </>
   );
 }
 
@@ -172,7 +275,6 @@ function Branches({ id, c, setError }: { id: string; c: CodeInfo; setError: (e: 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const start = () => api.call('changes.open', { workspace: id, branch: starting!, title: title.trim(), description }).then((cs) => go('pr', cs.id), (e) => setError(message(e)));
-  const STATUS: Record<string, string> = { open: 'open', checking: 'being checked', in_review: 'with the reviewer', changes_requested: 'changes asked', ready: 'waiting for you', applied: 'landed', rejected: 'turned down', reverted: 'undone' };
   return (
     <section className="card stack">
       <b>Branches</b>

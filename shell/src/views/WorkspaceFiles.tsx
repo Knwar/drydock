@@ -1,7 +1,7 @@
 // A workspace's files, as in an editor: the folder as a tree (folders opened
-// as they are needed, what git ignores dimmed) and the chosen file beside it,
-// coloured by its language, with line numbers. Read-only: changes to a
-// workspace's files are made by agents and go through review.
+// as they are needed, what git ignores dimmed) and a file, coloured by its
+// language, with line numbers; Code puts them together. Read-only: changes
+// to a workspace's files are made by agents and go through review.
 import type { FileContent, FileEntry } from '@drydock/sdk';
 import { ChevronDown, ChevronRight, File, FileCode, FileImage, FileJson, FileText, Folder, FolderOpen } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -26,7 +26,6 @@ import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
 import { api, message } from '../lib/api';
-import { go as navigate } from '../lib/router';
 
 for (const [name, lang] of Object.entries({ bash, css, dart, dockerfile, go, gradle, ini, java, javascript, json, kotlin, markdown, python, rust, sql, swift, typescript, xml, yaml })) hljs.registerLanguage(name, lang);
 
@@ -53,7 +52,8 @@ function Icon({ e, open }: { e: FileEntry; open: boolean }) {
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
-export function WorkspaceFiles({ id, file }: { id: string; file?: string }) {
+/** The folder as a tree; picking a file calls onPick. */
+export function FilesTree({ id, file, onPick }: { id: string; file?: string; onPick: (path: string) => void }) {
   const [dirs, setDirs] = useState<Record<string, FileEntry[]>>({});
   const [open, setOpen] = useState<Set<string>>(() => new Set(['']));
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +76,7 @@ export function WorkspaceFiles({ id, file }: { id: string; file?: string }) {
   }, [file]);
 
   const toggle = (e: FileEntry) => {
-    if (!e.dir) return navigate('workspaces', id, 'files', e.path);
+    if (!e.dir) return onPick(e.path);
     setOpen((o) => {
       const n = new Set(o);
       if (n.has(e.path)) n.delete(e.path);
@@ -99,19 +99,14 @@ export function WorkspaceFiles({ id, file }: { id: string; file?: string }) {
     ]);
 
   return (
-    <div className="fx">
-      <nav className="fx-tree" aria-label="Files">
-        {error && <div className="error" style={{ padding: 8 }}>{error}</div>}
-        {rows('', 0)}
-      </nav>
-      <section className="fx-view" aria-label={file ?? 'No file open'}>
-        {file ? <FileView key={file} id={id} path={file} /> : <div className="muted fx-empty">Choose a file to see it. Files are read-only here: agents change them, and you review what they change.</div>}
-      </section>
+    <div className="fx-tree" role="tree" aria-label="Files">
+      {error && <div className="error" style={{ padding: 8 }}>{error}</div>}
+      {rows('', 0)}
     </div>
   );
 }
 
-function FileView({ id, path }: { id: string; path: string }) {
+export function FileView({ id, path }: { id: string; path: string }) {
   const [f, setF] = useState<FileContent | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {

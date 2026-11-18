@@ -63,9 +63,9 @@ Each phase is built, checked in the user's running Drydock, and committed before
 - [x] Permission requests show in Live beside the run that asks
 - Verify: during a card's run, Live follows it and its permission is answered there. Checked with the fake agent: a PM run asking to run npm install shows in Live with Allow and Reject; allowed there, the run goes on and the chat's card reads Answered
 
-### R7. Code
-- [ ] One page: changed in this card, other work in progress, the file tree, branches and pull requests, how work lands; editor tabs; changes or whole file; check results in a status bar; Approve and land, Send back
-- [ ] Files folds into it; its address still opens
+### R7. Code (built)
+- [x] One page: an explorer (Changes: work in progress and in review, those for you first; Files; More: your folder, branches with starting a pull request, history) and tabs for what is open: a change's review (its files, diffs, checks, Approve, Request changes, Turn down), a file, the branches, the history. Where work lands and the checks are settings now (Workspace settings)
+- [x] Files folds into it; its address opens the file in Code
 - Verify: reviewing a card's diff and approving it from Code
 
 ### R8. Docs, Team, Settings

@@ -18,9 +18,8 @@ import { clientFor, inSlot, useUi, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
 import { ChevronsUpDown, Code2, Gauge, Inbox, Users, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban } from 'lucide-react';
 import { fill } from '../lib/template';
-import { WorkspaceCode } from './WorkspaceCode';
+import { CodeSettings, WorkspaceCode } from './WorkspaceCode';
 import { useWorkspaceSource } from './WorkspaceStart';
-import { WorkspaceFiles } from './WorkspaceFiles';
 import { WorkspaceOverview } from './WorkspaceOverview';
 import { WorkspaceInbox } from './WorkspaceInbox';
 import { Workbench } from './WorkspaceWorkbench';
@@ -38,7 +37,7 @@ export function lastWorkspace(): string | null {
 }
 
 /** Where a workspace's places sit: its core ones, then what packages add, then its settings. */
-const CORE: Record<string, string> = { overview: 'Overview', inbox: 'Inbox', chat: 'Chat', 'board.board': 'Board', brief: 'Brief', code: 'Code', files: 'Files', team: 'Team' };
+const CORE: Record<string, string> = { overview: 'Overview', inbox: 'Inbox', chat: 'Chat', 'board.board': 'Board', brief: 'Brief', code: 'Code', team: 'Team' };
 /** Pages that are another view of a place: Plan's roadmap is Board's. */
 const VIEW_OF: Record<string, string> = { 'plan.plan': 'board.board' };
 const VIEWS: Record<string, { key: string; label: string }[]> = { 'board.board': [{ key: 'board.board', label: 'Board' }, { key: 'plan.plan', label: 'Roadmap' }] };
@@ -428,7 +427,6 @@ export function useWorkspaceSections(wsId: string): { key: string; label: string
     { key: 'inbox', label: 'Inbox' },
     { key: 'chat', label: 'Chat' },
     { key: 'brief', label: 'Brief' },
-    { key: 'files', label: 'Files' },
     { key: 'code', label: 'Code' },
     ...shown.map((p) => ({ key: `${p.package}.${p.id}`, label: p.label ?? p.id })),
     { key: 'team', label: 'Team' },
@@ -440,6 +438,11 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
   const w = useQuery(() => api.call('entities.get', { collection: 'workspaces', id }), [id], ['workspaces']);
   const ui = useUi();
   const listedSections = useWorkspaceSections(id);
+  // the old Files address opens Code, with the file
+  useEffect(() => {
+    if (tab === 'files') go('workspaces', id, 'code', ...(open ? [`f:${open}`] : []));
+  }, [tab, open, id]);
+  if (tab === 'files') return null;
   if (w.error) return <div className="page error">{w.error}</div>;
   if (w.data === null) return <div className="page muted">There is no such workspace.</div>;
   if (!w.data) return <div className="page muted">Loading…</div>;
@@ -470,8 +473,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
   else if (current.key === 'inbox') body = <WorkspaceInbox ws={ws} pick={open} />;
   else if (current.key === 'brief') body = <BriefView id={id} />;
   else if (current.key === 'team') body = <TeamView ws={ws} />;
-  else if (current.key === 'files') body = <WorkspaceFiles id={id} file={open} />;
-  else if (current.key === 'code') body = <WorkspaceCode id={id} />;
+  else if (current.key === 'code') body = <WorkspaceCode id={id} open={open} />;
   else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
   // a place with more than one view (Board and its Roadmap): switch between them above it
   const views = (VIEWS[VIEW_OF[current.key] ?? current.key] ?? []).filter((v) => sections.some((t) => t.key === v.key));
@@ -486,7 +488,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
     );
   }
   else if (current.key === 'settings') body = <WorkspaceSettings ws={ws} />;
-  return <WorkspaceFrame ws={ws} header={header} body={body} flush={current.key === 'files' || current.key === 'overview' || current.key === 'inbox'} open={current.key === 'chat' ? open : undefined} />;
+  return <WorkspaceFrame ws={ws} header={header} body={body} flush={current.key === 'code' || current.key === 'overview' || current.key === 'inbox'} open={current.key === 'chat' ? open : undefined} />;
 }
 
 function WorkspaceSettings({ ws }: { ws: Entity }) {
@@ -520,6 +522,7 @@ function WorkspaceSettings({ ws }: { ws: Entity }) {
         </div>
       </section>
       <FolderPanel w={ws} />
+      <CodeSettings id={ws.id} />
       {inSlot(ui.data, 'workspace.overview.cards').map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={{ workspace: ws.id }} />)}
       <section className="card stack">
         <b>{ws.props.status === 'archived' ? 'Remove' : 'Archive'}</b>
