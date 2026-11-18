@@ -119,6 +119,17 @@ export const tools = {
     const env = { id: e.id, ...e.props };
     // every variable of the environment shows as •••• in what the app wrote
     const redact = (await ctx.host.secrets.names(`deploy:${w.id}:${key}:`)).map((x: any) => x.name);
-    return ctx.host.call(`${env.provider}.logs`, { workspace: w.id, environment: envForProvider(env), connection: await connectionOf(ctx, env), from: args?.from ?? 0, since: args?.since ?? null, redact }, { timeoutMs: 60_000 });
+    try {
+      const out: any = await ctx.host.call(`${env.provider}.logs`, { workspace: w.id, environment: envForProvider(env), connection: await connectionOf(ctx, env), from: args?.from ?? 0, since: args?.since ?? null, redact }, { timeoutMs: 60_000 });
+      // the last 1000 lines are kept, for when the server can't be reached (at most every 30 s)
+      if (out.lines?.length && Date.now() - Date.parse(env.tailAt ?? '1970-01-01') > 30_000) {
+        const tail = [...(env.tail ?? []), ...out.lines.map((l: any) => ({ at: l.at, stream: l.stream, text: l.text }))].slice(-1000);
+        await ctx.host.save({ collection: 'environments', id: env.id, props: { ...e.props, tail, tailAt: new Date().toISOString() } });
+      }
+      return out;
+    } catch (err) {
+      const tail = (env.tail ?? []).map((l: any, n: number) => ({ n, ...l }));
+      return { lines: tail.filter((l: any) => l.n >= Number(args?.from ?? 0)), next: tail.length, stored: true, problem: (err as Error).message };
+    }
   },
 };

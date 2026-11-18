@@ -218,7 +218,7 @@ export const tools = {
     const workspaces = (await ctx.host.list('workspaces', { limit: 1000 })).filter((w: any) => w.props.status !== 'archived');
     const names = new Map(workspaces.map((w: any) => [w.id, String(w.props.name)]));
     for (const w of workspaces) if (typeof w.props.folder === 'string') await recover(ctx, w.id).catch(() => {});
-    const envs = (await ctx.host.list('environments', { limit: 1000 })).map((e: any) => ({ id: e.id, workspaceName: names.get(e.props.workspace) ?? e.props.workspace, ...e.props })).filter((e: any) => names.has(e.workspace));
+    const envs = (await ctx.host.list('environments', { limit: 1000 })).map((e: any) => ({ id: e.id, workspaceName: names.get(e.props.workspace) ?? e.props.workspace, ...e.props, tail: undefined })).filter((e: any) => names.has(e.workspace));
     const deployments = (await ctx.host.list('deployments', { limit: 1000 }))
       .map((d: any) => ({ id: d.id, workspaceName: names.get(d.props.workspace) ?? d.props.workspace, ...d.props, log: undefined }))
       .sort((a: any, b: any) => String(b.startedAt).localeCompare(String(a.startedAt)));

@@ -84,3 +84,17 @@ describe('deploy: watching (D6)', () => {
     assert.equal(row.uptimeDays.length, 30);
   });
 });
+
+describe('deploy: logs (D7)', () => {
+  it('keeps the last lines, and shows them when the server can’t be reached', async () => {
+    const live = await call('deploy.logs', { workspace: ws, env: 'staging' });
+    assert.ok(live.lines.length > 0);
+    assert.equal(live.stored, undefined);
+    await call('deploy.update_environment', { workspace: ws, env: 'staging', settings: { failAt: 'logs' } });
+    const kept = await call('deploy.logs', { workspace: ws, env: 'staging' });
+    assert.equal(kept.stored, true);
+    assert.match(kept.problem, /fail at logs/);
+    assert.deepEqual(kept.lines.map((l: any) => l.text), live.lines.map((l: any) => l.text));
+    await call('deploy.update_environment', { workspace: ws, env: 'staging', settings: {} });
+  });
+});

@@ -440,7 +440,7 @@ A "Where keys come from" card at the top of Settings › Deployment providers. A
 - Verify: a fixture server made to return 503 opens an incident after two checks and closes it after two passes; downtime correct; chat card and Needs you appear.
 
 ### D7. Logs
-- [ ] Live tail, stored deployment logs, search, filter, download, redaction.
+- [x] Live tail, stored deployment logs, search, filter, download, redaction. (The environment page polls `deploy.logs` every 2 s, with pause, search, errors only and download; each deployment's log is in its record; every variable of the environment shows as ••••. The last 1000 lines of each remote environment are kept, at most every 30 s, and shown, saying so, when the server can't be reached.)
 
 ### D8. DigitalOcean, D9. Google Cloud, D10. AWS
 - [ ] Each: connection form with the ways to hold the key (11.3 L3: AWS sign-in, DigitalOcean expiry, a password-manager reference) and the narrowest permissions shown, all requests through `ctx.host.request`, variables into the provider's secret store, check, options, plan with cost, build and push, release, status, logs, rollback, destroy.

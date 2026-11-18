@@ -61,6 +61,7 @@ export default {
       return { state: p.running ? 'running' : 'stopped', release: c?.release ?? null };
     },
     'deploy-fake.logs': async (a: any, ctx: any) => {
+      failAt(a, 'logs');
       const c = current.get(a.environment.id);
       if (!c) return { lines: [], next: 0 };
       const r = await ctx.host.processes.read(c.process, Number(a.from ?? 0));
