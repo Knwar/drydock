@@ -39,6 +39,11 @@ export interface HostApi extends ReadApi {
     /** Start a command and wait for it to exit, handing each line to `onLine`. Throws if the call is cancelled. */
     run(input: Params<'processes.start'>, onLine?: (line: ProcessLine) => void): Promise<{ code: number | null; signal: string | null; lines: ProcessLine[] }>;
   };
+  /** A workspace's files, read-only (capability processes): never a file that holds keys. */
+  files: {
+    list(workspace: string, path?: string): Promise<Result<'workspaces.files'>>;
+    read(workspace: string, path: string): Promise<Result<'workspaces.readFile'>>;
+  };
   /** Show what listens on a loopback port at http://<workspace>.localhost:<port>/ (capability processes). */
   previews: {
     set(workspace: string, port: number): Promise<{ url: string; host: string }>;

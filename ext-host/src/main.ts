@@ -72,6 +72,10 @@ function apis(client: Client): { read: ReadApi; full: HostApi; client: Client } 
     ask: (input) => client.call('packages.ask', input),
     push: (input) => client.call('packages.push', input),
     processes: processesApi(client),
+    files: {
+      list: (workspace, path = '') => client.call('workspaces.files', { id: workspace, path }),
+      read: (workspace, path) => client.call('workspaces.readFile', { id: workspace, path }),
+    },
     previews: {
       set: (workspace, port) => client.call('previews.set', { workspace, port }),
       remove: async (workspace) => (await client.call('previews.remove', { workspace })).removed,

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Deploy</title>
+<link rel="stylesheet" href="deploy.css" />
+</head>
+<body>
+<main class="page" id="page" aria-busy="true">
+  <div class="row"><h1 class="grow">Deploy</h1></div>
+  <p class="muted small" id="lead">Finding out how this project runs…</p>
+  <section id="profile"></section>
+  <section id="envs"></section>
+  <section id="history"></section>
+</main>
+<script src="deploy.js"></script>
+<script>
+const { h, tool, act, toast } = Deploy;
+let workspace = null;
+let detected = null;
+let editing = false;
+
+const KINDS = ['container', 'compose', 'node', 'python', 'go', 'rust', 'ruby', 'static'];
+
+/** One line saying how it runs: "Next.js · npm · port 3000 · health /api/health". */
+const summary = (p) => [p.framework || p.kind, p.packageManager, p.kind === 'static' ? `serves ${p.output || '.'}` : `port ${p.port}`, `health ${p.health}`].filter(Boolean).join(' · ');
+
+function notDeployable(d) {
+  return h('div', { class: 'card stack' },
+    h('h2', {}, 'Not deployable here'),
+    h('p', { style: { margin: 0 } }, `This looks like ${d.reason}`),
+    h('p', { class: 'muted small', style: { margin: 0 } }, 'Drydock deploys servers and sites. A project becomes deployable with a Dockerfile, a compose file, a package.json with a start script, a Python, Go, Rust or Rails app, or static files with an index.html. You can also describe it yourself in drydock.deploy.yaml.'),
+  );
+}
+
+/** The profile as a form: the draft (with where each line came from) or the saved one, to confirm. */
+function form(p, saved) {
+  const v = structuredClone(p);
+  const field = (key, label, attrs = {}) => h('label', { class: 'f' }, label,
+    h('input', { class: `input${attrs.mono === false ? '' : ' mono'}`, value: v[key] ?? '', placeholder: attrs.placeholder || '', type: attrs.type || 'text', oninput: (e) => (v[key] = attrs.type === 'number' ? Number(e.target.value) : e.target.value) }),
+    p.sources?.[key] ? h('span', { class: 'src' }, `from ${p.sources[key]}`) : null);
+  const vars = h('div', { class: 'stack', style: { gap: '6px' } });
+  const drawVars = () => vars.replaceChildren(
+    ...(v.variables.length ? v.variables.map((x, i) => h('div', { class: 'row' },
+      h('span', { class: 'mono grow' }, x.name),
+      h('span', { class: 'src' }, x.seen),
+      h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: x.required, onchange: (e) => (x.required = e.target.checked) }), 'required'),
+      h('button', { class: 'btn small', 'aria-label': `Remove ${x.name}`, onclick: () => { v.variables.splice(i, 1); drawVars(); } }, '✕'))) : [h('span', { class: 'muted small' }, 'None found.')]),
+    h('div', { class: 'row' }, h('input', { class: 'input mono', id: 'newvar', placeholder: 'ANOTHER_VARIABLE', style: { width: '220px' } }),
+      h('button', { class: 'btn small', onclick: () => { const n = document.getElementById('newvar').value.trim(); if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(n) && !v.variables.some((x) => x.name === n)) { v.variables.push({ name: n, required: true, seen: 'added by you' }); drawVars(); } } }, 'Add')));
+  drawVars();
+  const writeFile = h('input', { type: 'checkbox', id: 'writefile' });
+  const save = h('button', { class: 'btn primary', onclick: (e) => act(e.target, async () => {
+    await tool('deploy.save_profile', { workspace, profile: v, writeFile: writeFile.checked });
+    editing = false;
+    toast('Saved: this is how it runs');
+    load();
+  }) }, saved ? 'Save' : 'Looks right');
+  return h('div', { class: 'card stack' },
+    h('div', { class: 'row' }, h('h2', { class: 'grow' }, saved ? 'How it runs' : 'Set up deploy: is this how it runs?'), saved ? h('button', { class: 'btn', onclick: () => { editing = false; load(); } }, 'Cancel') : null),
+    saved ? null : h('p', { class: 'muted small', style: { margin: 0 } }, 'Drydock read this from the project’s files. Nothing deploys until you say it looks right.'),
+    h('div', { class: 'grid2' },
+      h('label', { class: 'f' }, 'Kind', h('select', { class: 'input', onchange: (e) => (v.kind = e.target.value) }, KINDS.map((k) => h('option', { value: k, selected: k === v.kind }, k))), p.sources?.kind ? h('span', { class: 'src' }, `from ${p.sources.kind}`) : null),
+      field('install', 'Install'), field('build', 'Build'), field('start', 'Start'), field('dev', 'On this machine (Local)'),
+      field('port', 'Port', { type: 'number' }), field('health', 'Health path', { placeholder: '/' }),
+      v.kind === 'static' ? field('output', 'Folder it serves') : null,
+      v.kind === 'compose' ? field('app', 'The app’s service') : null),
+    v.services.length ? h('div', {}, h('h3', {}, 'Services it needs'), h('div', { class: 'row' }, v.services.map((s) => h('span', { class: 'pill' }, `${s.name} · ${s.image}`)))) : null,
+    h('div', {}, h('h3', {}, 'Variables it reads'), vars),
+    h('div', { class: 'row' }, save, h('label', { class: 'row small muted' }, writeFile, 'Also write drydock.deploy.yaml, so others share it')),
+  );
+}
+
+function strip(p) {
+  return h('div', { class: 'card row' },
+    h('div', { class: 'grow' }, h('h3', {}, 'How it runs'), h('div', { class: 'mono small' }, summary(p))),
+    h('button', { class: 'btn', onclick: () => { editing = true; draw(); } }, 'Edit'));
+}
+
+function draw() {
+  const { draft, saved } = detected;
+  const lead = document.getElementById('lead');
+  const box = document.getElementById('profile');
+  if (!saved && !draft.deployable) {
+    lead.textContent = 'This project doesn’t run as a server or a site here.';
+    box.replaceChildren(notDeployable(draft));
+    return;
+  }
+  lead.textContent = saved ? 'Run it on this machine, and on servers you attach in Settings › Deployment providers.' : 'First, check how it runs.';
+  box.replaceChildren(saved && !editing ? strip(saved) : form(saved ?? draft, Boolean(saved)));
+}
+
+async function load() {
+  try {
+    detected = await tool('deploy.detect', { workspace });
+    draw();
+  } catch (e) {
+    document.getElementById('profile').replaceChildren(h('div', { class: 'error' }, e.message));
+  } finally {
+    document.getElementById('page').removeAttribute('aria-busy');
+  }
+}
+
+Deploy.start(({ context }) => {
+  workspace = context.workspace;
+  load();
+}, (c) => {
+  if (!editing && ['run_profiles'].includes(c.collection)) load();
+});
+</script>
+</body>
+</html>

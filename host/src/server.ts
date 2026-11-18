@@ -186,7 +186,7 @@ export class ApiServer {
     const name = Array.isArray(header) ? header[0] : header;
     if (p.kind !== 'user' && p.kind !== 'local') return null;
     const pkg = this.services.packages.active(name);
-    return pkg ? { kind: 'package', id: name, grant: grantOf(pkg.manifest) } : null;
+    return pkg ? { kind: 'package', id: name, grant: grantOf(pkg.manifest), user: true } : null;
   }
 
   /**

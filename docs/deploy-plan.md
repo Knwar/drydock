@@ -404,9 +404,9 @@ A "Where keys come from" card at the top of Settings › Deployment providers. A
 - Verify: a test package runs `node -e` in a workspace with progress; a refused command (guard) never runs; a dev server on a free port answers at its `.localhost` address and hot-reloads.
 
 ### D2. The `deploy` package: profiles
-- [ ] Detection (4.1) with a fixture folder per kind (container, compose, node/Next, node/Vite static, python/FastAPI, go, static, Flutter mobile, Flutter web).
-- [ ] The run profile record, confirm form, `drydock.deploy.yaml` read and written.
-- [ ] The workspace's Deploy place (shown per 4.2) with the profile strip.
+- [x] Detection (4.1) with a fixture folder per kind (container, compose, node/Next, node/Vite static, python/FastAPI, go, static, Flutter mobile, Flutter web). (`packages/deploy/src/detect.ts`, `test/deploy-detect.test.ts`.)
+- [x] The run profile record, confirm form, `drydock.deploy.yaml` read and written. (Records in the workspace's folder; agents read them and can't change them. A package has no npm dependencies, so `src/yaml.ts` reads and writes the YAML.)
+- [x] The workspace's Deploy place (shown per 4.2) with the profile strip. (Always shown for a workspace with a folder, as "Deploy"; the page says when the project isn't deployable and why. A new `place: main` puts it after Code.)
 - Verify: each fixture gives the expected profile and source lines; Pikachat says "a mobile app".
 
 ### D3. Local (`deploy-local`)

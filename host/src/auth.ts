@@ -30,7 +30,8 @@ export type { Access, Grant };
 export type Principal =
   | { kind: 'user' }
   | { kind: 'local' }
-  | { kind: 'package'; id: string; grant: Grant }
+  /** `user`: the user's own app acting for one of the package's views (the user is there, clicking) */
+  | { kind: 'package'; id: string; grant: Grant; user?: true }
   | { kind: 'agent'; id: string; grant: Grant }
   | { kind: 'none' };
 

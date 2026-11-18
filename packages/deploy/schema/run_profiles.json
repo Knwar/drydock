@@ -1,0 +1,13 @@
+{
+  "name": "run_profiles",
+  "title": "Run profiles",
+  "version": 1,
+  "fields": {
+    "workspace": { "type": "relation", "collection": "workspaces", "required": true, "description": "Workspace" },
+    "scope": { "type": "text", "description": "The workspace's scope (workspaces/<id>): the record lives in its folder" },
+    "kind": { "type": "select", "options": ["container", "compose", "node", "python", "go", "rust", "ruby", "static", "none"], "required": true, "description": "What kind of project it is" },
+    "deployable": { "type": "boolean", "description": "Whether it runs as a server or a site here" },
+    "confirmed": { "type": "boolean", "description": "The user said it looks right (nothing deploys on a draft)" },
+    "confirmedAt": { "type": "date", "description": "When it was confirmed" }
+  }
+}

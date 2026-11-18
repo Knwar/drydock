@@ -16,7 +16,7 @@ import { FeedFilter, LiveReplies, isDecision, useLiveRuns } from '../components/
 import { go, href } from '../lib/router';
 import { clientFor, inSlot, useUi, type Item, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
-import { ChevronDown, ChevronRight, Code2, Gauge, Inbox, Users, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban } from 'lucide-react';
+import { ChevronDown, ChevronRight, Code2, Gauge, Inbox, Users, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban, Rocket } from 'lucide-react';
 import { fill } from '../lib/template';
 import { CodeSettings, WorkspaceCode } from './WorkspaceCode';
 import { useWorkspaceSource } from './WorkspaceStart';
@@ -47,7 +47,7 @@ const BEFORE_PLACE: Record<string, 'board' | 'docs'> = { 'plan.plan': 'board', '
 export function placesOf(placed: Item[]) {
   const viewOf: Record<string, string> = {};
   const placeOf = (p: Item) => p.place ?? BEFORE_PLACE[`${p.package}.${p.id}`];
-  for (const p of placed) if (placeOf(p)) viewOf[`${p.package}.${p.id}`] = PLACE_KEY[placeOf(p)!];
+  for (const p of placed) if (placeOf(p) && PLACE_KEY[placeOf(p)!]) viewOf[`${p.package}.${p.id}`] = PLACE_KEY[placeOf(p)!];
   const onBoard = placed.filter((p) => placeOf(p) === 'board');
   const views: Record<string, { key: string; label: string }[]> = onBoard.length ? { 'board.board': [{ key: 'board.board', label: 'Board' }, ...onBoard.map((p) => ({ key: `${p.package}.${p.id}`, label: p.package === 'plan' && p.label === 'Plan' ? 'Roadmap' : (p.label ?? p.id) }))] } : {};
   return { viewOf, views };
@@ -107,9 +107,13 @@ function WorkspacePlaces({ ws, section }: { ws: Entity; section: string | null }
     'board.board': cards.data?.length ? `${done}/${cards.data.length}` : null,
     code: review ? `${review} in review` : null,
   };
-  const { viewOf } = placesOf(inSlot(ui.data, 'workspace.tabs'));
+  const tabs = inSlot(ui.data, 'workspace.tabs');
+  const { viewOf } = placesOf(tabs);
   const core = Object.keys(CORE).filter((k) => sections.some((t) => t.key === k));
-  const more = sections.filter((t) => !(t.key in CORE) && !(t.key in viewOf) && t.key !== 'settings');
+  // packages' places of their own among the main ones (Deploy), after Code
+  const main = new Set(tabs.filter((t) => t.place === 'main').map((t) => `${t.package}.${t.id}`));
+  const mains = sections.filter((t) => main.has(t.key));
+  const more = sections.filter((t) => !(t.key in CORE) && !(t.key in viewOf) && !main.has(t.key) && t.key !== 'settings');
   const lit = section && viewOf[section] && core.includes(viewOf[section]) ? viewOf[section] : section;
   const place = (key: string, label: string) => {
     const Icon = SECTION_ICON[key] ?? LayoutGrid;
@@ -123,7 +127,10 @@ function WorkspacePlaces({ ws, section }: { ws: Entity; section: string | null }
   };
   return (
     <>
-      <section className="places">{core.map((k) => place(k, CORE[k]))}</section>
+      <section className="places">
+        {core.map((k) => place(k, CORE[k]))}
+        {mains.map((t) => place(t.key, t.label))}
+      </section>
       {more.length > 0 && (
         <section className="places">
           <h4 className="places-h">From packages</h4>
@@ -135,7 +142,7 @@ function WorkspacePlaces({ ws, section }: { ws: Entity; section: string | null }
   );
 }
 
-const SECTION_ICON: Record<string, typeof LayoutGrid> = { overview: Gauge, inbox: Inbox, team: Users, docs: FileText, chat: MessageSquare, brief: FileText, files: FolderTree, code: Code2, 'board.board': SquareKanban, 'plan.plan': ListChecks, 'techspec.specs': ScrollText, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb };
+const SECTION_ICON: Record<string, typeof LayoutGrid> = { overview: Gauge, inbox: Inbox, team: Users, docs: FileText, chat: MessageSquare, brief: FileText, files: FolderTree, code: Code2, 'board.board': SquareKanban, 'plan.plan': ListChecks, 'techspec.specs': ScrollText, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb, 'deploy.deploy': Rocket };
 
 export function WorkspaceList() {
   const all = useQuery(() => api.call('entities.list', { collection: 'workspaces', limit: 500 }), [], ['workspaces']);

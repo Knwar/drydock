@@ -407,8 +407,8 @@ export const METHODS = {
   'workspaces.setChecks': m('owner', 'Save a workspace’s checks. Only saved checks ever run.', z.object({ id: EntityId }).merge(ChecksSettings), ChecksSettings),
   'workspaces.suggestChecks': m('owner', 'Checks the project suggests (package.json scripts, a Makefile, Python, Rust, Go): only suggested, nothing runs until saved.', z.object({ id: EntityId }), ChecksSettings),
   'workspaces.setRemote': m('owner', 'Set up git in a workspace’s folder if needed, and set its remote (origin). Drydock never pushes on its own.', z.object({ id: EntityId, url: z.string().min(1).max(2000) }), FolderInfo),
-  'workspaces.files': m('owner', 'What is in a folder of a workspace (its top folder when `path` is empty): folders first, then files, each marked when git ignores it. Read-only.', z.object({ id: EntityId, path: z.string().max(4000).default('') }), z.object({ path: z.string(), entries: z.array(FileEntry) })),
-  'workspaces.readFile': m('owner', 'A file in a workspace’s folder, as text (nothing for a binary file or one over 1 MB). Read-only; changes to a workspace’s files go through review.', z.object({ id: EntityId, path: z.string().min(1).max(4000) }), FileContent),
+  'workspaces.files': m('granted', 'What is in a folder of a workspace (its top folder when `path` is empty): folders first, then files, each marked when git ignores it. Read-only. The user, or a package with the processes capability.', z.object({ id: EntityId, path: z.string().max(4000).default('') }), z.object({ path: z.string(), entries: z.array(FileEntry) })),
+  'workspaces.readFile': m('granted', 'A file in a workspace’s folder, as text (nothing for a binary file or one over 1 MB). Read-only; changes to a workspace’s files go through review. The user, or a package with the processes capability (never a file that holds keys: .env, *.pem, id_*, credentials).', z.object({ id: EntityId, path: z.string().min(1).max(4000) }), FileContent),
   'workspaces.brief': m(
     'granted',
     'A workspace’s Brief (Markdown; empty before the PM writes one). Without `id`, an agent gets the Brief of the workspace it works in. Needs read access to workspaces.',

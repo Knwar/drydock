@@ -29,12 +29,12 @@ export class Sandbox {
   readonly library = join(this.dir, 'lib');
   readonly env = { ...process.env, DRYDOCK_HOME: this.home, DRYDOCK_TOKEN: TOKEN, DRYDOCK_SECRETS_KEY: 'ab'.repeat(32), DRYDOCK_CLI_PATH: join(this.dir, 'bin'), HOME: join(this.dir, 'user') };
 
-  /** Copy a package from test-packages/ into the library and enable it. */
-  install(name: string): void {
-    cpSync(join(ROOT, 'test-packages', name), join(this.library, 'packages', name), { recursive: true });
+  /** Copy a package from test-packages/ (or `from`, a folder under the repo such as packages/deploy) into the library and enable it. */
+  install(name: string, from = join('test-packages', name)): void {
+    cpSync(join(ROOT, from), join(this.library, 'packages', name), { recursive: true });
     const file = join(this.library, 'library.yaml');
     const lib = parse(readFileSync(file, 'utf8'));
-    lib.packages = { ...lib.packages, [name]: { enabled: true, source: `test-packages/${name}` } };
+    lib.packages = { ...lib.packages, [name]: { enabled: true, source: from } };
     writeFileSync(file, stringify(lib));
   }
 

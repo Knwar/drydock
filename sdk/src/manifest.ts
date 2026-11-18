@@ -71,8 +71,11 @@ export const Contribution = z.object({
   list: SidebarList.optional(),
   /** on a page: the scope whose conversation shows beside it (a template over {{params.0}}…); the page then fills the window */
   chat: z.string().optional(),
-  /** on a workspace.tabs view: the workspace place it belongs to instead of a page of its own (a view of Board, a document in Docs, a panel in Code) */
-  place: z.enum(['board', 'docs', 'code']).optional(),
+  /**
+   * on a workspace.tabs view: the workspace place it belongs to instead of a page of its own (a view of Board, a document in Docs, a panel in Code),
+   * or `main`: a place of its own among the workspace's main ones, after Code. On a shell.sidebar link: `top`, beside Home, instead of under Apps.
+   */
+  place: z.enum(['board', 'docs', 'code', 'main', 'top']).optional(),
 });
 export type Contribution = z.infer<typeof Contribution>;
 

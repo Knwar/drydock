@@ -70,6 +70,14 @@ export class Fault extends Error {
 /** Who a principal is, as one string: who may cancel a call they started. */
 export const principalKey = (p: Principal) => (p.kind === 'package' || p.kind === 'agent' ? `${p.kind}:${p.id}` : p.kind);
 
+/** Files of a workspace: the user, or a package that runs commands there anyway (processes), never into files that hold keys. */
+function filesReader(p: Principal, path: string): void {
+  if (allowed('owner', p)) return;
+  if (p.kind !== 'package' || !p.grant.processes) throw new Fault(ErrorCode.Forbidden, 'only the user, or a package with the processes capability, reads a workspace’s files');
+  const name = path.split('/').pop() ?? '';
+  if (/^(\.env(\.(?!example$|sample$|template$)[\w.-]+)?|[\w.-]*\.pem|id_(rsa|ed25519|ecdsa|dsa)[\w.-]*|credentials(\.json)?)$/.test(name)) throw new Fault(ErrorCode.Forbidden, `packages never read ${name}: it holds keys`);
+}
+
 /** A package with the processes capability, or a refusal. */
 function runner(p: Principal): string {
   if (p.kind !== 'package' || !p.grant.processes) throw new Fault(ErrorCode.Forbidden, 'only a package with the processes capability runs commands');
@@ -165,6 +173,8 @@ function chatPlace(scope: string, s: Services): string | null {
 }
 
 function toolCaller(p: Principal, s: Services): ToolCaller {
+  // the user, in one of the package's own views: a tool sees the user, as it would from the shell
+  if (p.kind === 'package' && p.user) return { kind: 'user' };
   const c = callerOf(p);
   if (c.kind !== 'agent') return { kind: c.kind };
   const session = s.store.index.get('sessions', c.id.replace(/^session:/, ''));
@@ -754,8 +764,8 @@ Answer with one JSON object and nothing else:
   'workspaces.checks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.checks(id)),
   'workspaces.setChecks': ({ id, ...c }, _p, s) => workspaceCall(() => s.workspaces.setChecks(id, c)),
   'workspaces.suggestChecks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.suggestChecks(id)),
-  'workspaces.files': ({ id, path }, _p, s) => workspaceCall(() => s.workspaces.files(id, path)),
-  'workspaces.readFile': ({ id, path }, _p, s) => workspaceCall(() => s.workspaces.readFile(id, path)),
+  'workspaces.files': ({ id, path }, p, s) => (filesReader(p, path), workspaceCall(() => s.workspaces.files(id, path))),
+  'workspaces.readFile': ({ id, path }, p, s) => (filesReader(p, path), workspaceCall(() => s.workspaces.readFile(id, path))),
   'workspaces.brief': ({ id }, p, s) => {
     readable(p, 'workspaces');
     const session = p.kind === 'agent' && p.id.startsWith('session:') ? s.store.index.get('sessions', p.id.slice('session:'.length)) : null;

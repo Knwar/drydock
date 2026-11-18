@@ -2,7 +2,7 @@
 // one you are in open with its places; the apps packages add (shell.sidebar,
 // with their own lists when you are in one); the notes with the graph,
 // collections and tags; then the agents' usage, Agents and Settings.
-import { Bot, Home, Lightbulb, LayoutGrid, Moon, NotebookText, Package, Settings, Sun } from 'lucide-react';
+import { Bot, Home, Lightbulb, LayoutGrid, Moon, NotebookText, Package, Settings, Sun, Rocket } from 'lucide-react';
 import { api, useQuery } from '../lib/api';
 import { AgentWidget } from './AgentWidget';
 import { FileTree } from './FileTree';
@@ -13,7 +13,7 @@ import { runAction } from './Catalog';
 import { WorkspacesTree } from '../views/WorkspacesView';
 
 /** Icons a package may name for its app (its `icon`); others show their first letter. */
-const ICONS: Record<string, typeof Package> = { lightbulb: Lightbulb, idea: Lightbulb, package: Package, notebook: NotebookText, grid: LayoutGrid };
+const ICONS: Record<string, typeof Package> = { lightbulb: Lightbulb, idea: Lightbulb, package: Package, notebook: NotebookText, grid: LayoutGrid, rocket: Rocket };
 const APP_ICON: Record<string, typeof Package> = { ideaboard: Lightbulb };
 
 interface Props {
@@ -25,7 +25,10 @@ interface Props {
 
 export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
   const ui = useUi();
-  const apps = inSlot(ui.data, 'shell.sidebar');
+  const links = inSlot(ui.data, 'shell.sidebar');
+  // apps that sit beside Home (Deployments), and the rest under Apps
+  const tops = links.filter((l) => l.place === 'top');
+  const apps = links.filter((l) => l.place !== 'top');
   const at = (...r: string[]) => r.every((x, i) => route[i] === x) && route.length === r.length;
   return (
     <nav className="side" aria-label="Drydock">
@@ -38,6 +41,7 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
 
       <section className="places">
         <a href="#/" className={!route[0] || route[0] === 'home' ? 'on' : undefined}><Home size={15} aria-hidden /> <span className="place-label">Home</span></a>
+        {ui.data && tops.map((link) => <AppNode key={`${link.package}:${link.id}`} link={link} ui={ui.data!} route={route} />)}
       </section>
 
       <WorkspacesTree route={route} />

@@ -1,0 +1,35 @@
+# Deploy: a workspace's project run here (Local) or on a server, and watched:
+# the Deployment centre. Providers are packages of their own (deploy-local,
+# deploy-ssh, …). The plan: docs/deploy-plan.md.
+name: deploy
+version: 0.1.0
+description: Run a workspace's project on this machine or a server, and watch every deployment.
+hostApi: ">=0.1 <1"
+
+collections:
+  - schema/run_profiles.json
+
+capabilities:
+  collections: { read: [workspaces, run_profiles], write: [run_profiles] }
+  # finding out how a project runs reads its files and greps its code; Local runs it
+  processes: true
+
+tools:
+  - name: deploy.detect
+    ask: false
+    description: "How a workspace's project builds and runs, from its files: a draft run profile (kind, build, start, port, health path, variables, services, each with where it came from), and the profile the user confirmed, if any. Read-only."
+  - name: deploy.save_profile
+    description: "Confirm a workspace's run profile (the user only). writeFile: also write it to drydock.deploy.yaml in the folder."
+
+hooks:
+  # deploy's records are the user's: agents read them, never change them
+  - point: entity.save.before
+  - point: entity.delete.before
+
+ui:
+  - slot: workspace.tabs
+    id: deploy
+    label: Deploy
+    place: main
+    order: 60
+    view: { kind: iframe, source: ui/workspace.html }
