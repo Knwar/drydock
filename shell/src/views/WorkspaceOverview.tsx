@@ -10,7 +10,7 @@ import { useFeed } from '../lib/feed';
 import { href } from '../lib/router';
 import { inSlot, useUi } from '../lib/ui';
 import { Composer, Older, PostView } from './HomeView';
-import { ago, routeOf } from './WorkspaceNow';
+import { ago, routeOf } from '../lib/when';
 
 type Tone = 'done' | 'now' | 'you' | 'later';
 interface Step { label: string; note: string; tone: Tone; to?: string; fill?: number }

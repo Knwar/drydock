@@ -520,31 +520,6 @@ kbd{font-family:ui-monospace,monospace;font-size:11px;border:1px solid var(--bor
 .ws-dest .input { flex: 1; min-width: 200px; }
 
 /* a workspace's live panel: what needs you, who works, what waits on an agent, what just ran */
-.now{display:flex;flex-direction:column;gap:10px;font-size:13px}
-.now-group h5{margin:0 0 4px;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
-.now-recent summary{list-style:none;cursor:pointer}
-.now-recent summary::-webkit-details-marker{display:none}
-.now-recent summary h5::after{content:' ›'}
-.now-recent[open] summary h5::after{content:' ⌄'}
-.now-item{display:flex;gap:8px;align-items:flex-start;padding:5px 0;border-top:1px solid var(--border);color:inherit;text-decoration:none;line-height:1.35}
-.now-group h5+.now-item,.now-group summary+.now-item{border-top:0}
-a.now-item:hover{background:var(--hover);margin:0 -6px;padding-left:6px;padding-right:6px;border-radius:6px}
-.now-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;overflow-wrap:anywhere}
-.now-text a{color:inherit;text-decoration:none}
-.now-text a:hover{text-decoration:underline}
-.now-sub{font-size:12px;color:var(--muted)}
-.now-mark{flex:none;width:12px;text-align:center;color:var(--muted);font-size:11px;line-height:18px}
-.now-item.you .now-mark{color:var(--a-fg)}
-.now-item.stalled .now-mark{color:var(--r-fg);font-weight:700}
-.now-item.failed .now-mark{color:var(--r-fg)}
-.now-go{flex:none;font-size:12px;color:var(--muted)}
-.now-btn{padding:0 6px;font-size:12px;margin-top:2px}
-.now-quiet{font-size:13px}
-.now-dot{flex:none;display:inline-block;width:8px;height:8px;margin-top:5px;border-radius:50%;background:var(--g-fg);animation:now-pulse 1.6s ease-in-out infinite}
-.pill .now-dot{margin:0 2px 1px 0;width:6px;height:6px;vertical-align:middle}
-.now-dot.a{background:var(--a-fg)}
-@keyframes now-pulse{0%,100%{opacity:1}50%{opacity:.35}}
-@media (prefers-reduced-motion:reduce){.now-dot{animation:none}}
 
 /* a reply as it is written */
 .live-reply { display: flex; flex-direction: column; gap: 6px; }
@@ -626,3 +601,29 @@ a.ov-row:hover { background: var(--hover); }
 .ib-detail > .ov-dock { flex: 1 1 0; min-height: 0; border-left: 0; }
 .ib-pad { padding: 18px 24px; }
 @media (max-width: 900px) { .ib { flex-direction: column; height: auto; } .ib-list { flex: none; border-right: 0; } }
+
+/* the workbench beside a workspace's chat */
+.wb { flex: 1 1 420px; max-width: 46%; min-width: 0; border-left: 1px solid var(--border); display: flex; flex-direction: column; max-height: 100vh; }
+.wb-tabs { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.wb-tabs .feed-filter button { display: inline-flex; align-items: center; gap: 6px; }
+.wb-follow { margin-left: auto; font-size: 12.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.wb-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.wb-body > iframe, .wb-body > .frame { flex: 1; }
+.wb-empty { padding: 18px; font-size: 13px; }
+.wb-runs { display: flex; gap: 6px; flex-wrap: wrap; padding: 12px 14px 0; }
+.wb-runs button { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: none; border-radius: 99px; padding: 2px 10px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.wb-runs button[aria-pressed='true'] { color: var(--text); border-color: var(--text); }
+.wb-run { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.wb-run-head { display: flex; align-items: flex-start; gap: 10px; justify-content: space-between; }
+.wb-where { font-size: 12px; }
+.wb-ask { border: 1px solid color-mix(in srgb, var(--a-fg) 45%, transparent); background: var(--a-bg); border-radius: 10px; padding: 12px; }
+.wb-ask-h { font-size: 12px; font-weight: 600; color: var(--a-fg); }
+.wb-cmd { margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 180px; overflow: auto; }
+.wb-steps { list-style: none; margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.wb-steps li span { display: inline-block; width: 16px; text-align: center; }
+.wb-steps li.ok span { color: var(--g-fg); }
+.wb-steps li.bad { color: var(--r-fg); }
+.wb-steps li.now span { color: var(--g-fg); animation: caret 1.2s ease-in-out infinite; }
+/* a workspace's team */
+.team-page { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; align-items: start; }
+@media (max-width: 1000px) { .wb { max-width: none; border-left: 0; border-top: 1px solid var(--border); } }

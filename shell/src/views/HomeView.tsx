@@ -532,7 +532,7 @@ export function HomeView({ open }: { open?: string }) {
           <div style={{ fontSize: 20, fontWeight: 600 }}>{greeting()}</div>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <div className="muted">{working} agent{working === 1 ? '' : 's'} working · {waiting} waiting on you</div>
-            <FeedFilter value={show} onChange={setShow} count={all.filter(isDecision).length} />
+            <FeedFilter value={show} onChange={setShow} />
           </div>
         </header>
         <section ref={feed.box} className="hm-feed" aria-label="Conversation" aria-live="polite">

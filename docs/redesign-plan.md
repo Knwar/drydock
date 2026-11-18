@@ -58,10 +58,10 @@ Each phase is built, checked in the user's running Drydock, and committed before
 - [x] The selected item beside the list, where it is acted on: a review's changes (the review sheet), a spec (its page), the Brief, the run that asks (its session), the PM's question (the conversation with a message box)
 - Verify: reviewing and approving a card from the Inbox lands it
 
-### R6. Chat as the cockpit
-- [ ] The conversation on the left; a workbench on the right: Live (the run being followed, its steps and what it asks), Board, Tech spec, Changes; "Follow the agents"
-- [ ] Permission requests show in Live beside the run that asks
-- Verify: during a card's run, Live follows it and its permission is answered there
+### R6. Chat as the cockpit (built)
+- [x] The conversation on the left; a workbench on the right: Live (the run being followed, its steps and what it asks), Board, Tech spec, Changes; "Follow the agents"
+- [x] Permission requests show in Live beside the run that asks
+- Verify: during a card's run, Live follows it and its permission is answered there. Checked with the fake agent: a PM run asking to run npm install shows in Live with Allow and Reject; allowed there, the run goes on and the chat's card reads Answered
 
 ### R7. Code
 - [ ] One page: changed in this card, other work in progress, the file tree, branches and pull requests, how work lands; editor tabs; changes or whole file; check results in a status bar; Approve and land, Send back
@@ -70,7 +70,7 @@ Each phase is built, checked in the user's running Drydock, and committed before
 
 ### R8. Docs, Team, Settings
 - [ ] Docs: the Brief and the tech specs (and any package's documents) in one list
-- [ ] Team: the members, who they report to, what each is doing, add or remove
+- [x] Team: the members, who they report to, what each is doing, the verticals' teams, members proposed, the verticals (what the old right panel held). Adding or removing a member from here is still to come
 - [ ] Settings: sections grouped (Workspace, How work gets done, Code, Danger zone), a search, each setting with what it does and its default; packages' sections under it
 - Verify: every existing workspace setting is still there, in its group
 

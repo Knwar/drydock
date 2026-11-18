@@ -1,7 +1,7 @@
 // A reply as it is written: the runs at work in a conversation, each with its
 // steps folded into one line and the text it is writing, followed live from
 // its transcript until its post lands in the conversation.
-import type { Entity, Post, TranscriptEntry } from '@drydock/sdk';
+import type { Entity, PendingPermission, Post, TranscriptEntry } from '@drydock/sdk';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { api, onAgentUpdate, useQuery } from '../lib/api';
@@ -18,27 +18,29 @@ export function useLiveRuns(scope: string) {
   return { runs, nameOf: (s: Entity) => names.get(String(s.props.profile)) ?? String(s.props.label ?? 'Agent').split(' · ')[0] };
 }
 
-/** What one step says, short: "Read web_search_state.dart", "flutter test". */
-const stepText = (e: TranscriptEntry) => (e.text ?? '').replace(/^mcp__drydock__|^mcp\.drydock\./, '').replace(/_/g, ' ').slice(0, 120);
-
-export function LiveReply({ session, name, posts }: { session: Entity; name: string; posts: Post[] }) {
+/** A run's transcript, followed live (the last entry grows as text streams), and what it asks you now. */
+export function useTranscript(sessionId: string | null) {
   const [entries, setEntries] = useState<TranscriptEntry[]>([]);
-  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState<PendingPermission[]>([]);
   const busy = useRef(false);
   const again = useRef(false);
   useEffect(() => {
+    setEntries([]);
+    setPending([]);
+    if (!sessionId) return;
     let alive = true;
     const had = { current: [] as TranscriptEntry[] };
-    // the last entry grows as text streams: read again from it on each update
+    // read again from the last entry on each update: it grows as text streams
     const load = async () => {
       if (busy.current) return void (again.current = true);
       busy.current = true;
       try {
         const from = Math.max(0, had.current.length - 1);
-        const t = await api.call('agents.transcript', { session: session.id, after: from });
+        const t = await api.call('agents.transcript', { session: sessionId, after: from });
         if (!alive) return;
         had.current = [...had.current.slice(0, from), ...t.entries];
         setEntries(had.current);
+        setPending(t.pending);
       } catch {
         /* gone: its post or its end will show */
       } finally {
@@ -47,17 +49,28 @@ export function LiveReply({ session, name, posts }: { session: Entity; name: str
       }
     };
     void load();
-    const off = onAgentUpdate((s) => s === session.id && void load());
+    const off = onAgentUpdate((s) => s === sessionId && void load());
     return () => {
       alive = false;
       off();
     };
-  }, [session.id]);
+  }, [sessionId]);
+  return { entries, pending };
+}
 
-  // this turn: everything after the last prompt
+/** This turn of a transcript: everything after the last prompt, and when it began. */
+export function turnOf(entries: TranscriptEntry[]) {
   const start = entries.map((e) => e.kind).lastIndexOf('user');
-  const turn = start === -1 ? entries : entries.slice(start + 1);
-  const since = start === -1 ? '' : entries[start].at;
+  return { turn: start === -1 ? entries : entries.slice(start + 1), since: start === -1 ? '' : entries[start].at };
+}
+
+/** What one step says, short: "Read web_search_state.dart", "flutter test". */
+export const stepText = (e: TranscriptEntry) => (e.text ?? '').replace(/^mcp__drydock__|^mcp\.drydock\./, '').replace(/_/g, ' ').slice(0, 120);
+
+export function LiveReply({ session, name, posts }: { session: Entity; name: string; posts: Post[] }) {
+  const { entries } = useTranscript(session.id);
+  const [open, setOpen] = useState(false);
+  const { turn, since } = turnOf(entries);
   // its answer has landed: the post replaces this
   if (posts.some((p) => p.session === session.id && p.author !== 'user' && p.kind === 'text' && p.at >= since)) return null;
   const steps = turn.filter((e) => e.kind === 'tool');
@@ -113,11 +126,11 @@ export function isDecision(p: Post): boolean {
 }
 
 /** All, or only what asks you: above a conversation. */
-export function FeedFilter({ value, onChange, count }: { value: 'all' | 'decisions'; onChange: (v: 'all' | 'decisions') => void; count: number }) {
+export function FeedFilter({ value, onChange }: { value: 'all' | 'decisions'; onChange: (v: 'all' | 'decisions') => void }) {
   return (
     <div className="feed-filter" role="group" aria-label="Show">
       <button aria-pressed={value === 'all'} onClick={() => onChange('all')}>All</button>
-      <button aria-pressed={value === 'decisions'} onClick={() => onChange('decisions')}>Decisions{count ? ` · ${count}` : ''}</button>
+      <button aria-pressed={value === 'decisions'} onClick={() => onChange('decisions')}>Decisions</button>
     </div>
   );
 }

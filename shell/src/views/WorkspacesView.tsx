@@ -16,14 +16,14 @@ import { FeedFilter, LiveReplies, isDecision, useLiveRuns } from '../components/
 import { go, href } from '../lib/router';
 import { clientFor, inSlot, useUi, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
-import { ChevronsUpDown, Code2, Gauge, Inbox, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban } from 'lucide-react';
+import { ChevronsUpDown, Code2, Gauge, Inbox, Users, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban } from 'lucide-react';
 import { fill } from '../lib/template';
 import { WorkspaceCode } from './WorkspaceCode';
 import { useWorkspaceSource } from './WorkspaceStart';
 import { WorkspaceFiles } from './WorkspaceFiles';
-import { WorkspaceNow } from './WorkspaceNow';
 import { WorkspaceOverview } from './WorkspaceOverview';
 import { WorkspaceInbox } from './WorkspaceInbox';
+import { Workbench } from './WorkspaceWorkbench';
 
 const active = () => api.call('entities.query', { collection: 'workspaces', where: { status: 'active' }, limit: 100 });
 
@@ -38,7 +38,7 @@ export function lastWorkspace(): string | null {
 }
 
 /** Where a workspace's places sit: its core ones, then what packages add, then its settings. */
-const CORE: Record<string, string> = { overview: 'Overview', inbox: 'Inbox', chat: 'Chat', 'board.board': 'Board', brief: 'Brief', code: 'Code', files: 'Files' };
+const CORE: Record<string, string> = { overview: 'Overview', inbox: 'Inbox', chat: 'Chat', 'board.board': 'Board', brief: 'Brief', code: 'Code', files: 'Files', team: 'Team' };
 /** Pages that are another view of a place: Plan's roadmap is Board's. */
 const VIEW_OF: Record<string, string> = { 'plan.plan': 'board.board' };
 const VIEWS: Record<string, { key: string; label: string }[]> = { 'board.board': [{ key: 'board.board', label: 'Board' }, { key: 'plan.plan', label: 'Roadmap' }] };
@@ -149,7 +149,7 @@ function WorkspaceSwitcher({ ws, all }: { ws: Entity; all: Entity[] }) {
   );
 }
 
-const SECTION_ICON: Record<string, typeof LayoutGrid> = { overview: Gauge, inbox: Inbox, chat: MessageSquare, brief: FileText, files: FolderTree, code: Code2, 'board.board': SquareKanban, 'plan.plan': ListChecks, 'techspec.specs': ScrollText, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb };
+const SECTION_ICON: Record<string, typeof LayoutGrid> = { overview: Gauge, inbox: Inbox, team: Users, chat: MessageSquare, brief: FileText, files: FolderTree, code: Code2, 'board.board': SquareKanban, 'plan.plan': ListChecks, 'techspec.specs': ScrollText, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb };
 
 export function WorkspaceList() {
   const all = useQuery(() => api.call('entities.list', { collection: 'workspaces', limit: 500 }), [], ['workspaces']);
@@ -431,6 +431,7 @@ export function useWorkspaceSections(wsId: string): { key: string; label: string
     { key: 'files', label: 'Files' },
     { key: 'code', label: 'Code' },
     ...shown.map((p) => ({ key: `${p.package}.${p.id}`, label: p.label ?? p.id })),
+    { key: 'team', label: 'Team' },
     { key: 'settings', label: 'Settings' },
   ];
 }
@@ -468,6 +469,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
   if (current.key === 'overview') body = <WorkspaceOverview ws={ws} />;
   else if (current.key === 'inbox') body = <WorkspaceInbox ws={ws} pick={open} />;
   else if (current.key === 'brief') body = <BriefView id={id} />;
+  else if (current.key === 'team') body = <TeamView ws={ws} />;
   else if (current.key === 'files') body = <WorkspaceFiles id={id} file={open} />;
   else if (current.key === 'code') body = <WorkspaceCode id={id} />;
   else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
@@ -576,7 +578,7 @@ function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header:
               {feed.error && <div className="error">{feed.error}</div>}
               <Older feed={feed} />
               {feed.posts && posts.length === 0 && !opening && <div className="muted hm-empty">{pm ? `Talk to ${pm.name}, this workspace’s PM: what you want, decisions, questions.` : 'This workspace has no PM.'}</div>}
-              <FeedFilter value={show} onChange={setShow} count={all.filter(isDecision).length} />
+              <FeedFilter value={show} onChange={setShow} />
               {show === 'decisions' && posts.length === 0 && <div className="muted hm-empty">Nothing here asks you anything.</div>}
               {posts.map((p) => <PostView key={p.id} post={p} open={() => go('workspaces', ws.id, 'chat', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session) && !live.runs.some((r) => r.id === p.session)} />)}
               {show === 'all' && <LiveReplies live={live} posts={all} />}
@@ -586,12 +588,15 @@ function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header:
           </>
         )}
       </div>
-      {sheet ? <Sheet post={sheet} close={() => go('workspaces', ws.id, 'chat')} /> : !body && <WorkspaceRail ws={ws} state={state.data} team={team.data} />}
+      {sheet ? <Sheet post={sheet} close={() => go('workspaces', ws.id, 'chat')} /> : !body && <Workbench ws={ws} />}
     </div>
   );
 }
 
-function WorkspaceRail({ ws, state, team }: { ws: Entity; state: WorkspaceState | undefined; team: ScopeInfo | undefined }) {
+/** A workspace's team: who is on it and whom each reports to, the verticals' own teams, members proposed, the verticals, and where it lives. */
+function TeamView({ ws }: { ws: Entity }) {
+  const state = useQuery(() => api.call('workspaces.state', { id: ws.id }), [ws.id, String(ws.props.phase)], ['workspaces', 'agent_profiles']).data;
+  const team = useQuery(() => api.call('scopes.get', { scope: `workspaces/${ws.id}` }), [ws.id], ['assignments', 'agent_profiles']).data;
   // team proposals can be further back than the chat has loaded
   const recent = useQuery(() => api.call('home.feed', { scope: `workspaces/${ws.id}`, limit: 200 }), [ws.id], ['posts']);
   const posts = recent.data ?? [];
@@ -604,8 +609,7 @@ function WorkspaceRail({ ws, state, team }: { ws: Entity; state: WorkspaceState 
   const verticals = state?.verticals ?? [];
   const setV = (list: string[]) => api.call('workspaces.setVerticals', { id: ws.id, verticals: list }).then(() => setError(null), (e) => setError(message(e)));
   return (
-    <aside className="hm-rail" aria-label="About this workspace">
-      <WorkspaceNow id={ws.id} />
+    <div className="team-page">
       <section>
         <div className="row hm-rail-h"><b>Phase</b><span className={`pill ${state?.phase === 'active' ? 'g' : 'a'}`}>{phase[0]}</span></div>
         <div className="card hm-rail-card stack" style={{ gap: 6, fontSize: 13 }}>
@@ -654,7 +658,7 @@ function WorkspaceRail({ ws, state, team }: { ws: Entity; state: WorkspaceState 
         </div>
       </section>
       {error && <div className="error">{error}</div>}
-    </aside>
+    </div>
   );
 }
 

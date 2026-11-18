@@ -12,7 +12,7 @@ import { PackagePage } from './PackagePage';
 import { ReviewSheet } from './ReviewSheet';
 import { BriefView } from './WorkspacesView';
 import { PmDock, TONE, kindOf, type Kind } from './WorkspaceOverview';
-import { ago } from './WorkspaceNow';
+import { ago } from '../lib/when';
 
 const FILTERS: [string, Kind[] | null][] = [['All', null], ['Reviews', ['Review']], ['Approvals', ['Approve']], ['Decisions', ['Decide', 'Answer']], ['Permissions', ['Permission']]];
 
