@@ -10,9 +10,11 @@ collections:
   - schema/run_profiles.json
   - schema/environments.json
   - schema/deploy_connections.json
+  - schema/releases.json
+  - schema/deployments.json
 
 capabilities:
-  collections: { read: [workspaces, run_profiles, environments, deploy_connections], write: [run_profiles, environments, deploy_connections] }
+  collections: { read: [workspaces, run_profiles, environments, deploy_connections, releases, deployments], write: [run_profiles, environments, deploy_connections, releases, deployments] }
   # finding out how a project runs reads its files and greps its code
   processes: true
   # variables and connections' keys: set by the user in its pages, used by its providers, never read back
@@ -35,7 +37,52 @@ tools:
     description: "Start, stop or restart a workspace's project on this machine (action: start, stop, restart). Agents may: nothing leaves the machine. Waits until its health path answers, or says why it failed."
   - name: deploy.logs
     ask: false
+    timeout_s: 90
     description: "An environment's output from line `from` on (env: local, staging…). Secrets are shown as ••••."
+  - name: deploy.providers
+    ask: false
+    description: The installed providers (where a project can run), each as it describes itself.
+  - name: deploy.add_environment
+    description: "Add a remote environment to a workspace (the user only): name, provider, connection, settings (the provider's), domain, health."
+  - name: deploy.update_environment
+    description: "Change an environment's settings, domain, health path, optional variables, protection or auto-deploy (the user only)."
+  - name: deploy.remove_environment
+    description: Forget an environment that runs nothing (the user only).
+  - name: deploy.plan
+    ask: false
+    timeout_s: 90
+    description: "What deploying a commit (or promoting another environment's release: from) to an environment would do: the commit, what changed since what is live, the provider's plan and cost, and every variable set or missing. Read-only."
+  - name: deploy.commits
+    ask: false
+    description: The target branch's last 20 commits, to pick what to deploy.
+  - name: deploy.run
+    timeout_s: 3600
+    description: "Deploy a commit to a remote environment (the user only; agents propose with deploy.propose). from: promote that environment's live release instead. confirm: the environment's name, for a protected one."
+  - name: deploy.rollback
+    timeout_s: 3600
+    description: Put an earlier release back in an environment (the user only), checked like a deploy.
+  - name: deploy.cancel
+    description: Cancel a deploy before its release goes out (the user only).
+  - name: deploy.control
+    timeout_s: 360
+    description: "Restart, stop or start what runs in a remote environment (the user only)."
+  - name: deploy.destroy
+    timeout_s: 660
+    description: "Remove what the provider made for an environment (the user only; its name typed)."
+  - name: deploy.deployments
+    ask: false
+    description: "Deployments, newest first: of a workspace, an environment (env), or all."
+  - name: deploy.deployment
+    ask: false
+    description: One deployment with its steps and its log (secrets as ••••).
+  - name: deploy.environment
+    ask: false
+    timeout_s: 60
+    description: "One environment: what is live, its releases, its deployments, variables missing."
+  - name: deploy.overview
+    ask: false
+    timeout_s: 120
+    description: Every environment of every workspace and the last deployments, for the Deployment centre.
 
 hooks:
   # deploy's records are the user's: agents read them, never change them
@@ -43,12 +90,33 @@ hooks:
   - point: entity.delete.before
 
 provides:
+  hooks:
+    - point: deploy.before
+      kind: filter
+      description: "Before a deploy starts (payload: workspace, environment key, kind, commit). Veto to stop it, saying why (not on Fridays)."
+    - point: deploy.after
+      kind: event
+      description: "A deploy ended (workspace, environment key, deployment, status live or failed, commit or error)."
   slots:
     - id: deploy.providers
       description: "A place a project can run: a provider package (deploy-local, deploy-ssh…). Its view is its connection form; deploy calls its tools: <package>.describe, .check, .plan, .release, .status, .logs, .control, .destroy (docs/deploy-plan.md 5.1)."
       accepts: view
 
 ui:
+  - slot: shell.sidebar
+    id: deployments
+    label: Deployments
+    icon: rocket
+    place: top
+    page: centre
+  - slot: shell.pages
+    id: centre
+    label: Deployments
+    view: { kind: iframe, source: ui/centre.html }
+  - slot: shell.pages
+    id: env
+    label: Environment
+    view: { kind: iframe, source: ui/env.html }
   - slot: workspace.tabs
     id: deploy
     label: Deploy

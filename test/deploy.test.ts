@@ -1,12 +1,13 @@
 // The deploy package through the daemon's socket, as its views and agents use
 // it (docs/deploy-plan.md). Providers are faked: test-packages/deploy-fake.
 import { strict as assert } from 'node:assert';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createClient, type Client } from '@drydock/sdk';
-import { Sandbox, TOKEN, type Proc } from './helpers.js';
+import { Sandbox, TOKEN, until, type Proc } from './helpers.js';
 
 const box = new Sandbox();
 let d: Proc;
@@ -34,6 +35,7 @@ before(async () => {
   d = await box.start();
   box.install('deploy', 'packages/deploy');
   box.install('deploy-local', 'packages/deploy-local');
+  box.install('deploy-fake');
   await d.stop();
   d = await box.start();
   const w: any = await d.client.call('workspaces.create', { name: 'Meal Finder', folder: { mode: 'new', path: folder } });
@@ -123,5 +125,159 @@ describe('deploy: Local (D3)', () => {
     const env = await call('deploy.local', { workspace: ws, action: 'start' });
     assert.equal(env.status, 'failed');
     assert.match(env.lastError, /boom: no database/);
+  });
+});
+
+describe('deploy: the engine and the centre, with a fake provider (D4)', () => {
+  const CANARY = 'canary-secret-7f3e10a1b9c2';
+  const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: folder, stdio: 'pipe' }).toString().trim();
+  const view = () => createClient(d.url, TOKEN, { asPackage: 'deploy' });
+  let first: string;
+
+  before(async () => {
+    await call('deploy.save_profile', { workspace: ws, profile: { kind: 'node', start: 'node server.js', dev: 'node server.js', port: 3000, health: '/health', variables: [{ name: 'SECRET_TOKEN', required: true, seen: 'added by you' }] } });
+    g('add', 'package.json', 'server.js', '.env.example', 'app');
+    g('commit', '-m', 'Pilot data collection form');
+    first = g('rev-parse', 'HEAD');
+    writeFileSync(join(folder, 'scratch.txt'), 'not committed');
+  });
+
+  it('adds environments: Production is protected', async () => {
+    const staging = await call('deploy.add_environment', { workspace: ws, name: 'Staging', provider: 'deploy-fake' });
+    assert.equal(staging.key, 'staging');
+    assert.equal(staging.protected, false);
+    assert.equal((await call('deploy.add_environment', { workspace: ws, name: 'Production', provider: 'deploy-fake' })).protected, true);
+    await assert.rejects(call('deploy.add_environment', { workspace: ws, name: 'QA', provider: 'deploy-fake' }, agent), /only you/);
+    assert.deepEqual((await call('deploy.providers')).map((p: any) => p.package).sort(), ['deploy-fake', 'deploy-local']);
+  });
+
+  it('the review: the commit, what is uncommitted, the provider’s plan, and the variable still to set', async () => {
+    const plan = await call('deploy.plan', { workspace: ws, env: 'staging' });
+    assert.equal(plan.commit, first);
+    assert.equal(plan.message, 'Pilot data collection form');
+    assert.ok(plan.uncommitted >= 1);
+    assert.equal(plan.plan.cost, 'free (it is pretend)');
+    assert.deepEqual(plan.blocked, ['SECRET_TOKEN']);
+    await assert.rejects(call('deploy.run', { workspace: ws, env: 'staging' }), /set SECRET_TOKEN for Staging/);
+    for (const env of ['staging', 'production']) await view().call('secrets.put', { name: `deploy:${ws}:${env}:SECRET_TOKEN`, value: CANARY });
+    assert.deepEqual((await call('deploy.plan', { workspace: ws, env: 'staging' })).blocked, []);
+  });
+
+  it('deploys a commit from a clean checkout, health first, then live', async () => {
+    await assert.rejects(call('deploy.run', { workspace: ws, env: 'staging' }, agent), /only you deploy/);
+    const r = await call('deploy.run', { workspace: ws, env: 'staging' });
+    assert.equal(r.status, 'live');
+    const dep = await call('deploy.deployment', { id: r.deployment });
+    assert.deepEqual(dep.steps.map((s: any) => [s.name, s.result]), [['preparing', 'ok'], ['building', 'ok'], ['pushing', 'ok'], ['releasing', 'ok'], ['verifying', 'ok']]);
+    assert.match(dep.log, /uncommitted files? (are|is) not included/);
+    assert.match(dep.log, /files: .*server\.js/);
+    assert.doesNotMatch(dep.log, /scratch\.txt/, 'only the commit is built');
+    assert.equal(dep.startedBy, 'you');
+    const env = (await call('deploy.environments', { workspace: ws })).find((e: any) => e.key === 'staging');
+    assert.equal(env.status, 'live');
+    assert.equal(env.liveCommit, first);
+    assert.equal((await fetch(new URL('/', env.url))).status, 200);
+    // the worktree went away after the build
+    assert.deepEqual(readdirSync(join(folder, '.drydock', 'deploy', 'builds')), []);
+    const out = await call('deploy.logs', { workspace: ws, env: 'staging' });
+    assert.ok(out.lines.some((l: any) => /with ••••/.test(l.text)), JSON.stringify(out.lines));
+  });
+
+  it('a protected environment needs its name typed; promoting reuses the release, no rebuild', async () => {
+    await assert.rejects(call('deploy.run', { workspace: ws, env: 'production', from: 'staging' }), /type its name/);
+    const r = await call('deploy.run', { workspace: ws, env: 'production', from: 'staging', confirm: 'production' });
+    assert.equal(r.status, 'live');
+    const dep = await call('deploy.deployment', { id: r.deployment });
+    assert.equal(dep.kind, 'promote');
+    assert.ok(!dep.steps.some((s: any) => s.name === 'building'), 'no build');
+    const staging = (await call('deploy.environments', { workspace: ws })).find((e: any) => e.key === 'staging');
+    assert.equal(r.release, staging.liveRelease);
+  });
+
+  it('a failure at release leaves the previous release live', async () => {
+    const before = (await call('deploy.environments', { workspace: ws })).find((e: any) => e.key === 'staging');
+    writeFileSync(join(folder, 'server.js'), SERVER + '\n// v2');
+    g('commit', '-am', 'Store pilot answers');
+    await call('deploy.update_environment', { workspace: ws, env: 'staging', settings: { failAt: 'release' } });
+    await assert.rejects(call('deploy.run', { workspace: ws, env: 'staging' }), /told to fail at release/);
+    const env = (await call('deploy.environments', { workspace: ws })).find((e: any) => e.key === 'staging');
+    assert.equal(env.status, 'live');
+    assert.equal(env.liveCommit, first);
+    assert.equal(env.url, before.url);
+    const [last] = await call('deploy.deployments', { workspace: ws, env: 'staging' });
+    assert.equal(last.status, 'failed');
+    assert.equal(last.failedStep, 'releasing');
+  });
+
+  it('a release that fails its health check is replaced by the previous one', async () => {
+    await call('deploy.update_environment', { workspace: ws, env: 'staging', settings: { failAt: 'verify' }, timeouts: { verifying: 2 } });
+    await assert.rejects(call('deploy.run', { workspace: ws, env: 'staging' }), /health check did not pass/);
+    const [last] = await call('deploy.deployments', { workspace: ws, env: 'staging' });
+    assert.match(last.error, /is put back/);
+    const env = (await call('deploy.environments', { workspace: ws })).find((e: any) => e.key === 'staging');
+    assert.equal(env.status, 'live');
+    assert.equal(env.liveCommit, first);
+    assert.equal((await fetch(new URL('/health', env.url))).status, 200, 'the old release answers');
+  });
+
+  it('cancels during the build: nothing changes', async () => {
+    await call('deploy.update_environment', { workspace: ws, env: 'staging', settings: { hang: 'build' }, timeouts: {} });
+    // a commit not built yet: a build to cancel
+    writeFileSync(join(folder, 'server.js'), SERVER + '\n// v3');
+    g('commit', '-am', 'Map of restaurants near you');
+    const pending = d.client.call('tools.call', { tool: 'deploy.run', args: { workspace: ws, env: 'staging' }, call: 'deploy-cancel-1' });
+    const dep: any = await until(async () => (await call('deploy.deployments', { workspace: ws, env: 'staging' })).find((x: any) => x.status === 'building'), 20_000, 'the build');
+    await call('deploy.cancel', { deployment: dep.id });
+    await assert.rejects(pending, /cancelled/);
+    const done = await call('deploy.deployment', { id: dep.id });
+    assert.equal(done.status, 'cancelled');
+    const env = (await call('deploy.environments', { workspace: ws })).find((e: any) => e.key === 'staging');
+    assert.equal(env.status, 'live');
+    assert.equal(env.liveCommit, first);
+  });
+
+  it('rolls back to an earlier release, checked like a deploy', async () => {
+    await call('deploy.update_environment', { workspace: ws, env: 'staging', settings: {} });
+    const second = await call('deploy.run', { workspace: ws, env: 'staging' });
+    assert.equal(second.status, 'live');
+    const r = await call('deploy.rollback', { workspace: ws, env: 'staging' });
+    assert.equal(r.status, 'live');
+    const env = (await call('deploy.environments', { workspace: ws })).find((e: any) => e.key === 'staging');
+    assert.equal(env.liveCommit, first);
+    assert.equal((await call('deploy.deployment', { id: r.deployment })).kind, 'rollback');
+  });
+
+  it('the centre sees every environment and the last deployments', async () => {
+    const o = await call('deploy.overview');
+    assert.deepEqual(o.environments.map((e: any) => e.key).sort(), ['local', 'production', 'staging']);
+    assert.equal(o.deployments[0].kind, 'rollback');
+    assert.equal(o.deployments[0].workspaceName, 'Meal Finder');
+  });
+
+  it('a restart during a deploy: it is marked interrupted, and what is live comes from the provider', async () => {
+    await call('deploy.update_environment', { workspace: ws, env: 'staging', settings: { hang: 'build' } });
+    writeFileSync(join(folder, 'server.js'), SERVER + '\n// v4');
+    g('commit', '-am', 'Opening hours');
+    d.client.call('tools.call', { tool: 'deploy.run', args: { workspace: ws, env: 'staging' } }).catch(() => {});
+    const dep: any = await until(async () => (await call('deploy.deployments', { workspace: ws, env: 'staging' })).find((x: any) => x.status === 'building'), 20_000, 'the build');
+    await d.stop();
+    d = await box.start();
+    const { token } = await d.client.call('connections.create', { name: 'an-agent' });
+    agent = createClient(d.url, token);
+    const env = (await call('deploy.environments', { workspace: ws })).find((e: any) => e.key === 'staging');
+    const after = await call('deploy.deployment', { id: dep.id });
+    assert.equal(after.status, 'interrupted');
+    assert.match(after.error, /Drydock stopped during Build/);
+    // the fake's servers stopped with the daemon: it says nothing runs, and the page says so
+    assert.notEqual(env.status, 'live');
+  });
+
+  it('the canary secret is nowhere: not in records, logs, the index or the daemon’s log', () => {
+    const files = readdirSync(box.dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && e.name !== 'secrets.sqlite');
+    for (const f of files) {
+      const path = join(f.parentPath, f.name);
+      assert.ok(!readFileSync(path, 'latin1').includes(CANARY), `${path} holds it`);
+    }
+    assert.ok(!d.logs.join('\n').includes(CANARY));
   });
 });

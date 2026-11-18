@@ -493,9 +493,14 @@ const HANDLERS: Handlers = {
   },
   'tools.cancel': ({ call }, p, s) => {
     const c = s.ext.callOf(call);
-    // the one who started it, or the user
-    if (!c || (c.owner !== principalKey(p) && p.kind !== 'user' && p.kind !== 'local')) return { cancelled: false };
+    // the one who started it, the user, or a package whose tool it is or whose call made it
+    const mine = p.kind === 'package' && (c?.pkg === p.id || (c?.parent && s.ext.callOf(c.parent)?.pkg === p.id));
+    if (!c || (c.owner !== principalKey(p) && p.kind !== 'user' && p.kind !== 'local' && !mine)) return { cancelled: false };
     return { cancelled: s.ext.cancel(call) };
+  },
+  'tools.running': ({ call }, p, s) => {
+    const c = s.ext.callOf(call);
+    return { running: Boolean(c && !c.cancelled && (p.kind !== 'package' || c.pkg === p.id)) };
   },
 
   'processes.start': (input, p, s) => processCall(() => s.processes.start(runner(p), input)),

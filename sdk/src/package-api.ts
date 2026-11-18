@@ -40,7 +40,12 @@ export interface HostApi extends ReadApi {
     run(input: Params<'processes.start'>, onLine?: (line: ProcessLine) => void): Promise<{ code: number | null; signal: string | null; lines: ProcessLine[] }>;
   };
   /** Call a tool of a package that fills one of this package's slots (a provider of deploy's), or of its own. In a tool, the call carries this one's caller (the user who clicked) and stops with it. */
-  call(tool: string, args?: unknown): Promise<unknown>;
+  call(tool: string, args?: unknown, opts?: { timeoutMs?: number }): Promise<unknown>;
+  /** What started packages placed in a slot, in order (a slot this package provides: its providers). */
+  contributions(slot: string): Promise<(Result<'ui.contributions'>['items'][number])[]>;
+  /** Cancel a call of this package's tools (one a user started, or one it made), and whether one is still running. */
+  cancel(call: string): Promise<boolean>;
+  running(call: string): Promise<boolean>;
   /** Secrets in this package's space (capability secretSpace): set and removed only for the user (in a call the user made), used as {{secret:<name>}} in commands' env and stdin and in requests; never read back. */
   secrets: {
     put(name: string, value: string): Promise<void>;

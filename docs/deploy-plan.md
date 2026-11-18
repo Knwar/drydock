@@ -415,10 +415,10 @@ A "Where keys come from" card at the top of Settings › Deployment providers. A
 - Verify: a Next.js fixture runs at `<ws>.localhost:7800`, shows its logs, its check goes Live, Stop stops it, a crash shows Failed with the log line.
 
 ### D4. The deploy engine and the centre (with a fake provider)
-- [ ] Records (8.2), the state machine (6.3), queues, timeouts, interruption, redaction.
-- [ ] The deploy dialog (6.2), environments (6.1), variables (masked), rollback (6.4).
-- [ ] The Deployment centre (9.1), the environment page (9.2), the sidebar entry.
-- [ ] A fake provider package in `test-packages/` that succeeds, fails at a chosen step, or hangs.
+- [x] Records (8.2), the state machine (6.3), queues, timeouts, interruption, redaction. (`packages/deploy/src/engine.ts`. A deployment's log is kept in its record, its last 1500 lines: records have no body. Interrupted deploys are found by asking whether their call still runs, `tools.running`.)
+- [x] The deploy dialog (6.2), environments (6.1), variables (masked), rollback (6.4). (`ui/dialog.js`, shared by the pages. Variables are write-only: set or replaced, never shown again.)
+- [x] The Deployment centre (9.1), the environment page (9.2), the sidebar entry (beside Home, `place: top`). Checked in a browser against a throwaway daemon.
+- [x] A fake provider package in `test-packages/` that succeeds, fails at a chosen step, or hangs. (`test-packages/deploy-fake`.)
 - Verify: deploy, fail at release (previous stays live), cancel during build, rollback, a daemon restart mid-deploy, a canary secret never appears anywhere.
 
 ### D4b. Keys out of reach (11); the gate for D5

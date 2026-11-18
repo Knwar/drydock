@@ -1,0 +1,14 @@
+{
+  "name": "releases",
+  "title": "Releases",
+  "version": 1,
+  "fields": {
+    "workspace": { "type": "relation", "collection": "workspaces", "required": true, "description": "Workspace" },
+    "scope": { "type": "text", "description": "The workspace's scope: the record lives in its folder" },
+    "commit": { "type": "text", "required": true, "description": "The commit it was built from" },
+    "message": { "type": "text", "description": "The commit's message" },
+    "image": { "type": "text", "description": "The image it built into (name:tag), when there is one" },
+    "digest": { "type": "text", "description": "The image's digest or the archive's checksum" },
+    "builtAt": { "type": "date", "description": "When it was built" }
+  }
+}

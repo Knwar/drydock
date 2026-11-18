@@ -30,10 +30,11 @@ table.t td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-al
 .note { color: var(--a-fg); background: var(--a-bg); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
 .log { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; max-height: 420px; overflow: auto; }
 .log .t { color: var(--muted); } .log .e { color: var(--r-fg); }
-dialog { border: 1px solid var(--border2); border-radius: 12px; background: var(--surface); color: var(--text); padding: 0; width: min(820px, 96vw); max-height: 92vh; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+dialog { position: fixed; top: 40px; margin: 0 auto; border: 1px solid var(--border2); border-radius: 12px; background: var(--surface); color: var(--text); padding: 0; width: min(820px, 96vw); max-height: min(92vh, 660px); box-shadow: 0 30px 80px rgba(0,0,0,.5); flex-direction: column; }
+dialog[open] { display: flex; }
 dialog::backdrop { background: rgba(0,0,0,.45); }
 dialog .dh { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
-dialog .db { padding: 14px 18px; display: flex; flex-direction: column; gap: 14px; overflow: auto; max-height: 70vh; }
+dialog .db { padding: 14px 18px; display: flex; flex-direction: column; gap: 14px; overflow: auto; min-height: 0; flex: 1; }
 dialog .df { padding: 12px 18px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--surface); border: 1px solid var(--border2); border-radius: 8px; padding: 8px 14px; font-size: 13px; box-shadow: 0 6px 24px rgba(0,0,0,.3); z-index: 10; }
 .toast.bad { color: var(--r-fg); }

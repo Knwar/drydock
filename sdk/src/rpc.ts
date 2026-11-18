@@ -184,6 +184,7 @@ export const METHODS = {
     z.object({ tool: z.string(), args: z.unknown().default({}), call: CallId.optional(), parent: CallId.optional() }),
     z.object({ result: z.unknown() }),
   ),
+  'tools.running': m('granted', 'Whether a tool call is still running (for a package: one of its own tools’ calls), e.g. to tell a deploy that was cut off by a restart from one under way.', z.object({ call: CallId }), z.object({ running: z.boolean() })),
   'secrets.put': m(
     'granted',
     'For a package with a secret space: set a secret under <space>: from one of its views (the user is there), or in a tool call the user made (`call`). Write-only: nobody reads it back, the package included; its commands and requests use it as {{secret:<name>}}.',

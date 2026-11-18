@@ -1,0 +1,28 @@
+# A provider of deploy's for tests: "releases" run as small servers on this
+# machine. An environment's settings make it fail at a step (failAt: build,
+# push, release, verify) or hang in the build (hang: build).
+name: deploy-fake
+version: 0.1.0
+description: A pretend server for deploy's tests.
+hostApi: ">=0.1 <1"
+requires: { deploy: ">=0.1" }
+capabilities:
+  processes: true
+tools:
+  - name: deploy-fake.describe
+  - name: deploy-fake.check
+  - name: deploy-fake.plan
+  - name: deploy-fake.build
+    timeout_s: 600
+  - name: deploy-fake.push
+  - name: deploy-fake.release
+    timeout_s: 120
+  - name: deploy-fake.status
+  - name: deploy-fake.logs
+  - name: deploy-fake.control
+  - name: deploy-fake.destroy
+ui:
+  - slot: deploy.providers
+    id: fake
+    label: Fake server
+    view: { kind: iframe, source: ui/form.html }

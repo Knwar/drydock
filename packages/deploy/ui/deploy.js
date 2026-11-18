@@ -1,6 +1,21 @@
 // Deploy's views: the bridge to Drydock (each call runs with the deploy
 // package's own grant, for the user who is clicking) and small helpers.
 (() => {
+  // parts left out are null or false: append and replaceChildren skip them here, as h() does
+  for (const name of ['append', 'replaceChildren', 'prepend']) {
+    const real = Element.prototype[name];
+    Element.prototype[name] = function (...kids) {
+      return real.apply(this, kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
+    };
+  }
+  // a dialog opens where you clicked: the frame is as tall as its content, so its middle may be out of sight
+  let lastY = 40;
+  addEventListener('pointerdown', (e) => (lastY = e.clientY), true);
+  const showModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.style.top = `${Math.max(12, lastY - 160)}px`;
+    return showModal.call(this);
+  };
   const pending = new Map();
   let next = 1;
   let onInit = () => {};
@@ -35,8 +50,13 @@
       timer = setTimeout(() => onChanged(m.change || {}), 150);
     }
   });
-  const fit = () => parent.postMessage({ drydock: 'height', px: document.documentElement.scrollHeight + 8 }, '*');
+  // the frame grows to its content, and to an open dialog's height
+  const fit = () => {
+    const dlg = document.querySelector('dialog[open]');
+    parent.postMessage({ drydock: 'height', px: Math.max(document.documentElement.scrollHeight + 8, dlg ? dlg.getBoundingClientRect().height + 120 : 0) }, '*');
+  };
   new ResizeObserver(fit).observe(document.body);
+  new MutationObserver(fit).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'], childList: true });
 
   /** An element: h('div', { class: 'x', onclick }, 'text', child…). Text is always text, never HTML. */
   const h = (tag, attrs = {}, ...kids) => {

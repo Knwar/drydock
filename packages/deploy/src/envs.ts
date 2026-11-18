@@ -1,6 +1,7 @@
 // Environments: where a workspace's project runs. Local is there once the
 // profile is confirmed; remote ones are added by the user (D4). Status is
 // what the provider says now, kept in the record for the pages.
+import { connectionOf, envForProvider, recover } from './engine.js';
 import { savedProfile } from './profiles.js';
 import { fail, now, scopeOf, workspaceOf } from './util.js';
 
@@ -67,6 +68,7 @@ export const tools = {
     const w = await workspaceOf(ctx, args?.workspace);
     const profile = await savedProfile(ctx, w.id);
     if (profile?.confirmed) await local(ctx, w.id);
+    await recover(ctx, w.id).catch(() => {});
     const all = await ctx.host.query('environments', { workspace: w.id }, { limit: 100 });
     const out = [];
     for (const e of all) out.push(e.props.provider === 'deploy-local' ? await refreshLocal(ctx, w.id, { id: e.id, ...e.props }).then((p: any) => ({ id: e.id, ...p })) : { id: e.id, ...e.props });
@@ -110,6 +112,9 @@ export const tools = {
     const w = await workspaceOf(ctx, args?.workspace);
     const key = String(args?.env ?? 'local');
     if (key === 'local') return ctx.host.call('deploy-local.logs', { workspace: w.id, from: Number(args?.from ?? 0) });
-    fail(`no environment ${key}`);
+    const e = await ctx.host.get('environments', `${w.id}-${key}`);
+    if (!e) fail(`no environment ${key}`);
+    const env = { id: e.id, ...e.props };
+    return ctx.host.call(`${env.provider}.logs`, { workspace: w.id, environment: envForProvider(env), connection: await connectionOf(ctx, env), from: args?.from ?? 0, since: args?.since ?? null }, { timeoutMs: 60_000 });
   },
 };

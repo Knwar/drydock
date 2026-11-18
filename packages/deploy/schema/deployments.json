@@ -1,0 +1,15 @@
+{
+  "name": "deployments",
+  "title": "Deployments",
+  "version": 1,
+  "fields": {
+    "workspace": { "type": "relation", "collection": "workspaces", "required": true, "description": "Workspace" },
+    "scope": { "type": "text", "description": "The workspace's scope: the record lives in its folder" },
+    "environment": { "type": "relation", "collection": "environments", "required": true, "description": "Where it went" },
+    "kind": { "type": "select", "options": ["deploy", "promote", "rollback"], "required": true, "description": "A new release, one from another environment, or an earlier one put back" },
+    "status": { "type": "select", "options": ["queued", "preparing", "building", "pushing", "releasing", "verifying", "live", "failed", "cancelled", "interrupted"], "required": true, "description": "Where it is (docs/deploy-plan.md 6.3); its log is the body" },
+    "commit": { "type": "text", "description": "The commit" },
+    "startedAt": { "type": "date", "required": true, "description": "When it started" },
+    "endedAt": { "type": "date", "description": "When it ended" }
+  }
+}

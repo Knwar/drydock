@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Deployments</title>
+<link rel="stylesheet" href="deploy.css" />
+</head>
+<body>
+<main class="page" id="page" aria-busy="true">
+  <div class="row">
+    <h1>Deployments</h1>
+    <span class="muted" id="count"></span>
+    <span class="grow"></span>
+    <label class="sr-only" for="q" hidden>Search</label>
+    <input class="input" id="q" placeholder="Search workspaces and environments" style="max-width: 260px" />
+    <select class="input" id="fstatus" style="max-width: 160px" aria-label="Filter by status">
+      <option value="">Every status</option><option value="problems">Down, failed or degraded</option><option value="live">Live</option><option value="deploying">Deploying</option><option value="stopped">Stopped</option>
+    </select>
+  </div>
+  <section class="tiles" id="tiles" aria-label="Summary"></section>
+  <section id="attention"></section>
+  <section id="table"></section>
+  <section id="activity"></section>
+</main>
+<script src="deploy.js"></script>
+<script src="dialog.js"></script>
+<script>
+const { h, tool, ago, dur } = Deploy;
+let data = null;
+
+const RANK = { down: 0, failed: 1, degraded: 2, deploying: 3, starting: 4, live: 5, stopped: 6, new: 7 };
+const isProd = (e) => e.protected || /^prod/i.test(e.name);
+
+function bars(e) {
+  const days = e.uptimeDays || [];
+  if (!days.length) return h('span', { class: 'muted small' }, '—');
+  return h('div', { class: 'bars', title: `${e.uptime7 == null ? '' : `${e.uptime7}% up over 7 days`}`, style: { width: '120px' } }, days.slice(-30).map((d) => h('i', { class: d == null ? 'n' : d >= 99.5 ? '' : d >= 95 ? 'a' : 'r' })));
+}
+
+function draw() {
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const f = document.getElementById('fstatus').value;
+  const envs = data.environments;
+  const live = envs.filter((e) => e.status === 'live').length;
+  const bad = envs.filter((e) => ['down', 'degraded', 'failed'].includes(e.status)).length;
+  const deploying = envs.filter((e) => e.status === 'deploying').length;
+  const prod = envs.filter((e) => isProd(e) && e.uptime30 != null);
+  const up30 = prod.length ? (prod.reduce((s, e) => s + e.uptime30 * (e.checks30 || 1), 0) / prod.reduce((s, e) => s + (e.checks30 || 1), 0)).toFixed(2) : null;
+  document.getElementById('count').textContent = `${live} live`;
+  document.getElementById('tiles').replaceChildren(
+    h('div', { class: 'tile' }, h('span', { class: 'muted small' }, 'Live'), h('b', {}, live)),
+    h('div', { class: 'tile', style: bad ? { borderColor: 'var(--r-fg)' } : {} }, h('span', { class: 'muted small' }, 'Down or degraded'), h('b', { style: bad ? { color: 'var(--r-fg)' } : {} }, bad)),
+    h('div', { class: 'tile' }, h('span', { class: 'muted small' }, 'Deploying now'), h('b', {}, deploying)),
+    h('div', { class: 'tile' }, h('span', { class: 'muted small' }, 'Uptime 30 days, production'), h('b', {}, up30 == null ? '—' : `${up30}%`)));
+
+  // what needs you: incidents, failed deploys, proposals, variables missing
+  const items = [];
+  for (const e of envs) {
+    if (e.status === 'down') items.push([e, `${e.name} is down${e.incidentSince ? ` since ${new Date(e.incidentSince).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}`, e.lastError || '', 'Open']);
+    else if (e.status === 'failed') items.push([e, `${e.name}: the last deploy failed`, e.lastError || '', 'Open']);
+    if (e.missing?.length && e.key !== 'local') items.push([e, `${e.name}: ${e.missing.join(', ')} not set`, 'A deploy there is blocked until it is set or marked optional.', 'Set']);
+    if (e.proposal) items.push([e, `An agent proposes deploying to ${e.name}`, e.proposal.why || '', 'Review']);
+  }
+  document.getElementById('attention').replaceChildren(...(items.length ? [h('h3', {}, 'Needs attention'), h('div', { class: 'stack', style: { gap: '6px' } }, items.map(([e, title, why, action]) => h('div', { class: 'card row', style: { padding: '10px 14px' } },
+    h('span', { class: `dot ${e.status === 'down' || e.status === 'failed' ? 'r' : 'a'}` }), h('div', { class: 'grow' }, h('b', {}, `${e.workspaceName} · `), title, why ? h('div', { class: 'small muted mono' }, why.split('\n')[0].slice(0, 200)) : null),
+    action === 'Review' ? h('button', { class: 'btn primary', onclick: () => Deploy.dialog({ ...e, workspace: e.workspace }, { onClose: load }) }, 'Review') : h('button', { class: 'btn', onclick: () => Deploy.navigate('env', [e.workspace, e.key]) }, action))))] : []));
+
+  // the table: problems first, then production, then by workspace
+  let rows = envs.filter((e) => (!q || `${e.workspaceName} ${e.name} ${e.provider}`.toLowerCase().includes(q)) && (!f || (f === 'problems' ? ['down', 'degraded', 'failed'].includes(e.status) : e.status === f)));
+  rows = rows.sort((a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9) || Number(isProd(b)) - Number(isProd(a)) || String(a.workspaceName).localeCompare(String(b.workspaceName)));
+  const table = document.getElementById('table');
+  if (!envs.length) {
+    const ready = data.profiles.filter((p) => p.confirmed);
+    table.replaceChildren(h('div', { class: 'card stack' }, h('h2', {}, 'Nothing deployed yet'),
+      h('p', { class: 'muted', style: { margin: 0 } }, ready.length ? 'Run a workspace on this machine from its Deploy page, or attach a provider to deploy to a server.' : 'Open a workspace’s Deploy page: Drydock finds out how its project runs, and you confirm it.'),
+      h('div', { class: 'row' }, ready.map((p) => h('button', { class: 'btn', onclick: () => Deploy.navigate('env', [p.workspace, 'local']) }, `Run ${p.workspaceName} here`)))));
+  } else {
+    table.replaceChildren(h('h3', {}, 'Environments'), h('div', { class: 'card', style: { padding: '4px 6px', overflowX: 'auto' } }, h('table', { class: 't' },
+      h('thead', {}, h('tr', {}, ['Workspace', 'Environment', 'Where', 'Status', 'Address', 'Release', 'Last deploy', 'Uptime 7 d', 'p95', ''].map((t, i) => h('th', { class: i > 5 && i < 9 ? 'hide-phone' : '' }, t)))),
+      h('tbody', {}, rows.map((e) => h('tr', { class: 'click', onclick: () => Deploy.navigate('env', [e.workspace, e.key]) },
+        h('td', {}, e.workspaceName), h('td', {}, h('b', {}, e.name)), h('td', { class: 'small' }, e.provider.replace(/^deploy-/, '') + (e.settings?.region ? ` · ${e.settings.region}` : '')),
+        h('td', {}, Deploy.status(e.status || 'new')),
+        h('td', { class: 'small' }, e.url ? h('a', { href: e.url, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); Deploy.open(e.url); } }, e.url.replace(/^https?:\/\//, '').replace(/\/$/, '')) : h('span', { class: 'muted' }, '—')),
+        h('td', { class: 'small' }, e.liveCommit ? [h('span', { class: 'mono' }, e.liveCommit.slice(0, 7)), ' ', h('span', { class: 'muted' }, (e.liveMessage || '').slice(0, 40))] : e.key === 'local' && e.status !== 'stopped' ? 'the folder' : h('span', { class: 'muted' }, '—')),
+        h('td', { class: 'small hide-phone' }, e.liveAt ? `${ago(e.liveAt)}${e.liveBy ? `, ${e.liveBy}` : ''}` : '—'),
+        h('td', { class: 'hide-phone' }, bars(e)),
+        h('td', { class: 'small mono hide-phone' }, e.p95 != null ? `${e.p95} ms` : '—'),
+        h('td', {}, e.key !== 'local' ? h('button', { class: 'btn small', onclick: (ev) => { ev.stopPropagation(); Deploy.dialog(e, { onClose: load }); } }, 'Deploy') : null)))))));
+  }
+
+  const act = data.deployments;
+  document.getElementById('activity').replaceChildren(...(act.length ? [h('h3', {}, 'Activity'), h('div', { class: 'card', style: { padding: '4px 6px' } }, h('table', { class: 't' }, h('tbody', {}, act.map((d) => h('tr', { class: 'click', onclick: () => Deploy.navigate('env', [d.workspace, d.envKey]) },
+    h('td', {}, Deploy.status(d.status === 'live' ? 'live' : ['failed', 'interrupted'].includes(d.status) ? 'failed' : d.status === 'cancelled' ? 'stopped' : 'deploying')),
+    h('td', {}, `${d.workspaceName} · ${d.envName}`), h('td', { class: 'small' }, d.kind === 'deploy' ? '' : d.kind), h('td', { class: 'small' }, h('span', { class: 'mono' }, (d.commit || '').slice(0, 7)), ' ', h('span', { class: 'muted' }, (d.message || '').slice(0, 40))),
+    h('td', { class: 'small muted hide-phone' }, d.startedBy), h('td', { class: 'small mono hide-phone' }, dur(d.durationMs)), h('td', { class: 'small muted' }, ago(d.startedAt)))))))] : []));
+}
+
+async function load() {
+  try {
+    data = await tool('deploy.overview');
+    draw();
+  } catch (e) {
+    document.getElementById('table').replaceChildren(h('div', { class: 'error' }, e.message));
+  } finally {
+    document.getElementById('page').removeAttribute('aria-busy');
+  }
+}
+document.getElementById('q').addEventListener('input', () => data && draw());
+document.getElementById('fstatus').addEventListener('change', () => data && draw());
+Deploy.start(() => load(), (c) => { if (['environments', 'deployments', 'incidents'].includes(c.collection) && !document.querySelector('dialog[open]')) load(); });
+// a deploy under way moves on its own
+setInterval(() => { if (data?.environments.some((e) => e.status === 'deploying') && !document.querySelector('dialog[open]')) load(); }, 3000);
+</script>
+</body>
+</html>

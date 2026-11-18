@@ -7,13 +7,13 @@
 </head>
 <body>
 <main class="page" id="page" aria-busy="true">
-  <div class="row"><h1 class="grow">Deploy</h1></div>
   <p class="muted small" id="lead">Finding out how this project runs…</p>
   <section id="profile"></section>
   <section id="envs"></section>
   <section id="history"></section>
 </main>
 <script src="deploy.js"></script>
+<script src="dialog.js"></script>
 <script>
 const { h, tool, act, toast } = Deploy;
 let workspace = null;
@@ -136,11 +136,16 @@ function envCard(env, profile) {
           : h('button', { class: 'btn', onclick: (e) => act(e.target, async () => { await tool('deploy.local', { workspace, action: 'restart' }); load(); }) }, 'Restart'),
         env.status !== 'stopped' && env.status !== 'new' ? h('button', { class: 'btn', onclick: (e) => act(e.target, async () => { await tool('deploy.local', { workspace, action: 'stop' }); load(); }) }, 'Stop') : null,
       ]
-    : [];
+    : [
+        h('button', { class: 'btn primary', onclick: () => Deploy.dialog({ ...env, workspace }, { onClose: () => drawEnvs() }) }, 'Deploy'),
+        h('button', { class: 'btn', onclick: () => Deploy.navigate('env', [workspace, env.key]) }, 'Open'),
+      ];
   const fold = (what, label) => h('button', { class: 'btn small', 'aria-expanded': String(Boolean(open[`${what}:${env.key}`])), onclick: () => { open[`${what}:${env.key}`] = !open[`${what}:${env.key}`]; drawEnvs(); } }, label);
   const card = h('div', { class: 'card stack', style: { gap: '10px' } },
     h('div', { class: 'row' }, h('h2', { class: 'grow' }, env.name), Deploy.status(env.status || 'new')),
     env.url ? h('div', { class: 'row small' }, h('a', { href: env.url, onclick: (e) => { e.preventDefault(); Deploy.open(env.url); } }, env.url.replace(/\/$/, '')), env.key === 'local' ? h('span', { class: 'muted' }, 'this machine, the folder as it is') : null) : h('div', { class: 'muted small' }, env.key === 'local' ? 'Runs the folder as it is, with hot reload.' : 'Not deployed yet.'),
+    env.key !== 'local' && env.liveCommit ? h('div', { class: 'small' }, h('span', { class: 'mono' }, env.liveCommit.slice(0, 7)), ' ', env.liveMessage || '', h('span', { class: 'muted' }, ` · ${Deploy.ago(env.liveAt)}`)) : null,
+    env.key !== 'local' ? h('div', { class: 'small muted' }, `${env.provider.replace(/^deploy-/, '')}${env.protected ? ' · protected' : ''}`) : null,
     env.status === 'failed' && env.lastError ? h('div', { class: 'error mono small', style: { whiteSpace: 'pre-wrap' } }, env.lastError) : null,
     env.missing?.length ? h('div', { class: 'note small' }, `Not set: ${env.missing.join(', ')}`) : null,
     h('div', { class: 'row' }, ...actions, fold('logs', 'Logs'), fold('vars', 'Variables')),
@@ -155,12 +160,54 @@ function envCard(env, profile) {
   return card;
 }
 
+/** Add a remote environment: a name, a provider (and its connection). */
+async function addForm() {
+  const provs = (await tool('deploy.providers')).filter((p) => p.remote);
+  const conns = await Deploy.call('entities.list', { collection: 'deploy_connections', limit: 500 });
+  const name = h('input', { class: 'input', placeholder: 'Staging', value: envs.some((e) => e.key === 'staging') ? 'Production' : 'Staging' });
+  const prov = h('select', { class: 'input' }, provs.map((p) => h('option', { value: p.package }, p.label)));
+  const conn = h('select', { class: 'input' });
+  const connLabel = h('label', { class: 'f' }, 'Connection', conn);
+  const note = h('div', { class: 'small', style: { color: 'var(--a-fg)' } });
+  const fillConns = () => {
+    const p = provs.find((x) => x.package === prov.value);
+    const mine = conns.filter((c) => c.props.provider === prov.value && (!c.props.workspaces?.length || c.props.workspaces.includes(workspace)));
+    conn.replaceChildren(...mine.map((c) => h('option', { value: c.id }, c.props.label)));
+    connLabel.classList.toggle('hidden', !p?.connection);
+    note.textContent = p?.connection && !mine.length ? `Connect ${p.label} first, in Settings › Deployment providers.` : '';
+  };
+  prov.addEventListener('change', fillConns);
+  const box = h('div', { class: 'card stack' },
+    h('h2', {}, 'Add an environment'),
+    provs.length ? h('div', { class: 'grid2' }, h('label', { class: 'f' }, 'Name', name), h('label', { class: 'f' }, 'Where it runs', prov), connLabel) : h('p', { class: 'muted', style: { margin: 0 } }, 'No provider is installed that runs projects on a server. Install one in Settings › Packages (SSH, DigitalOcean, AWS, Google Cloud).'),
+    note,
+    h('div', { class: 'row' },
+      provs.length ? h('button', { class: 'btn primary', onclick: (e) => act(e.target, async () => { const p = provs.find((x) => x.package === prov.value); await tool('deploy.add_environment', { workspace, name: name.value, provider: prov.value, ...(p?.connection && conn.value ? { connection: conn.value } : {}) }); open.add = false; drawEnvs(); }) }, 'Add') : null,
+      h('button', { class: 'btn', onclick: () => { open.add = false; drawEnvs(); } }, 'Cancel')));
+  fillConns();
+  return box;
+}
+
 async function drawEnvs() {
   const box = document.getElementById('envs');
   const profile = detected?.saved;
   if (!profile?.confirmed || editing) return box.replaceChildren();
   envs = await tool('deploy.environments', { workspace });
-  box.replaceChildren(h('h3', {}, 'Environments'), h('div', { class: 'envs' }, envs.map((e) => envCard(e, profile))));
+  // cards in a row, with Promote between two when the right one runs an older release than the left one
+  const row = h('div', { class: 'envs' });
+  envs.forEach((e, i) => {
+    row.append(envCard(e, profile));
+    const next = envs[i + 1];
+    if (e.key !== 'local' && next && e.liveRelease && next.liveRelease !== e.liveRelease && e.status === 'live') {
+      row.append(h('div', { class: 'row', style: { justifyContent: 'center' } }, h('button', { class: 'btn', title: `Put ${e.name}'s release on ${next.name}, without a rebuild`, onclick: () => Deploy.dialog({ ...next, workspace }, { from: e.key, onClose: () => drawEnvs() }) }, `Promote ${e.liveCommit.slice(0, 7)} → ${next.name}`)));
+    }
+  });
+  const add = open.add ? await addForm() : h('button', { class: 'btn', onclick: () => { open.add = true; drawEnvs(); } }, '+ Add an environment');
+  const recent = await tool('deploy.deployments', { workspace, limit: 10 });
+  const st = (d) => Deploy.status(d.status === 'live' ? 'live' : ['failed', 'interrupted'].includes(d.status) ? 'failed' : d.status === 'cancelled' ? 'stopped' : 'deploying');
+  box.replaceChildren(h('h3', {}, 'Environments'), row, h('div', { style: { marginTop: '10px' } }, add));
+  document.getElementById('history').replaceChildren(...(recent.length ? [h('h3', {}, 'Recent deployments'), h('div', { class: 'card', style: { padding: '4px 6px' } }, h('table', { class: 't' }, h('tbody', {}, recent.map((d) => h('tr', { class: 'click', onclick: () => Deploy.navigate('env', [workspace, d.envKey]) },
+    h('td', {}, st(d)), h('td', {}, d.envName), h('td', { class: 'small' }, h('span', { class: 'mono' }, (d.commit || '').slice(0, 7)), ' ', d.message || ''), h('td', { class: 'small muted' }, d.kind === 'deploy' ? '' : d.kind), h('td', { class: 'small mono' }, Deploy.dur(d.durationMs)), h('td', { class: 'small muted' }, Deploy.ago(d.startedAt)))))))] : []));
 }
 
 function draw() {

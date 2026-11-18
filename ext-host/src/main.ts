@@ -23,10 +23,32 @@ const calls = new Map<string, AbortController>();
 const POLL_MS = 200;
 
 /** Tool calls to other packages and the secret space: in a tool, tied to its call (its caller carries over). */
-function callApis(client: Client, call?: string): Pick<HostApi, 'call' | 'secrets'> {
+function callApis(client: Client, call?: string): Pick<HostApi, 'call' | 'secrets' | 'cancel' | 'running' | 'contributions'> {
   const c = call ? { call } : {};
+  let n = 0;
   return {
-    call: async (tool, args = {}) => (await client.call('tools.call', { tool, args, ...(call ? { parent: call } : {}) })).result,
+    async call(tool, args = {}, opts = {}) {
+      // a call made in a tool has an id of its own under this one's, so it can be given up on when it runs too long
+      const id = call ? `${call.slice(0, 40)}-${++n}` : undefined;
+      const req = client.call('tools.call', { tool, args, ...(call ? { parent: call, call: id } : {}) });
+      if (!opts.timeoutMs || !id) return (await req).result;
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          void client.call('tools.cancel', { call: id }).catch(() => {});
+          reject(new Error(`${tool} took longer than ${Math.round(opts.timeoutMs! / 1000)} s`));
+        }, opts.timeoutMs);
+      });
+      try {
+        return (await Promise.race([req, late])).result;
+      } finally {
+        clearTimeout(timer);
+        req.catch(() => {});
+      }
+    },
+    contributions: async (slot) => (await client.call('ui.contributions', {})).items.filter((x: any) => x.slot === slot),
+    cancel: async (id) => (await client.call('tools.cancel', { call: id })).cancelled,
+    running: async (id) => (await client.call('tools.running', { call: id })).running,
     secrets: {
       put: async (name, value) => void (await client.call('secrets.put', { name, value, ...c })),
       remove: async (name) => (await client.call('secrets.remove', { name, ...c })).removed,
