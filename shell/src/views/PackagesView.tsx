@@ -43,6 +43,7 @@ function Capabilities({ caps }: { caps: any }) {
       {caps.secrets?.length > 0 && <li>Secrets it may read: {list(caps.secrets)}</li>}
       {caps.post && <li>May post in workspaces’ and cards’ threads, and wake whoever leads there</li>}
       {caps.ask && <li>May ask a model a question, with no tools (each run shows under Agents)</li>}
+      {caps.schedule?.length > 0 && <li>Runs on its own: {list(caps.schedule)}</li>}
       {caps.domains?.length > 0 && <li>Sends requests with its keys to: {list(caps.domains)}</li>}
       {caps.processes && <li>May run commands in workspaces’ folders (each checked by the command guard) and show running apps at their preview address</li>}
       {caps.push && <li>May push a workspace’s branches to its remote, in workspaces where you allow pushing</li>}

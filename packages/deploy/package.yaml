@@ -12,15 +12,19 @@ collections:
   - schema/deploy_connections.json
   - schema/releases.json
   - schema/deployments.json
+  - schema/checks.json
+  - schema/incidents.json
 
 capabilities:
-  collections: { read: [workspaces, run_profiles, environments, deploy_connections, releases, deployments], write: [run_profiles, environments, deploy_connections, releases, deployments] }
+  collections: { read: [workspaces, run_profiles, environments, deploy_connections, releases, deployments, checks, incidents], write: [run_profiles, environments, deploy_connections, releases, deployments, checks, incidents] }
   # finding out how a project runs reads its files and greps its code
   processes: true
   # variables and connections' keys: set by the user in its pages, used by its providers, never read back
   secretSpace: deploy
   # health checks reach the environments' addresses
   network: internet
+  # an environment down: a line in its workspace's chat, and the PM woken to look
+  post: true
 
 tools:
   - name: deploy.detect
@@ -92,12 +96,24 @@ tools:
     ask: false
     timeout_s: 90
     description: Ask the provider whether a connection works, what it may do and what's missing.
+  - name: deploy.watch
+    timeout_s: 120
+    description: Check the environments whose check is due (all with force), opening and closing incidents. The daemon runs it.
+  - name: deploy.uptime
+    ask: false
+    description: "An environment's uptime (90 days, 24 h, 7 d, 30 d), response times, gaps not watched, last checks and incidents."
   - name: deploy.overview
     ask: false
     timeout_s: 120
     description: Every environment of every workspace and the last deployments, for the Deployment centre.
 
+schedule:
+  - tool: deploy.watch
+    every_s: 15
+
 hooks:
+  # what needs the user: an environment down, a deploy that failed
+  - point: workspace.status
   # deploy's records are the user's: agents read them, never change them
   - point: entity.save.before
   - point: entity.delete.before
@@ -110,6 +126,12 @@ provides:
     - point: deploy.after
       kind: event
       description: "A deploy ended (workspace, environment key, deployment, status live or failed, commit or error)."
+    - point: deploy.incident.opened
+      kind: event
+      description: "An environment is down: two checks failed in a row (workspace, environment key, incident, error)."
+    - point: deploy.incident.closed
+      kind: event
+      description: "An environment is back up: two checks passed (workspace, environment key, incident, downtimeMs)."
   slots:
     - id: deploy.providers
       description: "A place a project can run: a provider package (deploy-local, deploy-ssh…). Its view is its connection form; deploy calls its tools: <package>.describe, .check, .plan, .release, .status, .logs, .control, .destroy (docs/deploy-plan.md 5.1)."

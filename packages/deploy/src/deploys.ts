@@ -3,6 +3,7 @@
 // Deployment centre's view of all of it (docs/deploy-plan.md 6, 9).
 import { ACTIVE, connectionOf, deploy, envForProvider, envOf, git, recover } from './engine.js';
 import { variablesFor } from './envs.js';
+import { uptime } from './watch.js';
 import { savedProfile } from './profiles.js';
 import { confirmProtected, fail, isUser, now, scopeOf, str, userOnly, workspaceOf } from './util.js';
 
@@ -221,6 +222,11 @@ export const tools = {
     const deployments = (await ctx.host.list('deployments', { limit: 1000 }))
       .map((d: any) => ({ id: d.id, workspaceName: names.get(d.props.workspace) ?? d.props.workspace, ...d.props, log: undefined }))
       .sort((a: any, b: any) => String(b.startedAt).localeCompare(String(a.startedAt)));
+    // each environment's uptime and response time, for the table
+    for (const e of envs) {
+      const u = await uptime(ctx, e);
+      Object.assign(e, { uptime7: u.d7.uptime, uptime30: u.d30.uptime, checks30: u.d30.checks, p95: u.p95, uptimeDays: u.days.slice(-30).map((x: any) => x.uptime) });
+    }
     const profiles = await ctx.host.list('run_profiles', { limit: 1000 });
     return { environments: envs, deployments: deployments.slice(0, 50), profiles: profiles.map((p: any) => ({ workspace: p.id, workspaceName: names.get(p.id), confirmed: Boolean(p.props.confirmed) })) };
   },

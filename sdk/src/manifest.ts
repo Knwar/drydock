@@ -197,6 +197,8 @@ export const Manifest = z.object({
     })
     .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false, domains: [] }),
   activation: z.array(Activation).default([]),
+  /** its tools the daemon runs on a schedule (watching what it keeps): each every `every_s` seconds, at least 15, called by the daemon itself, never as the user */
+  schedule: z.array(z.object({ tool: ToolName, every_s: z.number().int().min(15).max(86_400) })).default([]),
   /**
    * Agent skills it ships: folders in the package, each holding a SKILL.md (the
    * Agent Skills spec). Checked before the package is turned on (a skill that

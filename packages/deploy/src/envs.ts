@@ -67,9 +67,11 @@ export const tools = {
   'deploy.environments': async (args: any, ctx: any) => {
     const w = await workspaceOf(ctx, args?.workspace);
     const profile = await savedProfile(ctx, w.id);
-    if (profile?.confirmed) await local(ctx, w.id);
+    // Local is there when its provider is installed and the profile confirmed
+    const hasLocal = (await ctx.host.contributions('deploy.providers')).some((c: any) => c.package === 'deploy-local');
+    if (profile?.confirmed && hasLocal) await local(ctx, w.id);
     await recover(ctx, w.id).catch(() => {});
-    const all = await ctx.host.query('environments', { workspace: w.id }, { limit: 100 });
+    const all = (await ctx.host.query('environments', { workspace: w.id }, { limit: 100 })).filter((e: any) => hasLocal || e.props.provider !== 'deploy-local');
     const out = [];
     for (const e of all) out.push(e.props.provider === 'deploy-local' ? await refreshLocal(ctx, w.id, { id: e.id, ...e.props }).then((p: any) => ({ id: e.id, ...p })) : { id: e.id, ...e.props });
     // Local first, then the rest in the order they were added

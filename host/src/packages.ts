@@ -46,6 +46,7 @@ export function readManifest(dir: string): { manifest: Manifest; hash: string } 
   if (!semver.satisfies(HOST_API_VERSION, m.hostApi, { includePrerelease: true })) throw new PackageError(`needs host API ${m.hostApi}; this host is ${HOST_API_VERSION}`);
   if (m.trust === 'registry') throw new PackageError('registry-tier packages need the isolated runtime, which this host does not have yet');
   for (const t of m.tools) if (!t.name.startsWith(`${m.name}.`)) throw new PackageError(`tool ${t.name} must be named ${m.name}.<tool>`);
+  for (const s of m.schedule) if (!m.tools.some((t) => t.name === s.tool)) throw new PackageError(`schedule names the tool ${s.tool}, which it does not have`);
   if (m.name in m.requires) throw new PackageError('a package cannot require itself');
   for (const [dep, range] of Object.entries(m.requires)) if (!semver.validRange(range)) throw new PackageError(`requires ${dep} "${range}", which is not a version range`);
   for (const h of m.provides.hooks) if (!h.point.startsWith(`${m.name}.`)) throw new PackageError(`provided hook ${h.point} must be named ${m.name}.<name>`);

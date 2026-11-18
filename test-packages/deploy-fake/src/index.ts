@@ -7,7 +7,7 @@ const freePort = () =>
       s.close(() => resolve(port));
     });
   });
-const SERVER = `const id = process.argv[1]; require('node:http').createServer((q, r) => { if (q.url === '/health' && process.env.UNHEALTHY) { r.statusCode = 503; return r.end('warming up'); } r.end('release ' + id); }).listen(process.env.PORT, '127.0.0.1', () => console.log('serving ' + id + ' with ' + (process.env.SECRET_TOKEN || 'no token')));`;
+const SERVER = `const id = process.argv[1]; require('node:http').createServer((q, r) => { if (q.url === '/health' && (process.env.UNHEALTHY || require('node:fs').existsSync('down'))) { r.statusCode = 503; return r.end('warming up'); } r.end('release ' + id); }).listen(process.env.PORT, '127.0.0.1', () => console.log('serving ' + id + ' with ' + (process.env.SECRET_TOKEN || 'no token')));`;
 const failAt = (a: any, step: string) => {
   if (a.environment?.settings?.failAt === step) throw new Error(`the fake was told to fail at ${step}`);
 };

@@ -200,6 +200,26 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   pm.ensureAll();
 
   const tick = setInterval(() => dispatcher.runOnce().catch((e) => log('dispatcher failed', { error: String(e) })), TICK_MS);
+  // packages' scheduled tools (watching what they keep): run by the daemon, never two of one at once
+  const lastRun = new Map<string, number>();
+  const running = new Set<string>();
+  const scheduled = setInterval(() => {
+    for (const p of packages.list()) {
+      const m = packages.active(p.name)?.manifest;
+      for (const s of m?.schedule ?? []) {
+        const key = `${p.name} ${s.tool}`;
+        if (running.has(key) || Date.now() - (lastRun.get(key) ?? 0) < s.every_s * 1000) continue;
+        lastRun.set(key, Date.now());
+        running.add(key);
+        const decl = m!.tools.find((t) => t.name === s.tool);
+        void ext
+          .tool(p.name, s.tool, {}, { kind: 'daemon' }, { owner: 'daemon', timeoutMs: (decl?.timeout_s ?? 30) * 1000 })
+          .catch((e) => log('scheduled tool failed', { package: p.name, tool: s.tool, error: String(e) }))
+          .finally(() => running.delete(key));
+      }
+    }
+  }, Number(env.DRYDOCK_SCHEDULE_TICK_MS ?? 5000));
+  scheduled.unref();
   kick();
   // agent CLIs signed in here count as providers: look now, and again now and then
   const scanClis = () => {
@@ -221,6 +241,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     stop() {
       stopping ??= (async () => {
         clearInterval(tick);
+        clearInterval(scheduled);
         clearInterval(rescan);
         clearInterval(keeper);
         backup.stop();

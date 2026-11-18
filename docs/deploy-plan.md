@@ -436,7 +436,7 @@ A "Where keys come from" card at the top of Settings › Deployment providers. A
 - Verify: against a throwaway server (a Linux container with sshd and Docker in tests): deploy, redeploy, rollback, a changed host key stops it. (Docker isn't running on this machine, so `test/deploy-ssh.test.ts` uses a pretend ssh, ssh-keyscan and docker, `test/fixtures/server`; a check against a real server is on the user's list.)
 
 ### D6. Watching
-- [ ] Checks, incidents, uptime, response time, notifications (7), not watched gaps, the charts.
+- [x] Checks, incidents, uptime, response time, notifications (7), not watched gaps, the charts. (`packages/deploy/src/watch.ts`, run by the daemon every 15 s through a new manifest `schedule`, shown when the package is approved. Checks are kept as one record per environment per day. An incident posts in the workspace's chat and wakes the PM to look, never to deploy; open incidents and failed deploys show on Needs you. Not built: a dot on Deployments in the sidebar, and a `deploy.check` event for every check (it would fill the event queue).)
 - Verify: a fixture server made to return 503 opens an incident after two checks and closes it after two passes; downtime correct; chat card and Needs you appear.
 
 ### D7. Logs

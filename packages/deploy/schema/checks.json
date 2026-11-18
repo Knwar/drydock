@@ -1,0 +1,11 @@
+{
+  "name": "checks",
+  "title": "Health checks",
+  "version": 1,
+  "fields": {
+    "workspace": { "type": "relation", "collection": "workspaces", "required": true, "description": "Workspace" },
+    "scope": { "type": "text", "description": "The workspace's scope: the record lives in its folder" },
+    "environment": { "type": "relation", "collection": "environments", "required": true, "description": "The environment checked" },
+    "date": { "type": "date", "required": true, "description": "The day (UTC); its points are [seconds since midnight, ms or null when it failed, HTTP status]" }
+  }
+}
