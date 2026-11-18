@@ -4,92 +4,219 @@
 <meta charset="utf-8" />
 <title>Board</title>
 <style>
-  :root { color-scheme: dark light; }
+  /* The board of the old Drydock (kankan's overlay): lanes that collapse to a
+     strip, quiet cards with a coloured edge per vertical, chips for who works
+     on it, its review round and criteria, how long it has sat in its lane, and
+     a card that opens in a dialog. It mirrors what agents do: cards slide when
+     they move and glow when they change. */
+  :root {
+    color-scheme: dark;
+    --blue: #61afef; --violet: #c678dd; --yellow: #e5c07b; --cyan: #56b6c2; --green: #98c379; --orange: #d19a66;
+    --lane-bg: rgba(255, 255, 255, 0.035); --card-bg: var(--surface); --line: rgba(255, 255, 255, 0.08);
+  }
+  :root[data-scheme="light"] {
+    color-scheme: light;
+    --blue: #2563eb; --violet: #9333ea; --yellow: #b45309; --cyan: #0e7490; --green: #15803d; --orange: #c2410c;
+    --lane-bg: rgba(0, 0, 0, 0.03); --line: rgba(0, 0, 0, 0.08);
+  }
   * { box-sizing: border-box; }
   body { margin: 0; background: transparent; color: var(--text); font: 14px/1.45 var(--font, system-ui, sans-serif); }
-  button, input, textarea { font: inherit; color: inherit; }
-  .bar { display: flex; gap: 8px; margin-bottom: 12px; }
-  .bar .grow { flex: 1; }
-  dialog { border: 1px solid var(--border2); border-radius: 12px; background: var(--surface); color: var(--text); padding: 18px 20px; width: min(520px, calc(100vw - 32px)); box-shadow: 0 20px 50px rgba(0,0,0,.35); }
-  dialog::backdrop { background: rgba(0,0,0,.4); }
-  .form { display: flex; flex-direction: column; gap: 12px; }
-  .form h2 { margin: 0; font-size: 16px; }
-  .form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
-  .form .input { color: var(--text); font-size: 14px; }
-  .form textarea { resize: vertical; }
-  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
-  .row.end { justify-content: flex-end; }
-  .label { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .crit-edit { display: flex; flex-direction: column; gap: 4px; }
-  .crit { display: flex; align-items: center; gap: 6px; }
-  .crit .input { flex: 1; min-width: 0; padding: 3px 7px; }
-  .crit .x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px; border-radius: 4px; }
-  .crit .x:hover { color: var(--text); background: var(--hover); }
-  .chip svg { vertical-align: -1px; }
-  .chip.met { color: var(--g-fg, var(--text)); border-color: var(--g-fg, var(--border2)); }
-  .input { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 6px 9px; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  .mono { font-family: var(--mono, ui-monospace, Menlo, monospace); }
+  .muted { color: var(--muted); }
+  .hidden { display: none !important; }
+
+  /* the bar: which vertical, which phase, a new card */
+  .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+  .fchip { border: 1px solid var(--border2); background: none; border-radius: 99px; padding: 2px 10px; font-size: 12.5px; color: var(--muted); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .fchip:hover { color: var(--text); background: var(--hover); }
+  .fchip[aria-pressed="true"] { color: var(--text); border-color: var(--text); }
+  .fchip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--edge, var(--muted)); }
+  .phase { margin-left: auto; font-size: 12.5px; color: var(--muted); }
   .btn { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
   .btn:hover { background: var(--hover); }
   .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   .btn.danger { color: var(--r-fg); }
-  .lanes { display: grid; grid-template-columns: repeat(5, minmax(150px, 1fr)); gap: 10px; align-items: start; overflow-x: auto; }
-  .lane { background: var(--side); border: 1px solid var(--border); border-radius: var(--radius, 8px); padding: 8px; min-height: 120px; display: flex; flex-direction: column; gap: 6px; }
-  .lane.drop { outline: 2px dashed var(--ring); }
-  .lane h3 { margin: 2px 4px 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); display: flex; justify-content: space-between; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; cursor: grab; }
-  .card:hover { border-color: var(--border2); }
-  .card .t { cursor: pointer; }
-  .card .blocked { color: var(--a-fg); font-size: 12px; }
-  .card .moves { display: flex; justify-content: flex-end; gap: 2px; margin-top: 4px; }
-  .card .moves button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 4px; border-radius: 4px; }
-  .card .moves button:hover { background: var(--hover); color: var(--text); }
-  .edit { display: flex; flex-direction: column; gap: 6px; }
-  .edit textarea { min-height: 80px; resize: vertical; }
-  .row { display: flex; gap: 6px; flex-wrap: wrap; }
-  .toast { position: fixed; bottom: 8px; left: 8px; right: 8px; background: var(--r-bg); color: var(--r-fg); border-radius: 6px; padding: 8px 12px; }
-  .muted { color: var(--muted); }
-  .bar select { max-width: 200px; }
-  .bar label { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); }
-  .chip { display: inline-block; font-size: 11px; border: 1px solid var(--border2); border-radius: 99px; padding: 0 7px; margin-top: 4px; color: var(--muted); }
-  .swim { margin-bottom: 16px; }
-  .swim > h2 { font-size: 13px; margin: 0 0 6px 2px; display: flex; gap: 8px; align-items: baseline; }
-  .swim > h2 .muted { font-weight: 400; }
+  .btn:disabled { opacity: .55; cursor: default; }
+
+  /* lanes: columns side by side, each collapsible to a narrow strip */
+  .lanes { display: flex; gap: 10px; overflow-x: auto; align-items: stretch; padding-bottom: 4px; }
+  .lane { flex: 1 1 220px; min-width: 220px; min-height: 420px; background: var(--lane-bg); border: 1px solid transparent; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; transition: flex-basis .2s ease, min-width .2s ease; }
+  .lane.drop { border-color: var(--ring); border-style: dashed; }
+  .lane-head { display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); cursor: pointer; user-select: none; background: none; border: 0; padding: 0; text-align: left; width: 100%; }
+  .lane-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lane-count { flex: none; font-variant-numeric: tabular-nums; font-weight: 500; }
+  .lane-chevron::before { content: '▸'; display: inline-block; font-size: 9px; transition: transform .15s ease; }
+  .lane:not(.collapsed) .lane-chevron::before { transform: rotate(90deg); }
+  .lane[data-lane="in_progress"] .lane-head { color: var(--a-fg); }
+  .lane[data-lane="in_review"] .lane-head { color: var(--blue); }
+  .lane[data-lane="done"] .lane-head { color: var(--g-fg); }
+  .lane[data-lane="done"] { background: var(--g-bg); border-color: color-mix(in srgb, var(--g-fg) 22%, transparent); }
+  .lane.collapsed { flex: 0 0 44px; min-width: 44px; padding: 10px 4px; }
+  .lane.collapsed .cards { display: none; }
+  .lane.collapsed .lane-head { flex-direction: column; gap: 10px; align-items: center; }
+  .lane.collapsed .lane-name { flex: none; writing-mode: vertical-rl; }
+  .cards { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+  .lane-empty { font-size: 12px; color: var(--muted); padding: 4px 2px; }
+  .lane-hidden { align-self: flex-start; padding: 4px 8px; border: 1px dashed var(--border2); border-radius: 8px; background: none; color: var(--muted); font-size: 11.5px; text-align: left; cursor: pointer; }
+  .lane-hidden:hover { color: var(--text); }
+  .lane-hidden b { color: var(--text); }
+
+  /* a card */
+  .card { background: var(--card-bg); border: 1px solid var(--line); border-left: 3px solid var(--edge, var(--muted)); border-radius: 7px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; cursor: pointer; will-change: transform; box-shadow: var(--shadow, none); }
+  .card:hover { border-color: var(--border2); border-left-color: var(--edge, var(--muted)); }
+  .card:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  .card.dragging { opacity: .45; }
+  .card.blocked { border-left-color: var(--r-fg); background: linear-gradient(90deg, var(--r-bg), var(--card-bg) 60%); }
+  .card .title { font-size: 13px; font-weight: 500; }
+  .meta { display: flex; flex-wrap: wrap; gap: 4px 6px; font-size: 10.5px; color: var(--muted); align-items: center; min-width: 0; }
+  .meta > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .meta .tag { color: var(--edge, var(--muted)); border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; }
+  .meta .size { border: 1px solid var(--border2); border-radius: 3px; padding: 0 4px; }
+  .meta .blocked-pill { color: var(--r-fg); border: 1px solid var(--r-fg); border-radius: 3px; padding: 0 4px; font-weight: 600; }
+  .meta .agent { color: var(--text2, var(--text)); }
+  .meta .agent::before { content: '● '; color: var(--muted); }
+  .meta .agent.live::before { color: var(--g-fg); animation: blink 1.4s ease-in-out infinite; }
+  .meta .agent.asks::before { color: var(--a-fg); }
+  .meta .rounds { border: 1px solid var(--yellow); color: var(--yellow); border-radius: 3px; padding: 0 4px; }
+  .meta .rounds.cap { border-color: var(--r-fg); color: var(--r-fg); }
+  .meta .subs { color: var(--blue); font-variant-numeric: tabular-nums; }
+  .meta .subs.met { color: var(--g-fg); }
+  .meta .age { font-variant-numeric: tabular-nums; }
+  .meta .age.stuck { color: var(--r-fg); font-weight: 600; }
+  .card .doing { font-size: 11.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .card .doing.asks { color: var(--a-fg); }
+  .card .bar { height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .card .bar-fill { height: 100%; background: var(--g-fg); transition: width .4s ease; }
+  .card.pulse { animation: pulse .9s ease-out; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--g-fg) 60%, transparent); } 100% { box-shadow: 0 0 0 12px transparent; } }
+  @keyframes blink { 50% { opacity: .3; } }
+
+  /* narrow: lanes stack, each a header that opens (an accordion) */
+  @media (max-width: 720px) {
+    .lanes { flex-direction: column; overflow-x: visible; }
+    .lane, .lane.collapsed { flex: none; width: 100%; min-width: 0; min-height: 0; padding: 10px; }
+    .lane.collapsed .lane-head { flex-direction: row; gap: 8px; }
+    .lane.collapsed .lane-name { writing-mode: horizontal-tb; flex: 1; }
+    .lane .cards, .lane.collapsed .cards { display: none; }
+    .lane.open .cards { display: flex; }
+    .lane .lane-chevron::before, .lane:not(.collapsed) .lane-chevron::before { transform: none; }
+    .lane.open .lane-chevron::before { transform: rotate(90deg); }
+    .phase { margin-left: 0; width: 100%; order: 3; }
+  }
+
+  /* the card, opened */
+  .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: flex; align-items: flex-start; justify-content: center; padding: 32px 16px; z-index: 10; overflow-y: auto; }
+  .dlg { width: min(600px, 100%); background: var(--surface); border: 1px solid var(--border2); border-radius: 12px; box-shadow: 0 20px 50px rgba(0, 0, 0, .35); display: flex; flex-direction: column; }
+  .dlg-head { display: flex; align-items: flex-start; gap: 10px; padding: 16px 20px 0; }
+  .dlg-head h2 { flex: 1; margin: 0; font-size: 17px; line-height: 1.35; }
+  .x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 18px; line-height: 1; padding: 2px 6px; border-radius: 6px; }
+  .x:hover { color: var(--text); background: var(--hover); }
+  .dlg-body { padding: 12px 20px 18px; }
+  .cm-meta { display: flex; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+  .cm-meta > span { border: 1px solid var(--border2); border-radius: 5px; padding: 2px 8px; }
+  .cm-meta .tag { color: var(--edge); border-color: currentColor; }
+  .box { margin: 12px 0 4px; padding: 10px 12px; border-radius: 8px; font-size: 13px; }
+  .box.blocked { background: var(--r-bg); border: 1px solid color-mix(in srgb, var(--r-fg) 45%, transparent); }
+  .box.blocked b { color: var(--r-fg); }
+  .box.live { background: var(--g-bg); border: 1px solid color-mix(in srgb, var(--g-fg) 35%, transparent); }
+  .box.live.asks { background: var(--a-bg); border-color: color-mix(in srgb, var(--a-fg) 40%, transparent); }
+  .box .btn { margin-top: 8px; font-size: 12px; padding: 4px 10px; }
+  .dlg-body h4 { margin: 18px 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  .dlg-body h4 .n { text-transform: none; letter-spacing: 0; font-weight: 700; color: var(--g-fg); }
+  .desc { font-size: 13px; line-height: 1.65; color: var(--text2, var(--text)); }
+  .desc:empty::before { content: 'No description yet'; color: var(--muted); font-style: italic; }
+  .desc p { margin: 0 0 10px; }
+  .desc > :last-child { margin-bottom: 0; }
+  .desc .md-h { font-weight: 700; margin: 14px 0 6px; color: var(--text); }
+  .desc ul, .desc ol { margin: 0 0 10px; padding-left: 20px; }
+  .desc code { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; background: var(--hover); padding: 1px 5px; border-radius: 4px; }
+  .progress { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; margin-bottom: 10px; }
+  .progress span { display: block; height: 100%; background: var(--g-fg); border-radius: 99px; transition: width .4s ease; }
+  .subs-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 5px; }
+  .subs-list li { display: flex; gap: 11px; align-items: flex-start; font-size: 13px; padding: 8px 11px; border-radius: 8px; background: var(--lane-bg); border: 1px solid var(--line); }
+  .subs-list .ck { flex: none; width: 18px; height: 18px; margin-top: 1px; border-radius: 5px; border: 1.5px solid var(--muted); background: none; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: var(--accent-ink); cursor: pointer; padding: 0; }
+  .subs-list .txt { flex: 1; }
+  .subs-list .by { flex: none; font-size: 11px; color: var(--muted); }
+  .subs-list li.done { background: var(--g-bg); border-color: color-mix(in srgb, var(--g-fg) 25%, transparent); }
+  .subs-list li.done .ck { background: var(--g-fg); border-color: var(--g-fg); }
+  .subs-list li.done .txt { color: var(--muted); text-decoration: line-through; }
+  .subs-list li.active { border-color: color-mix(in srgb, var(--blue) 45%, transparent); }
+  .subs-list li.active .ck { border-color: var(--blue); }
+  .subs-list .now { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--blue); }
+  .subs-list .now::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); animation: blink 1.2s ease-in-out infinite; }
+  .subs-list li.empty { background: none; border: 0; color: var(--muted); font-style: italic; padding: 2px 0; }
+  .dlg-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 20px; border-top: 1px solid var(--border); }
+  .dlg-foot .grow { flex: 1; }
+  .dlg-foot label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+  .input { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 6px 9px; }
+
+  /* the new or edited card */
+  .form { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px 18px; }
+  .form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  .form .input { color: var(--text); font-size: 14px; }
+  .form textarea { resize: vertical; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+  .row-end { display: flex; justify-content: flex-end; gap: 8px; }
+  .toast { position: fixed; bottom: 8px; left: 8px; right: 8px; background: var(--r-bg); color: var(--r-fg); border-radius: 6px; padding: 8px 12px; z-index: 20; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-<div class="bar">
+<div class="top">
+  <div id="filters" class="chips" role="group" aria-label="Show the cards of a vertical"></div>
+  <span id="phase" class="phase"></span>
   <button id="add" class="btn primary">+ New card</button>
-  <span class="grow"></span>
-  <select id="vf" class="input" aria-label="Show the cards of a vertical" hidden></select>
-  <label id="gl" hidden><input type="checkbox" id="group" /> Group by vertical</label>
 </div>
-<dialog id="new" aria-labelledby="new-h">
-  <form id="new-form" method="dialog" class="form">
-    <h2 id="new-h">New card</h2>
-    <label>Title <input id="n-title" class="input" required maxlength="200" placeholder="What is to be done" /></label>
-    <label>Description <textarea id="n-desc" class="input" rows="4" placeholder="What it is and why"></textarea></label>
-    <label>Acceptance criteria <textarea id="n-crit" class="input" rows="4" placeholder="One per line: each is ticked as it is met"></textarea></label>
-    <div class="cols">
-      <label id="n-vert-l">Vertical <select id="n-vert" class="input"></select></label>
-      <label>Size <select id="n-size" class="input"><option value="">Not sized</option><option>XS</option><option>S</option><option>M</option><option>L</option><option>XL</option></select></label>
-      <label>Lane <select id="n-lane" class="input"><option value="backlog">Backlog</option><option value="queued">Queued</option></select></label>
+<main id="board" class="lanes" aria-live="polite"></main>
+
+<div id="card" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="cm-title">
+  <div class="dlg">
+    <div class="dlg-head"><h2 id="cm-title"></h2><button id="cm-close" class="x" aria-label="Close">✕</button></div>
+    <div class="dlg-body">
+      <div id="cm-meta" class="cm-meta"></div>
+      <div id="cm-blocked" class="box blocked hidden"><b>✋ Blocked</b>: it needs your decision.<br /><button id="cm-unblock" class="btn">Unblock it</button></div>
+      <div id="cm-live" class="box live hidden"></div>
+      <h4>Description</h4>
+      <div id="cm-desc" class="desc"></div>
+      <h4>Acceptance criteria <span id="cm-n" class="n"></span></h4>
+      <div id="cm-bar" class="progress"><span></span></div>
+      <ul id="cm-subs" class="subs-list"></ul>
     </div>
-    <div class="row end">
-      <button type="button" id="n-cancel" class="btn">Cancel</button>
-      <button type="submit" id="n-save" class="btn primary">Add card</button>
-    </div>
-  </form>
-</dialog>
-<dialog id="ask" aria-labelledby="ask-text">
-  <div class="form">
-    <p id="ask-text" style="margin:0"></p>
-    <div class="row end">
-      <button type="button" id="ask-no" class="btn">Cancel</button>
-      <button type="button" id="ask-yes" class="btn primary">Move to Done</button>
+    <div class="dlg-foot">
+      <label>Lane <select id="cm-lane" class="input"></select></label>
+      <span class="grow"></span>
+      <button id="cm-delete" class="btn danger">Delete</button>
+      <button id="cm-edit" class="btn">Edit</button>
     </div>
   </div>
-</dialog>
-<div id="lanes" aria-live="polite"></div>
+</div>
+
+<div id="form" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="f-h">
+  <form id="f" class="dlg">
+    <div class="dlg-head"><h2 id="f-h">New card</h2><button type="button" id="f-x" class="x" aria-label="Close">✕</button></div>
+    <div class="form">
+      <label>Title <input id="f-title" class="input" required maxlength="200" placeholder="What is to be done" /></label>
+      <label>Description <textarea id="f-desc" class="input" rows="5" placeholder="What it is and why"></textarea></label>
+      <label>Acceptance criteria <textarea id="f-crit" class="input" rows="4" placeholder="One per line: each is ticked as it is met"></textarea></label>
+      <div class="cols">
+        <label id="f-vert-l">Vertical <select id="f-vert" class="input"></select></label>
+        <label>Size <select id="f-size" class="input"><option value="">Not sized</option><option>XS</option><option>S</option><option>M</option><option>L</option><option>XL</option></select></label>
+        <label id="f-lane-l">Lane <select id="f-lane" class="input"><option value="backlog">Backlog</option><option value="queued">Queued</option></select></label>
+        <label id="f-block-l" style="flex-direction: row; align-items: center; gap: 6px; margin-top: 20px"><input type="checkbox" id="f-block" /> Blocked</label>
+      </div>
+      <div class="row-end"><button type="button" id="f-cancel" class="btn">Cancel</button><button type="submit" id="f-save" class="btn primary">Add card</button></div>
+    </div>
+  </form>
+</div>
+
+<div id="ask" class="overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="ask-text">
+  <div class="dlg"><div class="form">
+    <p id="ask-text" style="margin: 0"></p>
+    <div class="row-end"><button type="button" id="ask-no" class="btn">Cancel</button><button type="button" id="ask-yes" class="btn primary"></button></div>
+  </div></div>
+</div>
 <div id="toast" class="toast" hidden></div>
 <script>
 // ── the bridge to Drydock (all calls run with this package's own grant) ──
@@ -101,12 +228,14 @@ function call(method, params) {
   parent.postMessage({ drydock: 'call', id, method, params }, '*');
   return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
 }
+const WATCH = ['cards', 'workspaces', 'sessions', 'changesets', 'phases', '*'];
 addEventListener('message', (e) => {
   if (e.source !== parent) return;
   const m = e.data;
   if (!m || typeof m.drydock !== 'string') return;
   if (m.drydock === 'init') {
     for (const [k, v] of Object.entries(m.theme || {})) if (v) document.documentElement.style.setProperty(`--${k}`, v);
+    document.documentElement.dataset.scheme = m.scheme === 'light' ? 'light' : 'dark';
     workspace = m.context && m.context.workspace;
     load();
   } else if (m.drydock === 'result' || m.drydock === 'error') {
@@ -115,22 +244,37 @@ addEventListener('message', (e) => {
     pending.delete(m.id);
     m.drydock === 'result' ? p.resolve(m.result) : p.reject(new Error(m.error.message));
   } else if (m.drydock === 'changed') {
-    const c = m.change || {};
-    if (c.collection === 'cards' || c.collection === 'workspaces' || c.collection === '*') load();
+    if (WATCH.includes((m.change || {}).collection)) soon();
   }
 });
 const fit = () => parent.postMessage({ drydock: 'height', px: document.documentElement.scrollHeight + 8 }, '*');
 new ResizeObserver(fit).observe(document.body);
 
-// ── the board ──
+// ── what the board knows ──
 const LANES = [['backlog', 'Backlog'], ['queued', 'Queued'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['done', 'Done']];
+const LANE_NAME = Object.fromEntries(LANES);
+const LIVE = ['starting', 'running', 'waiting'];
+// how long a card may sit in a lane before it is flagged stuck (hours)
+const STUCK_H = { queued: 72, in_progress: 24, in_review: 24 };
+const EDGES = ['--violet', '--blue', '--yellow', '--cyan', '--green', '--orange'];
+
 let cards = [];
 let verticals = [];
-// which vertical's cards show: '' every card, '-' those with none
-let only = '';
-let grouped = false;
+let phases = [];
+let runs = new Map(); // card id → its live run, or its last one
+let changes = new Map(); // card id → its change set
+let names = new Map(); // agent profile id → name
+let hashes = null; // card id → hash, to glow the ones that changed
+let only = ''; // the vertical shown: '' all, '-' those with none
+let showAll = false; // the cards outside the active phases too
+let openId = null;
 let editing = null;
 let drag = null;
+
+const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+const collapsed = new Set(store.get('board.collapsed', []));
+const opened = new Set(store.get('board.open', []));
+const narrow = () => matchMedia('(max-width: 720px)').matches;
 
 function toast(msg) {
   const t = document.getElementById('toast');
@@ -140,189 +284,392 @@ function toast(msg) {
   toast.timer = setTimeout(() => (t.hidden = true), 4000);
 }
 
+let timer = null;
+const soon = () => (clearTimeout(timer), (timer = setTimeout(load, 150)));
+const quiet = (p) => p.catch(() => []);
+
 async function load() {
   if (!workspace) return;
   try {
-    const [got, ws] = await Promise.all([call('entities.query', { collection: 'cards', where: { workspace }, limit: 1000 }), call('entities.get', { collection: 'workspaces', id: workspace })]);
+    const [got, ws, sessions, sets, ph, profiles] = await Promise.all([
+      call('entities.query', { collection: 'cards', where: { workspace }, limit: 1000 }),
+      call('entities.get', { collection: 'workspaces', id: workspace }),
+      quiet(call('entities.query', { collection: 'sessions', limit: 1000 })),
+      quiet(call('entities.query', { collection: 'changesets', where: { workspace: `workspaces/${workspace}` }, limit: 1000 })),
+      quiet(call('entities.query', { collection: 'phases', where: { workspace }, limit: 200 })),
+      quiet(call('entities.query', { collection: 'agent_profiles', limit: 500 })),
+    ]);
+    const before = hashes;
+    hashes = new Map(got.map((c) => [c.id, c.hash]));
     cards = got;
-    verticals = (ws && Array.isArray(ws.props.verticals) ? ws.props.verticals : []);
+    verticals = ws && Array.isArray(ws.props.verticals) ? ws.props.verticals : [];
     // a card can name a vertical the workspace dropped: it still shows
     for (const c of cards) if (c.props.vertical && !verticals.includes(c.props.vertical)) verticals = [...verticals, c.props.vertical];
     if (only && only !== '-' && !verticals.includes(only)) only = '';
-    filters();
+    phases = ph.sort((a, b) => (a.props.order ?? 0) - (b.props.order ?? 0));
+    names = new Map(profiles.map((p) => [p.id, p.props.name]));
+    changes = new Map(sets.filter((s) => String(s.props.scope).startsWith('cards/')).map((s) => [String(s.props.scope).slice(6), s]));
+    // a card's run: the live one, else the last
+    runs = new Map();
+    for (const s of sessions.filter((s) => String(s.props.scope ?? '').startsWith('cards/')).sort((a, b) => a.updatedAt - b.updatedAt)) {
+      const id = String(s.props.scope).slice(6);
+      const had = runs.get(id);
+      if (!had || !LIVE.includes(had.props.status) || LIVE.includes(s.props.status)) runs.set(id, s);
+    }
+    header();
     render();
+    if (before) for (const [id, h] of hashes) if (before.has(id) && before.get(id) !== h) pulse(id);
+    if (openId) cards.some((c) => c.id === openId) ? showCard() : closeCard();
   } catch (e) {
     toast(e.message);
   }
 }
 
-async function move(id, to, force) {
-  try {
-    await call('tools.call', { tool: 'board.move', args: { id, to, ...(force ? { force: true } : {}) } });
-  } catch (e) {
-    // criteria not all met: the user may finish it anyway
-    if (to === 'done' && !force && /not met/.test(e.message)) return confirmDone(id, e.message.replace(/; move it anyway with force$/, ''));
-    toast(e.message);
-  }
-}
-
-const ask = document.getElementById('ask');
-function confirmDone(id, why) {
-  document.getElementById('ask-text').textContent = `${why}. Move it to Done anyway?`;
-  document.getElementById('ask-yes').onclick = () => (ask.close(), move(id, 'done', true));
-  document.body.style.minHeight = '320px';
-  ask.showModal();
-}
-document.getElementById('ask-no').addEventListener('click', () => ask.close());
-ask.addEventListener('close', () => (document.body.style.minHeight = ''));
-
-async function save(card, props) {
-  try {
-    await call('entities.save', { collection: 'cards', id: card.id, props: { ...card.props, ...props }, ifHash: card.hash });
-    editing = null;
-  } catch (e) {
-    toast(e.message);
-  }
-}
-
+// ── small helpers ──
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
-    else if (v !== undefined && v !== false) n.setAttribute(k, v === true ? '' : v);
+    else if (k === 'style') n.style.cssText = v;
+    else if (v !== undefined && v !== false && v !== null) n.setAttribute(k, v === true ? '' : v);
   }
-  for (const k of kids) if (k !== null && k !== undefined) n.append(k);
+  for (const k of kids) if (k !== null && k !== undefined && k !== false) n.append(k);
+  return n;
+}
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const inline = (s) => s.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+/** A card's description: headings, lists and paragraphs, escaped first. */
+function markdown(src) {
+  const out = [];
+  let list = null;
+  let para = [];
+  const flushP = () => { if (para.length) out.push(`<p>${para.join('<br>')}</p>`), (para = []); };
+  const flushL = () => { if (list) out.push(`</${list}>`), (list = null); };
+  for (const raw of esc(src ?? '').split('\n')) {
+    const line = raw.trim();
+    let m;
+    if (!line) flushP(), flushL();
+    else if ((m = /^#{1,4}\s+(.*)$/.exec(line))) flushP(), flushL(), out.push(`<div class="md-h">${inline(m[1])}</div>`);
+    else if ((m = /^[-*]\s+(.*)$/.exec(line))) { flushP(); if (list !== 'ul') flushL(), out.push('<ul>'), (list = 'ul'); out.push(`<li>${inline(m[1])}</li>`); }
+    else if ((m = /^\d+[.)]\s+(.*)$/.exec(line))) { flushP(); if (list !== 'ol') flushL(), out.push('<ol>'), (list = 'ol'); out.push(`<li>${inline(m[1])}</li>`); }
+    else flushL(), para.push(inline(line));
+  }
+  flushP();
+  flushL();
+  return out.join('');
+}
+const criteriaOf = (card) => (Array.isArray(card.props.criteria) ? card.props.criteria : []);
+const edgeOf = (v) => (v && verticals.includes(v) ? `var(${EDGES[verticals.indexOf(v) % EDGES.length]})` : null);
+const fmtAge = (ms) => { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`; };
+const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+const sinceOf = (c) => Date.parse(c.props.laneSince ?? '') || c.updatedAt;
+const agentOf = (c) => {
+  const r = runs.get(c.id);
+  if (r) return names.get(r.props.profile) ?? r.props.label ?? 'An agent';
+  return changes.get(c.id)?.props.worker ?? null;
+};
+const liveRun = (c) => { const r = runs.get(c.id); return r && LIVE.includes(r.props.status) ? r : null; };
+
+// ── phases: the board shows the active ones (and every done card) ──
+const shownPhases = () => phases.filter((p) => p.props.status === 'active' || p.props.status === 'review').map((p) => p.id);
+const inScope = (c) => { const act = shownPhases(); return !act.length || !c.props.phase || act.includes(c.props.phase) || c.props.lane === 'done'; };
+const ofVertical = (c) => !only || (only === '-' ? !c.props.vertical : c.props.vertical === only);
+const visible = () => cards.filter((c) => ofVertical(c) && (showAll || inScope(c)));
+
+function header() {
+  const f = document.getElementById('filters');
+  const chip = (value, label, edge) => el('button', { class: 'fchip', 'aria-pressed': String(only === value), style: edge ? `--edge: ${edge}` : undefined, onclick: () => { only = value; header(); render(); } }, edge ? el('span', { class: 'dot', 'aria-hidden': 'true' }) : null, label);
+  f.replaceChildren(...(verticals.length ? [chip('', 'All'), ...verticals.map((v) => chip(v, v, edgeOf(v))), chip('-', 'Shared')] : []));
+  const act = phases.filter((p) => p.props.status === 'active' || p.props.status === 'review');
+  const ph = document.getElementById('phase');
+  if (!act.length) ph.textContent = phases.length ? 'No phase is active' : '';
+  else ph.textContent = act.map((p) => {
+    const mine = cards.filter((c) => c.props.phase === p.id);
+    return `Phase ${phases.indexOf(p) + 1} of ${phases.length} · ${p.props.name} · ${mine.filter((c) => c.props.lane === 'done').length} of ${mine.length} done${p.props.status === 'review' ? ' · in review' : ''}`;
+  }).join('   ');
+}
+
+// ── the board (FLIP: moved cards slide from where they were) ──
+function render() {
+  const board = document.getElementById('board');
+  const before = new Map([...board.querySelectorAll('.card')].map((n) => [n.dataset.id, n.getBoundingClientRect()]));
+  const list = visible();
+  board.replaceChildren(...LANES.map(([lane, label]) => {
+    const mine = list.filter((c) => c.props.lane === lane);
+    // done: freshest first; the rest in their order
+    mine.sort(lane === 'done' ? (a, b) => sinceOf(b) - sinceOf(a) : (a, b) => (a.props.order ?? 0) - (b.props.order ?? 0));
+    const laneEl = el('section', {
+      class: `lane${collapsed.has(lane) ? ' collapsed' : ''}${opened.has(lane) ? ' open' : ''}`, 'data-lane': lane, 'aria-label': label,
+      ondragover: (e) => { if (drag) e.preventDefault(), e.currentTarget.classList.add('drop'); },
+      ondragleave: (e) => e.currentTarget.classList.remove('drop'),
+      ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('drop'); if (drag) move(drag, lane); drag = null; },
+    });
+    const head = el('button', { class: 'lane-head', 'aria-expanded': String(narrow() ? opened.has(lane) : !collapsed.has(lane)), onclick: () => toggle(lane, laneEl, head) },
+      el('span', { class: 'lane-chevron', 'aria-hidden': 'true' }), el('span', { class: 'lane-name' }, label), el('span', { class: 'lane-count' }, String(mine.length)));
+    const body = el('div', { class: 'cards' }, ...mine.map(cardEl));
+    if (!mine.length) body.append(el('div', { class: 'lane-empty' }, lane === 'backlog' ? 'Nothing waiting' : ' '));
+    const note = hiddenNote(lane);
+    if (note) body.append(note);
+    laneEl.append(head, body);
+    return laneEl;
+  }));
+  for (const n of board.querySelectorAll('.card')) {
+    const prev = before.get(n.dataset.id);
+    if (!prev) continue;
+    const now = n.getBoundingClientRect();
+    const dx = prev.left - now.left;
+    const dy = prev.top - now.top;
+    if (dx || dy) n.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 400, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+  }
+}
+
+function toggle(lane, laneEl, head) {
+  const set = narrow() ? opened : collapsed;
+  set.has(lane) ? set.delete(lane) : set.add(lane);
+  store.set(narrow() ? 'board.open' : 'board.collapsed', [...set]);
+  laneEl.classList.toggle('collapsed', collapsed.has(lane));
+  laneEl.classList.toggle('open', opened.has(lane));
+  head.setAttribute('aria-expanded', String(narrow() ? opened.has(lane) : !collapsed.has(lane)));
+}
+
+// "2 cards in planned phases hidden · Show"
+function hiddenNote(lane) {
+  if (!shownPhases().length) return null;
+  const out = cards.filter((c) => c.props.lane === lane && ofVertical(c) && !inScope(c));
+  if (!out.length) return null;
+  const planned = out.every((c) => ['planned', 'ready'].includes(phases.find((p) => p.id === c.props.phase)?.props.status));
+  const where = planned ? `in ${out.length === 1 ? 'a later phase' : 'later phases'}` : 'outside the active phase';
+  return el('button', { class: 'lane-hidden', 'aria-pressed': String(showAll), onclick: () => { showAll = !showAll; render(); document.querySelector(`.lane[data-lane="${lane}"] .lane-hidden`)?.focus(); } },
+    `${plural(out.length, 'card')} ${where} ${showAll ? 'shown' : 'hidden'} · `, el('b', {}, showAll ? 'Hide' : 'Show'));
+}
+
+function cardEl(c) {
+  const criteria = criteriaOf(c);
+  const met = criteria.filter((x) => x.done).length;
+  const run = liveRun(c);
+  const agent = agentOf(c);
+  const rounds = changes.get(c.id)?.props.version ?? 0;
+  const edge = c.props.blocked ? null : edgeOf(c.props.vertical);
+  const meta = el('div', { class: 'meta' },
+    c.props.blocked ? el('span', { class: 'blocked-pill' }, '✋ blocked') : null,
+    c.props.vertical ? el('span', { class: 'tag', title: 'Vertical' }, c.props.vertical) : null,
+    c.props.size ? el('span', { class: 'size', title: 'Size' }, c.props.size) : null,
+    agent && (run || ['in_progress', 'in_review'].includes(c.props.lane)) ? el('span', { class: `agent${run ? (run.props.status === 'waiting' ? ' asks' : ' live') : ''}`, title: run ? (run.props.status === 'waiting' ? `${agent} waits for your answer` : `${agent} is working on it`) : agent }, agent) : null,
+    rounds > 0 ? el('span', { class: `rounds${rounds >= 3 ? ' cap' : ''}`, title: `Submitted for review ${plural(rounds, 'time')}` }, `R${rounds}`) : null,
+    criteria.length ? el('span', { class: `subs${met === criteria.length ? ' met' : ''}`, title: `${met} of ${criteria.length} acceptance criteria met` }, `${met}/${criteria.length}`) : null,
+    ageEl(c));
+  const doing = run ? el('div', { class: `doing${run.props.status === 'waiting' ? ' asks' : ''}` }, run.props.status === 'waiting' ? 'Waits for your answer in the workspace chat' : run.props.headline || (run.props.status === 'starting' ? 'Starting…' : 'Working…')) : null;
+  const n = el('div', {
+    class: `card${c.props.blocked ? ' blocked' : ''}`, 'data-id': c.id, role: 'button', tabindex: '0', draggable: 'true', 'aria-label': `${c.props.title}: open`,
+    style: edge ? `--edge: ${edge}` : undefined,
+    onclick: () => openCard(c.id),
+    onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') e.preventDefault(), openCard(c.id); },
+    ondragstart: (e) => { drag = c.id; e.dataTransfer.effectAllowed = 'move'; e.currentTarget.classList.add('dragging'); },
+    ondragend: (e) => e.currentTarget.classList.remove('dragging'),
+  }, el('div', { class: 'title' }, c.props.title), meta.childElementCount ? meta : null, doing,
+    criteria.length ? el('div', { class: 'bar' }, el('div', { class: 'bar-fill', style: `width: ${(100 * met) / criteria.length}%` })) : null);
   return n;
 }
 
-// a card's criteria, ticked here by the user
-const criteriaOf = (card) => (Array.isArray(card.props.criteria) ? card.props.criteria : []);
-const tick = (c, done) => (done ? { text: c.text, done: true, by: 'You', at: new Date().toISOString() } : { text: c.text, done: false });
-const CHECK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/></svg>';
+// how long it has sat in its lane: "3h", "stuck 2d" over the lane's limit
+function ageEl(c) {
+  const lane = c.props.lane;
+  if (!(lane in STUCK_H)) return null;
+  const n = el('span', { class: 'age', 'data-since': String(sinceOf(c)), 'data-lane': lane });
+  paintAge(n);
+  return n;
+}
+function paintAge(n) {
+  const age = Date.now() - Number(n.dataset.since);
+  const limit = STUCK_H[n.dataset.lane] * 3600000;
+  const stuck = age > limit;
+  n.classList.toggle('stuck', stuck);
+  n.textContent = stuck ? `stuck ${fmtAge(age)}` : fmtAge(age);
+  n.title = `${LANE_NAME[n.dataset.lane]} for ${fmtAge(age)}${stuck ? `, over the ${fmtAge(limit)} limit` : ` (stuck after ${fmtAge(limit)})`}`;
+}
+setInterval(() => document.querySelectorAll('.age[data-since]').forEach(paintAge), 60_000);
 
-function criteriaEditor(list) {
-  const box = el('div', { class: 'crit-edit' });
-  const draw = () => box.replaceChildren(
-    ...list.map((c, i) => el('div', { class: 'crit' },
-      Object.assign(el('input', { type: 'checkbox', 'aria-label': `Met: ${c.text}` }), { checked: !!c.done, onchange: (e) => { list[i] = tick(c, e.target.checked); } }),
-      Object.assign(el('input', { class: 'input', 'aria-label': `Criterion ${i + 1}` }), { value: c.text, oninput: (e) => { list[i] = { ...list[i], text: e.target.value }; } }),
-      el('button', { class: 'x', type: 'button', title: 'Remove', 'aria-label': `Remove criterion ${i + 1}`, onclick: () => { list.splice(i, 1); draw(); } }, '×'))),
-    el('input', { class: 'input', placeholder: 'Add a criterion, then Enter', 'aria-label': 'Add a criterion', onkeydown: (e) => { if (e.key === 'Enter' && e.target.value.trim()) { e.preventDefault(); list.push({ text: e.target.value.trim(), done: false }); draw(); box.lastChild.focus(); } } }));
-  draw();
-  return box;
+/** A brief glow on a card that just changed. */
+function pulse(id) {
+  const n = document.querySelector(`.card[data-id="${id}"]`);
+  if (!n) return;
+  n.classList.remove('pulse');
+  void n.offsetWidth;
+  n.classList.add('pulse');
 }
 
-function cardView(card, laneIndex) {
-  const criteria = criteriaOf(card);
-  if (editing === card.id) {
-    const title = el('input', { class: 'input', value: card.props.title, 'aria-label': 'Card title' });
-    const desc = el('textarea', { class: 'input', placeholder: 'Description: what it is and why', 'aria-label': 'Description' });
-    desc.value = card.props.description || '';
-    const list = criteria.map((c) => ({ ...c }));
-    const vert = el('select', { class: 'input', 'aria-label': 'Vertical' }, el('option', { value: '' }, 'No vertical'), ...verticals.map((v) => el('option', { value: v }, v)));
-    vert.value = card.props.vertical || '';
-    return el('div', { class: 'card edit' }, title, desc,
-      el('div', { class: 'label' }, 'Acceptance criteria'), criteriaEditor(list),
-      verticals.length ? vert : null,
-      el('label', {}, Object.assign(el('input', { type: 'checkbox', id: `b-${card.id}` }), { checked: !!card.props.blocked }), ' Blocked'),
-      el('div', { class: 'row' },
-        el('button', { class: 'btn primary', onclick: () => { const { vertical: _v, ...rest } = card.props; save({ ...card, props: rest }, { title: title.value.trim() || card.props.title, description: desc.value.trim(), criteria: list.filter((c) => c.text.trim()), blocked: document.getElementById(`b-${card.id}`).checked, ...(vert.value ? { vertical: vert.value } : {}) }); } }, 'Save'),
-        el('button', { class: 'btn', onclick: () => { editing = null; render(); } }, 'Cancel'),
-        el('button', { class: 'btn danger', onclick: async () => { try { await call('entities.delete', { collection: 'cards', id: card.id }); } catch (e) { toast(e.message); } } }, 'Delete')));
-  }
-  const met = criteria.filter((c) => c.done).length;
-  const chip = criteria.length ? el('span', { class: `chip${met === criteria.length ? ' met' : ''}`, title: `${met} of ${criteria.length} acceptance criteria met` }) : null;
-  if (chip) chip.innerHTML = `${CHECK} ${met}/${criteria.length}`;
-  return el('div', { class: 'card', draggable: 'true', ondragstart: () => (drag = card.id) },
-    el('div', { class: 't', role: 'button', tabindex: '0', title: 'Edit', onclick: () => { editing = card.id; render(); }, onkeydown: (e) => e.key === 'Enter' && (editing = card.id, render()) }, card.props.title),
-    card.props.blocked ? el('div', { class: 'blocked' }, 'Blocked') : null,
-    el('div', {},
-      chip, ' ',
-      card.props.size ? el('span', { class: 'chip', title: 'Size' }, card.props.size) : null, ' ',
-      card.props.vertical && !grouped ? el('span', { class: 'chip' }, card.props.vertical) : null, ' ',
-      card.props.parent ? el('span', { class: 'chip', title: 'Split from another card' }, '↳ part') : null),
-    el('div', { class: 'moves' },
-      laneIndex > 0 ? el('button', { title: `Move to ${LANES[laneIndex - 1][1]}`, 'aria-label': `Move to ${LANES[laneIndex - 1][1]}`, onclick: () => move(card.id, LANES[laneIndex - 1][0]) }, '←') : null,
-      laneIndex < LANES.length - 1 ? el('button', { title: `Move to ${LANES[laneIndex + 1][1]}`, 'aria-label': `Move to ${LANES[laneIndex + 1][1]}`, onclick: () => move(card.id, LANES[laneIndex + 1][0]) }, '→') : null));
-}
-
-function filters() {
-  const vf = document.getElementById('vf');
-  vf.hidden = document.getElementById('gl').hidden = verticals.length === 0;
-  vf.replaceChildren(el('option', { value: '' }, 'All verticals'), ...verticals.map((v) => el('option', { value: v }, v)), el('option', { value: '-' }, 'No vertical'));
-  vf.value = only;
-}
-document.getElementById('vf').addEventListener('change', (e) => { only = e.target.value; render(); });
-document.getElementById('group').addEventListener('change', (e) => { grouped = e.target.checked; render(); });
-
-const shown = () => cards.filter((c) => !only || (only === '-' ? !c.props.vertical : c.props.vertical === only));
-
-function lanes(list) {
-  return el('div', { class: 'lanes' }, ...LANES.map(([lane, label], i) => {
-    const mine = list.filter((c) => c.props.lane === lane).sort((a, b) => (a.props.order ?? 0) - (b.props.order ?? 0));
-    return el('section', {
-      class: 'lane', 'aria-label': label,
-      ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('drop'); },
-      ondragleave: (e) => e.currentTarget.classList.remove('drop'),
-      ondrop: (e) => { e.currentTarget.classList.remove('drop'); if (drag) move(drag, lane); drag = null; },
-    }, el('h3', {}, label, el('span', {}, String(mine.length))), ...mine.map((c) => cardView(c, i)), mine.length ? null : el('div', { class: 'muted' }, ' '));
-  }));
-}
-
-function render() {
-  const root = document.getElementById('lanes');
-  const list = shown();
-  if (!grouped || !verticals.length) return root.replaceChildren(lanes(list));
-  // one row of lanes per vertical (swimlanes), then the cards with none
-  const rows = [...verticals.filter((v) => !only || only === v), ...(!only || only === '-' ? [null] : [])];
-  root.replaceChildren(...rows.map((v) => {
-    const mine = list.filter((c) => (v === null ? !c.props.vertical : c.props.vertical === v));
-    if (v === null && !mine.length) return null;
-    return el('section', { class: 'swim', 'aria-label': v ?? 'No vertical' }, el('h2', {}, v ?? 'No vertical', el('span', { class: 'muted' }, `${mine.length} card${mine.length === 1 ? '' : 's'}`)), lanes(mine));
-  }).filter(Boolean));
-}
-
-// a new card is filled in on a form; it belongs to the vertical being shown unless another is chosen
-const dialog = document.getElementById('new');
-function openNew() {
-  if (!workspace) return;
-  const vert = document.getElementById('n-vert');
-  vert.replaceChildren(el('option', { value: '' }, 'No vertical'), ...verticals.map((v) => el('option', { value: v }, v)));
-  document.getElementById('n-vert-l').hidden = verticals.length === 0;
-  document.getElementById('new-form').reset();
-  vert.value = only && only !== '-' ? only : '';
-  // the frame is as tall as the board: make room for the form
-  document.body.style.minHeight = '560px';
-  dialog.showModal();
-  document.getElementById('n-title').focus();
-}
-function closeNew() {
-  dialog.close();
-}
-dialog.addEventListener('close', () => (document.body.style.minHeight = ''));
-async function add(e) {
-  e.preventDefault();
-  const title = document.getElementById('n-title').value.trim();
-  if (!title) return;
-  const description = document.getElementById('n-desc').value.trim();
-  const criteria = document.getElementById('n-crit').value.split('\n').map((t) => t.replace(/^\s*(?:[-*]|\d+[.)]|\[ ?\])\s*/, '').trim()).filter(Boolean).map((text) => ({ text, done: false }));
-  const vertical = document.getElementById('n-vert').value;
-  const size = document.getElementById('n-size').value;
-  const lane = document.getElementById('n-lane').value;
-  const save = document.getElementById('n-save');
-  save.disabled = true;
+// ── moving ──
+async function move(id, to, force) {
+  const c = cards.find((x) => x.id === id);
+  if (!c || (c.props.lane === to && !force)) return;
   try {
-    await call('entities.save', { collection: 'cards', props: { title, workspace, lane, order: Date.now(), ...(description ? { description } : {}), ...(criteria.length ? { criteria } : {}), ...(vertical ? { vertical } : {}), ...(size ? { size } : {}) } });
-    closeNew();
+    await call('tools.call', { tool: 'board.move', args: { id, to, ...(force ? { force: true } : {}) } });
+  } catch (e) {
+    // criteria not all met: the user may finish it anyway
+    if (to === 'done' && !force && /not met/.test(e.message)) return confirm(`${e.message.replace(/; move it anyway with force$/, '')}. Move it to Done anyway?`, 'Move to Done', () => move(id, 'done', true));
+    toast(e.message);
+  }
+}
+
+// ── a question, in the page (no browser dialogs) ──
+const ask = document.getElementById('ask');
+function confirm(text, yes, then) {
+  document.getElementById('ask-text').textContent = text;
+  const b = document.getElementById('ask-yes');
+  b.textContent = yes;
+  b.onclick = () => (closeOverlay(ask), then());
+  openOverlay(ask);
+  b.focus();
+}
+document.getElementById('ask-no').addEventListener('click', () => closeOverlay(ask));
+
+// overlays: the frame is as tall as the board, so make room while one is open
+let opener = null;
+function openOverlay(o) {
+  if (!document.querySelector('.overlay:not(.hidden)')) opener = document.activeElement;
+  o.classList.remove('hidden');
+  document.body.style.minHeight = '640px';
+}
+function closeOverlay(o) {
+  o.classList.add('hidden');
+  if (document.querySelector('.overlay:not(.hidden)')) return;
+  document.body.style.minHeight = '';
+  if (opener?.isConnected) opener.focus({ preventScroll: true });
+}
+for (const o of document.querySelectorAll('.overlay')) o.addEventListener('mousedown', (e) => { if (e.target === o) o === card ? closeCard() : closeOverlay(o); });
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const top = [ask, form, card].find((o) => !o.classList.contains('hidden'));
+  if (!top) return;
+  e.preventDefault();
+  top === card ? closeCard() : closeOverlay(top);
+});
+
+// ── the card, opened ──
+const card = document.getElementById('card');
+function openCard(id) {
+  openId = id;
+  showCard();
+  openOverlay(card);
+  document.getElementById('cm-close').focus({ preventScroll: true });
+}
+function closeCard() {
+  openId = null;
+  closeOverlay(card);
+}
+document.getElementById('cm-close').addEventListener('click', closeCard);
+
+function showCard() {
+  const c = cards.find((x) => x.id === openId);
+  if (!c) return;
+  const run = liveRun(c);
+  const agent = agentOf(c);
+  const cs = changes.get(c.id);
+  document.getElementById('cm-title').textContent = c.props.title;
+  const edge = edgeOf(c.props.vertical);
+  document.getElementById('cm-meta').replaceChildren(...[
+    c.props.vertical && el('span', { class: 'tag', style: edge ? `--edge: ${edge}` : undefined }, c.props.vertical),
+    el('span', {}, LANE_NAME[c.props.lane] ?? c.props.lane),
+    c.props.size && el('span', {}, `Size ${c.props.size}`),
+    phases.find((p) => p.id === c.props.phase) && el('span', {}, phases.find((p) => p.id === c.props.phase).props.name),
+    agent && el('span', {}, `● ${agent}`),
+    cs?.props.version > 0 && el('span', {}, `Review round ${cs.props.version}`),
+    cs?.props.branch && el('span', { class: 'mono' }, cs.props.branch),
+    c.props.lane in STUCK_H && el('span', {}, `${LANE_NAME[c.props.lane]} for ${fmtAge(Date.now() - sinceOf(c))}`),
+  ].filter(Boolean));
+  document.getElementById('cm-blocked').classList.toggle('hidden', !c.props.blocked);
+  const live = document.getElementById('cm-live');
+  live.classList.toggle('hidden', !run);
+  live.classList.toggle('asks', run?.props.status === 'waiting');
+  if (run) live.replaceChildren(el('b', {}, `● ${agent}`), run.props.status === 'waiting' ? ' waits for your answer in the workspace chat.' : ` is working on it${run.props.headline ? `: ${run.props.headline}` : '.'}`);
+  document.getElementById('cm-desc').innerHTML = markdown(c.props.description);
+  const criteria = criteriaOf(c);
+  const met = criteria.filter((x) => x.done).length;
+  document.getElementById('cm-n').textContent = criteria.length ? `${met} of ${criteria.length}` : '';
+  document.getElementById('cm-bar').hidden = !criteria.length;
+  document.querySelector('#cm-bar span').style.width = `${criteria.length ? (100 * met) / criteria.length : 0}%`;
+  // while an agent is on it, the first criterion not met is what it works on
+  const now = run && c.props.lane === 'in_progress' ? criteria.findIndex((x) => !x.done) : -1;
+  document.getElementById('cm-subs').replaceChildren(...(criteria.length ? criteria.map((x, i) => el('li', { class: `${x.done ? 'done' : ''}${i === now ? ' active' : ''}` },
+    el('button', { class: 'ck', 'aria-label': `${x.done ? 'Untick' : 'Tick'}: ${x.text}`, 'aria-pressed': String(!!x.done), onclick: () => tick(c, i) }, x.done ? '✓' : ''),
+    el('span', { class: 'txt' }, x.text),
+    i === now ? el('span', { class: 'now' }, 'working') : x.done && x.by ? el('span', { class: 'by' }, x.by) : null)) : [el('li', { class: 'empty' }, 'No acceptance criteria yet')]));
+  const lane = document.getElementById('cm-lane');
+  lane.replaceChildren(...LANES.map(([v, l]) => el('option', { value: v }, l)));
+  lane.value = c.props.lane;
+}
+document.getElementById('cm-lane').addEventListener('change', (e) => move(openId, e.target.value).then(showCard));
+document.getElementById('cm-unblock').addEventListener('click', () => { const c = cards.find((x) => x.id === openId); if (c) save(c, { blocked: false }); });
+document.getElementById('cm-edit').addEventListener('click', () => { const c = cards.find((x) => x.id === openId); if (c) openForm(c); });
+document.getElementById('cm-delete').addEventListener('click', () => {
+  const c = cards.find((x) => x.id === openId);
+  if (c) confirm(`Delete “${c.props.title}”?`, 'Delete', async () => { try { await call('entities.delete', { collection: 'cards', id: c.id }); closeCard(); } catch (e) { toast(e.message); } });
+});
+
+async function save(c, props) {
+  try {
+    await call('entities.save', { collection: 'cards', id: c.id, props: { ...c.props, ...props }, ifHash: c.hash });
+  } catch (e) {
+    toast(e.message);
+  }
+}
+// the user ticks or unticks a criterion
+function tick(c, i) {
+  const criteria = criteriaOf(c).map((x, j) => (j !== i ? x : x.done ? { text: x.text, done: false } : { text: x.text, done: true, by: 'You', at: new Date().toISOString() }));
+  return save(c, { criteria });
+}
+
+// ── a new card, or one edited ──
+const form = document.getElementById('form');
+function openForm(c) {
+  editing = c ?? null;
+  const vert = document.getElementById('f-vert');
+  vert.replaceChildren(el('option', { value: '' }, 'No vertical'), ...verticals.map((v) => el('option', { value: v }, v)));
+  document.getElementById('f-vert-l').hidden = verticals.length === 0;
+  document.getElementById('f-lane-l').hidden = !!c;
+  document.getElementById('f-block-l').hidden = !c;
+  document.getElementById('f-h').textContent = c ? 'Edit card' : 'New card';
+  document.getElementById('f-save').textContent = c ? 'Save' : 'Add card';
+  document.getElementById('f-title').value = c?.props.title ?? '';
+  document.getElementById('f-desc').value = c?.props.description ?? '';
+  document.getElementById('f-crit').value = c ? criteriaOf(c).map((x) => x.text).join('\n') : '';
+  vert.value = c ? c.props.vertical ?? '' : only && only !== '-' ? only : '';
+  document.getElementById('f-size').value = c?.props.size ?? '';
+  document.getElementById('f-lane').value = 'backlog';
+  document.getElementById('f-block').checked = !!c?.props.blocked;
+  openOverlay(form);
+  document.getElementById('f-title').focus();
+}
+async function submit(e) {
+  e.preventDefault();
+  const title = document.getElementById('f-title').value.trim();
+  if (!title) return;
+  const description = document.getElementById('f-desc').value.trim();
+  // a criterion kept by its text keeps whether it is met
+  const had = editing ? criteriaOf(editing) : [];
+  const criteria = document.getElementById('f-crit').value.split('\n').map((t) => t.replace(/^\s*(?:[-*]|\d+[.)]|\[ ?x?\])\s*/i, '').trim()).filter(Boolean).map((text) => had.find((x) => x.text === text) ?? { text, done: false });
+  const vertical = document.getElementById('f-vert').value;
+  const size = document.getElementById('f-size').value;
+  const b = document.getElementById('f-save');
+  b.disabled = true;
+  try {
+    if (editing) {
+      const { vertical: _v, size: _s, description: _d, criteria: _c, ...rest } = editing.props;
+      await call('entities.save', { collection: 'cards', id: editing.id, props: { ...rest, title, blocked: document.getElementById('f-block').checked, ...(description ? { description } : {}), ...(criteria.length ? { criteria } : {}), ...(vertical ? { vertical } : {}), ...(size ? { size } : {}) }, ifHash: editing.hash });
+    } else {
+      await call('entities.save', { collection: 'cards', props: { title, workspace, lane: document.getElementById('f-lane').value, order: Date.now(), ...(description ? { description } : {}), ...(criteria.length ? { criteria } : {}), ...(vertical ? { vertical } : {}), ...(size ? { size } : {}) } });
+    }
+    closeOverlay(form);
   } catch (err) {
     toast(err.message);
   } finally {
-    save.disabled = false;
+    b.disabled = false;
   }
 }
-document.getElementById('add').addEventListener('click', openNew);
-document.getElementById('n-cancel').addEventListener('click', closeNew);
-document.getElementById('new-form').addEventListener('submit', add);
+document.getElementById('add').addEventListener('click', () => openForm(null));
+document.getElementById('f-cancel').addEventListener('click', () => closeOverlay(form));
+document.getElementById('f-x').addEventListener('click', () => closeOverlay(form));
+document.getElementById('f').addEventListener('submit', submit);
 </script>
 </body>
 </html>

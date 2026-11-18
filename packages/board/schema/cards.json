@@ -1,7 +1,7 @@
 {
   "name": "cards",
   "title": "Cards",
-  "version": 6,
+  "version": 7,
   "fields": {
     "title": {
       "type": "text",
@@ -65,6 +65,10 @@
       "type": "relation",
       "collection": "cards",
       "description": "The card it was split from"
+    },
+    "laneSince": {
+      "type": "text",
+      "description": "When it entered its lane (ISO), kept by Board: how long it has been there"
     }
   }
 }

@@ -93,4 +93,14 @@ describe('acceptance criteria', () => {
     assert.deepEqual(second, { text: 'Sends a confirmation email', done: false }, 'unticked, it loses who ticked it');
     assert.deepEqual(await d.client.call('tools.call', { tool: 'board.move', args: { id: card, to: 'done', force: true } }).then((r) => r.result), { id: card, lane: 'done' });
   });
+
+  it('a card keeps when it entered its lane: set on a move, kept through other changes', async () => {
+    const before = (await get(card)).props.laneSince as string;
+    assert.ok(Date.parse(before), 'set when it moved to done');
+    const c = await get(card);
+    await d.client.call('entities.save', { collection: 'cards', id: card, props: { ...c.props, title: 'Booking form, renamed', laneSince: undefined }, ifHash: c.hash });
+    assert.equal((await get(card)).props.laneSince, before, 'kept when only its title changes');
+    await d.client.call('tools.call', { tool: 'board.move', args: { id: card, to: 'in_review' } });
+    assert.ok(Date.parse((await get(card)).props.laneSince as string) >= Date.parse(before), 'set again on the next move');
+  });
 });

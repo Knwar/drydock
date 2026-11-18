@@ -66,7 +66,8 @@ Each milestone is usable on its own and ends with its own check.
 
 ### W4. Verticals: done
 - [x] Verticals on the workspace; `propose_vertical` (PM only) as an approval card; added or removed by hand beside the chat
-- [x] A card's `vertical` (one; Board 0.6). Board: a filter, "Group by vertical" (a row of lanes per vertical), a tag on each card, the vertical chosen when editing; a new card belongs to the vertical being shown
+- [x] A card's `vertical` (one; Board 0.6). Board: filter chips, a colour per vertical (the card's edge and tag), the vertical chosen when editing; a new card belongs to the vertical being shown
+- [x] Board 0.9: the old Drydock's board (kankan's overlay), ported. Lanes collapse to a strip (remembered; an accordion when narrow); the board shows the active phases' cards and every done card ("2 cards in later phases hidden · Show"); a card shows who works on it (a live dot, or "waits for your answer"), its last step, its review round (R2, red from R3), criteria met, a bar, and how long it has sat in its lane, flagged stuck past 72h queued and 24h in progress or in review (`laneSince`, kept by Board); cards slide when they move and glow when they change. A card opens in a dialog: its description, criteria (ticked there by the user, the one being worked on marked), its lane, edit and delete. Agents move cards without asking (`board.move` is `ask: false`)
 - **Check: passed.** Tests: proposing, adding, a duplicate refused, setting the list, cards queried by vertical. In the browser: Board filtered and grouped by vertical
 
 ### W5. Workspaces the main agent proposes; a vertical's own team: done

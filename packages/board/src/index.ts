@@ -1,5 +1,6 @@
-// Board's logic: moving cards (with its own hooks around it), keeping a
-// workspace with unfinished work from being archived, and moving a card as its
+// Board's logic: moving cards (with its own hooks around it), keeping when a
+// card entered its lane, keeping a workspace with unfinished work from being
+// archived, and moving a card as its
 // held changes go: submitted for review → in review, sent back → in progress,
 // approved → done.
 //
@@ -48,6 +49,9 @@ export default {
         if (ticked) return { veto: { code: 'use-board-check', message: 'tick or untick acceptance criteria with board.check' } };
         if (props.lane === 'done' && payload.previous?.props.lane !== 'done' && open(criteria)) return { veto: { code: 'criteria-not-met', message: `${notDone(criteria)}: tick each with board.check as it is met` } };
       }
+      // when it entered its lane: the board shows how long it has been there, and flags it stuck
+      if (props.lane !== payload.previous?.props.lane) props.laneSince = new Date().toISOString();
+      else if (payload.previous?.props.laneSince) props.laneSince = payload.previous.props.laneSince;
       if (criteria.length) props.criteria = criteria;
       else delete props.criteria;
       const p = progress(criteria);

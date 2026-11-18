@@ -8,7 +8,8 @@ collections:
   - schema/cards.json
 
 capabilities:
-  collections: { read: [cards, workspaces, changesets, sessions], write: [cards] }
+  # phases: the board shows the active ones' cards; agent_profiles: who works on a card, by name
+  collections: { read: [cards, workspaces, changesets, sessions, phases, agent_profiles], write: [cards] }
 
 tools:
   # moving a card is workflow, not content (see provides.review): agents do it without asking
