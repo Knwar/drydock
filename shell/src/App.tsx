@@ -1,8 +1,9 @@
-// The shell: a sidebar, one view at a time, and the command palette. It holds
-// no state of its own; everything it shows comes from the daemon's API.
+// The shell: the app rail, a sidebar for where you are, one view at a time,
+// and the command palette. It holds no state of its own; everything it shows
+// comes from the daemon's API.
 import { useEffect, useState } from 'react';
 import { CommandPalette } from './components/CommandPalette';
-import { Sidebar } from './components/Sidebar';
+import { AppRail, ContextSidebar, placeOf } from './components/Sidebar';
 import { useRoute } from './lib/router';
 import { useTheme } from './lib/theme';
 import { useThemeTokens } from './lib/theme-tokens';
@@ -19,12 +20,14 @@ import { TagView } from './views/TagView';
 import { NewWorkspace, WorkspaceList, WorkspacePage } from './views/WorkspacesView';
 import { Onboarding } from './views/WorkspaceStart';
 import { api, useQuery } from './lib/api';
+import { useUi } from './lib/ui';
 
 export function App() {
   const route = useRoute();
   const [theme, toggleTheme] = useTheme();
   useThemeTokens();
   const [palette, setPalette] = useState(false);
+  const ui = useUi();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -44,6 +47,7 @@ export function App() {
   const [section, a, b] = route;
   let view;
   if (section === 'notes' && a) view = <NoteView key={a} id={a} />;
+  else if (section === 'notes') view = <div className="page"><h1>Notes</h1><p className="muted">Pick a note on the left, or start one with its +.</p></div>;
   else if (section === 'c' && a && b) view = <RecordView key={`${a}/${b}`} collection={a} id={b} />;
   else if (section === 'c' && a) view = <CollectionView key={a} collection={a} />;
   else if (section === 'p' && a && b) view = <PackagePage key={route.join('/')} pkg={a} id={b} params={route.slice(3)} />;
@@ -63,9 +67,11 @@ export function App() {
   else if (section === 'home') view = <HomeView open={a} />;
   else view = <HomeView />;
 
+  const place = placeOf(route, ui.data);
   return (
     <div className="app">
-      <Sidebar route={route} theme={theme} toggleTheme={toggleTheme} openPalette={() => setPalette(true)} />
+      <AppRail place={place} theme={theme} toggleTheme={toggleTheme} openPalette={() => setPalette(true)} />
+      <ContextSidebar route={route} place={place} />
       <main className="main">{view}</main>
       {palette && <CommandPalette close={() => setPalette(false)} toggleTheme={toggleTheme} />}
     </div>

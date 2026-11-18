@@ -1,0 +1,80 @@
+# The workspace redesign
+
+Agreed with the user on 18 Nov 2026, from testers' feedback and the design canvas (https://claude.ai/artifact/DmRRLFGb9QexELr9qCj89j, the "Combined" row and the shared screens). The aim: a professional product a manager runs from one place, with every option where people expect it.
+
+## What testers said, and the answer
+
+| Feedback | Answer |
+|---|---|
+| Replies appear all at once; long chats are hard to follow | Replies stream as they are written; agent steps fold into one line per run; decisions stand out and carry their buttons |
+| The right panel is never used | Gone as a fixed panel. Overview docks the PM there; Chat puts a workbench there that follows the agents |
+| The items under a workspace in the sidebar are confusing | A fixed, labelled workspace sidebar: Overview, Inbox, Chat, Board, Docs, Code, Team, then pages from packages |
+| Code and Files are two places | One IDE-style Code page: what changed, the file tree, branches; editor tabs |
+| Plan is unclear and unlike the Board | Board is the kanban, full width; the roadmap is a view beside it; a strip shows the phase on the board and what "done" means |
+| Settings is hard to understand | Grouped sections, each setting explained, with its default |
+
+## The shell
+
+- **App rail** (far left, dark): Home, Workspaces, Notes, then apps from packages (`shell.sidebar`: Ideaboard, Packing list), Add (install or make a package), and at the bottom Agents, Search, theme and Settings.
+- **Context sidebar** (beside the rail), by where you are:
+  - in a workspace: its switcher, then Overview, Inbox, Chat, Board, Docs, Code, Team, "More from packages", Workspace settings;
+  - in Notes: the note tree, tags and collections;
+  - in an app with a list (Ideaboard's ideas): that list;
+  - Home, Agents and Settings have none.
+- **Where packages appear** (nine places, from the canvas): app rail; core places (Board, Docs, Code) extended by a package; More from packages; Overview widgets (`workspace.overview.cards`); Needs you items (new `inbox.items`); chat cards (`provides.cards`); review panels (`review.panels`); ⌘K commands (`shell.commands`); Settings sections (`shell.settings`).
+
+## Phases
+
+Each phase is built, checked in the user's running Drydock, and committed before the next.
+
+### R1. The shell: app rail and context sidebar (built)
+- [x] App rail with Home, Workspaces, Notes, the `shell.sidebar` apps, Add, Agents, Search, theme, Settings; the current place lit
+- [x] Workspace sidebar: a switcher (every workspace, New, All workspaces), the fixed places, "More from packages" for the other `workspace.tabs`, Workspace settings; counts beside places (cards done, in review)
+- [x] Notes sidebar: the tree, tags, collections; an app's own list for apps with one
+- [x] The workspace's right rail leaves every page but Chat (until R6); Board and the rest get the full width
+- Verify: every page still opens from the new places (Chat, Brief, Files, Code, Board, Plan, Tech spec, Ideas, Settings, Notes, Ideaboard, Packing list, Agents, Settings); nothing is reachable only from the old sidebar
+
+### R2. Streaming chat
+- [ ] A run at work in a scope shows its reply as it is written (from its live transcript), with a caret, until its post lands
+- [ ] Its steps (tools) fold into one line ("Read 2 files · ran flutter test"), opened on click
+- [ ] Decisions (posts that ask the user, approvals) are marked and keep their buttons; a filter for All · Decisions
+- Verify: with real Claude Code, a PM reply streams in the workspace chat and on Home; the finished post replaces it without a jump
+
+### R3. Board
+- [ ] Board is the kanban, full width; Roadmap (Plan's page) is a view beside it, not a separate place
+- [ ] A phase strip over the lanes: the phase on the board, its goal, the other phases; picking one shows its cards
+- Verify: the pikachat board at full width; Roadmap one click away; Plan no longer in the sidebar
+
+### R4. Overview
+- [ ] Where the work is: Brief → Tech spec → Plan → Build → Review → Ship, with counts, each a link
+- [ ] Needs you, with each item's action inline (review, approve, decide, permission)
+- [ ] Widgets from `workspace.overview.cards`, labelled with their package; Working now; What changed today
+- [ ] The PM docked on the right: the last messages, live, and a message box; "Open chat"
+- Verify: pikachat's overview shows its reviews, the spec approval and the decision, each answerable there
+
+### R5. Inbox
+- [ ] Everything that waits on you in the workspace, filterable (Reviews, Decisions, Approvals, Permissions), with the agents' work in progress below
+- [ ] The selected item beside the list: what was done, criteria, checks, its thread with a reply box, its properties
+- Verify: reviewing and approving a card from the Inbox lands it
+
+### R6. Chat as the cockpit
+- [ ] The conversation on the left; a workbench on the right: Live (the run being followed, its steps and what it asks), Board, Tech spec, Changes; "Follow the agents"
+- [ ] Permission requests show in Live beside the run that asks
+- Verify: during a card's run, Live follows it and its permission is answered there
+
+### R7. Code
+- [ ] One page: changed in this card, other work in progress, the file tree, branches and pull requests, how work lands; editor tabs; changes or whole file; check results in a status bar; Approve and land, Send back
+- [ ] Files folds into it; its address still opens
+- Verify: reviewing a card's diff and approving it from Code
+
+### R8. Docs, Team, Settings
+- [ ] Docs: the Brief and the tech specs (and any package's documents) in one list
+- [ ] Team: the members, who they report to, what each is doing, add or remove
+- [ ] Settings: sections grouped (Workspace, How work gets done, Code, Danger zone), a search, each setting with what it does and its default; packages' sections under it
+- Verify: every existing workspace setting is still there, in its group
+
+### R9. Packages in their places
+- [ ] `workspace.tabs` may name a core place (`board`, `docs`, `code`); Plan's page becomes Board's Roadmap, Tech spec's goes in Docs
+- [ ] `inbox.items`: packages add what waits on the user; it shows in Needs you and the Inbox
+- [ ] The base-system doc and the package guide (`skills/drydock-package`) describe the nine places
+- Verify: a test package that names `docs` shows in Docs, and its inbox item in the Inbox

@@ -15,7 +15,7 @@ import { useFeed } from '../lib/feed';
 import { go, href } from '../lib/router';
 import { clientFor, inSlot, useUi, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
-import { ChevronDown, ChevronRight, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, Settings, SquareKanban } from 'lucide-react';
+import { ChevronsUpDown, Code2, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban } from 'lucide-react';
 import { fill } from '../lib/template';
 import { WorkspaceCode } from './WorkspaceCode';
 import { useWorkspaceSource } from './WorkspaceStart';
@@ -24,56 +24,125 @@ import { WorkspaceNow } from './WorkspaceNow';
 
 const active = () => api.call('entities.query', { collection: 'workspaces', where: { status: 'active' }, limit: 100 });
 
-export function WorkspacesSection({ route }: { route: string[] }) {
+const LAST = 'drydock.workspace';
+/** The workspace you were last in: the rail's Workspaces opens it, and a package page (a spec, a card) keeps its sidebar. */
+export function lastWorkspace(): string | null {
+  try {
+    return localStorage.getItem(LAST);
+  } catch {
+    return null;
+  }
+}
+
+/** Where a workspace's places sit: its core ones, then what packages add, then its settings. */
+const CORE: Record<string, string> = { chat: 'Chat', 'board.board': 'Board', brief: 'Brief', code: 'Code', files: 'Files' };
+
+/** The sidebar of the workspace you are in: a switcher, its places with what is going on in each, and the pages packages add. */
+export function WorkspaceSidebar({ route }: { route: string[] }) {
   const list = useQuery(active, [], ['workspaces']);
-  const here = route[0] === 'workspaces' && route[1] !== 'new' ? route[1] : undefined;
-  // the workspace you are in stays open while you look at its pages (a spec, a board), until you open another
-  const [last, setLast] = useState(here);
+  const inRoute = route[0] === 'workspaces' && route[1] && route[1] !== 'new' ? route[1] : null;
   useEffect(() => {
-    if (here) setLast(here);
-  }, [here]);
-  const [toggled, setToggled] = useState<Record<string, boolean>>({});
-  const isOpen = (id: string) => toggled[id] ?? id === (here ?? last);
-  const section = route[2] === 'overview' ? 'settings' : (route[2] ?? 'chat');
+    if (!inRoute) return;
+    try {
+      localStorage.setItem(LAST, inRoute);
+    } catch {
+      /* a convenience only */
+    }
+  }, [inRoute]);
+  const known = (id: string | null) => !!id && (list.data ?? []).some((w) => w.id === id);
+  const id = inRoute ?? (known(lastWorkspace()) ? lastWorkspace() : null);
+  const ws = (list.data ?? []).find((w) => w.id === id);
+  if (!list.data) return null;
+  if (!ws) {
+    return (
+      <section>
+        <div className="ctx-title">Workspaces</div>
+        {list.data.length === 0 && <div className="empty">None yet</div>}
+        {list.data.map((w) => <a key={w.id} href={href('workspaces', w.id)}>{String(w.props.name)}</a>)}
+        <a href={href('workspaces', 'new')} className="muted">+ New workspace</a>
+      </section>
+    );
+  }
+  return <WorkspacePlaces ws={ws} all={list.data} section={inRoute ? (route[2] === 'overview' ? 'settings' : (route[2] ?? 'chat')) : null} />;
+}
+
+function WorkspacePlaces({ ws, all, section }: { ws: Entity; all: Entity[]; section: string | null }) {
+  const sections = useWorkspaceSections(ws.id);
+  const activity = useQuery(() => api.call('workspaces.activity', { id: ws.id }), [ws.id], ['sessions', 'posts', 'cards', 'changesets', 'specs', 'workspaces']);
+  const cards = useQuery(() => api.call('entities.query', { collection: 'cards', where: { workspace: ws.id }, limit: 1000 }).catch(() => [] as Entity[]), [ws.id], ['cards']);
+  const working = activity.data?.working.length ?? 0;
+  const forYou = activity.data?.items.filter((i) => i.waiting === 'you').length ?? 0;
+  const done = (cards.data ?? []).filter((c) => c.props.lane === 'done').length;
+  const review = (cards.data ?? []).filter((c) => c.props.lane === 'in_review').length;
+  const note: Record<string, ReactNode> = {
+    chat: working ? <><span className="dot-live" aria-hidden /> {working} working</> : null,
+    'board.board': cards.data?.length ? `${done}/${cards.data.length}` : null,
+    code: review ? `${review} in review` : null,
+  };
+  const core = Object.keys(CORE).filter((k) => sections.some((t) => t.key === k));
+  const more = sections.filter((t) => !(t.key in CORE) && t.key !== 'settings');
+  const place = (key: string, label: string) => {
+    const Icon = SECTION_ICON[key] ?? LayoutGrid;
+    return (
+      <a key={key} href={href('workspaces', ws.id, ...(key === 'chat' ? [] : [key]))} className={section === key ? 'on' : undefined} aria-current={section === key ? 'page' : undefined}>
+        <Icon size={15} aria-hidden /> <span className="place-label">{label}</span>
+        {key === 'chat' && forYou > 0 && <span className="pill a place-note" title="Waiting on you">{forYou}</span>}
+        {note[key] && <span className="muted place-note">{note[key]}</span>}
+      </a>
+    );
+  };
   return (
-    <section>
-      <h4>
-        <a href={href('workspaces')} style={{ padding: 0, color: 'inherit' }}>Workspaces</a>
-        <button title="New workspace" onClick={() => go('workspaces', 'new')}>+</button>
-      </h4>
-      {list.data?.length === 0 && <div className="empty">None yet</div>}
-      {(list.data ?? []).map((w) => <WorkspaceSide key={w.id} w={w} here={w.id === here} open={isOpen(w.id)} section={section} toggle={() => setToggled((t) => ({ ...t, [w.id]: !isOpen(w.id) }))} />)}
-    </section>
+    <>
+      <WorkspaceSwitcher ws={ws} all={all} />
+      <section className="places">{core.map((k) => place(k, CORE[k]))}</section>
+      {more.length > 0 && (
+        <section className="places">
+          <h4>More from packages</h4>
+          {more.map((t) => place(t.key, t.label))}
+        </section>
+      )}
+      <section className="places">{place('settings', 'Workspace settings')}</section>
+    </>
   );
 }
 
-function WorkspaceSide({ w, here, open, section, toggle }: { w: Entity; here: boolean; open: boolean; section: string; toggle: () => void }) {
-  const sections = useWorkspaceSections(w.id);
+/** The workspace's name and phase; opened, every workspace, a new one, and the list. */
+function WorkspaceSwitcher({ ws, all }: { ws: Entity; all: Entity[] }) {
+  const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !menu.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => (document.removeEventListener('mousedown', close), document.removeEventListener('keydown', esc));
+  }, [open]);
+  const phase = PHASE[String(ws.props.phase ?? 'kickoff')] ?? PHASE.kickoff;
   return (
-    <div>
-      <div className={`tree-row ws-side${here ? ' here' : ''}`}>
-        <button className="ws-side-caret" aria-label={open ? `Close ${String(w.props.name)}` : `Open ${String(w.props.name)}`} aria-expanded={open} onClick={toggle}>
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        </button>
-        <a href={href('workspaces', w.id)}>{String(w.props.name)}</a>
-      </div>
+    <div className="ws-switch" ref={menu}>
+      <button className="ws-switch-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="ws-switch-mark" aria-hidden>{String(ws.props.name).slice(0, 1).toUpperCase()}</span>
+        <span className="ws-switch-name"><b>{String(ws.props.name)}</b><span className={ws.props.phase === 'active' ? 'g' : 'a'}>{phase[0]}</span></span>
+        <ChevronsUpDown size={14} aria-hidden />
+      </button>
       {open && (
-        <div className="ws-side-items">
-          {sections.map((t) => {
-            const Icon = SECTION_ICON[t.key] ?? LayoutGrid;
-            return (
-              <a key={t.key} href={href('workspaces', w.id, ...(t.key === 'chat' ? [] : [t.key]))} className={here && section === t.key ? 'on' : undefined}>
-                <Icon size={14} aria-hidden /> {t.label}
-              </a>
-            );
-          })}
+        <div className="ws-switch-menu" role="menu">
+          {all.map((w) => (
+            <a key={w.id} role="menuitem" href={href('workspaces', w.id)} className={w.id === ws.id ? 'on' : undefined} onClick={() => setOpen(false)}>
+              {String(w.props.name)}<span className="muted">{(PHASE[String(w.props.phase ?? 'kickoff')] ?? PHASE.kickoff)[0]}</span>
+            </a>
+          ))}
+          <div className="ws-switch-sep" />
+          <a role="menuitem" href={href('workspaces', 'new')} onClick={() => setOpen(false)}>New workspace</a>
+          <a role="menuitem" href={href('workspaces')} onClick={() => setOpen(false)}>All workspaces</a>
         </div>
       )}
     </div>
   );
 }
 
-const SECTION_ICON: Record<string, typeof LayoutGrid> = { chat: MessageSquare, brief: FileText, files: FolderTree, 'board.board': SquareKanban, 'plan.plan': ListChecks, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb };
+const SECTION_ICON: Record<string, typeof LayoutGrid> = { chat: MessageSquare, brief: FileText, files: FolderTree, code: Code2, 'board.board': SquareKanban, 'plan.plan': ListChecks, 'techspec.specs': ScrollText, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb };
 
 export function WorkspaceList() {
   const all = useQuery(() => api.call('entities.list', { collection: 'workspaces', limit: 500 }), [], ['workspaces']);
@@ -488,7 +557,7 @@ function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header:
           </>
         )}
       </div>
-      {sheet ? <Sheet post={sheet} close={() => go('workspaces', ws.id, 'chat')} /> : <WorkspaceRail ws={ws} state={state.data} team={team.data} />}
+      {sheet ? <Sheet post={sheet} close={() => go('workspaces', ws.id, 'chat')} /> : !body && <WorkspaceRail ws={ws} state={state.data} team={team.data} />}
     </div>
   );
 }
