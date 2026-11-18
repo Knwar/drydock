@@ -68,10 +68,10 @@ Each phase is built, checked in the user's running Drydock, and committed before
 - [x] Files folds into it; its address opens the file in Code
 - Verify: reviewing a card's diff and approving it from Code
 
-### R8. Docs, Team, Settings
-- [ ] Docs: the Brief and the tech specs (and any package's documents) in one list
+### R8. Docs, Team, Settings (built)
+- [x] Docs: the Brief and the tech specs in one list, each with where it stands, the one picked beside it (read, approve, send back); the Brief's old address and Tech spec's tab open here. Other packages' documents come with R9
 - [x] Team: the members, who they report to, what each is doing, the verticals' teams, members proposed, the verticals (what the old right panel held). Adding or removing a member from here is still to come
-- [ ] Settings: sections grouped (Workspace, How work gets done, Code, Danger zone), a search, each setting with what it does and its default; packages' sections under it
+- [x] Settings: grouped (Workspace, How work gets done, Code, Danger zone) with an index, each group saying what it holds; packages' sections in the group they are about (git's with Code). A search across settings is still to come
 - Verify: every existing workspace setting is still there, in its group
 
 ### R9. Packages in their places

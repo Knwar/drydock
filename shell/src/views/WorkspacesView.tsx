@@ -22,6 +22,7 @@ import { CodeSettings, WorkspaceCode } from './WorkspaceCode';
 import { useWorkspaceSource } from './WorkspaceStart';
 import { WorkspaceOverview } from './WorkspaceOverview';
 import { WorkspaceInbox } from './WorkspaceInbox';
+import { WorkspaceDocs } from './WorkspaceDocs';
 import { Workbench } from './WorkspaceWorkbench';
 
 const active = () => api.call('entities.query', { collection: 'workspaces', where: { status: 'active' }, limit: 100 });
@@ -37,9 +38,9 @@ export function lastWorkspace(): string | null {
 }
 
 /** Where a workspace's places sit: its core ones, then what packages add, then its settings. */
-const CORE: Record<string, string> = { overview: 'Overview', inbox: 'Inbox', chat: 'Chat', 'board.board': 'Board', brief: 'Brief', code: 'Code', team: 'Team' };
+const CORE: Record<string, string> = { overview: 'Overview', inbox: 'Inbox', chat: 'Chat', 'board.board': 'Board', docs: 'Docs', code: 'Code', team: 'Team' };
 /** Pages that are another view of a place: Plan's roadmap is Board's. */
-const VIEW_OF: Record<string, string> = { 'plan.plan': 'board.board' };
+const VIEW_OF: Record<string, string> = { 'plan.plan': 'board.board', 'techspec.specs': 'docs' };
 const VIEWS: Record<string, { key: string; label: string }[]> = { 'board.board': [{ key: 'board.board', label: 'Board' }, { key: 'plan.plan', label: 'Roadmap' }] };
 
 /** The sidebar of the workspace you are in: a switcher, its places with what is going on in each, and the pages packages add. */
@@ -148,7 +149,7 @@ function WorkspaceSwitcher({ ws, all }: { ws: Entity; all: Entity[] }) {
   );
 }
 
-const SECTION_ICON: Record<string, typeof LayoutGrid> = { overview: Gauge, inbox: Inbox, team: Users, chat: MessageSquare, brief: FileText, files: FolderTree, code: Code2, 'board.board': SquareKanban, 'plan.plan': ListChecks, 'techspec.specs': ScrollText, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb };
+const SECTION_ICON: Record<string, typeof LayoutGrid> = { overview: Gauge, inbox: Inbox, team: Users, docs: FileText, chat: MessageSquare, brief: FileText, files: FolderTree, code: Code2, 'board.board': SquareKanban, 'plan.plan': ListChecks, 'techspec.specs': ScrollText, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb };
 
 export function WorkspaceList() {
   const all = useQuery(() => api.call('entities.list', { collection: 'workspaces', limit: 500 }), [], ['workspaces']);
@@ -426,7 +427,7 @@ export function useWorkspaceSections(wsId: string): { key: string; label: string
     { key: 'overview', label: 'Overview' },
     { key: 'inbox', label: 'Inbox' },
     { key: 'chat', label: 'Chat' },
-    { key: 'brief', label: 'Brief' },
+    { key: 'docs', label: 'Docs' },
     { key: 'code', label: 'Code' },
     ...shown.map((p) => ({ key: `${p.package}.${p.id}`, label: p.label ?? p.id })),
     { key: 'team', label: 'Team' },
@@ -441,8 +442,9 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
   // the old Files address opens Code, with the file
   useEffect(() => {
     if (tab === 'files') go('workspaces', id, 'code', ...(open ? [`f:${open}`] : []));
+    if (tab === 'brief') go('workspaces', id, 'docs', 'brief');
   }, [tab, open, id]);
-  if (tab === 'files') return null;
+  if (tab === 'files' || tab === 'brief') return null;
   if (w.error) return <div className="page error">{w.error}</div>;
   if (w.data === null) return <div className="page muted">There is no such workspace.</div>;
   if (!w.data) return <div className="page muted">Loading…</div>;
@@ -471,7 +473,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
   let body: ReactNode = null;
   if (current.key === 'overview') body = <WorkspaceOverview ws={ws} />;
   else if (current.key === 'inbox') body = <WorkspaceInbox ws={ws} pick={open} />;
-  else if (current.key === 'brief') body = <BriefView id={id} />;
+  else if (current.key === 'docs') body = <WorkspaceDocs ws={ws} pick={open} />;
   else if (current.key === 'team') body = <TeamView ws={ws} />;
   else if (current.key === 'code') body = <WorkspaceCode id={id} open={open} />;
   else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
@@ -488,7 +490,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
     );
   }
   else if (current.key === 'settings') body = <WorkspaceSettings ws={ws} />;
-  return <WorkspaceFrame ws={ws} header={header} body={body} flush={current.key === 'code' || current.key === 'overview' || current.key === 'inbox'} open={current.key === 'chat' ? open : undefined} />;
+  return <WorkspaceFrame ws={ws} header={header} body={body} flush={['code', 'overview', 'inbox', 'docs'].includes(current.key)} open={current.key === 'chat' ? open : undefined} />;
 }
 
 function WorkspaceSettings({ ws }: { ws: Entity }) {
@@ -504,44 +506,93 @@ function WorkspaceSettings({ ws }: { ws: Entity }) {
       () => (setError(null), setSaved(true)),
       (e) => setError(message(e)),
     );
+  // Board's card is a summary (what is in progress), which Overview shows; the rest are settings
+  const placed = inSlot(ui.data, 'workspace.overview.cards').filter((p) => p.package !== 'board');
+  // a package's settings go with what they are about: git's with Code, the rest with how work gets done
+  const codeFrom = (p: { package: string }) => p.package === 'git';
+  const groups: { id: string; title: string; about: string; body: ReactNode }[] = [
+    {
+      id: 'workspace',
+      title: 'Workspace',
+      about: 'Its name, what it is, and the folder it lives in.',
+      body: (
+        <>
+          <section className="card stack">
+            <b>General</b>
+            <label className="stack" style={{ gap: 4 }}>
+              <span className="muted">Name</span>
+              <input className="input" value={name} onChange={(e) => (setName(e.target.value), setSaved(false))} />
+            </label>
+            <label className="stack" style={{ gap: 4 }}>
+              <span className="muted">What it is: the PM and the team read this</span>
+              <textarea className="input" rows={3} value={description} onChange={(e) => (setDescription(e.target.value), setSaved(false))} />
+            </label>
+            <div className="row">
+              <button className="btn primary" disabled={!changed || !name.trim()} onClick={save}>Save</button>
+              {saved && !changed && <span className="muted">Saved</span>}
+            </div>
+          </section>
+          <FolderPanel w={ws} />
+        </>
+      ),
+    },
+    {
+      id: 'work',
+      title: 'How work gets done',
+      about: 'The rules agents follow here, from the packages that run the work.',
+      body: placed.filter((p) => !codeFrom(p)).length ? placed.filter((p) => !codeFrom(p)).map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={{ workspace: ws.id }} />) : <p className="muted">No package adds rules here.</p>,
+    },
+    {
+      id: 'code',
+      title: 'Code',
+      about: 'Where approved work lands, the checks each version runs before it reaches you, and pull requests.',
+      body: (
+        <>
+          <CodeSettings id={ws.id} />
+          {placed.filter(codeFrom).map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={{ workspace: ws.id }} />)}
+        </>
+      ),
+    },
+    {
+      id: 'danger',
+      title: 'Danger zone',
+      about: 'Archiving and removing. Neither touches the files in its folder.',
+      body: (
+        <section className="card stack">
+          <b>{ws.props.status === 'archived' ? 'Remove' : 'Archive'}</b>
+          {ws.props.status !== 'archived' && (
+            <div className="row">
+              <span className="muted" style={{ flex: 1 }}>{asking ? `Archive ${String(ws.props.name)}?` : 'An archived workspace leaves the sidebar; nothing in its folder changes.'}</span>
+              <button className="btn danger" onClick={() => (asking ? api.call('workspaces.archive', { id: ws.id }).then(() => setAsking(false), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, archive' : 'Archive workspace'}</button>
+              {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
+            </div>
+          )}
+          {ws.props.status === 'archived' && (
+            <div className="row">
+              <span className="muted" style={{ flex: 1 }}>{asking ? `Remove ${String(ws.props.name)} from Drydock? Its PM and team go; its folder stays on disk, and you can open it again.` : 'Remove it from Drydock. Its folder stays on disk.'}</span>
+              <button className="btn danger" onClick={() => (asking ? api.call('workspaces.remove', { id: ws.id }).then(() => go('workspaces'), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, remove it' : 'Remove from Drydock'}</button>
+              {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
+            </div>
+          )}
+        </section>
+      ),
+    },
+  ];
   return (
-    <div className="stack ws-settings">
-      <section className="card stack">
-        <b>General</b>
-        <label className="stack" style={{ gap: 4 }}>
-          <span className="muted">Name</span>
-          <input className="input" value={name} onChange={(e) => (setName(e.target.value), setSaved(false))} />
-        </label>
-        <label className="stack" style={{ gap: 4 }}>
-          <span className="muted">What it is</span>
-          <textarea className="input" rows={3} value={description} onChange={(e) => (setDescription(e.target.value), setSaved(false))} />
-        </label>
-        <div className="row">
-          <button className="btn primary" disabled={!changed || !name.trim()} onClick={save}>Save</button>
-          {saved && !changed && <span className="muted">Saved</span>}
-        </div>
-      </section>
-      <FolderPanel w={ws} />
-      <CodeSettings id={ws.id} />
-      {inSlot(ui.data, 'workspace.overview.cards').map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={{ workspace: ws.id }} />)}
-      <section className="card stack">
-        <b>{ws.props.status === 'archived' ? 'Remove' : 'Archive'}</b>
-        {ws.props.status !== 'archived' && (
-          <div className="row">
-            <span className="muted" style={{ flex: 1 }}>{asking ? `Archive ${String(ws.props.name)}?` : 'An archived workspace leaves the sidebar; nothing in its folder changes.'}</span>
-            <button className="btn danger" onClick={() => (asking ? api.call('workspaces.archive', { id: ws.id }).then(() => setAsking(false), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, archive' : 'Archive workspace'}</button>
-            {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
-          </div>
-        )}
-        {ws.props.status === 'archived' && (
-          <div className="row">
-            <span className="muted" style={{ flex: 1 }}>{asking ? `Remove ${String(ws.props.name)} from Drydock? Its PM and team go; its folder stays on disk, and you can open it again.` : 'Remove it from Drydock. Its folder stays on disk.'}</span>
-            <button className="btn danger" onClick={() => (asking ? api.call('workspaces.remove', { id: ws.id }).then(() => go('workspaces'), (e) => (setError(message(e)), setAsking(false))) : setAsking(true))}>{asking ? 'Yes, remove it' : 'Remove from Drydock'}</button>
-            {asking && <button className="btn" onClick={() => setAsking(false)}>Cancel</button>}
-          </div>
-        )}
-      </section>
-      {error && <div className="error">{error}</div>}
+    <div className="set">
+      <nav className="set-index" aria-label="Settings sections">
+        {groups.map((g) => <button key={g.id} className={g.id === 'danger' ? 'danger' : undefined} onClick={() => document.getElementById(`set-${g.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{g.title}</button>)}
+      </nav>
+      <div className="set-body">
+        {error && <div className="error">{error}</div>}
+        {groups.map((g) => (
+          <section key={g.id} id={`set-${g.id}`} className="set-group" aria-labelledby={`set-h-${g.id}`}>
+            <h2 id={`set-h-${g.id}`}>{g.title}</h2>
+            <p className="muted set-about">{g.about}</p>
+            <div className="stack">{g.body}</div>
+          </section>
+        ))}
+      </div>
     </div>
   );
 }
