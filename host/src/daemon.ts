@@ -4,7 +4,7 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { Services } from './api.js';
+import { spacesOf, type Services } from './api.js';
 import { Agents } from './agents.js';
 import { Auth } from './auth.js';
 import { CliScanner } from './clis.js';
@@ -146,6 +146,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     callOf: (call) => {
       const c = ext.callOf(call);
       return c ? { pkg: c.pkg, user: c.caller?.kind === 'user' || c.caller?.kind === 'local' } : null;
+    },
+    secret: (pkg, name) => {
+      if (!spacesOf(pkg, services).some((sp) => name.startsWith(`${sp}:`))) return null;
+      return secrets.get(name) ?? undefined;
     },
     home: env.HOME ?? homedir(),
     env,

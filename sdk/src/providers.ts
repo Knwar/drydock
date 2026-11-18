@@ -4,7 +4,7 @@
 import { z } from 'zod';
 
 /** A secret's name: letters, digits and _ . : -. Provider keys are named provider:<profile>. */
-export const SecretName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/, 'letters, digits and _ . : - (at most 80)');
+export const SecretName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/, 'letters, digits and _ . : - (at most 160)');
 
 export const ProviderKind = z.enum(['anthropic', 'openai', 'google', 'openrouter', 'compatible']);
 export type ProviderKind = z.infer<typeof ProviderKind>;

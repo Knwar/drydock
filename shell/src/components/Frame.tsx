@@ -9,6 +9,7 @@
 //                  { drydock: 'navigate', page, params }
 //                  { drydock: 'height', px }           fit the frame to the content
 //                  { drydock: 'newWorkspace', draft, then }  open the new-workspace form filled in; then call the tool with its id
+//                  { drydock: 'open', url }            open a web address (http or https) in a new tab: a preview, a deployed site
 import { useEffect, useRef, useState } from 'react';
 import { onChange } from '../lib/api';
 import { setPendingWorkspace } from '../lib/pending';
@@ -49,6 +50,8 @@ export function Frame({ pkg, source, params, context, fill = false }: { pkg: str
       } else if (m.drydock === 'navigate' && typeof m.page === 'string') {
         const page = findPage(uiRef.current, m.page, pkg);
         if (page) go(...pageRoute(page.package, page.id, Array.isArray(m.params) ? m.params.map(String) : []));
+      } else if (m.drydock === 'open' && typeof m.url === 'string' && /^https?:\/\/[^\s]+$/.test(m.url)) {
+        window.open(m.url, '_blank', 'noopener,noreferrer');
       } else if (m.drydock === 'height' && typeof m.px === 'number') {
         setHeight(Math.max(200, Math.min(m.px, 4000)));
       } else if (m.drydock === 'newWorkspace' && m.draft && typeof m.draft === 'object') {

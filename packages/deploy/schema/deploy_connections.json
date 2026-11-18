@@ -1,0 +1,13 @@
+{
+  "name": "deploy_connections",
+  "title": "Deployment connections",
+  "version": 1,
+  "fields": {
+    "provider": { "type": "text", "required": true, "description": "The provider package: deploy-ssh, deploy-digitalocean…" },
+    "label": { "type": "text", "required": true, "description": "What the user calls it: Personal team, deploy@203.0.113.7" },
+    "account": { "type": "text", "description": "The account or host it reaches" },
+    "region": { "type": "text", "description": "Its region, when it has one" },
+    "heldBy": { "type": "select", "options": ["agent", "sign-in", "reference", "stored"], "description": "How its key is held: ssh-agent, a sign-in, a password manager reference, or stored here" },
+    "expires": { "type": "date", "description": "When its key stops working" }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "environments",
+  "title": "Environments",
+  "version": 1,
+  "fields": {
+    "workspace": { "type": "relation", "collection": "workspaces", "required": true, "description": "Workspace" },
+    "scope": { "type": "text", "description": "The workspace's scope: the record lives in its folder" },
+    "name": { "type": "text", "required": true, "description": "Its name: Local, Staging, Production…" },
+    "key": { "type": "text", "required": true, "description": "Its name in ids and secret names: local, staging, production" },
+    "provider": { "type": "text", "required": true, "description": "The provider package: deploy-local, deploy-ssh…" },
+    "connection": { "type": "relation", "collection": "deploy_connections", "description": "The connection it runs on (none for Local)" },
+    "status": { "type": "select", "options": ["new", "starting", "deploying", "live", "degraded", "down", "failed", "stopped"], "description": "What it is doing now (docs/deploy-plan.md 7.2)" },
+    "url": { "type": "text", "description": "Where it answers" },
+    "protected": { "type": "boolean", "description": "Deploys need its name typed (Production)" },
+    "autoDeploy": { "type": "boolean", "description": "Deploy what lands on the target branch" }
+  }
+}

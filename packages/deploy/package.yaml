@@ -8,11 +8,17 @@ hostApi: ">=0.1 <1"
 
 collections:
   - schema/run_profiles.json
+  - schema/environments.json
+  - schema/deploy_connections.json
 
 capabilities:
-  collections: { read: [workspaces, run_profiles], write: [run_profiles] }
-  # finding out how a project runs reads its files and greps its code; Local runs it
+  collections: { read: [workspaces, run_profiles, environments, deploy_connections], write: [run_profiles, environments, deploy_connections] }
+  # finding out how a project runs reads its files and greps its code
   processes: true
+  # variables and connections' keys: set by the user in its pages, used by its providers, never read back
+  secretSpace: deploy
+  # health checks reach the environments' addresses
+  network: internet
 
 tools:
   - name: deploy.detect
@@ -20,11 +26,27 @@ tools:
     description: "How a workspace's project builds and runs, from its files: a draft run profile (kind, build, start, port, health path, variables, services, each with where it came from), and the profile the user confirmed, if any. Read-only."
   - name: deploy.save_profile
     description: "Confirm a workspace's run profile (the user only). writeFile: also write it to drydock.deploy.yaml in the folder."
+  - name: deploy.environments
+    ask: false
+    description: "A workspace's environments (Local, Staging, Production…), each with its status, address and what runs there."
+  - name: deploy.local
+    ask: false
+    timeout_s: 180
+    description: "Start, stop or restart a workspace's project on this machine (action: start, stop, restart). Agents may: nothing leaves the machine. Waits until its health path answers, or says why it failed."
+  - name: deploy.logs
+    ask: false
+    description: "An environment's output from line `from` on (env: local, staging…). Secrets are shown as ••••."
 
 hooks:
   # deploy's records are the user's: agents read them, never change them
   - point: entity.save.before
   - point: entity.delete.before
+
+provides:
+  slots:
+    - id: deploy.providers
+      description: "A place a project can run: a provider package (deploy-local, deploy-ssh…). Its view is its connection form; deploy calls its tools: <package>.describe, .check, .plan, .release, .status, .logs, .control, .destroy (docs/deploy-plan.md 5.1)."
+      accepts: view
 
 ui:
   - slot: workspace.tabs

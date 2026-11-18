@@ -22,6 +22,19 @@ const loaded = new Map<string, Loaded>();
 const calls = new Map<string, AbortController>();
 const POLL_MS = 200;
 
+/** Tool calls to other packages and the secret space: in a tool, tied to its call (its caller carries over). */
+function callApis(client: Client, call?: string): Pick<HostApi, 'call' | 'secrets'> {
+  const c = call ? { call } : {};
+  return {
+    call: async (tool, args = {}) => (await client.call('tools.call', { tool, args, ...(call ? { parent: call } : {}) })).result,
+    secrets: {
+      put: async (name, value) => void (await client.call('secrets.put', { name, value, ...c })),
+      remove: async (name) => (await client.call('secrets.remove', { name, ...c })).removed,
+      names: (prefix) => client.call('secrets.names', { prefix }),
+    },
+  };
+}
+
 /** The processes API, with tool calls' processes tied to their call. */
 function processesApi(client: Client, call?: string, signal?: AbortSignal): HostApi['processes'] {
   const start = (input: Params<'processes.start'>) => client.call('processes.start', { ...(call ? { call } : {}), ...input });
@@ -72,6 +85,7 @@ function apis(client: Client): { read: ReadApi; full: HostApi; client: Client } 
     ask: (input) => client.call('packages.ask', input),
     push: (input) => client.call('packages.push', input),
     processes: processesApi(client),
+    ...callApis(client),
     files: {
       list: (workspace, path = '') => client.call('workspaces.files', { id: workspace, path }),
       read: (workspace, path) => client.call('workspaces.readFile', { id: workspace, path }),
@@ -144,7 +158,7 @@ const handlers: Record<string, (p: any) => Promise<unknown>> = {
     const abort = new AbortController();
     calls.set(p.call, abort);
     // the call's own host: the processes it starts belong to the call
-    const host: HostApi = Object.freeze({ ...l.full, processes: processesApi(l.client, p.call, abort.signal) });
+    const host: HostApi = Object.freeze({ ...l.full, processes: processesApi(l.client, p.call, abort.signal), ...callApis(l.client, p.call) });
     try {
       return (await fn(p.args, ctx(p.package, host, { name: p.tool, call: p.call, signal: abort.signal, caller: p.caller }))) ?? null;
     } finally {

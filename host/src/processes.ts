@@ -53,6 +53,8 @@ export interface ProcessDeps {
   allowOf(workspace: string): string[];
   /** a tool call in flight: its package, and whether the user made it */
   callOf(call: string): { pkg: string; user: boolean } | null;
+  /** a secret's value, when `pkg` may use it ({{secret:<name>}}), else null; undefined when it isn't set */
+  secret(pkg: string, name: string): string | null | undefined;
   home: string;
   env: NodeJS.ProcessEnv;
   log: (msg: string, data?: object) => void;
@@ -74,7 +76,21 @@ interface Proc {
   partial: { stdout: string; stderr: string };
   exit: { code: number | null; signal: string | null } | null;
   exited: Promise<void>;
+  /** the secret values it was given, in every form they could be printed in: shown as •••• */
+  redact: string[];
 }
+
+const SECRET_REF = /\{\{secret:([A-Za-z0-9][A-Za-z0-9_.:-]*)\}\}/g;
+
+/** A value and the forms it could be printed in (base64, base64url, URL-encoded, hex), longest first. */
+export function redactions(value: string): string[] {
+  if (value.length < 4) return [];
+  const b = Buffer.from(value);
+  return [...new Set([value, b.toString('base64'), b.toString('base64url'), encodeURIComponent(value), b.toString('hex')])].sort((x, y) => y.length - x.length);
+}
+
+/** Text with every one of `values` (and only those) shown as ••••. */
+export const redact = (text: string, values: string[]) => values.reduce((t, v) => (v && t.includes(v) ? t.split(v).join('••••') : t), text);
 
 /** A command line as a shell would read it, for the guard: words quoted where they need it. */
 export const shellLine = (argv: string[]) => argv.map((w) => (/^[A-Za-z0-9_\-./=:@%+,]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`)).join(' ');
@@ -107,10 +123,22 @@ export class Processes {
     if (verdict && !call?.user) throw new ProcessError('forbidden', `it needs you (${verdict.reason}): it runs only from something you started`);
     if ([...this.procs.values()].filter((p) => p.pkg === pkg && !p.exit).length >= MAX_RUNNING) throw new ProcessError('busy', `${pkg} already runs ${MAX_RUNNING} processes`);
 
+    // secrets go in as {{secret:<name>}} in env and stdin, never on the command line (it shows in the process list)
+    if (input.command.some((w) => w.includes('{{secret:'))) throw new ProcessError('invalid', 'secrets go in env or stdin, never on the command line');
+    const used: string[] = [];
+    const fill = (text: string) =>
+      text.replace(SECRET_REF, (_m, name: string) => {
+        const v = this.d.secret(pkg, name);
+        if (v === null) throw new ProcessError('forbidden', `${name} is not in a secret space of ${pkg}'s`);
+        if (v === undefined) throw new ProcessError('invalid', `the secret ${name} is not set`);
+        used.push(v);
+        return v;
+      });
     const env: Record<string, string> = {};
     for (const k of BASE_ENV) if (this.d.env[k] !== undefined) env[k] = this.d.env[k]!;
-    Object.assign(env, input.env);
-    const child = spawn(input.command[0], input.command.slice(1), { cwd, env, detached: true, stdio: [input.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    for (const [k, v] of Object.entries(input.env)) env[k] = fill(v);
+    const stdin = input.stdin === undefined ? undefined : fill(input.stdin);
+    const child = spawn(input.command[0], input.command.slice(1), { cwd, env, detached: true, stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     let done!: () => void;
     const p: Proc = {
       id: `p${newId()}`,
@@ -128,6 +156,7 @@ export class Processes {
       partial: { stdout: '', stderr: '' },
       exit: null,
       exited: new Promise<void>((r) => (done = r)),
+      redact: [...new Set(used.flatMap(redactions))].sort((x, y) => y.length - x.length),
     };
     this.procs.set(p.id, p);
     const finish = (code: number | null, signal: string | null) => {
@@ -145,7 +174,7 @@ export class Processes {
       finish(null, null);
     });
     child.on('close', (code, signal) => finish(code, signal));
-    if (input.stdin !== undefined) child.stdin!.end(input.stdin);
+    if (stdin !== undefined) child.stdin!.end(stdin);
     this.d.log('package process started', { package: pkg, id: p.id, command: input.command[0], workspace: input.workspace });
     return { id: p.id };
   }
@@ -162,7 +191,7 @@ export class Processes {
   }
 
   private line(p: Proc, stream: 'stdout' | 'stderr', text: string): void {
-    p.lines.push({ n: p.total++, at: new Date().toISOString(), stream, text: text.slice(0, MAX_LINE) });
+    p.lines.push({ n: p.total++, at: new Date().toISOString(), stream, text: redact(text, p.redact).slice(0, MAX_LINE) });
     if (p.lines.length > KEEP_LINES) p.lines.splice(0, p.lines.length - KEEP_LINES);
   }
 

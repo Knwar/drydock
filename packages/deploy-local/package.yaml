@@ -1,0 +1,34 @@
+# Local: a workspace's project run on this machine, from its folder as it is,
+# shown at http://<workspace>.localhost:<port>/. A provider of deploy's.
+name: deploy-local
+version: 0.1.0
+description: Run a workspace's project on this machine, with hot reload, at its .localhost address.
+hostApi: ">=0.1 <1"
+requires: { deploy: ">=0.1" }
+
+capabilities:
+  collections: { read: [workspaces] }
+  processes: true
+
+tools:
+  - name: deploy-local.describe
+    ask: false
+    description: What this provider is and what it needs (no connection).
+  - name: deploy-local.start
+    description: "Start a workspace's project here: `command` (a shell line; $PORT is the port), `env` (variables, secrets as {{secret:<name>}}). Shown as the workspace's preview. Called by deploy."
+  - name: deploy-local.stop
+    description: Stop a workspace's project here. Called by deploy.
+  - name: deploy-local.status
+    ask: false
+    description: Whether a workspace's project runs here, on which port, and how it ended if it stopped.
+  - name: deploy-local.logs
+    ask: false
+    description: "A workspace's project's output here, from line `from` on."
+
+ui:
+  - slot: deploy.providers
+    id: local
+    label: This machine
+    icon: home
+    order: 10
+    view: { kind: iframe, source: ui/about.html }

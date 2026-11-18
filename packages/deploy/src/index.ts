@@ -1,5 +1,6 @@
 // The deploy package: run profiles (D2), environments, deployments and the
 // Deployment centre. See docs/deploy-plan.md.
+import { tools as envTools } from './envs.js';
 import { tools as profileTools } from './profiles.js';
 
 /** The collections this package keeps: the user's, agents only read them. */
@@ -12,5 +13,6 @@ export default {
   },
   tools: {
     ...profileTools,
+    ...envTools,
   },
 };

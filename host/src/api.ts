@@ -70,6 +70,29 @@ export class Fault extends Error {
 /** Who a principal is, as one string: who may cancel a call they started. */
 export const principalKey = (p: Principal) => (p.kind === 'package' || p.kind === 'agent' ? `${p.kind}:${p.id}` : p.kind);
 
+/** Does `pkg` fill a slot that package `p` provides (a provider of deploy's)? Then `p` may call its tools. */
+function fillsSlotOf(p: Principal, pkg: string, s: Services): boolean {
+  if (p.kind !== 'package') return false;
+  const slots = new Set(s.packages.active(p.id)?.manifest.provides.slots.map((x) => x.id) ?? []);
+  return Boolean(slots.size && s.packages.active(pkg)?.manifest.ui.some((c) => slots.has(c.slot)));
+}
+
+/** The secret spaces a package uses: its own, and those of the packages it requires. */
+export function spacesOf(pkg: string, s: Services): string[] {
+  const m = s.packages.active(pkg)?.manifest;
+  if (!m) return [];
+  return [m.capabilities.secretSpace, ...Object.keys(m.requires).map((r) => s.packages.active(r)?.manifest.capabilities.secretSpace)].filter((x): x is string => Boolean(x));
+}
+
+/** Setting a secret in a package's own space: only for the user, in one of its views or a tool call the user made. */
+function inOwnSpace(p: Principal, name: string, call: string | undefined, s: Services): void {
+  const space = p.kind === 'package' ? s.packages.active(p.id)?.manifest.capabilities.secretSpace : undefined;
+  if (p.kind !== 'package' || !space || !name.startsWith(`${space}:`)) throw new Fault(ErrorCode.Forbidden, `${name} is not in a secret space of yours`);
+  const c = call ? s.ext.callOf(call) : null;
+  const user = p.user || (c?.pkg === p.id && (c.caller?.kind === 'user' || c.caller?.kind === 'local'));
+  if (!user) throw new Fault(ErrorCode.Forbidden, 'only you set these, in the package’s own pages');
+}
+
 /** Files of a workspace: the user, or a package that runs commands there anyway (processes), never into files that hold keys. */
 function filesReader(p: Principal, path: string): void {
   if (allowed('owner', p)) return;
@@ -429,17 +452,20 @@ const HANDLERS: Handlers = {
     return 'veto' in out ? { allow: false, reason: out.veto.message, package: out.veto.package } : { allow: true, reason: null, package: null };
   },
 
-  'tools.call': async ({ tool, args, call }, p, s) => {
+  'tools.call': async ({ tool, args, call, parent }, p, s) => {
     const owner = s.packages.list().find((x) => s.packages.active(x.name)?.manifest.tools.some((t) => t.name === tool));
     if (!owner) throw new Fault(ErrorCode.NotFound, `no started package has a tool ${tool}`);
     const decl = s.packages.active(owner.name)!.manifest.tools.find((t) => t.name === tool)!;
     if (call && s.ext.callOf(call)) throw new Fault(ErrorCode.Conflict, `a call ${call} is already running`);
-    if (!canCallTool(p, tool)) throw new Fault(ErrorCode.Forbidden, `may not call ${tool}`);
+    // a package's tool calling another's: it carries the first call's caller, and stops with it
+    const from = parent ? s.ext.callOf(parent) : null;
+    if (parent && (!from || p.kind !== 'package' || from.pkg !== p.id)) throw new Fault(ErrorCode.InvalidParams, `no call ${parent} of yours is running`);
+    if (!canCallTool(p, tool) && !fillsSlotOf(p, owner.name, s)) throw new Fault(ErrorCode.Forbidden, `may not call ${tool}`);
     const caller = callerOf(p);
     const out = await s.bus.filter('tool.call.before', { tool, args, caller });
     if ('veto' in out) throw new Fault(ErrorCode.Vetoed, out.veto.message, out.veto);
     try {
-      const result = await s.ext.tool(owner.name, tool, out.value.args, toolCaller(p, s), { call, owner: principalKey(p), timeoutMs: decl.timeout_s * 1000 });
+      const result = await s.ext.tool(owner.name, tool, out.value.args, from ? from.caller : toolCaller(p, s), { call, owner: from?.owner ?? principalKey(p), timeoutMs: decl.timeout_s * 1000, ...(parent ? { parent } : {}) });
       s.store.index.appendEvent('tool.call.after', { tool, args: out.value.args, ok: true, caller });
       s.kick();
       return { result };
@@ -452,6 +478,19 @@ const HANDLERS: Handlers = {
     }
   },
 
+  'secrets.put': ({ name, value, call }, p, s) => {
+    inOwnSpace(p, name, call, s);
+    secretsCall(() => s.secrets.set(name, value));
+    return { name };
+  },
+  'secrets.remove': ({ name, call }, p, s) => {
+    inOwnSpace(p, name, call, s);
+    return { removed: s.secrets.delete(name) };
+  },
+  'secrets.names': ({ prefix }, p, s) => {
+    if (p.kind !== 'package' || !spacesOf(p.id, s).some((sp) => prefix.startsWith(`${sp}:`))) throw new Fault(ErrorCode.Forbidden, `${prefix} is not in a secret space of yours`);
+    return s.secrets.list().filter((x) => x.name.startsWith(prefix));
+  },
   'tools.cancel': ({ call }, p, s) => {
     const c = s.ext.callOf(call);
     // the one who started it, or the user

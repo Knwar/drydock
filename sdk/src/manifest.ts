@@ -186,6 +186,12 @@ export const Manifest = z.object({
       push: z.boolean().default(false),
       /** run commands in a workspace's folder (ctx.host.processes), each one checked by the command guard, and show a running app at <workspace>.localhost (ctx.host.previews) */
       processes: z.boolean().default(false),
+      /**
+       * secrets it keeps without reading them: names under <space>: that the user sets in its views
+       * (secrets.put) and that its commands and requests use ({{secret:<name>}}), as do the packages
+       * that require it. No one reads a value back, not even this package.
+       */
+      secretSpace: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
     })
     .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false }),
   activation: z.array(Activation).default([]),

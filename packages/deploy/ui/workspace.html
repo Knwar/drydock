@@ -77,6 +77,92 @@ function strip(p) {
     h('button', { class: 'btn', onclick: () => { editing = true; draw(); } }, 'Edit'));
 }
 
+// ── environments ──
+let envs = [];
+let open = {}; // what is unfolded: 'logs:<key>', 'vars:<key>'
+const logs = {}; // key → { lines, next, timer }
+
+function logPanel(env) {
+  const box = h('div', { class: 'log', 'aria-live': 'polite', 'aria-label': `${env.name}'s output` });
+  const st = (logs[env.key] ??= { lines: [], next: 0, timer: null });
+  const paint = () => {
+    box.replaceChildren(...(st.lines.length ? st.lines.slice(-400).map((l) => h('div', { class: l.stream === 'stderr' ? 'e' : '' }, h('span', { class: 't' }, `${l.at.slice(11, 19)} `), l.text)) : [h('span', { class: 'muted' }, 'Nothing yet.')]));
+    box.scrollTop = box.scrollHeight;
+  };
+  const pull = async () => {
+    try {
+      const r = await tool('deploy.logs', { workspace, env: env.key, from: st.next });
+      st.lines.push(...r.lines);
+      st.next = r.next;
+      paint();
+    } catch {}
+  };
+  clearInterval(st.timer);
+  st.timer = setInterval(() => (document.body.contains(box) ? pull() : clearInterval(st.timer)), 1500);
+  pull();
+  paint();
+  return box;
+}
+
+async function varsPanel(env, profile) {
+  const prefix = `deploy:${workspace}:${env.key}:`;
+  const set = new Map((await Deploy.call('secrets.names', { prefix })).map((x) => [x.name.slice(prefix.length), x.updatedAt]));
+  const rows = (profile.variables || []).map((v) => {
+    const input = h('input', { class: 'input mono', type: 'password', placeholder: set.has(v.name) ? 'Replace the value' : 'Paste the value', 'aria-label': `Value of ${v.name}`, autocomplete: 'off', style: { maxWidth: '320px' } });
+    return h('div', { class: 'row' },
+      h('span', { class: 'mono', style: { minWidth: '200px' } }, v.name),
+      set.has(v.name) ? h('span', { class: 'pill g' }, `set · ${Deploy.ago(set.get(v.name))}`) : h('span', { class: `pill ${v.required ? 'a' : ''}` }, v.required ? 'not set' : 'not set · optional'),
+      input,
+      h('button', { class: 'btn small', onclick: (e) => act(e.target, async () => {
+        if (!input.value) return;
+        await Deploy.call('secrets.put', { name: prefix + v.name, value: input.value });
+        input.value = '';
+        toast(`${v.name} is set for ${env.name}`);
+        drawEnvs();
+      }) }, 'Save'),
+      set.has(v.name) ? h('button', { class: 'btn small danger', onclick: (e) => act(e.target, async () => { await Deploy.call('secrets.remove', { name: prefix + v.name }); drawEnvs(); }) }, 'Remove') : null);
+  });
+  return h('div', { class: 'stack', style: { gap: '6px' } },
+    rows.length ? rows : h('span', { class: 'muted small' }, 'The profile names no variables.'),
+    h('span', { class: 'src' }, 'Values are saved encrypted on this machine. Nobody reads them back here, and agents never see them; logs show them as ••••.'));
+}
+
+function envCard(env, profile) {
+  const busy = ['starting', 'deploying'].includes(env.status);
+  const actions = env.key === 'local'
+    ? [
+        env.status === 'stopped' || env.status === 'failed' || env.status === 'new'
+          ? h('button', { class: 'btn primary', onclick: (e) => act(e.target, async () => { e.target.textContent = 'Starting…'; await tool('deploy.local', { workspace, action: 'start' }); load(); }) }, 'Start')
+          : h('button', { class: 'btn', onclick: (e) => act(e.target, async () => { await tool('deploy.local', { workspace, action: 'restart' }); load(); }) }, 'Restart'),
+        env.status !== 'stopped' && env.status !== 'new' ? h('button', { class: 'btn', onclick: (e) => act(e.target, async () => { await tool('deploy.local', { workspace, action: 'stop' }); load(); }) }, 'Stop') : null,
+      ]
+    : [];
+  const fold = (what, label) => h('button', { class: 'btn small', 'aria-expanded': String(Boolean(open[`${what}:${env.key}`])), onclick: () => { open[`${what}:${env.key}`] = !open[`${what}:${env.key}`]; drawEnvs(); } }, label);
+  const card = h('div', { class: 'card stack', style: { gap: '10px' } },
+    h('div', { class: 'row' }, h('h2', { class: 'grow' }, env.name), Deploy.status(env.status || 'new')),
+    env.url ? h('div', { class: 'row small' }, h('a', { href: env.url, onclick: (e) => { e.preventDefault(); Deploy.open(env.url); } }, env.url.replace(/\/$/, '')), env.key === 'local' ? h('span', { class: 'muted' }, 'this machine, the folder as it is') : null) : h('div', { class: 'muted small' }, env.key === 'local' ? 'Runs the folder as it is, with hot reload.' : 'Not deployed yet.'),
+    env.status === 'failed' && env.lastError ? h('div', { class: 'error mono small', style: { whiteSpace: 'pre-wrap' } }, env.lastError) : null,
+    env.missing?.length ? h('div', { class: 'note small' }, `Not set: ${env.missing.join(', ')}`) : null,
+    h('div', { class: 'row' }, ...actions, fold('logs', 'Logs'), fold('vars', 'Variables')),
+  );
+  if (open[`logs:${env.key}`]) card.append(logPanel(env));
+  if (open[`vars:${env.key}`]) {
+    const slot = h('div');
+    card.append(slot);
+    varsPanel(env, profile).then((p) => slot.replaceWith(p));
+  }
+  void busy;
+  return card;
+}
+
+async function drawEnvs() {
+  const box = document.getElementById('envs');
+  const profile = detected?.saved;
+  if (!profile?.confirmed || editing) return box.replaceChildren();
+  envs = await tool('deploy.environments', { workspace });
+  box.replaceChildren(h('h3', {}, 'Environments'), h('div', { class: 'envs' }, envs.map((e) => envCard(e, profile))));
+}
+
 function draw() {
   const { draft, saved } = detected;
   const lead = document.getElementById('lead');
@@ -88,6 +174,7 @@ function draw() {
   }
   lead.textContent = saved ? 'Run it on this machine, and on servers you attach in Settings › Deployment providers.' : 'First, check how it runs.';
   box.replaceChildren(saved && !editing ? strip(saved) : form(saved ?? draft, Boolean(saved)));
+  drawEnvs().catch((e) => document.getElementById('envs').replaceChildren(h('div', { class: 'error' }, e.message)));
 }
 
 async function load() {
@@ -105,7 +192,9 @@ Deploy.start(({ context }) => {
   workspace = context.workspace;
   load();
 }, (c) => {
-  if (!editing && ['run_profiles'].includes(c.collection)) load();
+  if (editing) return;
+  if (c.collection === 'run_profiles') load();
+  else if (['environments', 'deployments'].includes(c.collection)) drawEnvs().catch(() => {});
 });
 </script>
 </body>

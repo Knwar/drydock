@@ -181,9 +181,17 @@ export const METHODS = {
   'tools.call': m(
     'granted',
     'Call a package tool. Runs tool.call.before filters. `call`: an id the caller picks, to follow the call’s tool.progress notifications (WebSocket) and to cancel it.',
-    z.object({ tool: z.string(), args: z.unknown().default({}), call: CallId.optional() }),
+    z.object({ tool: z.string(), args: z.unknown().default({}), call: CallId.optional(), parent: CallId.optional() }),
     z.object({ result: z.unknown() }),
   ),
+  'secrets.put': m(
+    'granted',
+    'For a package with a secret space: set a secret under <space>: from one of its views (the user is there), or in a tool call the user made (`call`). Write-only: nobody reads it back, the package included; its commands and requests use it as {{secret:<name>}}.',
+    z.object({ name: SecretName, value: z.string().min(1).max(100_000), call: CallId.optional() }),
+    z.object({ name: z.string() }),
+  ),
+  'secrets.remove': m('granted', 'For a package with a secret space: remove one of its secrets, as secrets.put.', z.object({ name: SecretName, call: CallId.optional() }), z.object({ removed: z.boolean() })),
+  'secrets.names': m('granted', 'For a package: the names of the secrets set under a prefix of its space (or of a package it requires), with when each was set. Never a value.', z.object({ prefix: z.string().min(1).max(160) }), z.array(z.object({ name: z.string(), updatedAt: z.string() }))),
   'tools.cancel': m('granted', 'Cancel a tool call in flight that you started (by its `call` id): its signal aborts and the commands it started stop.', z.object({ call: CallId }), z.object({ cancelled: z.boolean() })),
 
   'processes.start': m(

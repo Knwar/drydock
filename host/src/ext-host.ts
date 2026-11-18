@@ -39,6 +39,8 @@ export interface ToolCall {
   caller?: ToolCaller;
   /** who started it, as the server tells principals apart (only they may cancel it) */
   owner: string;
+  /** the call that made this one (a package calling another's tool), which it stops with */
+  parent?: string;
   cancelled: boolean;
   request: number;
 }
@@ -201,10 +203,10 @@ export class ExtensionHost implements Invoker {
    * Run one of a package's tools. `call` is the caller's id for it (one is made when not given);
    * `owner` names who started it, for cancelling.
    */
-  async tool(pkg: string, tool: string, args: unknown, caller?: ToolCaller, opts: { call?: string; owner?: string; timeoutMs?: number } = {}): Promise<unknown> {
+  async tool(pkg: string, tool: string, args: unknown, caller?: ToolCaller, opts: { call?: string; owner?: string; timeoutMs?: number; parent?: string } = {}): Promise<unknown> {
     const call = opts.call ?? `c${randomBytes(8).toString('hex')}`;
     if (this.calls.has(call)) throw new Error(`a call ${call} is already running`);
-    const entry: ToolCall = { pkg, tool, ...(caller ? { caller } : {}), owner: opts.owner ?? '', cancelled: false, request: -1 };
+    const entry: ToolCall = { pkg, tool, ...(caller ? { caller } : {}), owner: opts.owner ?? '', ...(opts.parent ? { parent: opts.parent } : {}), cancelled: false, request: -1 };
     this.calls.set(call, entry);
     try {
       await this.ready(pkg);
@@ -230,6 +232,8 @@ export class ExtensionHost implements Invoker {
     const c = this.calls.get(call);
     if (!c || c.cancelled) return false;
     c.cancelled = true;
+    // the calls it made go with it
+    for (const [id, child] of this.calls) if (child.parent === call) this.cancel(id);
     this.onCallEnd(call);
     void this.request('cancel', { call }).catch(() => {});
     setTimeout(() => {

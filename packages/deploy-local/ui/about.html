@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /><title>This machine</title>
+<style>body{margin:0;color:var(--text);font:13px/1.45 var(--font,system-ui,sans-serif)}p{margin:0;color:var(--muted)}</style></head>
+<body><p>Runs each workspace’s project from its folder, as it is, with hot reload, at its own <code>&lt;workspace&gt;.localhost</code> address. Nothing leaves this machine.</p>
+<script>addEventListener('message',(e)=>{if(e.source!==parent||!e.data||e.data.drydock!=='init')return;for(const[k,v]of Object.entries(e.data.theme||{}))if(v)document.documentElement.style.setProperty(`--${k}`,v);parent.postMessage({drydock:'height',px:document.documentElement.scrollHeight+4},'*')});</script>
+</body></html>

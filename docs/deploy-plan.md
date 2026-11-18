@@ -410,8 +410,8 @@ A "Where keys come from" card at the top of Settings › Deployment providers. A
 - Verify: each fixture gives the expected profile and source lines; Pikachat says "a mobile app".
 
 ### D3. Local (`deploy-local`)
-- [ ] Start, stop, restart, status, logs, health for node, python, compose, container profiles; free port; preview address; variables from the store.
-- [ ] The Local card on the Deploy page; Overview's Ship step shows Local.
+- [x] Start, stop, restart, status, logs, health for node, python, compose, container profiles; free port; preview address; variables from the store. (`packages/deploy-local`; static sites are served by its own small server. Variables are write-only secrets in deploy's space, given to the process as `{{secret:…}}` and shown as •••• in its output.)
+- [x] The Local card on the Deploy page. (Overview's Ship step is left as it is: the Deploy place and the Deployment centre show Local instead.)
 - Verify: a Next.js fixture runs at `<ws>.localhost:7800`, shows its logs, its check goes Live, Stop stops it, a crash shows Failed with the log line.
 
 ### D4. The deploy engine and the centre (with a fake provider)

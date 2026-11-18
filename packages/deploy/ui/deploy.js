@@ -92,5 +92,6 @@
     return h('span', { class: `pill ${c}` }, h('span', { class: `dot ${c}` }), word);
   };
   const navigate = (page, params = []) => parent.postMessage({ drydock: 'navigate', page, params }, '*');
-  window.Deploy = { call, tool, act, h, ago, dur, toast, status, navigate, start(init, changed) { onInit = init; onChanged = changed || (() => {}); } };
+  const open = (url) => parent.postMessage({ drydock: 'open', url }, '*');
+  window.Deploy = { call, tool, act, h, ago, dur, toast, status, navigate, open, start(init, changed) { onInit = init; onChanged = changed || (() => {}); } };
 })();
