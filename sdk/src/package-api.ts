@@ -52,6 +52,8 @@ export interface HostApi extends ReadApi {
     remove(name: string): Promise<boolean>;
     names(prefix: string): Promise<{ name: string; updatedAt: string }[]>;
   };
+  /** An HTTP request the daemon makes with this package's keys filled in ({{secret:<name>}}, or an auth it signs with), to the domains it lists. Keys show as •••• in the answer. */
+  request(input: Params<'net.request'>): Promise<Result<'net.request'>>;
   /** A workspace's files, read-only (capability processes): never a file that holds keys. */
   files: {
     list(workspace: string, path?: string): Promise<Result<'workspaces.files'>>;
@@ -99,6 +101,8 @@ export interface ToolCaller {
   pm?: boolean;
   /** an agent: the agent option its session runs on (an engine and sign-in) */
   option?: string;
+  /** the user: whether they proved they are there with a passkey for this call (verified), didn't (none), or have none set up (not-set-up: fall back to the name typed) */
+  presence?: 'verified' | 'none' | 'not-set-up';
 }
 
 type FilterPoint = { [P in HookPoint]: P extends `${string}.before` | 'agent.select' ? P : never }[HookPoint];

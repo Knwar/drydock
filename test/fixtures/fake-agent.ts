@@ -362,6 +362,9 @@ agent({ name: 'fake' })
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: r.outcome.outcome === 'selected' && r.outcome.optionId === 'allow' ? 'completed' : 'failed' } });
       await say(`\nPermission: ${r.outcome.outcome === 'selected' ? r.outcome.optionId : 'cancelled'}`);
     }
+    // say-env: <NAME>: whether the agent's environment has it (keys' variables must not be there)
+    const envName = /say-env: ([A-Za-z_]+)/.exec(said)?.[1];
+    if (envName) await say(`\nEnv ${envName}: ${process.env[envName] === undefined ? 'unset' : 'set'}`);
     // run-command: <a shell command, to the end of the line>: ask to run it, as Claude Code does
     const command = /run-command: (.+)/.exec(said)?.[1];
     if (command) {

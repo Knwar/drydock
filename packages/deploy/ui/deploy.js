@@ -17,7 +17,14 @@
     return showModal.call(this);
   };
   const pending = new Map();
+  const asked = new Map();
   let next = 1;
+  /** Ask the shell for something only it can do (a passkey). */
+  const ask = (kind, extra = {}) => {
+    const id = next++;
+    parent.postMessage({ drydock: kind, id, ...extra }, '*');
+    return new Promise((resolve, reject) => asked.set(id, { resolve, reject }));
+  };
   let onInit = () => {};
   let onChanged = () => {};
   let timer = null;
@@ -45,6 +52,11 @@
         err.data = m.error.data;
         p.reject(err);
       }
+    } else if (m.drydock === 'presence' || m.drydock === 'passkey') {
+      const p = asked.get(m.id);
+      if (!p) return;
+      asked.delete(m.id);
+      m.error ? p.reject(new Error(m.error)) : p.resolve(m.drydock === 'presence' ? m.token : true);
     } else if (m.drydock === 'changed') {
       clearTimeout(timer);
       timer = setTimeout(() => onChanged(m.change || {}), 150);
@@ -93,6 +105,11 @@
     toastTimer = setTimeout(() => (t.hidden = true), bad ? 6000 : 3000);
   };
   const tool = async (name, args = {}, callId) => (await call('tools.call', { tool: name, args, ...(callId ? { call: callId } : {}) })).result;
+  /** A protected action: the user proves they are there with their passkey first (when one is set up), then the tool. */
+  const guarded = async (name, args = {}, callId) => {
+    const presence = await ask('presence');
+    return (await call('tools.call', { tool: name, args, ...(callId ? { call: callId } : {}), ...(presence ? { presence } : {}) })).result;
+  };
   /** Run a tool from a button: busy while it runs, its error as a toast. */
   const act = async (btn, fn) => {
     if (btn) btn.disabled = true;
@@ -113,5 +130,5 @@
   };
   const navigate = (page, params = []) => parent.postMessage({ drydock: 'navigate', page, params }, '*');
   const open = (url) => parent.postMessage({ drydock: 'open', url }, '*');
-  window.Deploy = { call, tool, act, h, ago, dur, toast, status, navigate, open, start(init, changed) { onInit = init; onChanged = changed || (() => {}); } };
+  window.Deploy = { call, tool, guarded, ask, act, h, ago, dur, toast, status, navigate, open, start(init, changed) { onInit = init; onChanged = changed || (() => {}); } };
 })();

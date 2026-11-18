@@ -31,6 +31,16 @@ import { newId } from './files.js';
 import type { HookBus } from './hook-bus.js';
 import { keyName } from './providers.js';
 import type { Secrets } from './secrets.js';
+
+/**
+ * What an agent's environment never holds (docs/deploy-plan.md 11.3 L5): the
+ * user's ssh-agent (an agent could reach a deploy server with it) and the
+ * password managers' sessions and tokens.
+ */
+export const AGENT_DROPS = ['SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'BW_SESSION', 'BWS_ACCESS_TOKEN', 'OP_SERVICE_ACCOUNT_TOKEN', 'OP_CONNECT_TOKEN', 'DRYDOCK_SECRETS_KEY'];
+export function dropKeys(env: Record<string, string | undefined>): void {
+  for (const k of Object.keys(env)) if (AGENT_DROPS.includes(k) || k.startsWith('OP_SESSION_')) delete env[k];
+}
 import type { Store } from './store.js';
 
 const BIN = join(import.meta.dirname, '..', '..', 'bin', 'drydock.js');
@@ -469,6 +479,7 @@ export class Agents {
       delete env.ANTHROPIC_AUTH_TOKEN;
       delete env.OPENAI_API_KEY;
       delete env.DRYDOCK_TOKEN;
+      dropKeys(env);
       cached = { at: Date.now(), value: o.agent === 'codex' ? await codexPlanUsage(cliPath!, env) : await claudePlanUsage(cliPath, env) };
       this.plans.set(o.id, cached);
     }
@@ -583,6 +594,7 @@ export class Agents {
     const env: NodeJS.ProcessEnv = { ...this.d.env };
     for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
     delete env.DRYDOCK_TOKEN;
+    dropKeys(env);
     const proc = spawn(launch.command, launch.args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     proc.stderr!.on('data', (b) => (stderr = (stderr + b).slice(-4000)));
@@ -789,6 +801,7 @@ export class Agents {
     const env: NodeJS.ProcessEnv = { ...this.d.env };
     for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
     delete env.DRYDOCK_TOKEN;
+    dropKeys(env);
     const cwd = join(this.d.store.lib.data, 'probe');
     mkdirSync(cwd, { recursive: true });
     const proc = spawn(launch.command, launch.args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] });

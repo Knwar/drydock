@@ -82,7 +82,7 @@ An iframe view is sandboxed with an opaque origin, so it cannot reach the API or
 | frame → shell | `{ drydock: 'call', id, method, params }`: any API method, run with the package's grant |
 | shell → frame | `{ drydock: 'result', id, result }` or `{ drydock: 'error', id, error }` |
 | shell → frame | `{ drydock: 'changed', change }` when anything changes; reload what you show |
-| frame → shell | `{ drydock: 'navigate', page, params }`, `{ drydock: 'open', url }` (an http or https address, in a new tab), `{ drydock: 'height', px }`, and `{ drydock: 'newWorkspace', draft: { name, description, context }, then: { tool, args } }` (opens the new-workspace form filled in; once the user starts it, the tool is called with `workspace` added) |
+| frame → shell | `{ drydock: 'navigate', page, params }`, `{ drydock: 'open', url }` (an http or https address, in a new tab), `{ drydock: 'presence', id }` (the user proves they are there with their passkey; the shell answers `{ drydock: 'presence', id, token }`, null when none is set up, for `tools.call`'s `presence`), `{ drydock: 'passkey', id, name }` (add a passkey), `{ drydock: 'height', px }`, and `{ drydock: 'newWorkspace', draft: { name, description, context }, then: { tool, args } }` (opens the new-workspace form filled in; once the user starts it, the tool is called with `workspace` added) |
 
 `packages/board/ui/board.html` is a complete example.
 

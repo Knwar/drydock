@@ -54,7 +54,7 @@ export interface ProcessDeps {
   /** a tool call in flight: its package, and whether the user made it */
   callOf(call: string): { pkg: string; user: boolean } | null;
   /** a secret's value, when `pkg` may use it ({{secret:<name>}}), else null; undefined when it isn't set */
-  secret(pkg: string, name: string): string | null | undefined;
+  secret(pkg: string, name: string): Promise<string | null | undefined>;
   home: string;
   env: NodeJS.ProcessEnv;
   log: (msg: string, data?: object) => void;
@@ -100,7 +100,7 @@ export class Processes {
 
   constructor(private d: ProcessDeps) {}
 
-  start(pkg: string, input: StartInput): { id: string } {
+  async start(pkg: string, input: StartInput): Promise<{ id: string }> {
     const folder = this.d.folderOf(input.workspace);
     if (!folder) throw new ProcessError('not-found', `the workspace ${input.workspace} has no folder on this machine`);
     let root: string;
@@ -126,18 +126,22 @@ export class Processes {
     // secrets go in as {{secret:<name>}} in env and stdin, never on the command line (it shows in the process list)
     if (input.command.some((w) => w.includes('{{secret:'))) throw new ProcessError('invalid', 'secrets go in env or stdin, never on the command line');
     const used: string[] = [];
-    const fill = (text: string) =>
-      text.replace(SECRET_REF, (_m, name: string) => {
-        const v = this.d.secret(pkg, name);
+    const fill = async (text: string) => {
+      let out = text;
+      for (const [, name] of text.matchAll(SECRET_REF)) {
+        const v = await this.d.secret(pkg, name);
         if (v === null) throw new ProcessError('forbidden', `${name} is not in a secret space of ${pkg}'s`);
         if (v === undefined) throw new ProcessError('invalid', `the secret ${name} is not set`);
         used.push(v);
-        return v;
-      });
+        out = out.split(`{{secret:${name}}}`).join(v);
+      }
+      return out;
+    };
     const env: Record<string, string> = {};
     for (const k of BASE_ENV) if (this.d.env[k] !== undefined) env[k] = this.d.env[k]!;
-    for (const [k, v] of Object.entries(input.env)) env[k] = fill(v);
-    const stdin = input.stdin === undefined ? undefined : fill(input.stdin);
+    for (const [k, v] of Object.entries(input.env)) env[k] = await fill(v);
+    const stdin = input.stdin === undefined ? undefined : await fill(input.stdin);
+    if ([...this.procs.values()].filter((p) => p.pkg === pkg && !p.exit).length >= MAX_RUNNING) throw new ProcessError('busy', `${pkg} already runs ${MAX_RUNNING} processes`);
     const child = spawn(input.command[0], input.command.slice(1), { cwd, env, detached: true, stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     let done!: () => void;
     const p: Proc = {

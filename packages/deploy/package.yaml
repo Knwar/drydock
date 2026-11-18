@@ -79,6 +79,19 @@ tools:
     ask: false
     timeout_s: 60
     description: "One environment: what is live, its releases, its deployments, variables missing."
+  - name: deploy.connections
+    ask: false
+    description: The attached accounts and servers, the environments using each, and their last check. Never a key.
+  - name: deploy.add_connection
+    description: "Attach an account or server of a provider (the user only, in Settings › Deployment providers)."
+  - name: deploy.update_connection
+    description: Change a connection's label, values, how its key is held, or which workspaces may use it (the user only).
+  - name: deploy.remove_connection
+    description: Detach a connection no environment uses (the user only); its keys go with it.
+  - name: deploy.check_connection
+    ask: false
+    timeout_s: 90
+    description: Ask the provider whether a connection works, what it may do and what's missing.
   - name: deploy.overview
     ask: false
     timeout_s: 120
@@ -117,6 +130,11 @@ ui:
     id: env
     label: Environment
     view: { kind: iframe, source: ui/env.html }
+  - slot: shell.settings
+    id: providers
+    label: Deployment providers
+    order: 40
+    view: { kind: iframe, source: ui/providers.html }
   - slot: workspace.tabs
     id: deploy
     label: Deploy

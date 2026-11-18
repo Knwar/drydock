@@ -30,6 +30,9 @@ import { Workspaces } from './workspaces.js';
 import { Pm } from './pm.js';
 import { Processes } from './processes.js';
 import { Previews } from './previews.js';
+import { Net } from './net.js';
+import { Passwords } from './passwords.js';
+import { Presence } from './presence.js';
 import { currentLibrary, drydockHome, readConfig, setupLibrary, writeConfig } from './library.js';
 
 export const DEFAULT_PORT = 7800;
@@ -147,18 +150,26 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       const c = ext.callOf(call);
       return c ? { pkg: c.pkg, user: c.caller?.kind === 'user' || c.caller?.kind === 'local' } : null;
     },
-    secret: (pkg, name) => {
-      if (!spacesOf(pkg, services).some((sp) => name.startsWith(`${sp}:`))) return null;
-      return secrets.get(name) ?? undefined;
-    },
+    secret: (pkg, name) => keyFor(pkg, name),
     home: env.HOME ?? homedir(),
     env,
     log,
   });
   ext.onCallEnd = (call) => processes.endCall(call);
+  // where keys come from: the store, or a password manager the stored reference names
+  const passwords = new Passwords({ secrets, env, log });
+  async function keyFor(pkg: string, name: string): Promise<string | null | undefined> {
+    if (!spacesOf(pkg, services).some((sp) => name.startsWith(`${sp}:`))) return null;
+    const v = secrets.get(name);
+    if (v === null) return undefined;
+    return v.startsWith('ref:') ? passwords.resolve(v.slice(4)) : v;
+  }
+  // passkeys: the user's own app is where they are asked for
+  const presence = new Presence(join(drydockHome(env), 'passkeys.json'), () => new Set([port, opts.webPort].filter(Boolean).flatMap((p) => [`http://localhost:${p}`, `http://127.0.0.1:${p}`])));
+  const net = new Net({ secret: keyFor, domains: (pkg) => packages.active(pkg)?.manifest.capabilities.domains ?? [] });
   let port = 0;
   const previews = new Previews(() => ({ daemon: port, web: opts.webPort }), log);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();
@@ -215,6 +226,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         backup.stop();
         agents.stopAll();
         await processes.stopAll();
+        passwords.lock();
         watcher?.stop();
         ext.stop();
         await server.close();

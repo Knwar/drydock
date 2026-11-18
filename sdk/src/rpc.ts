@@ -181,9 +181,38 @@ export const METHODS = {
   'tools.call': m(
     'granted',
     'Call a package tool. Runs tool.call.before filters. `call`: an id the caller picks, to follow the call’s tool.progress notifications (WebSocket) and to cancel it.',
-    z.object({ tool: z.string(), args: z.unknown().default({}), call: CallId.optional(), parent: CallId.optional() }),
+    z.object({ tool: z.string(), args: z.unknown().default({}), call: CallId.optional(), parent: CallId.optional(), presence: z.string().max(200).optional() }),
     z.object({ result: z.unknown() }),
   ),
+  'net.request': m(
+    'granted',
+    'For a package: an HTTP request the daemon makes for it, filling in its keys ({{secret:<name>}} in headers or body, or auth: aws4 signing, a google service account) without the package reading them, only to the domains its manifest lists (capabilities.domains), over https (http only to this machine). Every key used shows as •••• in the answer.',
+    z.object({
+      method: z.string().regex(/^[A-Z]+$/).default('GET'),
+      url: z.string().url().max(8000),
+      headers: z.record(z.string(), z.string().max(100_000)).default({}),
+      body: z.string().max(20_000_000).optional(),
+      auth: z
+        .discriminatedUnion('kind', [
+          z.object({ kind: z.literal('aws4'), accessKey: SecretName, secretKey: SecretName, sessionToken: SecretName.optional(), region: z.string().regex(/^[a-z0-9-]+$/), service: z.string().regex(/^[a-z0-9-]+$/) }),
+          z.object({ kind: z.literal('google'), key: SecretName, scopes: z.array(z.string().url()).min(1) }),
+        ])
+        .optional(),
+      timeoutMs: z.number().int().min(1000).max(600_000).default(60_000),
+    }),
+    z.object({ status: z.number().int(), headers: z.record(z.string(), z.string()), body: z.string() }),
+  ),
+  'passwords.status': m('granted', 'The user (in the shell or a package’s view): which password managers are installed, connected, and whether Bitwarden is unlocked.', z.object({}).default({}), z.object({ bitwarden: z.object({ installed: z.boolean(), unlocked: z.boolean(), locksAt: z.string().nullable() }), bws: z.object({ installed: z.boolean(), connected: z.boolean() }), onepassword: z.object({ installed: z.boolean(), connected: z.boolean() }) })),
+  'passwords.unlock': m('granted', 'The user: unlock Bitwarden with the master password (passed to bw only, never stored or logged), or a session key from `bw unlock --raw` run in their own terminal. It locks again after 15 idle minutes and when the daemon stops.', z.object({ password: z.string().max(1000).optional(), session: z.string().max(1000).optional() }), z.object({ unlocked: z.literal(true) })),
+  'passwords.lock': m('granted', 'The user: lock Bitwarden now.', z.object({}).default({}), z.object({ locked: z.literal(true) })),
+  'passwords.connect': m('granted', 'The user: set (or with null, remove) the access token of a Bitwarden Secrets Manager machine account, or of a 1Password service account. Stored encrypted, write-only.', z.object({ manager: z.enum(['bws', 'onepassword']), token: z.string().max(10_000).nullable() }), z.object({ connected: z.boolean() })),
+  'passwords.check': m('granted', 'The user: whether a reference (bw://, bws://, op://) can be read now, and what it names, never its value.', z.object({ reference: z.string().max(1000) }), z.object({ found: z.boolean(), name: z.string().optional(), problem: z.string().optional() })),
+  'presence.list': m('granted', 'The user: the passkeys set up for protected actions (names and when, never keys).', z.object({}).default({}), z.array(z.object({ id: z.string(), name: z.string(), createdAt: z.string(), rpId: z.string() }))),
+  'presence.registerBegin': m('granted', 'The user, in Drydock’s own app: start adding a passkey (the options for navigator.credentials.create).', z.object({ origin: z.string().url() }), z.record(z.string(), z.unknown())),
+  'presence.registerFinish': m('granted', 'The user: the browser’s answer to registerBegin, checked and kept (the public key only).', z.object({ clientDataJSON: z.string().max(20_000), attestationObject: z.string().max(100_000), name: z.string().max(80).default('Passkey') }), z.object({ id: z.string() })),
+  'presence.remove': m('granted', 'The user: remove a passkey.', z.object({ id: z.string() }), z.object({ removed: z.boolean() })),
+  'presence.verifyBegin': m('granted', 'The user, in Drydock’s own app: start a presence check (the options for navigator.credentials.get).', z.object({ origin: z.string().url() }), z.record(z.string(), z.unknown())),
+  'presence.verifyFinish': m('granted', 'The user: the browser’s answer to verifyBegin. When it checks out, a token that lets one protected action through in the next five minutes (tools.call presence).', z.object({ id: z.string().max(2000), clientDataJSON: z.string().max(20_000), authenticatorData: z.string().max(20_000), signature: z.string().max(20_000) }), z.object({ token: z.string(), until: z.string() })),
   'tools.running': m('granted', 'Whether a tool call is still running (for a package: one of its own tools’ calls), e.g. to tell a deploy that was cut off by a restart from one under way.', z.object({ call: CallId }), z.object({ running: z.boolean() })),
   'secrets.put': m(
     'granted',

@@ -10,8 +10,9 @@
 // release, status); the engine keeps the record, the log and the order.
 import { savedProfile } from './profiles.js';
 import { probe, variablesFor } from './envs.js';
-import { fail, isUser, now, scopeOf, workspaceOf } from './util.js';
+import { confirmProtected, fail, isUser, now, scopeOf, workspaceOf } from './util.js';
 import { buildImage } from './image.js';
+import { forProvider } from './connections.js';
 
 export const ACTIVE = ['queued', 'preparing', 'building', 'pushing', 'releasing', 'verifying'];
 export const STEPS = ['preparing', 'building', 'pushing', 'releasing', 'verifying'] as const;
@@ -47,7 +48,7 @@ export async function connectionOf(ctx: any, env: any): Promise<any> {
   if (!env.connection) return null;
   const c = await ctx.host.get('deploy_connections', env.connection);
   if (!c) fail(`${env.name}'s connection is gone: pick another in its settings`);
-  return { id: c.id, ...c.props };
+  return forProvider({ id: c.id, ...c.props });
 }
 
 /** What a provider is told about an environment. */
@@ -157,7 +158,7 @@ export async function deploy(args: any, ctx: any, kind: 'deploy' | 'rollback' | 
   const env = await envOf(ctx, w.id, args?.env);
   if (env.key === 'local') fail('Local runs the folder as it is: start it from its card');
   if (!isUser(ctx)) fail('only you deploy to a server: agents may propose a deploy (deploy.propose)');
-  if (env.protected && String(args?.confirm ?? '').trim().toLowerCase() !== String(env.name).toLowerCase()) fail(`${env.name} is protected: type its name to deploy`);
+  if (env.protected) confirmProtected(ctx, env.name, args?.confirm, kind === 'rollback' ? 'roll it back' : 'deploy');
   const profile = await savedProfile(ctx, w.id);
   if (!profile?.confirmed) fail('confirm how the project runs first (Deploy › Set up deploy)');
   const connection = await connectionOf(ctx, env);

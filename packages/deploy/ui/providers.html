@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Deployment providers</title>
+<link rel="stylesheet" href="deploy.css" />
+</head>
+<body>
+<main class="page" id="page" aria-busy="true">
+  <p class="muted small" style="margin: 0">Where your workspaces’ projects can run. Each provider asks only for what it needs.</p>
+  <div class="card row" role="note" style="border-color: var(--g-fg); padding: 10px 14px">
+    <span aria-hidden="true">🔒</span>
+    <span class="grow small"><b>Agents can see that a key is set and whether it works, never what it is.</b> Drydock uses keys for providers without handing them to anything, and changes to protected things ask for your passkey.</span>
+  </div>
+  <div class="note small" id="sandbox">Agents on this machine run as you and aren’t sandboxed yet: a script one writes can reach what you can. Drydock’s command guard stops the usual ways in, but it reads commands, it isn’t a wall. Running Drydock in Docker keeps agents in containers that hold no keys.</div>
+  <section id="managers"></section>
+  <section id="passkeys"></section>
+  <section id="providers"></section>
+</main>
+<script src="deploy.js"></script>
+<script>
+const { h, tool, call, act, toast, ago } = Deploy;
+const KNOWN = [['deploy-ssh', 'SSH servers'], ['deploy-digitalocean', 'DigitalOcean'], ['deploy-aws', 'AWS'], ['deploy-gcp', 'Google Cloud']];
+let connecting = null; // the provider whose Connect form is open
+
+async function managers() {
+  const st = await call('passwords.status');
+  const pw = h('input', { class: 'input', type: 'password', autocomplete: 'off', placeholder: 'Master password', 'aria-label': 'Bitwarden master password', style: { maxWidth: '240px' } });
+  const sess = h('input', { class: 'input mono', type: 'password', autocomplete: 'off', placeholder: 'or a session from bw unlock --raw', 'aria-label': 'Bitwarden session key', style: { maxWidth: '260px' } });
+  const bwsToken = h('input', { class: 'input mono', type: 'password', autocomplete: 'off', placeholder: 'Machine account access token', 'aria-label': 'Bitwarden Secrets Manager access token', style: { maxWidth: '320px' } });
+  const opToken = h('input', { class: 'input mono', type: 'password', autocomplete: 'off', placeholder: 'Service account token (for Docker)', 'aria-label': '1Password service account token', style: { maxWidth: '320px' } });
+  const row = (name, status, ...rest) => h('div', { class: 'row', style: { padding: '8px 0', borderTop: '1px solid var(--line)' } }, h('b', { style: { minWidth: '210px' } }, name), status, ...rest);
+  const missing = (cmd, how) => h('span', { class: 'small muted' }, `Install the ${cmd} command (${how}) to use it.`);
+  return [h('h3', {}, 'Where keys come from'), h('div', { class: 'card' },
+    h('p', { class: 'small muted', style: { margin: '0 0 6px' } }, 'Keep keys in your password manager: Drydock saves only a reference (bw://…, bws://…, op://…) and reads the value when a deploy uses it.'),
+    row('Bitwarden', st.bitwarden.unlocked ? h('span', { class: 'pill g' }, `Unlocked · locks at ${new Date(st.bitwarden.locksAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`) : h('span', { class: 'pill' }, st.bitwarden.installed ? 'Locked' : 'Not installed'),
+      !st.bitwarden.installed ? missing('bw', 'npm install -g @bitwarden/cli; then bw login in a terminal')
+        : st.bitwarden.unlocked ? h('button', { class: 'btn small', onclick: (e) => act(e.target, async () => { await call('passwords.lock'); draw(); }) }, 'Lock now')
+        : [pw, h('button', { class: 'btn small', onclick: (e) => act(e.target, async () => { await call('passwords.unlock', { password: pw.value }); pw.value = ''; toast('Bitwarden is unlocked'); draw(); }) }, 'Unlock'), sess, h('button', { class: 'btn small', onclick: (e) => act(e.target, async () => { await call('passwords.unlock', { session: sess.value }); sess.value = ''; draw(); }) }, 'Use it')],
+      !st.bitwarden.unlocked && st.bitwarden.installed ? h('div', { class: 'src', style: { flexBasis: '100%' } }, 'This is the only place Drydock takes your master password: it goes to bw and nowhere else, never stored. Or unlock in your own terminal and paste the session. It locks again after 15 minutes unused.') : null),
+    row('Bitwarden Secrets Manager', h('span', { class: `pill ${st.bws.connected ? 'g' : ''}` }, st.bws.connected ? 'Connected' : st.bws.installed ? 'Not connected' : 'Not installed'), h('span', { class: 'pill b' }, 'Recommended for deploys'),
+      !st.bws.installed ? missing('bws', 'from bitwarden.com/help/secrets-manager-cli') : st.bws.connected ? h('button', { class: 'btn small danger', onclick: (e) => act(e.target, async () => { await call('passwords.connect', { manager: 'bws', token: null }); draw(); }) }, 'Disconnect') : [bwsToken, h('button', { class: 'btn small', onclick: (e) => act(e.target, async () => { await call('passwords.connect', { manager: 'bws', token: bwsToken.value }); bwsToken.value = ''; draw(); }) }, 'Connect')],
+      st.bws.installed && !st.bws.connected ? h('div', { class: 'src', style: { flexBasis: '100%' } }, 'Make a machine account with read-only access to one project, with an expiry. One key to guard instead of many, and it can only read that project.') : null),
+    row('1Password', h('span', { class: `pill ${st.onepassword.installed ? 'g' : ''}` }, st.onepassword.installed ? (st.onepassword.connected ? 'Service account connected' : 'Through the 1Password app') : 'Not installed'),
+      !st.onepassword.installed ? missing('op', '1Password CLI, with the app’s CLI integration on') : st.onepassword.connected ? h('button', { class: 'btn small danger', onclick: (e) => act(e.target, async () => { await call('passwords.connect', { manager: 'onepassword', token: null }); draw(); }) }, 'Disconnect') : [opToken, h('button', { class: 'btn small', onclick: (e) => act(e.target, async () => { await call('passwords.connect', { manager: 'onepassword', token: opToken.value }); opToken.value = ''; draw(); }) }, 'Connect')],
+      st.onepassword.installed ? h('div', { class: 'src', style: { flexBasis: '100%' } }, 'On this machine, op asks the 1Password app, with Touch ID, each time. In Docker there is no app: a service account for one vault, read-only.') : null))];
+}
+
+async function passkeys() {
+  const list = await call('presence.list');
+  const name = h('input', { class: 'input', placeholder: 'This Mac’s Touch ID', 'aria-label': 'Passkey name', style: { maxWidth: '240px' } });
+  return [h('h3', {}, 'Passkey'), h('div', { class: 'card stack' },
+    h('p', { class: 'small muted', style: { margin: 0 } }, 'Deploying to a protected environment (Production), rolling it back, stopping or destroying it, and attaching an account ask for your passkey: Touch ID, Face ID, a security key, or one kept in Bitwarden or 1Password. Someone with only Drydock’s token can’t do them. Passkeys work at localhost or over https, not at 127.0.0.1. Without one, you type the environment’s name instead.'),
+    list.length ? list.map((p) => h('div', { class: 'row' }, h('span', { class: 'pill g' }, '✓'), h('b', {}, p.name), h('span', { class: 'small muted' }, `${p.rpId} · added ${ago(p.createdAt)}`), h('button', { class: 'btn small danger', onclick: (e) => act(e.target, async () => { await call('presence.remove', { id: p.id }); draw(); }) }, 'Remove'))) : null,
+    h('div', { class: 'row' }, name, h('button', { class: 'btn', onclick: (e) => act(e.target, async () => { await Deploy.ask('passkey', { name: name.value || 'Passkey' }); toast('Passkey added'); draw(); }) }, list.length ? 'Add another passkey' : 'Add a passkey')))];
+}
+
+function connectForm(p) {
+  const held = p.heldBy?.length ? p.heldBy : [{ value: 'stored', label: 'Stored here', note: 'Encrypted on this machine, never shown again.' }];
+  let heldBy = held[0].value;
+  const label = h('input', { class: 'input', placeholder: p.labelHint || 'Personal', 'aria-label': 'Name' });
+  const inputs = {};
+  const fieldsBox = h('div', { class: 'grid2' });
+  const drawFields = () => fieldsBox.replaceChildren(h('label', { class: 'f' }, 'Name', label), ...(p.fields || []).filter((f) => !f.when || f.when.includes(heldBy)).map((f) => {
+    const el = f.kind === 'select' ? h('select', { class: 'input' }, (f.options || []).map((o) => h('option', { value: o.value ?? o }, o.label ?? o))) : f.secret && heldBy !== 'reference' ? h('textarea', { class: 'input mono', placeholder: f.placeholder || 'Paste it here: saved encrypted, never shown again', autocomplete: 'off', style: { WebkitTextSecurity: 'disc', minHeight: f.multiline ? '80px' : '34px' } }) : h('input', { class: `input${f.mono === false ? '' : ' mono'}`, placeholder: f.secret ? 'bw://<item>/<field>, bws://<secret id> or op://<vault>/<item>/<field>' : f.placeholder || '', value: f.default ?? '' });
+    inputs[f.name] = el;
+    return h('label', { class: 'f' }, f.label, el, f.hint ? h('span', { class: 'src' }, f.hint) : null);
+  }));
+  const radios = h('fieldset', { style: { border: 0, margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '6px' } }, h('legend', { class: 'small muted', style: { marginBottom: '6px' } }, 'How Drydock holds the key'),
+    held.map((x, i) => h('label', { class: 'row card', style: { padding: '8px 10px', cursor: 'pointer' } }, h('input', { type: 'radio', name: `held-${p.package}`, checked: i === 0, onchange: () => { heldBy = x.value; drawFields(); } }), h('span', { class: 'grow' }, h('b', {}, x.label), i === 0 ? h('span', { class: 'pill g', style: { marginLeft: '6px' } }, 'Safest') : null, h('br'), h('span', { class: 'small muted' }, x.note || '')))));
+  drawFields();
+  const result = h('div');
+  const save = h('button', { class: 'btn primary', onclick: (e) => act(e.target, async () => {
+    const values = {};
+    const secrets = {};
+    for (const f of p.fields || []) {
+      if (f.when && !f.when.includes(heldBy)) continue;
+      const v = inputs[f.name]?.value?.trim();
+      if (!v) continue;
+      if (f.secret) secrets[f.name] = heldBy === 'reference' ? `ref:${v}` : v;
+      else values[f.name] = v;
+    }
+    const c = await Deploy.guarded('deploy.add_connection', { provider: p.package, label: label.value || p.labelHint || p.label, values, heldBy, ...(heldBy === 'reference' ? { reference: true } : {}) });
+    for (const [k, v] of Object.entries(secrets)) await call('secrets.put', { name: `${c.secretPrefix}${k}`, value: v });
+    const check = await tool('deploy.check_connection', { id: c.id });
+    result.replaceChildren(check.ok ? h('div', { class: 'note', style: { color: 'var(--g-fg)', background: 'var(--g-bg)' } }, `It works${check.account ? `: ${check.account}` : ''}.`) : h('div', { class: 'error' }, `Attached, but the check found: ${check.problems.join('; ')}`));
+    connecting = null;
+    setTimeout(draw, check.ok ? 800 : 3000);
+  }) }, p.connectLabel || 'Connect and check');
+  const copy = (text) => h('button', { class: 'btn small', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { pre.focus(); getSelection().selectAllChildren(pre); toast('Selected: copy it with ⌘C'); } } }, 'Copy');
+  const pre = p.permissions ? h('pre', { class: 'log', tabindex: '0', style: { maxHeight: '220px', margin: 0 } }, p.permissions.text) : null;
+  return h('div', { class: 'grid2', style: { gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', marginTop: '10px' } },
+    h('div', { class: 'stack' }, radios, fieldsBox, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { connecting = null; draw(); } }, 'Cancel'), save), result),
+    p.permissions ? h('div', { class: 'stack', style: { gap: '8px' } }, h('div', { class: 'small' }, h('b', {}, p.permissions.title), p.permissions.note ? ` ${p.permissions.note}` : ''), pre, h('div', { class: 'row' }, copy(p.permissions.text), p.permissions.help ? h('a', { href: p.permissions.help.url, class: 'small', onclick: (e) => { e.preventDefault(); Deploy.open(p.permissions.help.url); } }, `${p.permissions.help.label} ›`) : null)) : null);
+}
+
+async function providers() {
+  const list = await tool('deploy.providers');
+  const conns = await tool('deploy.connections');
+  const cards = list.map((p) => {
+    const mine = conns.filter((c) => c.provider === p.package);
+    return h('section', { class: 'card', 'aria-label': p.label },
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, h('b', {}, p.label), h('div', { class: 'small muted' }, p.summary || '')),
+        p.error ? h('span', { class: 'pill r' }, p.error) : null,
+        p.connection && connecting !== p.package ? h('button', { class: 'btn', onclick: () => { connecting = p.package; draw(); } }, mine.length ? '+ Connect another' : 'Connect') : null),
+      mine.map((c) => h('div', { class: 'row', style: { padding: '10px 0 0', marginTop: '10px', borderTop: '1px solid var(--line)' } },
+        h('b', { class: 'small' }, c.label),
+        c.lastCheck ? h('span', { class: `pill ${c.lastCheck.ok ? 'g' : 'r'}` }, c.lastCheck.ok ? `✓ checked ${ago(c.lastCheck.at)}` : `✕ ${c.lastCheck.problems[0] || 'failing'}`) : h('span', { class: 'pill' }, 'not checked'),
+        h('span', { class: `pill ${c.heldBy === 'stored' && !c.expires ? 'a' : ''}` }, { agent: 'Held by your ssh-agent · nothing stored', 'sign-in': 'Your sign-in · renews hourly', reference: 'From your password manager', stored: c.expires ? `Stored key · expires ${new Date(c.expires).toLocaleDateString()}` : 'Stored key · never expires' }[c.heldBy] || c.heldBy),
+        c.account ? h('span', { class: 'small muted' }, c.account) : null,
+        h('span', { class: 'small muted grow', style: { textAlign: 'right' } }, c.usedBy.length ? c.usedBy.map((u) => u.name).join(', ') : 'not used yet'),
+        h('button', { class: 'btn small', onclick: (e) => act(e.target, async () => { const r = await tool('deploy.check_connection', { id: c.id }); toast(r.ok ? 'It works' : r.problems.join('; '), !r.ok); draw(); }) }, 'Check again'),
+        h('button', { class: 'btn small danger', onclick: (e) => act(e.target, async () => { await Deploy.guarded('deploy.remove_connection', { id: c.id }); draw(); }) }, 'Remove'))),
+      connecting === p.package ? connectForm(p) : null);
+  });
+  const absent = KNOWN.filter(([pkg]) => !list.some((p) => p.package === pkg));
+  return [h('h3', {}, 'Providers'), h('div', { class: 'stack' }, cards,
+    absent.length ? h('div', { class: 'card small muted' }, `Not installed: ${absent.map(([, l]) => l).join(', ')}. Install them in Settings › Packages.`) : null)];
+}
+
+async function draw() {
+  try {
+    const [m, k, p] = await Promise.all([managers(), passkeys(), providers()]);
+    document.getElementById('managers').replaceChildren(...m);
+    document.getElementById('passkeys').replaceChildren(...k);
+    document.getElementById('providers').replaceChildren(...p);
+  } catch (e) {
+    document.getElementById('providers').replaceChildren(h('div', { class: 'error' }, e.message));
+  } finally {
+    document.getElementById('page').removeAttribute('aria-busy');
+  }
+}
+Deploy.start(() => draw(), (c) => { if (c.collection === 'deploy_connections' && !connecting && !document.activeElement?.matches('input, textarea')) draw(); });
+</script>
+</body>
+</html>

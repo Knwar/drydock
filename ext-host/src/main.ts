@@ -108,6 +108,7 @@ function apis(client: Client): { read: ReadApi; full: HostApi; client: Client } 
     push: (input) => client.call('packages.push', input),
     processes: processesApi(client),
     ...callApis(client),
+    request: (input) => client.call('net.request', input),
     files: {
       list: (workspace, path = '') => client.call('workspaces.files', { id: workspace, path }),
       read: (workspace, path) => client.call('workspaces.readFile', { id: workspace, path }),

@@ -8,6 +8,9 @@ import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Ca
 import { allowed, canCallTool, canRead, canReadSecret, canSpawnAgents, canWrite, type Auth, type Principal } from './auth.js';
 import type { Dispatcher } from './dispatcher.js';
 import { ProcessError, type Processes } from './processes.js';
+import { NetError, type Net } from './net.js';
+import { isReference, PasswordsError, type Passwords } from './passwords.js';
+import { PresenceError, type Presence } from './presence.js';
 import { PreviewError, type Previews } from './previews.js';
 import { CallCancelled, type ExtensionHost } from './ext-host.js';
 import { newId, noteIdFromTitle } from './files.js';
@@ -52,6 +55,9 @@ export interface Services {
   backup: Backup;
   processes: Processes;
   previews: Previews;
+  net: Net;
+  passwords: Passwords;
+  presence: Presence;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -108,12 +114,32 @@ function runner(p: Principal): string {
 }
 
 function processCall<T>(fn: () => T): T {
+  const fault = (e: unknown) => {
+    if (e instanceof ProcessError) return new Fault({ forbidden: ErrorCode.Forbidden, invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, busy: ErrorCode.Conflict }[e.kind], e.message);
+    if (e instanceof NetError) return new Fault({ forbidden: ErrorCode.Forbidden, invalid: ErrorCode.InvalidParams, failed: ErrorCode.Conflict }[e.kind], e.message);
+    if (e instanceof PasswordsError) return new Fault(ErrorCode.Conflict, e.message);
+    return e;
+  };
+  try {
+    const out = fn();
+    return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
+  } catch (e) {
+    throw fault(e);
+  }
+}
+
+function presenceCall<T>(fn: () => T): T {
   try {
     return fn();
   } catch (e) {
-    if (!(e instanceof ProcessError)) throw e;
-    throw new Fault({ forbidden: ErrorCode.Forbidden, invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, busy: ErrorCode.Conflict }[e.kind], e.message);
+    throw e instanceof PresenceError || e instanceof SyntaxError ? new Fault(ErrorCode.InvalidParams, e.message) : e;
   }
+}
+
+/** The user: in the shell, or in one of a package's own views. */
+const userish = (p: Principal) => allowed('owner', p) || (p.kind === 'package' && Boolean(p.user));
+function userOnly(p: Principal, what: string): void {
+  if (!userish(p)) throw new Fault(ErrorCode.Forbidden, `only you ${what}`);
 }
 
 export function callerOf(p: Principal): Caller {
@@ -452,7 +478,7 @@ const HANDLERS: Handlers = {
     return 'veto' in out ? { allow: false, reason: out.veto.message, package: out.veto.package } : { allow: true, reason: null, package: null };
   },
 
-  'tools.call': async ({ tool, args, call, parent }, p, s) => {
+  'tools.call': async ({ tool, args, call, parent, presence }, p, s) => {
     const owner = s.packages.list().find((x) => s.packages.active(x.name)?.manifest.tools.some((t) => t.name === tool));
     if (!owner) throw new Fault(ErrorCode.NotFound, `no started package has a tool ${tool}`);
     const decl = s.packages.active(owner.name)!.manifest.tools.find((t) => t.name === tool)!;
@@ -465,7 +491,10 @@ const HANDLERS: Handlers = {
     const out = await s.bus.filter('tool.call.before', { tool, args, caller });
     if ('veto' in out) throw new Fault(ErrorCode.Vetoed, out.veto.message, out.veto);
     try {
-      const result = await s.ext.tool(owner.name, tool, out.value.args, from ? from.caller : toolCaller(p, s), { call, owner: from?.owner ?? principalKey(p), timeoutMs: decl.timeout_s * 1000, ...(parent ? { parent } : {}) });
+      const tc = from ? from.caller : toolCaller(p, s);
+      // the user: did they prove they are there (a passkey) for this call?
+      if (!from && tc && (tc.kind === 'user' || tc.kind === 'local')) tc.presence = s.presence.consume(presence) ? 'verified' : s.presence.setUp ? 'none' : 'not-set-up';
+      const result = await s.ext.tool(owner.name, tool, out.value.args, tc, { call, owner: from?.owner ?? principalKey(p), timeoutMs: decl.timeout_s * 1000, ...(parent ? { parent } : {}) });
       s.store.index.appendEvent('tool.call.after', { tool, args: out.value.args, ok: true, caller });
       s.kick();
       return { result };
@@ -480,6 +509,7 @@ const HANDLERS: Handlers = {
 
   'secrets.put': ({ name, value, call }, p, s) => {
     inOwnSpace(p, name, call, s);
+    if (value.startsWith('ref:') && !isReference(value.slice(4))) throw new Fault(ErrorCode.InvalidParams, 'a reference is bw://<item>/<field>, bws://<secret id> or op://<vault>/<item>/<field>');
     secretsCall(() => s.secrets.set(name, value));
     return { name };
   },
@@ -491,6 +521,28 @@ const HANDLERS: Handlers = {
     if (p.kind !== 'package' || !spacesOf(p.id, s).some((sp) => prefix.startsWith(`${sp}:`))) throw new Fault(ErrorCode.Forbidden, `${prefix} is not in a secret space of yours`);
     return s.secrets.list().filter((x) => x.name.startsWith(prefix));
   },
+  'net.request': ({ method, url, headers, body, auth, timeoutMs }, p, s) => {
+    if (p.kind !== 'package') throw new Fault(ErrorCode.Forbidden, 'only packages send requests through Drydock');
+    return processCall(() => s.net.request(p.id, { method, url, headers, ...(body !== undefined ? { body } : {}), ...(auth ? { auth } : {}), timeoutMs }));
+  },
+
+  'presence.list': (_params, p, s) => (userOnly(p, 'see your passkeys'), s.presence.list()),
+  'presence.registerBegin': ({ origin }, p, s) => (userOnly(p, 'add a passkey'), presenceCall(() => s.presence.registerBegin(origin))),
+  'presence.registerFinish': (input, p, s) => (userOnly(p, 'add a passkey'), presenceCall(() => s.presence.registerFinish(input))),
+  'presence.remove': ({ id }, p, s) => (userOnly(p, 'remove a passkey'), { removed: s.presence.remove(id) }),
+  'presence.verifyBegin': ({ origin }, p, s) => (userOnly(p, 'check it is you'), presenceCall(() => s.presence.verifyBegin(origin))),
+  'presence.verifyFinish': (input, p, s) => (userOnly(p, 'check it is you'), presenceCall(() => s.presence.verifyFinish(input))),
+
+  'passwords.status': (_params, p, s) => (userOnly(p, 'see your password managers'), s.passwords.status()),
+  'passwords.unlock': ({ password, session }, p, s) => {
+    userOnly(p, 'unlock Bitwarden');
+    if (session) return (s.passwords.useSession(session), { unlocked: true as const });
+    return processCall(() => s.passwords.unlock(password ?? '').then(() => ({ unlocked: true as const })));
+  },
+  'passwords.lock': (_params, p, s) => (userOnly(p, 'lock Bitwarden'), s.passwords.lock(), { locked: true as const }),
+  'passwords.connect': ({ manager, token }, p, s) => (userOnly(p, 'connect a password manager'), s.passwords.connect(manager, token), { connected: Boolean(token) }),
+  'passwords.check': ({ reference }, p, s) => (userOnly(p, 'check a reference'), s.passwords.check(reference)),
+
   'tools.cancel': ({ call }, p, s) => {
     const c = s.ext.callOf(call);
     // the one who started it, the user, or a package whose tool it is or whose call made it

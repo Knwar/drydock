@@ -9,6 +9,18 @@ export const isUser = (ctx: any) => ctx.caller?.kind === 'user' || ctx.caller?.k
 export const userOnly = (ctx: any, what: string) => {
   if (!isUser(ctx)) fail(`only you ${what}: agents may propose it`);
 };
+/**
+ * A protected action (docs/deploy-plan.md 11.3 L4): with a passkey set up, the
+ * user proves they are there with it; without one, they type the name. `always`:
+ * the name is typed even with a passkey (destroying something).
+ */
+export function confirmProtected(ctx: any, name: string, typed: unknown, what: string, always = false) {
+  const presence = ctx.caller?.presence;
+  const named = String(typed ?? '').trim().toLowerCase() === String(name).toLowerCase();
+  if (presence === 'none') fail(`confirm it is you with your passkey to ${what}`);
+  if ((presence !== 'verified' || always) && !named) fail(`${name} is protected: type its name to ${what}`);
+}
+
 export const isAgent = (ctx: any) => ctx.caller?.kind === 'agent';
 
 export const str = (v: unknown, what: string): string => (typeof v === 'string' && v.trim() ? v.trim() : fail(`${what} is required`));

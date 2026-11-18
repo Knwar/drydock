@@ -8,6 +8,8 @@ hostApi: ">=0.1 <1"
 requires: { deploy: ">=0.1" }
 capabilities:
   processes: true
+  # its pretend API answers on this machine
+  domains: ["127.0.0.1"]
 tools:
   - name: deploy-fake.describe
   - name: deploy-fake.check
@@ -21,6 +23,10 @@ tools:
   - name: deploy-fake.logs
   - name: deploy-fake.control
   - name: deploy-fake.destroy
+  - name: deploy-fake.ask_api
+    description: "A request through Drydock with a key in a header: url, secret (a name), and the answer as it came back."
+  - name: deploy-fake.echo_env
+    description: "How long a variable's value is, in a command given it as {{secret:<name>}}, and what the command printed."
 ui:
   - slot: deploy.providers
     id: fake

@@ -70,6 +70,11 @@ export default {
       for (const p of await servers(ctx, a)) if (p.running && a.action !== 'start') await ctx.host.processes.stop(p.id);
       return { ok: true };
     },
+    'deploy-fake.ask_api': async (a: any, ctx: any) => ctx.host.request({ method: 'POST', url: a.url, headers: { authorization: `Bearer {{secret:${a.secret}}}`, 'content-type': 'application/json' }, body: JSON.stringify({ token: `{{secret:${a.secret}}}` }) }),
+    'deploy-fake.echo_env': async (a: any, ctx: any) => {
+      const r = await ctx.host.processes.run({ workspace: a.workspace, command: ['/bin/sh', '-c', 'printf "%s" "$X" | wc -c; echo "value: $X"'], env: { X: `{{secret:${a.secret}}}` } });
+      return { code: r.code, lines: r.lines.map((l: any) => l.text.trim()) };
+    },
     'deploy-fake.destroy': async (a: any, ctx: any) => {
       for (const p of await servers(ctx, a)) if (p.running) await ctx.host.processes.stop(p.id);
       current.delete(a.environment.id);

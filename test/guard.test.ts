@@ -43,6 +43,8 @@ before(async () => {
   const bin = join(box.dir, 'bin');
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, 'claude'), `#!/bin/sh\ncase "$1" in --version) echo "2.1.314 (Claude Code)";; auth) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}';; esac\n`, { mode: 0o755 });
+  // keys' variables the daemon has, which its agents must not get
+  Object.assign(box.env, { SSH_AUTH_SOCK: join(box.dir, 'agent.sock'), BW_SESSION: 'pretend-bw-session', OP_SESSION_me: 'x' });
   Object.assign(box.env, { DRYDOCK_KEEP_MS: '600000', DRYDOCK_ACP_AGENT: JSON.stringify({ command: process.execPath, args: ['--import', TSX, join(import.meta.dirname, 'fixtures', 'fake-agent.ts')] }) });
   d = await box.start();
   box.install('shellguard');
@@ -116,5 +118,31 @@ describe('auto mode', () => {
     const out = await run('npm install left-pad');
     assert.ok('card' in out);
     await reject(out.card);
+  });
+});
+
+describe('keys out of an agent’s reach (docs/deploy-plan.md 11.2)', () => {
+  /** What the fake agent said back to a message, by a line it starts with. */
+  async function says(text: string, prefix: string): Promise<string> {
+    const before = (await feed()).length;
+    await d.client.call('workspaces.send', { id: ws, text });
+    const post = await until(async () => (await feed()).slice(before).find((p) => (p.text ?? '').includes(prefix)), 20_000, prefix);
+    await idle();
+    return /: (\w+)/.exec(post.text!.slice(post.text!.indexOf(prefix)))![1];
+  }
+
+  it('its environment has no ssh-agent and no password manager session', async () => {
+    assert.equal(await says('say-env: SSH_AUTH_SOCK', 'Env SSH_AUTH_SOCK'), 'unset');
+    assert.equal(await says('say-env: BW_SESSION', 'Env BW_SESSION'), 'unset');
+    assert.equal(await says('say-env: OP_SESSION_me', 'Env OP_SESSION_me'), 'unset');
+    assert.equal(await says('say-env: PATH', 'Env PATH'), 'set');
+  });
+
+  it('the keychain is refused outright, and reading Drydock’s token asks you first', async () => {
+    const keychain = await run('security find-generic-password -s Drydock -a secrets-key -w');
+    assert.deepEqual(keychain, { said: 'reject' });
+    const token = await run('cat ~/.drydock/token');
+    assert.ok('card' in token, 'it asks');
+    await reject((token as { card: Post }).card);
   });
 });

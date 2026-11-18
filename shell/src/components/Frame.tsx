@@ -10,8 +10,11 @@
 //                  { drydock: 'height', px }           fit the frame to the content
 //                  { drydock: 'newWorkspace', draft, then }  open the new-workspace form filled in; then call the tool with its id
 //                  { drydock: 'open', url }            open a web address (http or https) in a new tab: a preview, a deployed site
+//                  { drydock: 'presence', id }         prove the user is here with their passkey → { drydock: 'presence', id, token | error } (token null: none set up)
+//                  { drydock: 'passkey', id, name }    add a passkey → { drydock: 'passkey', id, ok | error }
 import { useEffect, useRef, useState } from 'react';
 import { onChange } from '../lib/api';
+import { addPasskey, provePresence } from '../lib/passkey';
 import { setPendingWorkspace } from '../lib/pending';
 import { go } from '../lib/router';
 import { clientFor, findPage, pageRoute, useUi } from '../lib/ui';
@@ -50,6 +53,13 @@ export function Frame({ pkg, source, params, context, fill = false }: { pkg: str
       } else if (m.drydock === 'navigate' && typeof m.page === 'string') {
         const page = findPage(uiRef.current, m.page, pkg);
         if (page) go(...pageRoute(page.package, page.id, Array.isArray(m.params) ? m.params.map(String) : []));
+      } else if ((m.drydock === 'presence' || m.drydock === 'passkey') && typeof m.id === 'number') {
+        try {
+          if (m.drydock === 'presence') post({ drydock: 'presence', id: m.id, token: await provePresence() });
+          else post({ drydock: 'passkey', id: m.id, ok: (await addPasskey(String(m.name ?? 'Passkey').slice(0, 80)), true) });
+        } catch (err: any) {
+          post({ drydock: m.drydock, id: m.id, error: String(err?.message ?? err) });
+        }
       } else if (m.drydock === 'open' && typeof m.url === 'string' && /^https?:\/\/[^\s]+$/.test(m.url)) {
         window.open(m.url, '_blank', 'noopener,noreferrer');
       } else if (m.drydock === 'height' && typeof m.px === 'number') {

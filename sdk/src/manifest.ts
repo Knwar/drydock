@@ -192,8 +192,10 @@ export const Manifest = z.object({
        * that require it. No one reads a value back, not even this package.
        */
       secretSpace: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
+      /** where its requests through Drydock (ctx.host.request) may go with keys: hosts, or *.suffix for any under it */
+      domains: z.array(z.string().regex(/^(\*\.)?[a-z0-9.-]+$/)).default([]),
     })
-    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false }),
+    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false, domains: [] }),
   activation: z.array(Activation).default([]),
   /**
    * Agent skills it ships: folders in the package, each holding a SKILL.md (the

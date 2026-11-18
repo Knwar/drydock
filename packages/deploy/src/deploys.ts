@@ -4,7 +4,7 @@
 import { ACTIVE, connectionOf, deploy, envForProvider, envOf, git, recover } from './engine.js';
 import { variablesFor } from './envs.js';
 import { savedProfile } from './profiles.js';
-import { fail, isUser, now, scopeOf, str, userOnly, workspaceOf } from './util.js';
+import { confirmProtected, fail, isUser, now, scopeOf, str, userOnly, workspaceOf } from './util.js';
 
 /** An environment's key from its name: "Staging" → staging. */
 const keyOf = (name: string) =>
@@ -27,9 +27,7 @@ export async function providers(ctx: any) {
   return out;
 }
 
-const confirmName = (env: any, args: any, what: string) => {
-  if (String(args?.confirm ?? '').trim().toLowerCase() !== String(env.name).toLowerCase()) fail(`type ${env.name} to ${what}`);
-};
+const confirmName = (ctx: any, env: any, args: any, what: string, always = false) => confirmProtected(ctx, env.name, args?.confirm, what, always);
 
 export const tools = {
   'deploy.providers': async (_args: any, ctx: any) => providers(ctx),
@@ -79,12 +77,12 @@ export const tools = {
     const patch: Record<string, unknown> = {};
     for (const k of ['settings', 'domain', 'health', 'optional', 'timeouts', 'checkEvery', 'slowMs']) if (args?.[k] !== undefined) patch[k] = args[k];
     if (args?.protected !== undefined) {
-      if (env.protected && !args.protected) confirmName(env, args, 'stop protecting it');
+      if (env.protected && !args.protected) confirmName(ctx, env, args, 'stop protecting it');
       patch.protected = Boolean(args.protected);
     }
     // auto-deploy on Production only when the user types its name
     if (args?.autoDeploy !== undefined) {
-      if (args.autoDeploy && env.protected) confirmName(env, args, 'deploy it on landing');
+      if (args.autoDeploy && env.protected) confirmName(ctx, env, args, 'deploy it on landing');
       patch.autoDeploy = Boolean(args.autoDeploy);
     }
     const { id, ...props } = env;
@@ -175,7 +173,7 @@ export const tools = {
     const env = await envOf(ctx, w.id, args?.env);
     const action = String(args?.action ?? '');
     if (!['restart', 'stop', 'start'].includes(action)) fail('action is restart, stop or start');
-    if (env.protected && action === 'stop') confirmName(env, args, 'stop it');
+    if (env.protected && action !== 'restart') confirmName(ctx, env, args, `${action} it`);
     const out: any = await ctx.host.call(`${env.provider}.control`, { workspace: w.id, environment: envForProvider(env), connection: await connectionOf(ctx, env), action }, { timeoutMs: 300_000 });
     const { id, ...props } = env;
     const status = action === 'stop' ? 'stopped' : 'live';
@@ -188,7 +186,7 @@ export const tools = {
     userOnly(ctx, 'destroy an environment');
     const w = await workspaceOf(ctx, args?.workspace);
     const env = await envOf(ctx, w.id, args?.env);
-    confirmName(env, args, 'destroy it');
+    confirmName(ctx, env, args, 'destroy it', true);
     const out: any = await ctx.host.call(`${env.provider}.destroy`, { workspace: w.id, environment: envForProvider(env), connection: await connectionOf(ctx, env) }, { timeoutMs: 600_000 });
     const { id, ...props } = env;
     await ctx.host.save({ collection: 'environments', id, props: { ...props, status: 'new', url: null, liveRelease: null, liveCommit: null, liveMessage: null, history: [], destroyedAt: now() } });

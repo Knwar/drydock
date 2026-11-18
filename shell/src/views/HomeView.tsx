@@ -3,6 +3,7 @@
 // updates and cards. A card opens in a sheet over the feed (the sidebar steps
 // aside). The Pulse sidebar shows what needs the user, who is working, what is
 // next, and how much of each plan is used.
+import { looksLikeKey } from '../lib/keys';
 import { ArrowUp, FileText, Paperclip, X } from 'lucide-react';
 import type { AgentUsage, Entity, PendingPermission, Post } from '@drydock/sdk';
 import { useEffect, useRef, useState } from 'react';
@@ -360,8 +361,13 @@ export function Composer({ workspace, pm, team = [], scope, lead }: { workspace?
       }
     }
   };
-  const send = async () => {
+  const [keyWarn, setKeyWarn] = useState<string | null>(null);
+  const send = async (anyway = false) => {
     if (!text.trim() || busy) return;
+    // a key pasted in goes to the agent and its provider: ask first
+    const key = anyway ? null : looksLikeKey(text);
+    if (key) return setKeyWarn(key);
+    setKeyWarn(null);
     setBusy(true);
     setError(null);
     try {
@@ -404,6 +410,13 @@ export function Composer({ workspace, pm, team = [], scope, lead }: { workspace?
         <span className="hm-usage">{u?.label ? `${u.model ?? u.label.split(' · ')[0]}${u.plan ? ` · ${u.plan} plan` : ''}${week?.usedPercent != null ? ` · ${Math.round(week.usedPercent)}% of the week used` : ''}` : ''}</span>
         <button className="hm-send" type="submit" aria-label={busy ? 'Sending' : 'Send'} title="Send (Enter)" disabled={busy || !text.trim()}><ArrowUp size={16} aria-hidden /></button>
       </div>
+      {keyWarn && (
+        <div className="error hm-error" role="alert">
+          This looks like {keyWarn}. Sent here, the agent and its provider see it. Keys belong in Settings, or in a deploy’s variables, where agents never see them.{' '}
+          <button type="button" className="btn" onClick={() => setKeyWarn(null)}>Keep it out</button>{' '}
+          <button type="button" className="btn" onClick={() => send(true)}>Send anyway</button>
+        </div>
+      )}
       {error && <div className="error hm-error">{error}</div>}
     </form>
   );

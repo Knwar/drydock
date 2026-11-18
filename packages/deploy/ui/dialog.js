@@ -127,7 +127,7 @@
       title.textContent = `Deploying to ${env.name}`;
       body.replaceChildren(h('span', { class: 'muted' }, 'Starting…'));
       foot.replaceChildren();
-      call('tools.call', { tool: 'deploy.run', args: { workspace: env.workspace, env: env.key, ...(plan.promote ? { from: plan.promote.from } : { commit: plan.commit }), ...(env.protected ? { confirm: typed } : {}) }, call: callId }).catch((e) => {
+      (env.protected ? Deploy.guarded : Deploy.tool)('deploy.run', { workspace: env.workspace, env: env.key, ...(plan.promote ? { from: plan.promote.from } : { commit: plan.commit }), ...(env.protected ? { confirm: typed } : {}) }, callId).catch((e) => {
         if (!/cancelled|health check|told to fail|took longer/.test(e.message)) toast(e.message, true);
       });
       follow(body, foot, callId, env, (then) => {
@@ -157,7 +157,7 @@
       h('div', { class: 'db' }, earlier.map((r, i) => h('label', { class: 'row card', style: { padding: '8px 10px' } }, h('input', { type: 'radio', name: 'rel', checked: i === 0, onchange: () => (pickId = r.id) }), h('span', { class: 'mono small' }, r.commit.slice(0, 7)), h('span', { class: 'grow' }, r.message || ''), h('span', { class: 'small muted' }, `built ${Deploy.ago(r.builtAt)}`))),
         env.protected ? h('label', { class: 'row small' }, `Type ${env.name.toLowerCase()} to roll back:`, typed) : null),
       h('div', { class: 'df' }, h('span', { class: 'grow small muted' }, 'It is put back without a rebuild, then checked like a deploy.'), h('button', { class: 'btn', onclick: () => dlg.close() }, 'Cancel'),
-        h('button', { class: 'btn primary', onclick: (e) => Deploy.act(e.target, async () => { e.target.textContent = 'Rolling back…'; const r = await tool('deploy.rollback', { workspace: env.workspace, env: env.key, release: pickId, ...(env.protected ? { confirm: typed.value } : {}) }); toast(`${env.name}: ${r.status}`); dlg.close(); }) }, 'Roll back')));
+        h('button', { class: 'btn primary', onclick: (e) => Deploy.act(e.target, async () => { e.target.textContent = 'Rolling back…'; const r = await (env.protected ? Deploy.guarded : tool)('deploy.rollback', { workspace: env.workspace, env: env.key, release: pickId, ...(env.protected ? { confirm: typed.value } : {}) }); toast(`${env.name}: ${r.status}`); dlg.close(); }) }, 'Roll back')));
     document.body.append(dlg);
     dlg.addEventListener('close', () => dlg.remove());
     dlg.showModal();

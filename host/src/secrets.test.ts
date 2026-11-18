@@ -96,3 +96,26 @@ describe('provider profiles', () => {
     }
   });
 });
+
+describe('the secrets key from a file (a Docker secret)', () => {
+  it('reads 64 hex digits from DRYDOCK_SECRETS_KEY_FILE, and refuses anything else', async () => {
+    const { keychainKey } = await import('./secrets.js');
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'drydock-key-'));
+    writeFileSync(join(dir, 'key'), `${'ab'.repeat(32)}\n`);
+    assert.equal(keychainKey({ DRYDOCK_SECRETS_KEY_FILE: join(dir, 'key') }, false)!.toString('hex'), 'ab'.repeat(32));
+    writeFileSync(join(dir, 'bad'), 'not a key');
+    assert.throws(() => keychainKey({ DRYDOCK_SECRETS_KEY_FILE: join(dir, 'bad') }, false), /64 hex digits/);
+  });
+});
+
+describe('agents never get the keys’ variables', () => {
+  it('drops ssh-agent and password managers’ sessions and tokens', async () => {
+    const { dropKeys } = await import('./agents.js');
+    const env: Record<string, string | undefined> = { PATH: '/bin', SSH_AUTH_SOCK: '/tmp/agent', BW_SESSION: 's', BWS_ACCESS_TOKEN: 't', OP_SESSION_my: 'x', OP_SERVICE_ACCOUNT_TOKEN: 'o', DRYDOCK_SECRETS_KEY: 'k', HOME: '/u' };
+    dropKeys(env);
+    assert.deepEqual(env, { PATH: '/bin', HOME: '/u' });
+  });
+});

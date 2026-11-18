@@ -1,5 +1,6 @@
 // The deploy package: run profiles (D2), environments, deployments and the
 // Deployment centre. See docs/deploy-plan.md.
+import { tools as connTools } from './connections.js';
 import { tools as deployTools } from './deploys.js';
 import { tools as envTools } from './envs.js';
 import { tools as profileTools } from './profiles.js';
@@ -16,5 +17,6 @@ export default {
     ...profileTools,
     ...envTools,
     ...deployTools,
+    ...connTools,
   },
 };

@@ -1,0 +1,8 @@
+#!/bin/sh
+# A pretend Bitwarden Secrets Manager CLI for tests.
+case "$1" in
+  --version) echo "bws 1.0.0" ;;
+  secret) [ "$BWS_ACCESS_TOKEN" = "0.pretend-machine-token" ] || { echo "Access token is not valid" >&2; exit 1; }
+          echo "{\"id\":\"$3\",\"key\":\"DO_TOKEN\",\"value\":\"bws-secret-value-789\"}" ;;
+  *) exit 1 ;;
+esac

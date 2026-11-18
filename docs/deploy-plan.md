@@ -422,13 +422,13 @@ A "Where keys come from" card at the top of Settings › Deployment providers. A
 - Verify: deploy, fail at release (previous stays live), cancel during build, rollback, a daemon restart mid-deploy, a canary secret never appears anywhere.
 
 ### D4b. Keys out of reach (11); the gate for D5
-- [ ] `ctx.host.request` and `ctx.host.ssh` with domain checks; the fake provider moved onto them.
-- [ ] Write-only deploy secrets; redaction in all forms (11.3 L1 §4); the pasted-key check.
-- [ ] Agent sessions without `SSH_AUTH_SOCK` and password-manager variables; check that nothing depends on them.
-- [ ] Passkeys: registration in Settings, `presence` on protected RPCs. The HTTPS note for other devices (11.3 L4 §3).
-- [ ] The per-session sandbox (agent-safety plan, Phase B) with the folders and sockets in 11.3 L5 §1, or the "not sandboxed" warning where it can't start.
-- [ ] In Docker, the secrets key only from a Docker secret, and workspace containers without the key, the secrets file or the token (11.3 L5 §3). Natively, the Settings note.
-- [ ] Password managers (11.6): Bitwarden, Bitwarden Secrets Manager and 1Password references, unlock and lock, the CLIs in the Docker image.
+- [x] `ctx.host.request` with domain checks (`host/src/net.ts`: `{{secret:…}}` in headers and body, AWS SigV4 signing checked against AWS's own example, Google tokens minted from a service account key in the daemon; never in a URL; https only, http to this machine). `ctx.host.ssh` comes with D5.
+- [x] Write-only deploy secrets; redaction in all forms (11.3 L1 §4); the pasted-key check (`shell/src/lib/keys.ts`, in the chat composer). Known stored values aren't checked in messages: the shell never has them.
+- [x] Agent sessions without `SSH_AUTH_SOCK` and password-manager variables (`dropKeys` in `host/src/agents.ts`); nothing depends on them: Drydock's git does fetches and pushes, agents commit locally.
+- [x] Passkeys: `host/src/presence.ts` checks WebAuthn answers itself (P-256 and RSA, user verification required, counters); the shell asks for them for packages' views; a protected action with a passkey set up needs one, else the name typed. On the Deployment providers page. Passkeys need localhost or https: the page says so.
+- [ ] The per-session sandbox (agent-safety plan, Phase B): not built. The "not sandboxed" warning shows on the Deployment providers page; the guard refuses the keychain and asks before reading Drydock's token (`test/guard.test.ts`).
+- [x] In Docker, the secrets key from a Docker secret (`DRYDOCK_SECRETS_KEY_FILE`). Workspace containers (agent-safety Phase E) are not built. Natively, the Settings note.
+- [x] Password managers (11.6): `host/src/passwords.ts`: Bitwarden, Bitwarden Secrets Manager and 1Password references (`ref:bw://…` stored instead of a value), unlock and lock, tested with pretend CLIs. The Docker image doesn't exist yet to add the CLIs to.
 - Verify: the checklist items 12 adds for 11 pass; the Providers page shows "held by" and the warning.
 
 ### D5. SSH (`deploy-ssh`)

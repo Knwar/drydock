@@ -4,11 +4,13 @@
 // Keychain, or the Secret Service on Linux), made the first time a secret is
 // set, and read only when one is used. Never in the library, never logged.
 // DRYDOCK_SECRETS_KEY (64 hex digits) replaces the keychain, for tests and
-// machines without one.
+// machines without one; DRYDOCK_SECRETS_KEY_FILE names a file holding it (a
+// Docker secret, which `docker inspect` doesn't show, unlike an environment
+// variable).
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const SERVICE = 'Drydock';
@@ -27,6 +29,11 @@ function run(cmd: string, args: string[], input = ''): string | null {
 
 /** The key from the OS keychain; made and stored there when `create` and there is none. */
 export function keychainKey(env: NodeJS.ProcessEnv, create: boolean): Buffer | null {
+  if (env.DRYDOCK_SECRETS_KEY_FILE) {
+    const text = existsSync(env.DRYDOCK_SECRETS_KEY_FILE) ? readFileSync(env.DRYDOCK_SECRETS_KEY_FILE, 'utf8').trim() : '';
+    if (!/^[0-9a-f]{64}$/i.test(text)) throw new SecretsError(`${env.DRYDOCK_SECRETS_KEY_FILE} must hold 64 hex digits`);
+    return Buffer.from(text, 'hex');
+  }
   const fixed = env.DRYDOCK_SECRETS_KEY;
   if (fixed) {
     if (!/^[0-9a-f]{64}$/i.test(fixed)) throw new SecretsError('DRYDOCK_SECRETS_KEY must be 64 hex digits');

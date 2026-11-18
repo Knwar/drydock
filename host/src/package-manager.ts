@@ -41,6 +41,7 @@ export const caps = (m: Manifest) => ({
   ...(m.capabilities.ask ? { ask: true } : {}),
   ...(m.capabilities.push ? { push: true } : {}),
   ...(m.capabilities.processes ? { processes: true } : {}),
+  ...(m.capabilities.domains.length ? { domains: [...m.capabilities.domains].sort() } : {}),
   // tools agents may use without asking each time
   ...(m.tools.some((t) => !t.ask) ? { unasked: m.tools.filter((t) => !t.ask).map((t) => t.name).sort() } : {}),
   // agent skills it ships, by folder name
@@ -59,6 +60,7 @@ export function asksForMore(approved: unknown, next: ReturnType<typeof caps>): b
     missing(next.tools, a.tools) ||
     missing(next.unasked ?? [], a.unasked) ||
     missing(next.skills ?? [], a.skills) ||
+    missing(next.domains ?? [], a.domains) ||
     next.secrets.some((x) => !(a.secrets ?? []).includes(x)) ||
     (next.spawnAgents && !a.spawnAgents) ||
     (Boolean(next.post) && !a.post) ||
