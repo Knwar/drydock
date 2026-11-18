@@ -1,0 +1,238 @@
+// Commands that packages run (capability processes): in a workspace's folder,
+// or a folder inside it, with no shell. The command guard checks each one
+// first, as it does an agent's: what it refuses never runs; what it would ask
+// about runs only inside a tool call the user made (the user's click is the
+// ask). Packages never read where keys live, whoever asked.
+//
+// A process started in a tool call belongs to it: it stops when the call ends
+// or is cancelled, unless it is kept (a dev server). Each runs in its own
+// process group, so stopping it stops what it started too. Output is kept as
+// lines, the last KEEP_LINES of each, for the package to read from where it
+// left off.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { realpathSync, statSync } from 'node:fs';
+import { isAbsolute, relative, resolve } from 'node:path';
+import type { ProcessInfo, ProcessLine } from '@drydock/sdk';
+import { checkCommand } from './command-guard.js';
+import { newId } from './files.js';
+
+const KEEP_LINES = 2000;
+const MAX_LINE = 4000;
+const MAX_RUNNING = 20;
+/** exited processes kept per package, for reading their last output */
+const KEEP_EXITED = 50;
+const KILL_AFTER_MS = 5000;
+/** what a process gets from the daemon's environment; the rest it is given */
+const BASE_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TERM'];
+/** guard rules a package is never let past, even in the user's call */
+const NEVER = new Set(['secret-read', 'secret-out']);
+
+export class ProcessError extends Error {
+  constructor(
+    readonly kind: 'forbidden' | 'invalid' | 'not-found' | 'busy',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface StartInput {
+  workspace: string;
+  command: string[];
+  cwd: string;
+  env: Record<string, string>;
+  stdin?: string;
+  call?: string;
+  keep: boolean;
+}
+
+export interface ProcessDeps {
+  /** a workspace's folder, or null */
+  folderOf(workspace: string): string | null;
+  /** the commands a workspace lets skip asking */
+  allowOf(workspace: string): string[];
+  /** a tool call in flight: its package, and whether the user made it */
+  callOf(call: string): { pkg: string; user: boolean } | null;
+  home: string;
+  env: NodeJS.ProcessEnv;
+  log: (msg: string, data?: object) => void;
+}
+
+interface Proc {
+  id: string;
+  pkg: string;
+  workspace: string;
+  command: string[];
+  cwd: string;
+  call: string | null;
+  keep: boolean;
+  startedAt: string;
+  child: ChildProcess | null;
+  pid: number | null;
+  lines: ProcessLine[];
+  total: number;
+  partial: { stdout: string; stderr: string };
+  exit: { code: number | null; signal: string | null } | null;
+  exited: Promise<void>;
+}
+
+/** A command line as a shell would read it, for the guard: words quoted where they need it. */
+export const shellLine = (argv: string[]) => argv.map((w) => (/^[A-Za-z0-9_\-./=:@%+,]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`)).join(' ');
+
+export class Processes {
+  private procs = new Map<string, Proc>();
+
+  constructor(private d: ProcessDeps) {}
+
+  start(pkg: string, input: StartInput): { id: string } {
+    const folder = this.d.folderOf(input.workspace);
+    if (!folder) throw new ProcessError('not-found', `the workspace ${input.workspace} has no folder on this machine`);
+    let root: string;
+    let cwd: string;
+    try {
+      root = realpathSync(folder);
+      cwd = realpathSync(resolve(root, input.cwd));
+    } catch {
+      throw new ProcessError('not-found', `${input.cwd} is not a folder in the workspace`);
+    }
+    const rel = relative(root, cwd);
+    if (rel.startsWith('..') || isAbsolute(rel)) throw new ProcessError('forbidden', `${input.cwd} is outside the workspace's folder`);
+    if (!statSync(cwd).isDirectory()) throw new ProcessError('invalid', `${input.cwd} is not a folder`);
+
+    const call = input.call ? this.d.callOf(input.call) : null;
+    if (input.call && call?.pkg !== pkg) throw new ProcessError('invalid', `no call ${input.call} of ${pkg} is running`);
+    const verdict = checkCommand(shellLine(input.command), { cwd, home: this.d.home, worktree: false, allow: this.d.allowOf(input.workspace) });
+    if (verdict?.level === 'refuse') throw new ProcessError('forbidden', `the command guard refuses it: ${verdict.reason}`);
+    if (verdict && NEVER.has(verdict.rule)) throw new ProcessError('forbidden', `packages never run it: ${verdict.reason}`);
+    if (verdict && !call?.user) throw new ProcessError('forbidden', `it needs you (${verdict.reason}): it runs only from something you started`);
+    if ([...this.procs.values()].filter((p) => p.pkg === pkg && !p.exit).length >= MAX_RUNNING) throw new ProcessError('busy', `${pkg} already runs ${MAX_RUNNING} processes`);
+
+    const env: Record<string, string> = {};
+    for (const k of BASE_ENV) if (this.d.env[k] !== undefined) env[k] = this.d.env[k]!;
+    Object.assign(env, input.env);
+    const child = spawn(input.command[0], input.command.slice(1), { cwd, env, detached: true, stdio: [input.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    let done!: () => void;
+    const p: Proc = {
+      id: `p${newId()}`,
+      pkg,
+      workspace: input.workspace,
+      command: input.command,
+      cwd: rel || '.',
+      call: input.call ?? null,
+      keep: input.keep,
+      startedAt: new Date().toISOString(),
+      child,
+      pid: child.pid ?? null,
+      lines: [],
+      total: 0,
+      partial: { stdout: '', stderr: '' },
+      exit: null,
+      exited: new Promise<void>((r) => (done = r)),
+    };
+    this.procs.set(p.id, p);
+    const finish = (code: number | null, signal: string | null) => {
+      if (p.exit) return;
+      for (const s of ['stdout', 'stderr'] as const) if (p.partial[s]) this.line(p, s, p.partial[s]);
+      p.exit = { code, signal };
+      p.child = null;
+      done();
+      this.prune(pkg);
+    };
+    child.stdout!.on('data', (b: Buffer) => this.take(p, 'stdout', b));
+    child.stderr!.on('data', (b: Buffer) => this.take(p, 'stderr', b));
+    child.on('error', (e) => {
+      this.line(p, 'stderr', `could not start ${input.command[0]}: ${e.message}`);
+      finish(null, null);
+    });
+    child.on('close', (code, signal) => finish(code, signal));
+    if (input.stdin !== undefined) child.stdin!.end(input.stdin);
+    this.d.log('package process started', { package: pkg, id: p.id, command: input.command[0], workspace: input.workspace });
+    return { id: p.id };
+  }
+
+  private take(p: Proc, stream: 'stdout' | 'stderr', b: Buffer): void {
+    const parts = (p.partial[stream] + b.toString('utf8')).split(/\r?\n/);
+    p.partial[stream] = parts.pop() ?? '';
+    for (const text of parts) this.line(p, stream, text);
+    // a line that never ends is cut, not kept growing
+    if (p.partial[stream].length > MAX_LINE) {
+      this.line(p, stream, p.partial[stream]);
+      p.partial[stream] = '';
+    }
+  }
+
+  private line(p: Proc, stream: 'stdout' | 'stderr', text: string): void {
+    p.lines.push({ n: p.total++, at: new Date().toISOString(), stream, text: text.slice(0, MAX_LINE) });
+    if (p.lines.length > KEEP_LINES) p.lines.splice(0, p.lines.length - KEEP_LINES);
+  }
+
+  private own(pkg: string, id: string): Proc {
+    const p = this.procs.get(id);
+    if (!p || p.pkg !== pkg) throw new ProcessError('not-found', `no process ${id}`);
+    return p;
+  }
+
+  read(pkg: string, id: string, from: number) {
+    const p = this.own(pkg, id);
+    return { lines: p.lines.filter((l) => l.n >= from), next: p.total, running: !p.exit, exit: p.exit };
+  }
+
+  private info(p: Proc): ProcessInfo {
+    return { id: p.id, workspace: p.workspace, command: p.command, cwd: p.cwd, pid: p.pid, call: p.call, keep: p.keep, startedAt: p.startedAt, running: !p.exit, exit: p.exit };
+  }
+
+  list(pkg: string): ProcessInfo[] {
+    return [...this.procs.values()].filter((p) => p.pkg === pkg).map((p) => this.info(p));
+  }
+
+  /** SIGTERM to the process's group, SIGKILL if it is still there after KILL_AFTER_MS. */
+  private kill(p: Proc): void {
+    if (p.exit || !p.pid) return;
+    const signal = (s: NodeJS.Signals) => {
+      try {
+        process.kill(-p.pid!, s);
+      } catch {
+        // the group is gone already
+      }
+    };
+    signal('SIGTERM');
+    const t = setTimeout(() => !p.exit && signal('SIGKILL'), KILL_AFTER_MS);
+    t.unref();
+    void p.exited.then(() => clearTimeout(t));
+  }
+
+  stop(pkg: string, id: string): boolean {
+    const p = this.own(pkg, id);
+    if (p.exit) return false;
+    this.kill(p);
+    return true;
+  }
+
+  /** A tool call ended or was cancelled: stop what it started, but what it keeps. */
+  endCall(call: string): void {
+    for (const p of this.procs.values()) if (p.call === call && !p.keep) this.kill(p);
+  }
+
+  /** Forget the oldest exited processes beyond KEEP_EXITED. */
+  private prune(pkg: string): void {
+    const exited = [...this.procs.values()].filter((p) => p.pkg === pkg && p.exit);
+    for (const p of exited.slice(0, Math.max(0, exited.length - KEEP_EXITED))) this.procs.delete(p.id);
+  }
+
+  /** The daemon stops: every process stops, killed outright if it takes more than 2 s. */
+  async stopAll(): Promise<void> {
+    const running = [...this.procs.values()].filter((p) => !p.exit && p.pid);
+    for (const p of running) this.kill(p);
+    const late = setTimeout(() => {
+      for (const p of running)
+        if (!p.exit)
+          try {
+            process.kill(-p.pid!, 'SIGKILL');
+          } catch {
+            // gone
+          }
+    }, 2000);
+    await Promise.race([Promise.all(running.map((p) => p.exited)), new Promise((r) => setTimeout(r, 2500))]);
+    clearTimeout(late);
+  }
+}

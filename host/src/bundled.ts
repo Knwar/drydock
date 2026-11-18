@@ -23,8 +23,8 @@ export function installBundled(lib: LibraryPaths, from = BUNDLED_DIR): string[] 
     if (!existsSync(join(dir, 'package.yaml')) || file.packages[name] || existsSync(join(lib.packages, name))) continue;
     const { manifest, hash } = readManifest(dir);
     cpSync(dir, join(lib.packages, manifest.name), { recursive: true, filter: (src) => !SKIP.has(basename(src)) });
-    // one that pushes or reads a secret starts off: the user approves what it asks for when they turn it on
-    const asks = manifest.capabilities.push || manifest.capabilities.secrets.length > 0;
+    // one that pushes, runs commands or reads a secret starts off: the user approves what it asks for when they turn it on
+    const asks = manifest.capabilities.push || manifest.capabilities.processes || manifest.capabilities.secrets.length > 0;
     file.packages[manifest.name] = asks ? { enabled: false, source: `bundled:${manifest.name}`, manifestHash: hash } : { enabled: true, source: `bundled:${manifest.name}`, manifestHash: hash, approved: caps(manifest) };
     added.push(manifest.name);
   }

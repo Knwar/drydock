@@ -161,6 +161,8 @@ export const Manifest = z.object({
         schema: z.string().optional(),
         /** false: agents use it without asking the user each time. Only for a tool that reads, or that only proposes what the user then approves; the user approves this list with the package. */
         ask: z.boolean().default(true),
+        /** how long a call may run, in seconds: 30 by default, up to an hour (a build, a deploy). It reports progress with ctx.progress and stops when ctx.signal aborts. */
+        timeout_s: z.number().int().positive().max(3600).default(30),
       }),
     )
     .default([]),
@@ -179,8 +181,10 @@ export const Manifest = z.object({
       ask: z.boolean().default(false),
       /** push a workspace's branches to its remote (ctx.host.push), with the machine's own git sign-in, only where the workspace allows pushing */
       push: z.boolean().default(false),
+      /** run commands in a workspace's folder (ctx.host.processes), each one checked by the command guard, and show a running app at <workspace>.localhost (ctx.host.previews) */
+      processes: z.boolean().default(false),
     })
-    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false, ask: false, push: false }),
+    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false }),
   activation: z.array(Activation).default([]),
   /**
    * Agent skills it ships: folders in the package, each holding a SKILL.md (the

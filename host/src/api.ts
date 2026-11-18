@@ -7,7 +7,9 @@ import { isAbsolute, join } from 'node:path';
 import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest, type ToolCaller } from '@drydock/sdk';
 import { allowed, canCallTool, canRead, canReadSecret, canSpawnAgents, canWrite, type Auth, type Principal } from './auth.js';
 import type { Dispatcher } from './dispatcher.js';
-import type { ExtensionHost } from './ext-host.js';
+import { ProcessError, type Processes } from './processes.js';
+import { PreviewError, type Previews } from './previews.js';
+import { CallCancelled, type ExtensionHost } from './ext-host.js';
 import { newId, noteIdFromTitle } from './files.js';
 import type { HookBus } from './hook-bus.js';
 import type { PackageManager } from './package-manager.js';
@@ -48,6 +50,8 @@ export interface Services {
   workspaces: Workspaces;
   pm: Pm;
   backup: Backup;
+  processes: Processes;
+  previews: Previews;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -60,6 +64,24 @@ export class Fault extends Error {
     readonly data?: unknown,
   ) {
     super(message);
+  }
+}
+
+/** Who a principal is, as one string: who may cancel a call they started. */
+export const principalKey = (p: Principal) => (p.kind === 'package' || p.kind === 'agent' ? `${p.kind}:${p.id}` : p.kind);
+
+/** A package with the processes capability, or a refusal. */
+function runner(p: Principal): string {
+  if (p.kind !== 'package' || !p.grant.processes) throw new Fault(ErrorCode.Forbidden, 'only a package with the processes capability runs commands');
+  return p.id;
+}
+
+function processCall<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    if (!(e instanceof ProcessError)) throw e;
+    throw new Fault({ forbidden: ErrorCode.Forbidden, invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, busy: ErrorCode.Conflict }[e.kind], e.message);
   }
 }
 
@@ -397,15 +419,17 @@ const HANDLERS: Handlers = {
     return 'veto' in out ? { allow: false, reason: out.veto.message, package: out.veto.package } : { allow: true, reason: null, package: null };
   },
 
-  'tools.call': async ({ tool, args }, p, s) => {
+  'tools.call': async ({ tool, args, call }, p, s) => {
     const owner = s.packages.list().find((x) => s.packages.active(x.name)?.manifest.tools.some((t) => t.name === tool));
     if (!owner) throw new Fault(ErrorCode.NotFound, `no started package has a tool ${tool}`);
+    const decl = s.packages.active(owner.name)!.manifest.tools.find((t) => t.name === tool)!;
+    if (call && s.ext.callOf(call)) throw new Fault(ErrorCode.Conflict, `a call ${call} is already running`);
     if (!canCallTool(p, tool)) throw new Fault(ErrorCode.Forbidden, `may not call ${tool}`);
     const caller = callerOf(p);
     const out = await s.bus.filter('tool.call.before', { tool, args, caller });
     if ('veto' in out) throw new Fault(ErrorCode.Vetoed, out.veto.message, out.veto);
     try {
-      const result = await s.ext.tool(owner.name, tool, out.value.args, toolCaller(p, s));
+      const result = await s.ext.tool(owner.name, tool, out.value.args, toolCaller(p, s), { call, owner: principalKey(p), timeoutMs: decl.timeout_s * 1000 });
       s.store.index.appendEvent('tool.call.after', { tool, args: out.value.args, ok: true, caller });
       s.kick();
       return { result };
@@ -413,9 +437,33 @@ const HANDLERS: Handlers = {
       s.store.index.appendEvent('tool.call.after', { tool, args: out.value.args, ok: false, error: (e as Error).message, caller });
       s.kick();
       if (e instanceof Fault) throw e;
+      if (e instanceof CallCancelled) throw new Fault(ErrorCode.Conflict, e.message, { tool, cancelled: true });
       throw new Fault(ErrorCode.Internal, (e as Error).message, { tool });
     }
   },
+
+  'tools.cancel': ({ call }, p, s) => {
+    const c = s.ext.callOf(call);
+    // the one who started it, or the user
+    if (!c || (c.owner !== principalKey(p) && p.kind !== 'user' && p.kind !== 'local')) return { cancelled: false };
+    return { cancelled: s.ext.cancel(call) };
+  },
+
+  'processes.start': (input, p, s) => processCall(() => s.processes.start(runner(p), input)),
+  'processes.read': ({ id, from }, p, s) => processCall(() => s.processes.read(runner(p), id, from)),
+  'processes.stop': ({ id }, p, s) => processCall(() => ({ stopped: s.processes.stop(runner(p), id) })),
+  'processes.list': (_params, p, s) => s.processes.list(runner(p)),
+  'previews.set': ({ workspace, port }, p, s) => {
+    const pkg = runner(p);
+    const w = s.store.index.get('workspaces', workspace);
+    if (!w) throw new Fault(ErrorCode.NotFound, `no workspace ${workspace}`);
+    try {
+      return s.previews.set(pkg, workspace, String(w.props.name ?? workspace), port);
+    } catch (e) {
+      throw e instanceof PreviewError ? new Fault(ErrorCode.InvalidParams, e.message) : e;
+    }
+  },
+  'previews.remove': ({ workspace }, p, s) => ({ removed: s.previews.remove(runner(p), workspace) }),
 
   'ui.contributions': (_params, _p, s) => s.packages.ui(),
 
@@ -472,7 +520,7 @@ const HANDLERS: Handlers = {
 
   'connections.create': ({ name, readOnly }, _p, s) => {
     // an outside agent may read and write the library and call package tools, never manage packages or connections
-    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], post: false, ask: false, push: false };
+    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false };
     try {
       return { name, token: s.auth.addConnection(name, grant), grant };
     } catch (e) {

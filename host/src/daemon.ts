@@ -28,6 +28,8 @@ import { Store } from './store.js';
 import { Watcher } from './watcher.js';
 import { Workspaces } from './workspaces.js';
 import { Pm } from './pm.js';
+import { Processes } from './processes.js';
+import { Previews } from './previews.js';
 import { currentLibrary, drydockHome, readConfig, setupLibrary, writeConfig } from './library.js';
 
 export const DEFAULT_PORT = 7800;
@@ -131,7 +133,28 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
   // the library backed up to the user's remote, daily when they ask
   const backup = new Backup(lib, log);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, startedAt: Date.now(), kick };
+  // commands packages run, and the apps they show at <workspace>.localhost
+  const processes = new Processes({
+    folderOf: (id) => {
+      const f = store.index.get('workspaces', id)?.props.folder;
+      return typeof f === 'string' ? f : null;
+    },
+    allowOf: (id) => {
+      const a = store.index.get('workspaces', id)?.props.guardAllow;
+      return Array.isArray(a) ? a.map(String) : [];
+    },
+    callOf: (call) => {
+      const c = ext.callOf(call);
+      return c ? { pkg: c.pkg, user: c.caller?.kind === 'user' || c.caller?.kind === 'local' } : null;
+    },
+    home: env.HOME ?? homedir(),
+    env,
+    log,
+  });
+  ext.onCallEnd = (call) => processes.endCall(call);
+  let port = 0;
+  const previews = new Previews(() => ({ daemon: port, web: opts.webPort }), log);
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();
@@ -152,7 +175,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   keeper.unref();
 
   const server = new ApiServer(auth, services, join(lib.data, 'log'), log, opts.webPort);
-  const port = await server.listen(opts.port ?? readConfig(env).port ?? DEFAULT_PORT);
+  port = await server.listen(opts.port ?? readConfig(env).port ?? DEFAULT_PORT);
   url = `http://127.0.0.1:${port}`;
   writeFileSync(runFile(env), JSON.stringify({ pid: process.pid, port, url, library: lib.root, startedAt: new Date().toISOString() }, null, 2) + '\n');
 
@@ -187,6 +210,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         clearInterval(keeper);
         backup.stop();
         agents.stopAll();
+        await processes.stopAll();
         watcher?.stop();
         ext.stop();
         await server.close();

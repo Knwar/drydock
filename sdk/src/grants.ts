@@ -13,6 +13,8 @@ export const Grant = z.object({
   ask: z.boolean().default(false),
   /** push a workspace's branches to its remote, where the workspace allows it (packages that ask for it) */
   push: z.boolean().default(false),
+  /** run commands in workspaces' folders, through the command guard, and register previews (packages that ask for it) */
+  processes: z.boolean().default(false),
 });
 export type Grant = z.infer<typeof Grant>;
 

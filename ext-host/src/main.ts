@@ -8,17 +8,54 @@
 // the daemon restarts it; nothing a package does here can take the daemon down.
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createClient, type Client, type Context, type HostApi, type PackageDefinition, type ReadApi, type ToolCaller } from '@drydock/sdk';
+import { createClient, type Client, type Context, type HostApi, type PackageDefinition, type Params, type ProcessLine, type ReadApi, type ToolCaller } from '@drydock/sdk';
 
 interface Loaded {
   def: PackageDefinition;
   read: ReadApi;
   full: HostApi;
+  client: Client;
 }
 
 const loaded = new Map<string, Loaded>();
+/** tool calls in flight, by call id: their abort controllers */
+const calls = new Map<string, AbortController>();
+const POLL_MS = 200;
 
-function apis(client: Client): { read: ReadApi; full: HostApi } {
+/** The processes API, with tool calls' processes tied to their call. */
+function processesApi(client: Client, call?: string, signal?: AbortSignal): HostApi['processes'] {
+  const start = (input: Params<'processes.start'>) => client.call('processes.start', { ...(call ? { call } : {}), ...input });
+  const read = (id: string, from = 0) => client.call('processes.read', { id, from });
+  const stop = async (id: string) => (await client.call('processes.stop', { id })).stopped;
+  return {
+    start,
+    read,
+    stop,
+    list: () => client.call('processes.list', {}),
+    async run(input, onLine) {
+      signal?.throwIfAborted();
+      const { id } = await start(input);
+      const lines: ProcessLine[] = [];
+      let from = 0;
+      for (;;) {
+        if (signal?.aborted) {
+          await stop(id).catch(() => {});
+          signal.throwIfAborted();
+        }
+        const r = await read(id, from);
+        for (const l of r.lines) {
+          lines.push(l);
+          onLine?.(l);
+        }
+        from = r.next;
+        if (!r.running) return { code: r.exit?.code ?? null, signal: r.exit?.signal ?? null, lines };
+        await new Promise((ok) => setTimeout(ok, POLL_MS));
+      }
+    },
+  };
+}
+
+function apis(client: Client): { read: ReadApi; full: HostApi; client: Client } {
   const read: ReadApi = {
     get: (collection, id) => client.call('entities.get', { collection, id }),
     list: (collection, opts = {}) => client.call('entities.list', { collection, ...opts }),
@@ -34,20 +71,28 @@ function apis(client: Client): { read: ReadApi; full: HostApi } {
     post: (input) => client.call('packages.post', input),
     ask: (input) => client.call('packages.ask', input),
     push: (input) => client.call('packages.push', input),
+    processes: processesApi(client),
+    previews: {
+      set: (workspace, port) => client.call('previews.set', { workspace, port }),
+      remove: async (workspace) => (await client.call('previews.remove', { workspace })).removed,
+    },
     hooks: {
       filter: (point, payload) => client.call('hooks.filter', { point, payload }) as never,
       emit: async (point, payload) => void (await client.call('hooks.emit', { point, payload })),
       stream: async (point, payload) => void (await client.call('hooks.stream', { point, payload })),
     },
   };
-  return { read: Object.freeze(read), full: Object.freeze(full) };
+  return { read: Object.freeze(read), full: Object.freeze(full), client };
 }
 
-const ctx = <A extends ReadApi>(pkg: string, host: A, caller?: ToolCaller): Context<A> => ({
+const ctx = <A extends ReadApi>(pkg: string, host: A, tool?: { name: string; call: string; signal: AbortSignal; caller?: ToolCaller }): Context<A> => ({
   host,
   package: pkg,
   log: (message, data) => process.send?.({ log: { package: pkg, message, data } }),
-  ...(caller ? { caller } : {}),
+  progress: (message, data) => {
+    if (tool) process.send?.({ progress: { call: tool.call, tool: tool.name, message: String(message), ...(data === undefined ? {} : { data }) } });
+  },
+  ...(tool ? { call: tool.call, signal: tool.signal, ...(tool.caller ? { caller: tool.caller } : {}) } : {}),
 });
 
 function need(pkg: string): Loaded {
@@ -88,11 +133,25 @@ const handlers: Record<string, (p: any) => Promise<unknown>> = {
     return null;
   },
 
-  async tool(p: { package: string; tool: string; args: unknown; caller?: ToolCaller }) {
+  async tool(p: { package: string; tool: string; args: unknown; call: string; caller?: ToolCaller }) {
     const l = need(p.package);
     const fn = l.def.tools?.[p.tool.slice(p.package.length + 1)] ?? l.def.tools?.[p.tool];
     if (!fn) throw new Error(`${p.package} has no code for ${p.tool}`);
-    return (await fn(p.args, ctx(p.package, l.full, p.caller))) ?? null;
+    const abort = new AbortController();
+    calls.set(p.call, abort);
+    // the call's own host: the processes it starts belong to the call
+    const host: HostApi = Object.freeze({ ...l.full, processes: processesApi(l.client, p.call, abort.signal) });
+    try {
+      return (await fn(p.args, ctx(p.package, host, { name: p.tool, call: p.call, signal: abort.signal, caller: p.caller }))) ?? null;
+    } finally {
+      calls.delete(p.call);
+    }
+  },
+
+  /** Abort a tool call's signal. The daemon stops its processes and, if the tool does not end soon, gives up on it. */
+  async cancel(p: { call: string }) {
+    calls.get(p.call)?.abort(new Error('cancelled'));
+    return null;
   },
 
   async migrationInfo(p: { dir: string; file: string }) {

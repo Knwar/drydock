@@ -3,7 +3,7 @@
 // the names its package.yaml declares.
 import type { Entity, EntityInput } from './entities.js';
 import type { FilterResult, HookEvent, HookPayload, HookPoint } from './hooks.js';
-import type { Params, Result } from './rpc.js';
+import type { Params, ProcessLine, Result } from './rpc.js';
 
 /** Reads only. What a filter gets: filters must not write, and this has no way to. */
 export interface ReadApi {
@@ -25,6 +25,25 @@ export interface HostApi extends ReadApi {
   ask(input: { prompt: string; title: string; avoid?: string }): Promise<{ text: string; option: string; label: string }>;
   /** Push a branch of a workspace to its remote, with the machine's git sign-in (capability push; the workspace must allow pushing). Never forced. */
   push(input: { workspace: string; branch: string }): Promise<{ remote: string; commit: string }>;
+  /**
+   * Run commands in a workspace's folder (capability processes). Each one passes the command
+   * guard first: what it refuses never runs, and what it would ask about runs only in a tool
+   * call the user made. In a tool, `call` is filled in: the process stops when the call ends
+   * or is cancelled, unless `keep` (a dev server).
+   */
+  processes: {
+    start(input: Params<'processes.start'>): Promise<{ id: string }>;
+    read(id: string, from?: number): Promise<Result<'processes.read'>>;
+    stop(id: string): Promise<boolean>;
+    list(): Promise<Result<'processes.list'>>;
+    /** Start a command and wait for it to exit, handing each line to `onLine`. Throws if the call is cancelled. */
+    run(input: Params<'processes.start'>, onLine?: (line: ProcessLine) => void): Promise<{ code: number | null; signal: string | null; lines: ProcessLine[] }>;
+  };
+  /** Show what listens on a loopback port at http://<workspace>.localhost:<port>/ (capability processes). */
+  previews: {
+    set(workspace: string, port: number): Promise<{ url: string; host: string }>;
+    remove(workspace: string): Promise<boolean>;
+  };
   /** Fire the hook points this package provides (provides.hooks). */
   hooks: {
     /** Run the filters: the filtered payload, or the veto that stopped it. */
@@ -43,6 +62,12 @@ export interface Context<A extends ReadApi = ReadApi> {
   log(message: string, data?: object): void;
   /** For a tool: who called it. An agent comes with what it is where it works (its scope, role, and the workspace it is in, and whether it is that workspace's PM). */
   caller?: ToolCaller;
+  /** For a tool: its call's id (the caller's, or one the daemon made). */
+  call?: string;
+  /** For a tool: aborts when the call is cancelled or runs out of time. */
+  signal?: AbortSignal;
+  /** For a tool: tell whoever follows the call how it is going (tool.progress). */
+  progress(message: string, data?: unknown): void;
 }
 
 export interface ToolCaller {

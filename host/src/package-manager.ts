@@ -40,6 +40,7 @@ export const caps = (m: Manifest) => ({
   ...(m.capabilities.post ? { post: true } : {}),
   ...(m.capabilities.ask ? { ask: true } : {}),
   ...(m.capabilities.push ? { push: true } : {}),
+  ...(m.capabilities.processes ? { processes: true } : {}),
   // tools agents may use without asking each time
   ...(m.tools.some((t) => !t.ask) ? { unasked: m.tools.filter((t) => !t.ask).map((t) => t.name).sort() } : {}),
   // agent skills it ships, by folder name
@@ -63,6 +64,7 @@ export function asksForMore(approved: unknown, next: ReturnType<typeof caps>): b
     (Boolean(next.post) && !a.post) ||
     (Boolean(next.ask) && !a.ask) ||
     (Boolean(next.push) && !a.push) ||
+    (Boolean(next.processes) && !a.processes) ||
     (next.network !== 'none' && a.network !== next.network)
   );
 }

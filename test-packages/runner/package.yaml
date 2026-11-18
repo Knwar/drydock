@@ -1,0 +1,24 @@
+# A test package that runs commands in a workspace's folder and shows an app as a preview.
+name: runner
+version: 0.1.0
+description: Runs commands through the command guard, and shows a preview.
+hostApi: ">=0.1 <1"
+tools:
+  - name: runner.echo
+    description: Print some lines with node, reporting each as progress.
+    timeout_s: 60
+  - name: runner.start
+    description: Start a command (with the call, or without it), and return its id.
+  - name: runner.wait
+    description: Wait for a process to exit; its lines and exit.
+  - name: runner.sleep
+    description: Run node forever (until cancelled), reporting its pid.
+    timeout_s: 120
+  - name: runner.serve
+    description: Start the test app on a port, kept, and show it as the workspace's preview.
+  - name: runner.unpreview
+    description: Stop showing the workspace's preview.
+  - name: runner.stop
+    description: Stop a process.
+capabilities:
+  processes: true

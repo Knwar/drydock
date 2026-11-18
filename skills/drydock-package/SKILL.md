@@ -48,12 +48,14 @@ capabilities:                 # what it may touch; the user approves this; ask f
   secrets: [goodreads-token]  # only if it must; the user sets the value in Settings
   # spawnAgents: true         # only if it starts agent sessions
   # post: true                # only if it posts in workspaces' and cards' threads (ctx.host.post)
+  # processes: true           # only if it runs commands in workspaces' folders or shows a preview (ctx.host.processes, ctx.host.previews)
 
 tools:                        # functions its code exposes, named <package>.<tool>; the UI and agents call them
   - name: reading-list.finish
     description: Mark a book read.
     schema: schema/finish-args.json   # JSON Schema of its arguments (optional, but agents need it)
     # ask: false              # agents use it without asking the user each time: only for a tool that reads, or only proposes what the user then approves
+    # timeout_s: 600          # a long tool (a build): up to 3600 s; report with ctx.progress, stop when ctx.signal aborts
 
 hooks:                        # handlers on hook points: the core's, or a required package's
   - point: entity.save.before
@@ -138,8 +140,10 @@ export default {
 | `hooks.filter(point, payload)`, `hooks.emit(point, payload)`, `hooks.stream(point, payload)` (its own points only) | no | yes |
 | `secret(name)` (only names in `capabilities.secrets`) | no | yes |
 | `post({ scope, text?, summary?, card?: { kind, data }, wake? })` (capability `post`): in a workspace's, team's or card's thread; `wake` also wakes whoever leads there | no | yes |
+| `processes.run({ workspace, command, cwd?, env?, stdin? }, onLine?)`, `processes.start(…)` (`keep: true` outlives the call), `read(id, from)`, `stop(id)`, `list()` (capability `processes`): argv, no shell, in the workspace's folder; the command guard checks each one, and what it would ask about runs only in a tool call the user made | no | yes |
+| `previews.set(workspace, port)`, `previews.remove(workspace)` (capability `processes`): show what listens on a loopback port at `http://<workspace>.localhost:<port>/` | no | yes |
 
-Also `ctx.package` (its name) and `ctx.log(message, data?)`. A tool also gets `ctx.caller`: `{ kind }` (user, local, package, agent), and for an agent its `profile`, `name`, `scope`, `role`, `workspace`, and `pm` (whether it is that workspace's PM). Check it when only some callers may use a tool. Records are `{ id, collection, props, body, hash, updatedAt, links }`.
+Also `ctx.package` (its name) and `ctx.log(message, data?)`. A tool also gets `ctx.call` (its call's id), `ctx.signal` (aborts when the call is cancelled or runs out of time) and `ctx.progress(message, data?)` (sent to whoever follows the call). A tool also gets `ctx.caller`: `{ kind }` (user, local, package, agent), and for an agent its `profile`, `name`, `scope`, `role`, `workspace`, and `pm` (whether it is that workspace's PM). Check it when only some callers may use a tool. Records are `{ id, collection, props, body, hash, updatedAt, links }`.
 
 Rules: a filter has 200 ms (`timeout_ms` up to 2000 on the hook entry) and cannot write. An event may arrive more than once: make handlers safe to repeat. A tool that changes something should run its own `.before` filter (and stop on a veto), then emit its `.after` event, so other packages can join in (see the example's `finish`).
 

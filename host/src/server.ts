@@ -1,6 +1,7 @@
 // The daemon's front door, on loopback only: JSON-RPC over HTTP (POST /rpc)
-// and over a WebSocket (/ws), which also carries live entity.changed
-// notifications. Every request passes the request gate, then the caller is
+// and over a WebSocket (/ws), which also carries live entity.changed (and
+// tool.progress) notifications. Requests for <workspace>.localhost go to that
+// workspace's preview instead (previews.ts), and never reach the API. Every request passes the request gate, then the caller is
 // resolved from its token or session cookie, then the method's access level
 // and the caller's grant decide. Every call is written to the audit log.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -9,7 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { extname, join, normalize, sep } from 'node:path';
 import { ErrorCode, RpcRequest, type EntityChanged } from '@drydock/sdk';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { dispatch, Fault, type Services } from './api.js';
+import { dispatch, Fault, principalKey, type Services } from './api.js';
 import { canRead, type Auth, type Principal } from './auth.js';
 import { grantOf } from './packages.js';
 import { checkRequest, gatePolicy, type GatePolicy } from './request-gate.js';
@@ -41,6 +42,8 @@ export class ApiServer {
   ) {
     this.http = createServer((req, res) => void this.handle(req, res));
     this.http.on('upgrade', (req, socket, head) => {
+      const preview = services.previews.target(req.headers.host);
+      if (preview) return services.previews.upgrade(preview, req, socket, head);
       const why = this.gate(req, true);
       if (why || new URL(req.url ?? '/', 'http://x').pathname !== '/ws') {
         socket.end(`HTTP/1.1 ${why ? 403 : 404} ${why ?? 'Not Found'}\r\n\r\n`);
@@ -57,6 +60,11 @@ export class ApiServer {
     services.agents.onUpdate((session) => {
       for (const [ws, sub] of this.subs) if (canRead(sub.p, 'sessions')) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'agent.update', params: { session } }));
     });
+    // a tool call's progress: to the one who made it, and to the user's app
+    services.ext.onProgress = (progress) => {
+      const owner = services.ext.callOf(progress.call)?.owner;
+      for (const [ws, sub] of this.subs) if (principalKey(sub.p) === owner || sub.p.kind === 'user' || sub.p.kind === 'local') ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'tool.progress', params: progress }));
+    };
     services.store.onLibrary(() => {
       for (const ws of this.subs.keys()) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'library.changed', params: {} }));
     });
@@ -119,6 +127,12 @@ export class ApiServer {
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
       res.end(JSON.stringify(body));
     };
+    const preview = this.services.previews.target(req.headers.host);
+    if (preview) return this.services.previews.proxy(preview, req, res);
+    if (this.services.previews.isPreviewHost(req.headers.host)) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('No preview is running at this address.');
+      return;
+    }
     const why = this.gate(req);
     if (why) return send(403, { error: why });
     const path = new URL(req.url ?? '/', 'http://x').pathname;

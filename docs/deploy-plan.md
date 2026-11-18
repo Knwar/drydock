@@ -398,9 +398,9 @@ A "Where keys come from" card at the top of Settings › Deployment providers. A
 - [ ] Keys (11): Google Cloud's credential (assumed: a key with an expiry); refuse or only warn about protected deploys while agents aren't sandboxed (assumed: warn).
 
 ### D1. Core additions (8.1)
-- [ ] `processes` capability with the guard on every command; streamed output; cancel.
-- [ ] Long tool calls with progress and cancel through the ext-host.
-- [ ] The preview proxy `<workspace>.localhost:7800` with websockets.
+- [x] `processes` capability with the guard on every command; streamed output; cancel. (`host/src/processes.ts`: argv with no shell, a minimal environment, the workspace's folder only; what the guard would ask about runs only in a tool call the user made; reads of where keys live never run.)
+- [x] Long tool calls with progress and cancel through the ext-host. (`timeout_s` on a tool, `ctx.progress` → `tool.progress`, `tools.cancel` → `ctx.signal`, a call's processes stop with it unless kept.)
+- [x] The preview proxy `<workspace>.localhost:7800` with websockets. (`host/src/previews.ts`; checked with a real Vite dev server: the page, its client and the HMR socket, which reloads on an edit.)
 - Verify: a test package runs `node -e` in a workspace with progress; a refused command (guard) never runs; a dev server on a free port answers at its `.localhost` address and hot-reloads.
 
 ### D2. The `deploy` package: profiles

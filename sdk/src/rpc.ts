@@ -53,6 +53,31 @@ const m = <P extends z.ZodType, R extends z.ZodType>(access: Access, description
 
 const Ref = z.object({ collection: CollectionName, id: EntityId });
 
+/** A tool call's id, picked by its caller. */
+export const CallId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+
+/** One line a package's process wrote. `n` counts from 0 over the process's whole output. */
+export const ProcessLine = z.object({ n: z.number().int(), at: z.string(), stream: z.enum(['stdout', 'stderr']), text: z.string() });
+export type ProcessLine = z.infer<typeof ProcessLine>;
+
+export const ProcessInfo = z.object({
+  id: z.string(),
+  workspace: z.string(),
+  command: z.array(z.string()),
+  cwd: z.string(),
+  pid: z.number().int().nullable(),
+  call: z.string().nullable(),
+  keep: z.boolean(),
+  startedAt: z.string(),
+  running: z.boolean(),
+  exit: z.object({ code: z.number().int().nullable(), signal: z.string().nullable() }).nullable(),
+});
+export type ProcessInfo = z.infer<typeof ProcessInfo>;
+
+/** A tool call's progress, sent to the caller's WebSockets as tool.progress. */
+export const ToolProgress = z.object({ call: z.string(), tool: z.string(), message: z.string(), data: z.unknown().optional(), at: z.string() });
+export type ToolProgress = z.infer<typeof ToolProgress>;
+
 export const HookInfo = z.object({ point: z.string(), kind: HookKind, since: z.string(), description: z.string(), payload: z.unknown(), provider: z.string().nullable() });
 
 /** A theme's design tokens: CSS custom property names (without the leading --) to values, for both schemes or per scheme. */
@@ -153,7 +178,44 @@ export const METHODS = {
     z.object({ agent: z.enum(['claude', 'codex', 'gemini']), session: z.string().max(200).nullable().default(null), tool: z.string().min(1).max(200), args: z.unknown().default({}) }),
     z.object({ allow: z.boolean(), reason: z.string().nullable(), package: z.string().nullable() }),
   ),
-  'tools.call': m('granted', 'Call a package tool. Runs tool.call.before filters.', z.object({ tool: z.string(), args: z.unknown().default({}) }), z.object({ result: z.unknown() })),
+  'tools.call': m(
+    'granted',
+    'Call a package tool. Runs tool.call.before filters. `call`: an id the caller picks, to follow the call’s tool.progress notifications (WebSocket) and to cancel it.',
+    z.object({ tool: z.string(), args: z.unknown().default({}), call: CallId.optional() }),
+    z.object({ result: z.unknown() }),
+  ),
+  'tools.cancel': m('granted', 'Cancel a tool call in flight that you started (by its `call` id): its signal aborts and the commands it started stop.', z.object({ call: CallId }), z.object({ cancelled: z.boolean() })),
+
+  'processes.start': m(
+    'granted',
+    'For a package with the processes capability: run a command (argv, no shell) in a workspace’s folder or a folder inside it, after the command guard: what it refuses never runs; what it would ask about runs only inside a tool call the user made. `call`: the tool call it belongs to (it stops when the call ends, unless `keep`). The environment is a minimal one plus `env`.',
+    z.object({
+      workspace: EntityId,
+      command: z.array(z.string().min(1).max(10_000)).min(1).max(200),
+      cwd: z.string().max(1000).default('.'),
+      env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(100_000)).default({}),
+      stdin: z.string().max(10_000_000).optional(),
+      call: CallId.optional(),
+      keep: z.boolean().default(false),
+    }),
+    z.object({ id: z.string() }),
+  ),
+  'processes.read': m(
+    'granted',
+    'For a package: a process’s output lines from line `from` on (its last 2000 are kept), and whether it has exited.',
+    z.object({ id: z.string(), from: z.number().int().min(0).default(0) }),
+    z.object({ lines: z.array(ProcessLine), next: z.number().int(), running: z.boolean(), exit: z.object({ code: z.number().int().nullable(), signal: z.string().nullable() }).nullable() }),
+  ),
+  'processes.stop': m('granted', 'For a package: stop one of its processes (SIGTERM to its group, SIGKILL after 5 s).', z.object({ id: z.string() }), z.object({ stopped: z.boolean() })),
+  'processes.list': m('granted', 'For a package: its processes, running and recently exited.', z.object({}).default({}), z.array(ProcessInfo)),
+
+  'previews.set': m(
+    'granted',
+    'For a package with the processes capability: show what listens on a loopback port at http://<workspace>.localhost:<daemon port>/ (websockets too). Returns the address.',
+    z.object({ workspace: EntityId, port: z.number().int().min(1024).max(65_535) }),
+    z.object({ url: z.string(), host: z.string() }),
+  ),
+  'previews.remove': m('granted', 'For a package: stop showing a workspace’s preview.', z.object({ workspace: EntityId }), z.object({ removed: z.boolean() })),
 
   'ui.contributions': m(
     'granted',

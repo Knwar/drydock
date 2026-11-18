@@ -88,6 +88,7 @@ export function grantOf(m: Manifest): Grant {
     post: m.capabilities.post,
     ask: m.capabilities.ask,
     push: m.capabilities.push,
+    processes: m.capabilities.processes,
   };
 }
 

@@ -6,18 +6,21 @@
 // retried by the dispatcher), each package's token is revoked, and the next
 // call starts a new child, after a backoff that grows while it keeps dying.
 import { fork, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { Auth } from './auth.js';
 import type { Invoker } from './hook-bus.js';
 import { grantOf, type LoadedPackage } from './packages.js';
-import type { FilterResult, HookEvent, Manifest, ToolCaller } from '@drydock/sdk';
+import type { FilterResult, HookEvent, Manifest, ToolCaller, ToolProgress } from '@drydock/sdk';
 
 const MAIN = join(import.meta.dirname, '..', '..', 'ext-host', 'src', 'main.ts');
 const TSX = createRequire(import.meta.url).resolve('tsx');
 
 export const ACTIVATE_TIMEOUT_MS = 15_000;
 export const CALL_TIMEOUT_MS = 30_000;
+/** how long a cancelled tool gets to end by itself before the daemon gives up on it */
+export const CANCEL_GRACE_MS = 5_000;
 const MIN_BACKOFF_MS = 250;
 const MAX_BACKOFF_MS = 30_000;
 /** A child that stayed up this long resets the backoff. */
@@ -27,6 +30,24 @@ interface Pending {
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
+}
+
+/** A tool call in flight. */
+export interface ToolCall {
+  pkg: string;
+  tool: string;
+  caller?: ToolCaller;
+  /** who started it, as the server tells principals apart (only they may cancel it) */
+  owner: string;
+  cancelled: boolean;
+  request: number;
+}
+
+/** The call was cancelled (tools.cancel). */
+export class CallCancelled extends Error {
+  constructor() {
+    super('the call was cancelled');
+  }
 }
 
 export class ExtensionHost implements Invoker {
@@ -40,8 +61,13 @@ export class ExtensionHost implements Invoker {
   private startedAt = 0;
   private notBefore = 0;
   private stopped = false;
+  private calls = new Map<string, ToolCall>();
   /** how many times the child has been started (for status and tests) */
   starts = 0;
+  /** a tool reported progress */
+  onProgress: (p: ToolProgress) => void = () => {};
+  /** a tool call ended or was cancelled: what it started should stop */
+  onCallEnd: (call: string) => void = () => {};
 
   constructor(
     /** an enabled, cleanly loaded package by name, or null */
@@ -73,6 +99,9 @@ export class ExtensionHost implements Invoker {
           this.starting = null;
           resolve(child);
         } else if (m?.log) this.log(m.log.message, { package: m.log.package, ...m.log.data });
+        else if (m?.progress) {
+          if (this.calls.has(m.progress.call)) this.onProgress({ ...m.progress, at: new Date().toISOString() });
+        }
         else if (typeof m?.id === 'number') {
           const p = this.pending.get(m.id);
           if (!p) return;
@@ -104,9 +133,10 @@ export class ExtensionHost implements Invoker {
     return this.starting;
   }
 
-  private async request<T>(method: string, params: object, timeoutMs = CALL_TIMEOUT_MS): Promise<T> {
+  private async request<T>(method: string, params: object, timeoutMs = CALL_TIMEOUT_MS, sent?: (id: number) => void): Promise<T> {
     const child = await this.spawn();
     const id = this.next++;
+    sent?.(id);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -167,10 +197,49 @@ export class ExtensionHost implements Invoker {
     await this.request('stream', { package: pkg, point, payload });
   }
 
-  /** Run one of a package's tools. */
-  async tool(pkg: string, tool: string, args: unknown, caller?: ToolCaller): Promise<unknown> {
-    await this.ready(pkg);
-    return this.request('tool', { package: pkg, tool, args, ...(caller ? { caller } : {}) });
+  /**
+   * Run one of a package's tools. `call` is the caller's id for it (one is made when not given);
+   * `owner` names who started it, for cancelling.
+   */
+  async tool(pkg: string, tool: string, args: unknown, caller?: ToolCaller, opts: { call?: string; owner?: string; timeoutMs?: number } = {}): Promise<unknown> {
+    const call = opts.call ?? `c${randomBytes(8).toString('hex')}`;
+    if (this.calls.has(call)) throw new Error(`a call ${call} is already running`);
+    const entry: ToolCall = { pkg, tool, ...(caller ? { caller } : {}), owner: opts.owner ?? '', cancelled: false, request: -1 };
+    this.calls.set(call, entry);
+    try {
+      await this.ready(pkg);
+      return await this.request('tool', { package: pkg, tool, args, call, ...(caller ? { caller } : {}) }, opts.timeoutMs ?? CALL_TIMEOUT_MS, (id) => (entry.request = id));
+    } catch (e) {
+      if (entry.cancelled) throw new CallCancelled();
+      // out of time: the tool's signal aborts too, so it stops what it was doing
+      if (/timed out/.test((e as Error).message)) void this.request('cancel', { call }).catch(() => {});
+      throw e;
+    } finally {
+      this.calls.delete(call);
+      this.onCallEnd(call);
+    }
+  }
+
+  /** A tool call in flight, by its id. */
+  callOf(call: string): ToolCall | null {
+    return this.calls.get(call) ?? null;
+  }
+
+  /** Cancel a call in flight: its signal aborts, its processes stop, and it fails as cancelled within CANCEL_GRACE_MS. */
+  cancel(call: string): boolean {
+    const c = this.calls.get(call);
+    if (!c || c.cancelled) return false;
+    c.cancelled = true;
+    this.onCallEnd(call);
+    void this.request('cancel', { call }).catch(() => {});
+    setTimeout(() => {
+      const p = this.pending.get(c.request);
+      if (!p) return;
+      this.pending.delete(c.request);
+      clearTimeout(p.timer);
+      p.reject(new CallCancelled());
+    }, CANCEL_GRACE_MS).unref();
+    return true;
   }
 
   /** What a migration file declares ({ collection, version }). */
