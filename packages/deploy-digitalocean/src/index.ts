@@ -156,7 +156,8 @@ export default {
             http_port: Number(a.profile?.port ?? 3000),
             health_check: { http_path: env.health || a.profile?.health || '/' },
             routes: [{ path: '/' }],
-            envs: Object.entries<string>(a.variables ?? {}).map(([key, value]) => ({ key, value, type: 'SECRET', scope: 'RUN_TIME' })),
+            // inside the JSON body: the value escaped as a JSON string
+            envs: Object.entries<string>(a.variables ?? {}).map(([key, value]) => ({ key, value: String(value).replace(/^\{\{secret:(.+)\}\}$/, '{{secret:$1|json}}'), type: 'SECRET', scope: 'RUN_TIME' })),
           },
         ],
         ...(env.domain ? { domains: [{ domain: env.domain, type: 'PRIMARY' }] } : {}),

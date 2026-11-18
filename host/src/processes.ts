@@ -92,11 +92,11 @@ interface Proc {
 
 const SECRET_REF = /\{\{(secret|google-token):([A-Za-z0-9][A-Za-z0-9_.:-]*)(\|base64)?\}\}/g;
 
-/** A value and the forms it could be printed in (base64, base64url, URL-encoded, hex), longest first. */
+/** A value and the forms it could be printed in (base64, base64url, URL-encoded, hex, inside a JSON string), longest first. */
 export function redactions(value: string): string[] {
   if (value.length < 4) return [];
   const b = Buffer.from(value);
-  return [...new Set([value, b.toString('base64'), b.toString('base64url'), encodeURIComponent(value), b.toString('hex')])].sort((x, y) => y.length - x.length);
+  return [...new Set([value, b.toString('base64'), b.toString('base64url'), encodeURIComponent(value), b.toString('hex'), JSON.stringify(value).slice(1, -1)])].sort((x, y) => y.length - x.length);
 }
 
 /** Text with every one of `values` (and only those) shown as ••••. */

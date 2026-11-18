@@ -29,8 +29,8 @@ export interface NetRequest {
   redact?: string[];
 }
 
-/** {{secret:<name>}}, or {{secret:<name>|base64}} for an API that wants the value base64-encoded */
-export const SECRET_REF = /\{\{secret:([A-Za-z0-9][A-Za-z0-9_.:-]*)(\|base64)?\}\}/g;
+/** {{secret:<name>}}; |base64 for an API that wants the value base64-encoded, |json inside a JSON string (escaped) */
+export const SECRET_REF = /\{\{secret:([A-Za-z0-9][A-Za-z0-9_.:-]*)(\|base64|\|json)?\}\}/g;
 
 /** A value at a JSON Pointer (RFC 6901) in an object, or undefined. */
 export function pointer(obj: unknown, ptr: string): unknown {
@@ -120,10 +120,10 @@ export class Net {
 
   private async fill(pkg: string, text: string, used: string[]): Promise<string> {
     let out = text;
-    for (const [whole, n, b64] of [...text.matchAll(SECRET_REF)]) {
+    for (const [whole, n, filter] of [...text.matchAll(SECRET_REF)]) {
       const v = await this.value(pkg, n, used);
-      const put = b64 ? Buffer.from(v).toString('base64') : v;
-      if (b64) used.push(put);
+      const put = filter === '|base64' ? Buffer.from(v).toString('base64') : filter === '|json' ? JSON.stringify(v).slice(1, -1) : v;
+      if (put !== v) used.push(put);
       out = out.split(whole).join(put);
     }
     return out;

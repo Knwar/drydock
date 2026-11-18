@@ -1,0 +1,50 @@
+# AWS App Runner, a provider of deploy's: images built here, pushed to ECR,
+# run as an App Runner service with its variables in Secrets Manager and its
+# logs in CloudWatch. docs/deploy-plan.md 5.5.
+name: deploy-aws
+version: 0.1.0
+description: Deploy to AWS App Runner, from ECR, with variables in Secrets Manager.
+hostApi: ">=0.1 <1"
+requires: { deploy: ">=0.1" }
+
+capabilities:
+  # tagging and pushing the image
+  processes: true
+  # requests are signed with the keys only for AWS
+  domains: ["*.amazonaws.com"]
+
+tools:
+  - name: deploy-aws.describe
+    ask: false
+    description: What this provider is and what it needs.
+  - name: deploy-aws.check
+    timeout_s: 60
+    description: "Check an access key: whose it is (root keys are refused), and whether it may use App Runner and ECR."
+  - name: deploy-aws.plan
+    timeout_s: 60
+    description: What a deploy would do, with what it costs.
+  - name: deploy-aws.push
+    timeout_s: 1800
+    description: Push a release's image to ECR (a repository made on the first push).
+  - name: deploy-aws.release
+    timeout_s: 1200
+    description: Put the variables in Secrets Manager and create or update the App Runner service; waits until it is RUNNING.
+  - name: deploy-aws.status
+    timeout_s: 60
+    description: The service's state.
+  - name: deploy-aws.logs
+    timeout_s: 60
+    description: The service's application logs, from CloudWatch.
+  - name: deploy-aws.control
+    timeout_s: 300
+    description: Restart (a new deployment of the same image), stop (pause) or start (resume) the service.
+  - name: deploy-aws.destroy
+    timeout_s: 600
+    description: Delete the environment's service and its secrets (the images stay in ECR).
+
+ui:
+  - slot: deploy.providers
+    id: aws
+    label: AWS
+    order: 50
+    view: { kind: iframe, source: ui/about.html }

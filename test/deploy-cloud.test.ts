@@ -235,3 +235,75 @@ describe('Google Cloud Run (D9)', () => {
     nowhere(JSON.parse(key).private_key.split('\n')[1]);
   });
 });
+
+describe('AWS App Runner (D10)', () => {
+  const KEY_ID = 'AKIAPRETEND000000001';
+  const KEY_SECRET = 'pretend/secret+access+key/0123456789abcdef';
+  const AWKWARD = 'a "quoted" value with a \\ backslash';
+  const seen: { secrets: Record<string, string>; service?: any; ops: string[]; deleted: string[] } = { secrets: {}, ops: [], deleted: [] };
+  let api: string;
+  let polls = 0;
+  let root = false;
+
+  before(async () => {
+    const s = await serve((q, b) => {
+      const a = String(q.headers.authorization ?? '');
+      if (!a.startsWith(`AWS4-HMAC-SHA256 Credential=${KEY_ID}/`) || a.includes(KEY_SECRET)) return [403, { __type: 'UnrecognizedClientException', message: 'The security token included in the request is invalid.' }];
+      const [, svc] = q.url!.split('/');
+      const op = String(q.headers['x-amz-target'] ?? '').split('.').pop();
+      const input = b && svc !== 'sts' ? JSON.parse(b) : {};
+      seen.ops.push(`${svc}.${op ?? 'GetCallerIdentity'}`);
+      if (svc === 'sts') return [200, `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>${root ? 'arn:aws:iam::123456789012:root' : 'arn:aws:iam::123456789012:user/drydock'}</Arn><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`];
+      if (op === 'ListServices' || op === 'DescribeRepositories' && input.maxResults) return [200, { ServiceSummaryList: [], repositories: [] }];
+      if (op === 'CreateRepository') return [200, { repository: { repositoryUri: `123456789012.dkr.ecr.eu-west-2.amazonaws.com/${input.repositoryName}` } }];
+      if (op === 'GetAuthorizationToken') return [200, { authorizationData: [{ authorizationToken: Buffer.from('AWS:ecr-short-lived-password').toString('base64'), proxyEndpoint: 'https://123456789012.dkr.ecr.eu-west-2.amazonaws.com' }] }];
+      if (op === 'DescribeSecret') return input.SecretId in seen.secrets ? [200, { ARN: `arn:secret:${input.SecretId}` }] : [400, { __type: 'com.amazonaws.secretsmanager#ResourceNotFoundException', Message: 'not found' }];
+      if (op === 'CreateSecret') return ((seen.secrets[input.Name] = input.SecretString), [200, { ARN: `arn:secret:${input.Name}` }]);
+      if (op === 'PutSecretValue') return ((seen.secrets[input.SecretId] = input.SecretString), [200, {}]);
+      if (op === 'CreateService') return ((seen.service = input), [200, { Service: { ServiceArn: 'arn:aws:apprunner:eu-west-2:123456789012:service/x/svc123', ServiceUrl: 'pretend.awsapprunner.com', Status: 'OPERATION_IN_PROGRESS' } }]);
+      if (op === 'DescribeService') return [200, { Service: { ServiceArn: input.ServiceArn, ServiceUrl: app.url.replace('http://', ''), Status: ++polls > 1 ? 'RUNNING' : 'OPERATION_IN_PROGRESS' } }];
+      if (op === 'FilterLogEvents') return [200, { events: [{ timestamp: Date.parse('2026-11-18T10:00:00Z'), message: `listening with ${AWKWARD}\n` }] }];
+      if (op === 'PauseService') return [200, {}];
+      if (op === 'DeleteService') return ((seen.deleted.push('service')), [200, {}]);
+      if (op === 'DeleteSecret') return ((seen.deleted.push(input.SecretId), delete seen.secrets[input.SecretId]), [200, {}]);
+      return [400, { __type: 'UnknownOperationException', message: `pretend AWS has no ${svc} ${op}` }];
+    });
+    servers.push(s.server);
+    api = s.url;
+  });
+
+  it('refuses root keys, and checks a user’s', async () => {
+    await call('deploy.remove_environment', { workspace: ws, env: 'staging' }).catch(() => {});
+    const conn = await connect('deploy-aws', 'Company account', { api, region: 'eu-west-2', accessRole: 'arn:aws:iam::123456789012:role/drydock-apprunner-access' }, { accessKeyId: KEY_ID, secretAccessKey: KEY_SECRET });
+    root = true;
+    assert.match((await call('deploy.check_connection', { id: conn })).problems[0], /root keys/);
+    root = false;
+    const c = await call('deploy.check_connection', { id: conn });
+    assert.deepEqual([c.ok, c.account, c.allows], [true, 'arn:aws:iam::123456789012:user/drydock', ['App Runner', 'ECR']], JSON.stringify(c));
+    await call('deploy.add_environment', { workspace: ws, name: 'Staging', provider: 'deploy-aws', connection: conn, settings: { pollMs: 50 } });
+    await view.call('secrets.put', { name: `deploy:${ws}:staging:MAPS_API_KEY`, value: AWKWARD });
+  });
+
+  it('deploys: signed requests, ECR’s own login for the push, the variable in Secrets Manager exactly as set', async () => {
+    const r = await call('deploy.run', { workspace: ws, env: 'staging' });
+    assert.equal(r.status, 'live', JSON.stringify(r));
+    const id = `drydock/${ws}/staging/MAPS_API_KEY`;
+    assert.equal(seen.secrets[id], AWKWARD, 'quotes and backslashes arrive as they were');
+    assert.deepEqual(seen.service.SourceConfiguration.ImageRepository.ImageConfiguration.RuntimeEnvironmentSecrets, { MAPS_API_KEY: `arn:secret:${id}` });
+    assert.equal(seen.service.SourceConfiguration.AuthenticationConfiguration.AccessRoleArn, 'arn:aws:iam::123456789012:role/drydock-apprunner-access');
+    const pushes = readFileSync(join(box.env.HOME, '.fake-docker', 'pushes.log'), 'utf8');
+    assert.match(pushes, /123456789012\.dkr\.ecr\.eu-west-2\.amazonaws\.com\/drydock\/.+ AWS:ecr-short-lived-password/);
+  });
+
+  it('logs with the variable as ••••, pause, destroy', async () => {
+    const logs = await call('deploy.logs', { workspace: ws, env: 'staging' });
+    assert.deepEqual(logs.lines.map((l: any) => l.text), ['listening with ••••']);
+    await call('deploy.control', { workspace: ws, env: 'staging', action: 'stop' });
+    assert.ok(seen.ops.includes('apprunner.PauseService'));
+    await call('deploy.destroy', { workspace: ws, env: 'staging', confirm: 'Staging' });
+    assert.deepEqual(seen.deleted.sort(), [`drydock/${ws}/staging/MAPS_API_KEY`, 'service'].sort());
+    nowhere(KEY_SECRET);
+    nowhere(AWKWARD);
+    nowhere('ecr-short-lived-password');
+  });
+});
