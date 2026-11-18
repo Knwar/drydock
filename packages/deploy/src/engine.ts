@@ -52,7 +52,7 @@ export async function connectionOf(ctx: any, env: any): Promise<any> {
 }
 
 /** What a provider is told about an environment. */
-export const envForProvider = (env: any) => ({ id: env.id, key: env.key, name: env.name, settings: env.settings ?? {}, domain: env.domain ?? null, health: env.health ?? null, url: env.url ?? null, port: env.port ?? null });
+export const envForProvider = (env: any) => ({ id: env.id, key: env.key, name: env.name, settings: env.settings ?? {}, domain: env.domain ?? null, health: env.health ?? null, url: env.url ?? null, port: env.port ?? null, providerId: env.providerId ?? null });
 
 async function saveEnv(ctx: any, env: any, patch: Record<string, unknown>) {
   const had = await ctx.host.get('environments', env.id);
@@ -274,7 +274,12 @@ export async function deploy(args: any, ctx: any, kind: 'deploy' | 'rollback' | 
       await run.step('pushing', env, async () => {
         const out: any = await ctx.host.call(`${provider}.push`, { ...base, release }, { timeoutMs: Number(env.timeouts?.pushing ?? TIMEOUT_S.pushing) * 1000 });
         for (const l of out.log ?? []) run.line(l, 'push');
-        if (out.ref) release.ref = out.ref;
+        if (out.ref) {
+          // where it was pushed: a rollback or promote there needs no push again
+          release.ref = out.ref;
+          const r = await ctx.host.get('releases', release.id);
+          if (r) await ctx.host.save({ collection: 'releases', id: r.id, props: { ...r.props, ref: out.ref } });
+        }
       });
     }
 

@@ -105,6 +105,35 @@ switch (cmd) {
     for (const l of text.split('\n').filter(Boolean)) console.log(args.includes('--timestamps') ? `${new Date().toISOString()} ${l}` : l);
     break;
   }
+  case 'login': {
+    // the password comes on stdin; the registry's login goes in $DOCKER_CONFIG
+    const pw = fs.readFileSync(0, 'utf8').trim();
+    if (!pw) { console.error('Error: Cannot perform an interactive login'); process.exit(1); }
+    const cfgDir = process.env.DOCKER_CONFIG || path.join(process.env.HOME, '.docker');
+    fs.mkdirSync(cfgDir, { recursive: true });
+    const host = args[args.length - 1].replace(/^https?:\/\//, '');
+    const cfg = fs.existsSync(path.join(cfgDir, 'config.json')) ? JSON.parse(fs.readFileSync(path.join(cfgDir, 'config.json'), 'utf8')) : { auths: {} };
+    cfg.auths[host] = { auth: Buffer.from(`${flag(args, '-u')}:${pw}`).toString('base64') };
+    fs.writeFileSync(path.join(cfgDir, 'config.json'), JSON.stringify(cfg));
+    console.log('Login Succeeded');
+    break;
+  }
+  case 'tag':
+    st.images[args[1]] = st.images[args[0]];
+    save();
+    break;
+  case 'push': {
+    const ref = args[args.length - 1];
+    const host = ref.split('/')[0];
+    const cfgFile = path.join(process.env.DOCKER_CONFIG || path.join(process.env.HOME, '.docker'), 'config.json');
+    const auth = fs.existsSync(cfgFile) ? JSON.parse(fs.readFileSync(cfgFile, 'utf8')).auths?.[host]?.auth : null;
+    if (!auth) { console.error(`denied: requested access to the resource is denied (${host})`); process.exit(1); }
+    st.pushed = { ...(st.pushed || {}), [ref]: { auth, image: st.images[ref] } };
+    save();
+    fs.appendFileSync(path.join(dir, 'pushes.log'), `${ref} ${Buffer.from(auth, 'base64').toString()}\n`);
+    console.log(`${ref.split(':').pop()}: digest: ${(st.images[ref] || {}).id || 'sha256:none'} size: 1234`);
+    break;
+  }
   default:
     console.error(`pretend docker does not know ${cmd}`);
     process.exit(1);

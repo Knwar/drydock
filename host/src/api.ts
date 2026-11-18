@@ -521,9 +521,9 @@ const HANDLERS: Handlers = {
     if (p.kind !== 'package' || !spacesOf(p.id, s).some((sp) => prefix.startsWith(`${sp}:`))) throw new Fault(ErrorCode.Forbidden, `${prefix} is not in a secret space of yours`);
     return s.secrets.list().filter((x) => x.name.startsWith(prefix));
   },
-  'net.request': ({ method, url, headers, body, auth, timeoutMs, redact }, p, s) => {
+  'net.request': ({ method, url, headers, body, auth, timeoutMs, redact, capture }, p, s) => {
     if (p.kind !== 'package') throw new Fault(ErrorCode.Forbidden, 'only packages send requests through Drydock');
-    return processCall(() => s.net.request(p.id, { method, url, headers, ...(body !== undefined ? { body } : {}), ...(auth ? { auth } : {}), timeoutMs, ...(redact ? { redact } : {}) }));
+    return processCall(() => s.net.request(p.id, { method, url, headers, ...(body !== undefined ? { body } : {}), ...(auth ? { auth } : {}), timeoutMs, ...(redact ? { redact } : {}), ...(capture ? { capture } : {}) }));
   },
 
   'presence.list': (_params, p, s) => (userOnly(p, 'see your passkeys'), s.presence.list()),

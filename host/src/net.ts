@@ -4,7 +4,7 @@
 // fills them in, sends it, and shows the response with every value used as
 // ••••. Only to the domains its manifest lists (capabilities.domains), and
 // over https (plain http only to this machine).
-import { createHash, createHmac, createSign } from 'node:crypto';
+import { createHash, createHmac, createSign, randomBytes } from 'node:crypto';
 import { redact, redactions } from './processes.js';
 
 export class NetError extends Error {
@@ -23,11 +23,26 @@ export interface NetRequest {
   body?: string;
   auth?: { kind: 'aws4'; accessKey: string; secretKey: string; sessionToken?: string; region: string; service: string } | { kind: 'google'; key: string; scopes: string[] };
   timeoutMs: number;
+  /** values in the answer (JSON Pointers) kept as short-lived secrets the package uses but never sees (a registry login) */
+  capture?: Record<string, string>;
   /** secrets to show as •••• in the answer though the request doesn't use them (an app's logs) */
   redact?: string[];
 }
 
-const SECRET_REF = /\{\{secret:([A-Za-z0-9][A-Za-z0-9_.:-]*)\}\}/g;
+/** {{secret:<name>}}, or {{secret:<name>|base64}} for an API that wants the value base64-encoded */
+export const SECRET_REF = /\{\{secret:([A-Za-z0-9][A-Za-z0-9_.:-]*)(\|base64)?\}\}/g;
+
+/** A value at a JSON Pointer (RFC 6901) in an object, or undefined. */
+export function pointer(obj: unknown, ptr: string): unknown {
+  if (ptr === '') return obj;
+  let cur: any = obj;
+  for (const raw of ptr.split('/').slice(1)) {
+    const key = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (cur === null || typeof cur !== 'object' || !(key in cur)) return undefined;
+    cur = cur[key];
+  }
+  return cur;
+}
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
 /** Does a host match a domain pattern: exact, or *.suffix for any name under it? */
@@ -72,6 +87,20 @@ export interface NetDeps {
 export class Net {
   /** Google access tokens minted from service account keys: key name + scopes → token */
   private tokens = new Map<string, { token: string; until: number }>();
+  /** values captured from answers: tmp:<package>:<id> → the value, its package's only, for an hour */
+  private kept = new Map<string, { pkg: string; value: string; until: number }>();
+
+  /** A captured value, for the package that captured it. */
+  captured(pkg: string, name: string): string | null | undefined {
+    const k = this.kept.get(name);
+    if (!k || k.until < Date.now()) return undefined;
+    return k.pkg === pkg ? k.value : null;
+  }
+
+  /** A Google access token for a key's service account (cloud-platform), minted here. */
+  async googleToken(pkg: string, keyName: string): Promise<string> {
+    return this.google(pkg, keyName, ['https://www.googleapis.com/auth/cloud-platform'], []);
+  }
 
   constructor(private d: NetDeps) {}
 
@@ -90,9 +119,13 @@ export class Net {
   }
 
   private async fill(pkg: string, text: string, used: string[]): Promise<string> {
-    const names = [...text.matchAll(SECRET_REF)].map((m) => m[1]);
     let out = text;
-    for (const n of names) out = out.split(`{{secret:${n}}}`).join(await this.value(pkg, n, used));
+    for (const [whole, n, b64] of [...text.matchAll(SECRET_REF)]) {
+      const v = await this.value(pkg, n, used);
+      const put = b64 ? Buffer.from(v).toString('base64') : v;
+      if (b64) used.push(put);
+      out = out.split(whole).join(put);
+    }
     return out;
   }
 
@@ -124,7 +157,7 @@ export class Net {
     return body.access_token;
   }
 
-  async request(pkg: string, r: NetRequest): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+  async request(pkg: string, r: NetRequest): Promise<{ status: number; headers: Record<string, string>; body: string; captured?: Record<string, string> }> {
     let url: URL;
     try {
       url = new URL(r.url);
@@ -157,8 +190,28 @@ export class Net {
       throw new NetError('failed', redact(`${url.host} did not answer: ${(e as Error).cause ? String((e as any).cause?.code ?? (e as Error).message) : (e as Error).message}`, forms));
     }
     const text = await res.text();
+    // values kept for the package without it seeing them (a registry login), hidden in the answer too
+    let captured: Record<string, string> | undefined;
+    if (r.capture && res.ok) {
+      captured = {};
+      let json: unknown;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new NetError('failed', 'the answer is not JSON, so nothing could be kept from it');
+      }
+      for (const [name, ptr] of Object.entries(r.capture)) {
+        const v = pointer(json, ptr);
+        if (typeof v !== 'string' || !v) throw new NetError('failed', `the answer has nothing at ${ptr}`);
+        const id = `tmp:${pkg}:${randomBytes(8).toString('hex')}`;
+        this.kept.set(id, { pkg, value: v, until: Date.now() + 3_600_000 });
+        captured[name] = id;
+        forms.push(...redactions(v));
+      }
+      forms.sort((a, b) => b.length - a.length);
+    }
     const out: Record<string, string> = {};
     res.headers.forEach((v, k) => (out[k] = redact(v, forms)));
-    return { status: res.status, headers: out, body: redact(text.slice(0, 10_000_000), forms) };
+    return { status: res.status, headers: out, body: redact(text.slice(0, 10_000_000), forms), ...(captured ? { captured } : {}) };
   }
 }

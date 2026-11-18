@@ -151,6 +151,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       return c ? { pkg: c.pkg, user: c.caller?.kind === 'user' || c.caller?.kind === 'local' } : null;
     },
     secret: (pkg, name) => keyFor(pkg, name),
+    googleToken: (pkg, name) => net.googleToken(pkg, name),
     home: env.HOME ?? homedir(),
     env,
     log,
@@ -159,6 +160,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   // where keys come from: the store, or a password manager the stored reference names
   const passwords = new Passwords({ secrets, env, log });
   async function keyFor(pkg: string, name: string): Promise<string | null | undefined> {
+    // a value kept from an answer (a registry login): its package's only
+    if (name.startsWith('tmp:')) return net.captured(pkg, name);
     if (!spacesOf(pkg, services).some((sp) => name.startsWith(`${sp}:`))) return null;
     const v = secrets.get(name);
     if (v === null) return undefined;

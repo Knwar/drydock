@@ -42,6 +42,8 @@ export const tools = {
     const fields = (describe.fields ?? []).map((f: any) => ({ name: f.name, label: f.label, secret: Boolean(f.secret) }));
     const values: Record<string, string> = {};
     for (const f of describe.fields ?? []) if (!f.secret && args?.values?.[f.name] !== undefined) values[f.name] = String(args.values[f.name]);
+    // another API than the provider's own (a pretend one in tests): its keys still go only to the domains its manifest lists
+    if (typeof args?.values?.api === 'string') values.api = args.values.api;
     const props = { provider, label, heldBy: args?.heldBy ?? 'stored', ...(args?.reference ? { reference: true } : {}), values, fields, workspaces: Array.isArray(args?.workspaces) ? args.workspaces : [], ...(args?.expires ? { expires: String(args.expires) } : {}), createdAt: now() };
     await ctx.host.save({ collection: 'deploy_connections', id, props });
     return { id, ...props, secretPrefix: `deploy:conn:${id}:` };

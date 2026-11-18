@@ -1,0 +1,49 @@
+# DigitalOcean App Platform, a provider of deploy's: images built here, pushed
+# to your Container Registry, run as an app. docs/deploy-plan.md 5.4.
+name: deploy-digitalocean
+version: 0.1.0
+description: Deploy to DigitalOcean App Platform, from your Container Registry.
+hostApi: ">=0.1 <1"
+requires: { deploy: ">=0.1" }
+
+capabilities:
+  # tagging and pushing the image to the registry
+  processes: true
+  # its token goes only to DigitalOcean (the API, and the logs' download links)
+  domains: [api.digitalocean.com, "*.digitaloceanspaces.com"]
+
+tools:
+  - name: deploy-digitalocean.describe
+    ask: false
+    description: What this provider is and what it needs.
+  - name: deploy-digitalocean.check
+    timeout_s: 60
+    description: "Check a token: the account, and whether it may run apps and use the registry."
+  - name: deploy-digitalocean.plan
+    timeout_s: 60
+    description: What a deploy would do, with the monthly cost of its size.
+  - name: deploy-digitalocean.push
+    timeout_s: 1800
+    description: Push a release's image to the account's Container Registry (made on the first deploy).
+  - name: deploy-digitalocean.release
+    timeout_s: 900
+    description: Create or update the environment's app with the image, its variables as encrypted SECRET values; waits until it is ACTIVE.
+  - name: deploy-digitalocean.status
+    timeout_s: 60
+    description: The app's state.
+  - name: deploy-digitalocean.logs
+    timeout_s: 60
+    description: The app's run logs.
+  - name: deploy-digitalocean.control
+    timeout_s: 300
+    description: Restart the app (App Platform apps don't stop).
+  - name: deploy-digitalocean.destroy
+    timeout_s: 300
+    description: Delete the environment's app (the registry and its images stay).
+
+ui:
+  - slot: deploy.providers
+    id: digitalocean
+    label: DigitalOcean
+    order: 30
+    view: { kind: iframe, source: ui/about.html }

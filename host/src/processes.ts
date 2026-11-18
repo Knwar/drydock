@@ -63,6 +63,8 @@ export interface ProcessDeps {
   callOf(call: string): { pkg: string; user: boolean } | null;
   /** a secret's value, when `pkg` may use it ({{secret:<name>}}), else null; undefined when it isn't set */
   secret(pkg: string, name: string): Promise<string | null | undefined>;
+  /** a Google access token minted from a service account key the package may use ({{google-token:<name>}}) */
+  googleToken?(pkg: string, name: string): Promise<string>;
   home: string;
   env: NodeJS.ProcessEnv;
   log: (msg: string, data?: object) => void;
@@ -88,7 +90,7 @@ interface Proc {
   redact: string[];
 }
 
-const SECRET_REF = /\{\{secret:([A-Za-z0-9][A-Za-z0-9_.:-]*)\}\}/g;
+const SECRET_REF = /\{\{(secret|google-token):([A-Za-z0-9][A-Za-z0-9_.:-]*)(\|base64)?\}\}/g;
 
 /** A value and the forms it could be printed in (base64, base64url, URL-encoded, hex), longest first. */
 export function redactions(value: string): string[] {
@@ -143,16 +145,22 @@ export class Processes {
     if ([...this.procs.values()].filter((p) => p.pkg === pkg && !p.exit).length >= MAX_RUNNING) throw new ProcessError('busy', `${pkg} already runs ${MAX_RUNNING} processes`);
 
     // secrets go in as {{secret:<name>}} in env and stdin, never on the command line (it shows in the process list)
-    if (input.command.some((w) => w.includes('{{secret:'))) throw new ProcessError('invalid', 'secrets go in env or stdin, never on the command line');
+    if (input.command.some((w) => w.includes('{{secret:') || w.includes('{{google-token:'))) throw new ProcessError('invalid', 'secrets go in env or stdin, never on the command line');
     const used: string[] = [];
     const fill = async (text: string) => {
       let out = text;
-      for (const [, name] of text.matchAll(SECRET_REF)) {
-        const v = await this.d.secret(pkg, name);
+      for (const [whole, kind, name, b64] of [...text.matchAll(SECRET_REF)]) {
+        let v: string | null | undefined;
+        if (kind === 'google-token') {
+          if (!this.d.googleToken || (await this.d.secret(pkg, name)) === null) throw new ProcessError('forbidden', `${name} is not in a secret space of ${pkg}'s`);
+          v = await this.d.googleToken(pkg, name);
+        } else v = await this.d.secret(pkg, name);
         if (v === null) throw new ProcessError('forbidden', `${name} is not in a secret space of ${pkg}'s`);
         if (v === undefined) throw new ProcessError('invalid', `the secret ${name} is not set`);
         used.push(v);
-        out = out.split(`{{secret:${name}}}`).join(v);
+        const put = b64 ? Buffer.from(v).toString('base64') : v;
+        if (b64) used.push(put);
+        out = out.split(whole).join(put);
       }
       return out;
     };
