@@ -53,9 +53,9 @@ Each phase is built, checked in the user's running Drydock, and committed before
 - [x] The PM docked on the right: the last messages, live, and a message box; "Open chat"
 - Verify: pikachat's overview shows its reviews, the spec approval and the decision, each answerable there
 
-### R5. Inbox
-- [ ] Everything that waits on you in the workspace, filterable (Reviews, Decisions, Approvals, Permissions), with the agents' work in progress below
-- [ ] The selected item beside the list: what was done, criteria, checks, its thread with a reply box, its properties
+### R5. Inbox (built)
+- [x] Everything that waits on you in the workspace, filterable (Reviews, Decisions, Approvals, Permissions), with the agents' work in progress below
+- [x] The selected item beside the list, where it is acted on: a review's changes (the review sheet), a spec (its page), the Brief, the run that asks (its session), the PM's question (the conversation with a message box)
 - Verify: reviewing and approving a card from the Inbox lands it
 
 ### R6. Chat as the cockpit

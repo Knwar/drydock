@@ -250,7 +250,7 @@ export class Pm {
       else if (c.props.status === 'in_review') items.push({ text: `The reviewer reads the changes on “${card}”`, waiting: 'agent', agent: 'The reviewer', scope: String(c.props.scope), since: new Date(c.updatedAt).toISOString(), source: 'core' });
       else if (c.props.status === 'changes_requested') items.push({ text: `Changes were asked for on “${card}”`, waiting: 'agent', agent: 'Its agent', scope: String(c.props.scope), since: new Date(c.updatedAt).toISOString(), source: 'core' });
     }
-    for (const r of working.filter((r) => r.status === 'waiting')) items.push({ text: `${r.agent} asks your permission: ${r.doing?.replace(/^Asks you: /, '') ?? 'a tool'}`, waiting: 'you', href: r.scope === home ? `workspaces/${wsId}` : `agents/${r.session}`, source: 'core' });
+    for (const r of working.filter((r) => r.status === 'waiting')) items.push({ text: `${r.agent} asks your permission: ${r.doing?.replace(/^Asks you: /, '') ?? 'a tool'}`, waiting: 'you', href: r.scope === home ? `workspaces/${wsId}/chat` : `agents/${r.session}`, source: 'core' });
 
     // and what packages know (a spec with its architect, a plan to approve)
     let all = items;

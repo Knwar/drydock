@@ -100,11 +100,16 @@ function lifecycle(ws: Entity, brief: string, specs: Entity[], phases: Entity[],
   ];
 }
 
+export type Kind = 'Review' | 'Permission' | 'Approve' | 'Answer' | 'Decide';
+/** What an item asks of you, from what it links to and says. */
+export const kindOf = (item: StatusItem): Kind => (item.href?.startsWith('pr/') ? 'Review' : /permission/i.test(item.text) ? 'Permission' : /approv/i.test(item.text) ? 'Approve' : /asked you|answer/i.test(item.text) ? 'Answer' : 'Decide');
+export const TONE: Record<Kind, string> = { Review: 'v', Approve: 'b', Permission: 'a', Answer: 'a', Decide: 'a' };
+
 /** One thing that waits on you, with what to do about it. */
 function NeedsYou({ item, ws, onError }: { item: StatusItem; ws: string; onError: (e: string) => void }) {
   const [busy, setBusy] = useState(false);
-  const kind = item.href?.startsWith('pr/') ? 'Review' : /permission/i.test(item.text) ? 'Permission' : /approv/i.test(item.text) ? 'Approve' : /asked you|answer/i.test(item.text) ? 'Answer' : 'Decide';
-  const tone = kind === 'Review' ? 'v' : kind === 'Approve' ? 'b' : 'a';
+  const kind = kindOf(item);
+  const tone = TONE[kind];
   const brief = item.href === `workspaces/${ws}/brief`;
   return (
     <div className="ov-row">
@@ -129,7 +134,7 @@ function Run({ r }: { r: ActivityRun }) {
 }
 
 /** The PM beside the overview: its conversation, live, and a message box. */
-function PmDock({ ws, pm }: { ws: Entity; pm: { id: string; name: string } | null }) {
+export function PmDock({ ws, pm }: { ws: Entity; pm: { id: string; name: string } | null }) {
   const scope = `workspaces/${ws.id}`;
   const feed = useFeed(scope);
   const live = useLiveRuns(scope);
