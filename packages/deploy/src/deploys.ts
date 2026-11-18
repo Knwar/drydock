@@ -188,7 +188,7 @@ export const tools = {
     const w = await workspaceOf(ctx, args?.workspace);
     const env = await envOf(ctx, w.id, args?.env);
     confirmName(ctx, env, args, 'destroy it', true);
-    const out: any = await ctx.host.call(`${env.provider}.destroy`, { workspace: w.id, environment: envForProvider(env), connection: await connectionOf(ctx, env) }, { timeoutMs: 600_000 });
+    const out: any = await ctx.host.call(`${env.provider}.destroy`, { workspace: w.id, environment: envForProvider(env), connection: await connectionOf(ctx, env), profile: await savedProfile(ctx, w.id) }, { timeoutMs: 600_000 });
     const { id, ...props } = env;
     await ctx.host.save({ collection: 'environments', id, props: { ...props, status: 'new', url: null, liveRelease: null, liveCommit: null, liveMessage: null, history: [], destroyedAt: now() } });
     return out;

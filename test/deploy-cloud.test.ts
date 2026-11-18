@@ -4,6 +4,7 @@
 // added to their domains here, and each connection names the pretend API.
 // Real accounts are checked by hand (the user's list).
 import { strict as assert } from 'node:assert';
+import { generateKeyPairSync } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
@@ -162,5 +163,75 @@ describe('DigitalOcean App Platform (D8)', () => {
     nowhere(TOKEN_DO);
     nowhere(SECRET);
     nowhere('registry-login-55');
+  });
+});
+
+describe('Google Cloud Run (D9)', () => {
+  const seen: { secrets: Record<string, string>; service?: any; public?: boolean; deleted: string[]; tokens: number } = { secrets: {}, deleted: [], tokens: 0 };
+  let api: string;
+  let key: string;
+  let created = false;
+  let repo = false;
+
+  before(async () => {
+    const s = await serve((q, b) => {
+      const u = q.url!;
+      if (u === '/token') return ((seen.tokens += 1), [200, { access_token: 'ya29.pretend-minted-token', expires_in: 3600 }]);
+      if (q.headers.authorization !== 'Bearer ya29.pretend-minted-token') return [401, { error: { message: 'Request had invalid authentication credentials.' } }];
+      const base = '/run/v2/projects/proj/locations/europe-west2';
+      if (u.endsWith('?pageSize=1')) return [200, {}];
+      if (u === '/ar/v1/projects/proj/locations/europe-west2/repositories/drydock') return repo ? [200, { name: 'drydock' }] : [404, { error: { message: 'not found' } }];
+      if (u.startsWith('/ar/v1/projects/proj/locations/europe-west2/repositories?repositoryId=drydock')) return ((repo = true), [200, { name: 'projects/proj/locations/europe-west2/operations/ar1', done: true }]);
+      const sm = /^\/sm\/v1\/projects\/proj\/secrets\/([^:?]+)(:addVersion)?$/.exec(u);
+      if (sm && q.method === 'GET') return sm[1] in seen.secrets ? [200, { name: sm[1] }] : [404, { error: { message: 'not found' } }];
+      if (u.startsWith('/sm/v1/projects/proj/secrets?secretId=')) return ((seen.secrets[u.split('=')[1]] = ''), [200, {}]);
+      if (sm && sm[2]) return ((seen.secrets[sm[1]] = Buffer.from(JSON.parse(b).payload.data, 'base64').toString()), [200, { name: `${sm[1]}/versions/1` }]);
+      if (sm && q.method === 'DELETE') return ((seen.deleted.push(sm[1]), delete seen.secrets[sm[1]]), [200, {}]);
+      if (u === `${base}/services/drydock-staging-${ws}` && q.method === 'GET') return created ? [200, { uri: app.url, terminalCondition: { state: 'CONDITION_SUCCEEDED' } }] : [404, { error: { message: 'not found' } }];
+      if (u === `${base}/services?serviceId=drydock-staging-${ws}`) return ((created = true), (seen.service = JSON.parse(b)), [200, { name: 'projects/proj/locations/europe-west2/operations/run1', done: false }]);
+      if (u === '/run/v2/projects/proj/locations/europe-west2/operations/run1') return [200, { name: 'projects/proj/locations/europe-west2/operations/run1', done: true }];
+      if (u === `${base}/services/drydock-staging-${ws}:setIamPolicy`) return ((seen.public = JSON.parse(b).policy.bindings[0].members[0] === 'allUsers'), [200, {}]);
+      if (u === '/logging/v2/entries:list') return [200, { entries: [{ timestamp: '2026-11-18T10:00:01Z', textPayload: 'GET /api/health 200' }, { timestamp: '2026-11-18T10:00:00Z', textPayload: `started with ${SECRET}` }] }];
+      if (u === `${base}/services/drydock-staging-${ws}` && q.method === 'DELETE') return ((seen.deleted.push('service'), (created = false)), [200, { name: 'op', done: true }]);
+      return [404, { error: { message: `pretend Google has no ${q.method} ${u}` } }];
+    });
+    servers.push(s.server);
+    api = s.url;
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    key = JSON.stringify({ type: 'service_account', client_email: 'drydock@proj.iam.gserviceaccount.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }), token_uri: `${api}/token` });
+  });
+
+  it('checks the key: Cloud Run, Artifact Registry and Secret Manager', async () => {
+    // the DigitalOcean section's Staging is destroyed: this one takes its place (its variable stays set)
+    await call('deploy.remove_environment', { workspace: ws, env: 'staging' }).catch(() => {});
+    const conn = await connect('deploy-gcp', 'proj', { api, project: 'proj', region: 'europe-west2' }, { key });
+    const c = await call('deploy.check_connection', { id: conn });
+    assert.deepEqual([c.ok, c.allows], [true, ['Cloud Run', 'Artifact Registry', 'Secret Manager']], JSON.stringify(c));
+    assert.equal(seen.tokens, 1, 'one token, minted here and kept');
+    await call('deploy.add_environment', { workspace: ws, name: 'Staging', provider: 'deploy-gcp', connection: conn, settings: { pollMs: 50 } });
+  });
+
+  it('deploys: pushed with a minted token, the variable in Secret Manager, the service open to the web', async () => {
+    const r = await call('deploy.run', { workspace: ws, env: 'staging' });
+    assert.equal(r.status, 'live', JSON.stringify(r));
+    assert.ok(repo, 'the repository was made');
+    const id = `drydock-${ws}-staging-MAPS_API_KEY`;
+    assert.equal(seen.secrets[id], SECRET, 'Secret Manager got the value');
+    assert.deepEqual(seen.service.template.containers[0].env, [{ name: 'MAPS_API_KEY', valueSource: { secretKeyRef: { secret: id, version: 'latest' } } }]);
+    assert.match(seen.service.template.containers[0].image, /^europe-west2-docker\.pkg\.dev\/proj\/drydock\//);
+    assert.ok(seen.public);
+    const pushes = readFileSync(join(box.env.HOME, '.fake-docker', 'pushes.log'), 'utf8');
+    assert.match(pushes, /europe-west2-docker\.pkg\.dev\/proj\/drydock\/.+ oauth2accesstoken:ya29\.pretend-minted-token/);
+  });
+
+  it('logs from Cloud Logging, the variable as ••••; destroy takes the service and its secrets', async () => {
+    const logs = await call('deploy.logs', { workspace: ws, env: 'staging' });
+    assert.deepEqual(logs.lines.map((l: any) => l.text), ['started with ••••', 'GET /api/health 200']);
+    await assert.rejects(call('deploy.control', { workspace: ws, env: 'staging', action: 'restart' }), /Cloud Run starts instances/);
+    await call('deploy.destroy', { workspace: ws, env: 'staging', confirm: 'Staging' });
+    assert.deepEqual(seen.deleted.sort(), [`drydock-${ws}-staging-MAPS_API_KEY`, 'service'].sort());
+    nowhere(SECRET);
+    nowhere('pretend-minted-token');
+    nowhere(JSON.parse(key).private_key.split('\n')[1]);
   });
 });

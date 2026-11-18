@@ -1,0 +1,50 @@
+# Google Cloud Run, a provider of deploy's: images built here, pushed to
+# Artifact Registry, run as a Cloud Run service with its variables in Secret
+# Manager. docs/deploy-plan.md 5.6.
+name: deploy-gcp
+version: 0.1.0
+description: Deploy to Google Cloud Run, from Artifact Registry, with variables in Secret Manager.
+hostApi: ">=0.1 <1"
+requires: { deploy: ">=0.1" }
+
+capabilities:
+  # tagging and pushing the image
+  processes: true
+  # the service account key mints tokens only for Google's APIs
+  domains: ["*.googleapis.com", oauth2.googleapis.com]
+
+tools:
+  - name: deploy-gcp.describe
+    ask: false
+    description: What this provider is and what it needs.
+  - name: deploy-gcp.check
+    timeout_s: 60
+    description: "Check a service account key: the project, and whether it may use Cloud Run, Artifact Registry and Secret Manager."
+  - name: deploy-gcp.plan
+    timeout_s: 60
+    description: What a deploy would do.
+  - name: deploy-gcp.push
+    timeout_s: 1800
+    description: Push a release's image to Artifact Registry (a drydock repository made on the first push).
+  - name: deploy-gcp.release
+    timeout_s: 900
+    description: Put the variables in Secret Manager and create or update the Cloud Run service; waits until it is ready.
+  - name: deploy-gcp.status
+    timeout_s: 60
+    description: The service's state.
+  - name: deploy-gcp.logs
+    timeout_s: 60
+    description: The service's logs, from Cloud Logging.
+  - name: deploy-gcp.control
+    timeout_s: 60
+    description: Cloud Run starts and stops instances on its own; this says so.
+  - name: deploy-gcp.destroy
+    timeout_s: 300
+    description: Delete the environment's service and its secrets (the images stay).
+
+ui:
+  - slot: deploy.providers
+    id: gcp
+    label: Google Cloud
+    order: 40
+    view: { kind: iframe, source: ui/about.html }
