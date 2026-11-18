@@ -96,6 +96,22 @@ export async function watch(ctx: any, force = false) {
   for (const e of due) if (!profiles.has(e.workspace)) profiles.set(e.workspace, (await ctx.host.get('run_profiles', e.workspace))?.props ?? null);
   // a few at a time
   for (let i = 0; i < due.length; i += 8) await Promise.all(due.slice(i, i + 8).map((e: any) => checkOne(ctx, e, profiles.get(e.workspace)).catch(() => {})));
+  // auto-deploy: what landed on the target branch goes to the environments that ask for it
+  for (const e of envs.filter((x: any) => x.autoDeploy && !x.deploying && x.key !== 'local')) {
+    try {
+      const ws = await ctx.host.get('workspaces', e.workspace);
+      if (!ws || typeof ws.props.folder !== 'string') continue;
+      const r = await ctx.host.processes.run({ workspace: e.workspace, command: ['git', 'rev-parse', '--verify', `${ws.props.target ?? 'main'}^{commit}`] });
+      const head = r.lines.find((l: any) => l.stream === 'stdout')?.text;
+      if (r.code !== 0 || !head || head === e.liveCommit || head === e.lastAutoCommit) continue;
+      await saveEnv(ctx, e, { lastAutoCommit: head });
+      // as the user's standing approval (they turned auto-deploy on): the deploy runs on after this check ends
+      void ctx.host.call('deploy.run', { workspace: e.workspace, env: e.key, auto: true, commit: head }, { standing: true }).catch((err: Error) => ctx.log('auto-deploy failed', { environment: e.id, error: err.message }));
+    } catch (err) {
+      // the next round tries again
+      ctx.log('auto-deploy could not start', { environment: e.id, error: (err as Error).message });
+    }
+  }
   // a day's checks older than 90 days go
   if (new Date().getUTCHours() === 3 && new Date().getUTCMinutes() < 2) {
     const cutoff = day(new Date(t - KEEP_DAYS * 86_400_000));

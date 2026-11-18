@@ -181,7 +181,7 @@ export const METHODS = {
   'tools.call': m(
     'granted',
     'Call a package tool. Runs tool.call.before filters. `call`: an id the caller picks, to follow the call’s tool.progress notifications (WebSocket) and to cancel it.',
-    z.object({ tool: z.string(), args: z.unknown().default({}), call: CallId.optional(), parent: CallId.optional(), presence: z.string().max(200).optional() }),
+    z.object({ tool: z.string(), args: z.unknown().default({}), call: CallId.optional(), parent: CallId.optional(), presence: z.string().max(200).optional(), standing: z.boolean().optional() }),
     z.object({ result: z.unknown() }),
   ),
   'net.request': m(
@@ -215,6 +215,10 @@ export const METHODS = {
   'presence.remove': m('granted', 'The user: remove a passkey.', z.object({ id: z.string() }), z.object({ removed: z.boolean() })),
   'presence.verifyBegin': m('granted', 'The user, in Drydock’s own app: start a presence check (the options for navigator.credentials.get).', z.object({ origin: z.string().url() }), z.record(z.string(), z.unknown())),
   'presence.verifyFinish': m('granted', 'The user: the browser’s answer to verifyBegin. When it checks out, a token that lets one protected action through in the next five minutes (tools.call presence).', z.object({ id: z.string().max(2000), clientDataJSON: z.string().max(20_000), authenticatorData: z.string().max(20_000), signature: z.string().max(20_000) }), z.object({ token: z.string(), until: z.string() })),
+  'standing.grant': m('granted', 'For a package, in a tool call the user made: record a standing approval for one of its own tools with the arguments a later call must match (what the user turned on, e.g. auto-deploy). Such a call, made with `standing`, counts as the user’s.', z.object({ tool: z.string(), match: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])), label: z.string().max(200), call: CallId }), z.object({ id: z.string() })),
+  'standing.revoke': m('granted', 'For a package: remove its standing approval for a tool and those arguments (the user turned it off).', z.object({ tool: z.string(), match: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])) }), z.object({ revoked: z.boolean() })),
+  'standing.list': m('granted', 'The user: every standing approval packages hold, in words.', z.object({}).default({}), z.array(z.object({ id: z.string(), pkg: z.string(), tool: z.string(), match: z.record(z.string(), z.unknown()), label: z.string(), createdAt: z.string() }))),
+  'standing.remove': m('granted', 'The user: remove a standing approval.', z.object({ id: z.string() }), z.object({ removed: z.boolean() })),
   'tools.running': m('granted', 'Whether a tool call is still running (for a package: one of its own tools’ calls), e.g. to tell a deploy that was cut off by a restart from one under way.', z.object({ call: CallId }), z.object({ running: z.boolean() })),
   'secrets.put': m(
     'granted',

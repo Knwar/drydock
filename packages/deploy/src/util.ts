@@ -15,6 +15,8 @@ export const userOnly = (ctx: any, what: string) => {
  * the name is typed even with a passkey (destroying something).
  */
 export function confirmProtected(ctx: any, name: string, typed: unknown, what: string, always = false) {
+  // something the user turned on for it (auto-deploy), when they typed the name
+  if (ctx.caller?.standing) return;
   const presence = ctx.caller?.presence;
   const named = String(typed ?? '').trim().toLowerCase() === String(name).toLowerCase();
   if (presence === 'none') fail(`confirm it is you with your passkey to ${what}`);

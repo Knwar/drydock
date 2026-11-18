@@ -16,7 +16,7 @@ collections:
   - schema/incidents.json
 
 capabilities:
-  collections: { read: [workspaces, run_profiles, environments, deploy_connections, releases, deployments, checks, incidents], write: [run_profiles, environments, deploy_connections, releases, deployments, checks, incidents] }
+  collections: { read: [workspaces, sessions, run_profiles, environments, deploy_connections, releases, deployments, checks, incidents], write: [run_profiles, environments, deploy_connections, releases, deployments, checks, incidents] }
   # finding out how a project runs reads its files and greps its code
   processes: true
   # variables and connections' keys: set by the user in its pages, used by its providers, never read back
@@ -65,6 +65,14 @@ tools:
   - name: deploy.rollback
     timeout_s: 3600
     description: Put an earlier release back in an environment (the user only), checked like a deploy.
+  - name: deploy.propose
+    ask: false
+    description: "Propose a deploy to a server environment (env, why, commit): the user sees it in the chat, Needs you and Deployments, and decides. Agents never deploy to a server themselves."
+  - name: deploy.dismiss_proposal
+    description: Dismiss a deploy proposal (the user only).
+  - name: deploy.status
+    ask: false
+    description: "A workspace's environments in a few words each: status, address, what is live, an open incident, a proposal."
   - name: deploy.cancel
     description: Cancel a deploy before its release goes out (the user only).
   - name: deploy.control
@@ -112,6 +120,8 @@ schedule:
     every_s: 15
 
 hooks:
+  # the PM knows its workspace's environments
+  - point: agent.run.before
   # what needs the user: an environment down, a deploy that failed
   - point: workspace.status
   # deploy's records are the user's: agents read them, never change them

@@ -447,7 +447,7 @@ A "Where keys come from" card at the top of Settings › Deployment providers. A
 - Verify: each against a real account the user provides, on its cheapest size, in a throwaway project/app, destroyed after; the user enters the credentials.
 
 ### D11. Triggers and agents
-- [ ] Auto-deploy on landing, promote, agent proposals (`deploy.propose` cards), PM context lines, the guard's new rules, wake on incident.
+- [x] Auto-deploy on landing, promote, agent proposals (`deploy.propose` cards), PM context lines, the guard's new rules, wake on incident. (Auto-deploy: the scheduled check sees the target branch move and deploys under a standing approval, `host/src/standing.ts`, which the user's switch records and turning it off removes; nobody else can act under it. Proposals: a line in the chat, Needs you, Review or Not now in the centre; agents never deploy to a server. The PM gets a line per environment through `agent.run.before`. The guard asks for doctl, aws, gcloud, kubectl, helm, terraform, pulumi, fly, vercel, netlify, heroku and railway deploys, and any command run over ssh.)
 
 ### D12. Hardening
 - [ ] The security checklist (12) as tests; phone layouts (9.1 §7); empty and error states for every section; docs in `docs/base-system.md` (the `processes` capability, the slots) and the package guide.

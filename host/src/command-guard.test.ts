@@ -107,3 +107,14 @@ describe('the command guard', () => {
     assert.equal(guard({ kind: 'read', rawInput: { file_path: '/Users/me/.ssh/config' } }, c), null, 'reads are for the engine to ask about');
   });
 });
+
+describe('deploying by other means than Drydock’s Deploy', () => {
+  it('always asks', () => {
+    for (const cmd of ['doctl apps create --spec app.yaml', 'aws apprunner update-service --service-arn x', 'aws ec2 run-instances --image-id ami-1', 'gcloud run deploy web --image x', 'kubectl apply -f k8s/', 'helm upgrade web ./chart', 'terraform destroy', 'fly deploy', 'vercel --prod', 'netlify deploy --prod'])
+      assert.equal(checkCommand(cmd, c)?.rule, 'deploy', cmd);
+    assert.equal(checkCommand('ssh deploy@203.0.113.7 docker ps', c)?.rule, 'remote');
+  });
+  it('lets reading through', () => {
+    for (const cmd of ['kubectl get pods', 'terraform plan', 'doctl apps list', 'gcloud run services list', 'aws apprunner list-services', 'fly status']) assert.equal(checkCommand(cmd, c), null, cmd);
+  });
+});

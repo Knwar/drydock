@@ -33,6 +33,7 @@ import { Previews } from './previews.js';
 import { Net } from './net.js';
 import { Passwords } from './passwords.js';
 import { Presence } from './presence.js';
+import { StandingApprovals } from './standing.js';
 import { currentLibrary, drydockHome, readConfig, setupLibrary, writeConfig } from './library.js';
 
 export const DEFAULT_PORT = 7800;
@@ -172,7 +173,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const net = new Net({ secret: keyFor, domains: (pkg) => packages.active(pkg)?.manifest.capabilities.domains ?? [] });
   let port = 0;
   const previews = new Previews(() => ({ daemon: port, web: opts.webPort }), log);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();

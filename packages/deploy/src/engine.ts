@@ -314,7 +314,7 @@ export async function deploy(args: any, ctx: any, kind: 'deploy' | 'rollback' | 
     });
 
     const history = [release.id, ...(env.history ?? []).filter((x: string) => x !== release.id)].slice(0, KEEP_RELEASES);
-    await saveEnv(ctx, env, { status: 'live', url, liveRelease: release.id, liveCommit: release.commit, liveMessage: release.message ?? null, liveAt: now(), liveBy: run.props.startedBy, history, deploying: null, lastError: null, providerId: out.providerId ?? env.providerId ?? null });
+    await saveEnv(ctx, env, { proposal: null, status: 'live', url, liveRelease: release.id, liveCommit: release.commit, liveMessage: release.message ?? null, liveAt: now(), liveBy: run.props.startedBy, history, deploying: null, lastError: null, providerId: out.providerId ?? env.providerId ?? null });
     const endedAt = now();
     await run.save({ status: 'live', endedAt, durationMs: Date.parse(endedAt) - Date.parse(startedAt) });
     run.line(`live: ${short(release.commit)} at ${url}`);

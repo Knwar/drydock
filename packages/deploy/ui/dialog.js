@@ -127,7 +127,7 @@
       title.textContent = `Deploying to ${env.name}`;
       body.replaceChildren(h('span', { class: 'muted' }, 'Starting…'));
       foot.replaceChildren();
-      (env.protected ? Deploy.guarded : Deploy.tool)('deploy.run', { workspace: env.workspace, env: env.key, ...(plan.promote ? { from: plan.promote.from } : { commit: plan.commit }), ...(env.protected ? { confirm: typed } : {}) }, callId).catch((e) => {
+      (env.protected ? Deploy.guarded : Deploy.tool)('deploy.run', { workspace: env.workspace, env: env.key, ...(plan.promote ? { from: plan.promote.from } : { commit: plan.commit }), ...(env.protected ? { confirm: typed } : {}), ...(opts.proposal ? { proposal: true } : {}) }, callId).catch((e) => {
         if (!/cancelled|health check|told to fail|took longer/.test(e.message)) toast(e.message, true);
       });
       follow(body, foot, callId, env, (then) => {

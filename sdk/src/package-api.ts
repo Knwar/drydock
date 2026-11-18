@@ -40,7 +40,12 @@ export interface HostApi extends ReadApi {
     run(input: Params<'processes.start'>, onLine?: (line: ProcessLine) => void): Promise<{ code: number | null; signal: string | null; lines: ProcessLine[] }>;
   };
   /** Call a tool of a package that fills one of this package's slots (a provider of deploy's), or of its own. In a tool, the call carries this one's caller (the user who clicked) and stops with it. */
-  call(tool: string, args?: unknown, opts?: { timeoutMs?: number }): Promise<unknown>;
+  call(tool: string, args?: unknown, opts?: { timeoutMs?: number; standing?: boolean }): Promise<unknown>;
+  /** Standing approvals (what the user turned on): recorded only in a call the user made, for this package's own tools. */
+  standing: {
+    grant(tool: string, match: Record<string, string | number | boolean>, label: string): Promise<void>;
+    revoke(tool: string, match: Record<string, string | number | boolean>): Promise<boolean>;
+  };
   /** What started packages placed in a slot, in order (a slot this package provides: its providers). */
   contributions(slot: string): Promise<(Result<'ui.contributions'>['items'][number])[]>;
   /** Cancel a call of this package's tools (one a user started, or one it made), and whether one is still running. */
@@ -103,6 +108,8 @@ export interface ToolCaller {
   option?: string;
   /** the user: whether they proved they are there with a passkey for this call (verified), didn't (none), or have none set up (not-set-up: fall back to the name typed) */
   presence?: 'verified' | 'none' | 'not-set-up';
+  /** the user, through a standing approval: something they turned on acting for them (auto-deploy) */
+  standing?: boolean;
 }
 
 type FilterPoint = { [P in HookPoint]: P extends `${string}.before` | 'agent.select' ? P : never }[HookPoint];

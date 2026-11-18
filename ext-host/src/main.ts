@@ -23,14 +23,15 @@ const calls = new Map<string, AbortController>();
 const POLL_MS = 200;
 
 /** Tool calls to other packages and the secret space: in a tool, tied to its call (its caller carries over). */
-function callApis(client: Client, call?: string): Pick<HostApi, 'call' | 'secrets' | 'cancel' | 'running' | 'contributions'> {
+function callApis(client: Client, call?: string): Pick<HostApi, 'call' | 'secrets' | 'cancel' | 'running' | 'contributions' | 'standing'> {
   const c = call ? { call } : {};
   let n = 0;
   return {
     async call(tool, args = {}, opts = {}) {
       // a call made in a tool has an id of its own under this one's, so it can be given up on when it runs too long
-      const id = call ? `${call.slice(0, 40)}-${++n}` : undefined;
-      const req = client.call('tools.call', { tool, args, ...(call ? { parent: call, call: id } : {}) });
+      // (one under a standing approval stands on its own: it outlives the call that started it, a check)
+      const id = call && !opts.standing ? `${call.slice(0, 40)}-${++n}` : undefined;
+      const req = client.call('tools.call', { tool, args, ...(id ? { parent: call, call: id } : {}), ...(opts.standing ? { standing: true } : {}) });
       if (!opts.timeoutMs || !id) return (await req).result;
       let timer: NodeJS.Timeout | undefined;
       const late = new Promise<never>((_, reject) => {
@@ -45,6 +46,13 @@ function callApis(client: Client, call?: string): Pick<HostApi, 'call' | 'secret
         clearTimeout(timer);
         req.catch(() => {});
       }
+    },
+    standing: {
+      grant: async (tool, match, label) => {
+        if (!call) throw new Error('a standing approval is recorded only in a tool call the user made');
+        await client.call('standing.grant', { tool, match, label, call });
+      },
+      revoke: async (tool, match) => (await client.call('standing.revoke', { tool, match })).revoked,
     },
     contributions: async (slot) => (await client.call('ui.contributions', {})).items.filter((x: any) => x.slot === slot),
     cancel: async (id) => (await client.call('tools.cancel', { call: id })).cancelled,

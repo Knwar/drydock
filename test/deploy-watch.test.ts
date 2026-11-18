@@ -98,3 +98,47 @@ describe('deploy: logs (D7)', () => {
     await call('deploy.update_environment', { workspace: ws, env: 'staging', settings: {} });
   });
 });
+
+describe('deploy: triggers and agents (D11)', () => {
+  let agent: any;
+  before(async () => {
+    const { token } = await d.client.call('connections.create', { name: 'an-agent' });
+    agent = createClient(d.url, token);
+  });
+  const agentCall = (tool: string, args: object) => agent.call('tools.call', { tool, args }).then((r: any) => r.result);
+
+  it('an agent proposes a deploy; the user sees it and decides', async () => {
+    await assert.rejects(agentCall('deploy.run', { workspace: ws, env: 'staging' }), /only you deploy/);
+    assert.deepEqual(await agentCall('deploy.propose', { workspace: ws, env: 'staging', why: 'the map page is done and checked' }), { proposed: true, environment: 'staging' });
+    const st = await agentCall('deploy.status', { workspace: ws });
+    assert.equal(st.find((e: any) => e.env === 'staging').proposal.why, 'the map page is done and checked');
+    await until(async () => (await feed()).find((p) => /proposes deploying the latest on main to Staging: the map page is done/.test(p.text ?? '')), 10_000, 'the proposal in the chat');
+    const activity: any = await d.client.call('workspaces.activity', { id: ws });
+    assert.ok(activity.items.some((i: any) => /proposes deploying to Staging/.test(i.text) && i.waiting === 'you'));
+    await assert.rejects(agentCall('deploy.dismiss_proposal', { workspace: ws, env: 'staging' }), /only you/);
+    const r = await d.client.call('tools.call', { tool: 'deploy.run', args: { workspace: ws, env: 'staging', proposal: true } }).then((x: any) => x.result);
+    assert.equal(r.status, 'live');
+    assert.equal((await staging()).proposal, null, 'deployed: the proposal is done');
+    assert.equal((await call('deploy.deployment', { id: r.deployment })).startedBy, 'you, from an agent’s proposal');
+  });
+
+  it('auto-deploy: turned on by the user, it deploys what lands on the target branch, as their standing approval', async () => {
+    await call('deploy.update_environment', { workspace: ws, env: 'staging', autoDeploy: true });
+    const standing: any[] = await d.client.call('standing.list');
+    assert.deepEqual(standing.map((s) => [s.pkg, s.tool, s.match]), [['deploy', 'deploy.run', { workspace: ws, env: 'staging', auto: true }]]);
+    // nobody else can act under it: an agent, or another package
+    await assert.rejects(agent.call('tools.call', { tool: 'deploy.run', args: { workspace: ws, env: 'staging', auto: true }, standing: true }), /no standing approval/);
+    await assert.rejects(createClient(d.url, TOKEN, { asPackage: 'deploy-fake' }).call('tools.call', { tool: 'deploy.run', args: { workspace: ws, env: 'staging', auto: true }, standing: true }), /may not call deploy\.run|no standing approval/);
+    writeFileSync(join(folder, 'server.js'), '// v2');
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-am', 'Opening hours'], { cwd: folder });
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: folder }).toString().trim();
+    await call('deploy.watch', { force: true });
+    const env = await until(async () => {
+      const e = await staging();
+      return e.liveCommit === head && e.status === 'live' ? e : null;
+    }, 30_000, 'the auto-deploy');
+    assert.equal(env.liveBy, 'auto, on landing');
+    await call('deploy.update_environment', { workspace: ws, env: 'staging', autoDeploy: false });
+    assert.deepEqual(await d.client.call('standing.list'), []);
+  });
+});

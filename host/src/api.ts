@@ -11,6 +11,7 @@ import { ProcessError, type Processes } from './processes.js';
 import { NetError, type Net } from './net.js';
 import { isReference, PasswordsError, type Passwords } from './passwords.js';
 import { PresenceError, type Presence } from './presence.js';
+import type { StandingApprovals } from './standing.js';
 import { PreviewError, type Previews } from './previews.js';
 import { CallCancelled, type ExtensionHost } from './ext-host.js';
 import { newId, noteIdFromTitle } from './files.js';
@@ -58,6 +59,7 @@ export interface Services {
   net: Net;
   passwords: Passwords;
   presence: Presence;
+  standing: StandingApprovals;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -478,7 +480,7 @@ const HANDLERS: Handlers = {
     return 'veto' in out ? { allow: false, reason: out.veto.message, package: out.veto.package } : { allow: true, reason: null, package: null };
   },
 
-  'tools.call': async ({ tool, args, call, parent, presence }, p, s) => {
+  'tools.call': async ({ tool, args, call, parent, presence, standing }, p, s) => {
     const owner = s.packages.list().find((x) => s.packages.active(x.name)?.manifest.tools.some((t) => t.name === tool));
     if (!owner) throw new Fault(ErrorCode.NotFound, `no started package has a tool ${tool}`);
     const decl = s.packages.active(owner.name)!.manifest.tools.find((t) => t.name === tool)!;
@@ -491,9 +493,15 @@ const HANDLERS: Handlers = {
     const out = await s.bus.filter('tool.call.before', { tool, args, caller });
     if ('veto' in out) throw new Fault(ErrorCode.Vetoed, out.veto.message, out.veto);
     try {
-      const tc = from ? from.caller : toolCaller(p, s);
+      let tc = from ? from.caller : toolCaller(p, s);
+      // something the user turned on, acting for them: a package's own tool, with the arguments they approved
+      if (standing) {
+        const g = p.kind === 'package' && owner.name === p.id ? s.standing.covers(p.id, tool, out.value.args) : null;
+        if (!g) throw new Fault(ErrorCode.Forbidden, `no standing approval covers ${tool} with these arguments`);
+        tc = { kind: 'user', standing: true };
+      }
       // the user: did they prove they are there (a passkey) for this call?
-      if (!from && tc && (tc.kind === 'user' || tc.kind === 'local')) tc.presence = s.presence.consume(presence) ? 'verified' : s.presence.setUp ? 'none' : 'not-set-up';
+      if (!from && !standing && tc && (tc.kind === 'user' || tc.kind === 'local')) tc.presence = s.presence.consume(presence) ? 'verified' : s.presence.setUp ? 'none' : 'not-set-up';
       const result = await s.ext.tool(owner.name, tool, out.value.args, tc, { call, owner: from?.owner ?? principalKey(p), timeoutMs: decl.timeout_s * 1000, ...(parent ? { parent } : {}) });
       s.store.index.appendEvent('tool.call.after', { tool, args: out.value.args, ok: true, caller });
       s.kick();
@@ -525,6 +533,18 @@ const HANDLERS: Handlers = {
     if (p.kind !== 'package') throw new Fault(ErrorCode.Forbidden, 'only packages send requests through Drydock');
     return processCall(() => s.net.request(p.id, { method, url, headers, ...(body !== undefined ? { body } : {}), ...(auth ? { auth } : {}), timeoutMs, ...(redact ? { redact } : {}), ...(capture ? { capture } : {}) }));
   },
+
+  'standing.grant': ({ tool, match, label, call }, p, s) => {
+    const c = s.ext.callOf(call);
+    if (p.kind !== 'package' || !tool.startsWith(`${p.id}.`) || c?.pkg !== p.id || !(c.caller?.kind === 'user' || c.caller?.kind === 'local') || c.caller.standing) throw new Fault(ErrorCode.Forbidden, 'a standing approval is recorded only for a package’s own tool, in a call the user made');
+    return { id: s.standing.grant(p.id, tool, match, label).id };
+  },
+  'standing.revoke': ({ tool, match }, p, s) => {
+    if (p.kind !== 'package') throw new Fault(ErrorCode.Forbidden, 'only packages hold standing approvals');
+    return { revoked: s.standing.revoke(p.id, tool, match) };
+  },
+  'standing.list': (_params, p, s) => (userOnly(p, 'see standing approvals'), s.standing.list()),
+  'standing.remove': ({ id }, p, s) => (userOnly(p, 'remove a standing approval'), { removed: s.standing.remove(id) }),
 
   'presence.list': (_params, p, s) => (userOnly(p, 'see your passkeys'), s.presence.list()),
   'presence.registerBegin': ({ origin }, p, s) => (userOnly(p, 'add a passkey'), presenceCall(() => s.presence.registerBegin(origin))),

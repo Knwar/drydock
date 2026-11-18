@@ -215,5 +215,22 @@ function checkProgram(prog: string, args: string[], c: GuardContext, at: string,
     return ask('publish', 'it publishes a package for others to download');
   if (prog === 'gh' && ((operands[0] === 'release' && operands[1] === 'create') || (operands[0] === 'repo' && ['delete', 'archive', 'rename'].includes(operands[1] ?? '')) || (operands[0] === 'repo' && operands[1] === 'edit' && args.some((a) => a.startsWith('--visibility')))))
     return ask('publish', 'it changes something on GitHub others see');
+  // deploying by other means than Drydock's Deploy (docs/deploy-plan.md 8.3): always the user's call
+  const deploys =
+    (prog === 'doctl' && operands[0] === 'apps' && ['create', 'update', 'delete', 'create-deployment'].includes(operands[1] ?? '')) ||
+    (prog === 'aws' && (['apprunner', 'ecs', 'elasticbeanstalk', 'lightsail'].includes(operands[0] ?? '') && /^(create|update|delete|start|deploy|run)/.test(operands[1] ?? '')) || (operands[0] === 'ec2' && operands[1] === 'run-instances')) ||
+    (prog === 'gcloud' && ((operands[0] === 'run' && (operands[1] === 'deploy' || (operands[1] === 'services' && ['delete', 'update', 'replace'].includes(operands[2] ?? '')))) || (operands[0] === 'app' && operands[1] === 'deploy'))) ||
+    (prog === 'kubectl' && ['apply', 'delete', 'create', 'replace', 'rollout', 'scale'].includes(operands[0] ?? '')) ||
+    (prog === 'helm' && ['install', 'upgrade', 'uninstall', 'rollback'].includes(operands[0] ?? '')) ||
+    (prog === 'terraform' && ['apply', 'destroy', 'import'].includes(operands[0] ?? '')) ||
+    (prog === 'pulumi' && ['up', 'destroy'].includes(operands[0] ?? '')) ||
+    ((prog === 'fly' || prog === 'flyctl') && ['deploy', 'destroy', 'scale'].includes(operands[0] ?? '')) ||
+    (prog === 'vercel' && (args.includes('--prod') || operands[0] === 'deploy' || operands[0] === 'remove')) ||
+    (prog === 'netlify' && operands[0] === 'deploy') ||
+    (prog === 'heroku' && /^(releases:rollback|ps:scale|apps:destroy)/.test(operands[0] ?? '')) ||
+    (prog === 'railway' && ['up', 'down'].includes(operands[0] ?? ''));
+  if (deploys) return ask('deploy', 'it deploys or changes something running on a server, outside Drydock’s Deploy');
+  // a command run on another machine
+  if (prog === 'ssh' && operands.length >= 2) return ask('remote', `it runs a command on ${operands[0]}`);
   return null;
 }

@@ -59,11 +59,13 @@ function draw() {
     if (e.status === 'down') items.push([e, `${e.name} is down${e.incidentSince ? ` since ${new Date(e.incidentSince).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}`, e.lastError || '', 'Open']);
     else if (e.status === 'failed') items.push([e, `${e.name}: the last deploy failed`, e.lastError || '', 'Open']);
     if (e.missing?.length && e.key !== 'local') items.push([e, `${e.name}: ${e.missing.join(', ')} not set`, 'A deploy there is blocked until it is set or marked optional.', 'Set']);
-    if (e.proposal) items.push([e, `An agent proposes deploying to ${e.name}`, e.proposal.why || '', 'Review']);
+    if (e.proposal) items.push([e, `${e.proposal.by || 'An agent'} proposes deploying to ${e.name}`, e.proposal.why || '', 'Review']);
   }
   document.getElementById('attention').replaceChildren(...(items.length ? [h('h3', {}, 'Needs attention'), h('div', { class: 'stack', style: { gap: '6px' } }, items.map(([e, title, why, action]) => h('div', { class: 'card row', style: { padding: '10px 14px' } },
     h('span', { class: `dot ${e.status === 'down' || e.status === 'failed' ? 'r' : 'a'}` }), h('div', { class: 'grow' }, h('b', {}, `${e.workspaceName} · `), title, why ? h('div', { class: 'small muted mono' }, why.split('\n')[0].slice(0, 200)) : null),
-    action === 'Review' ? h('button', { class: 'btn primary', onclick: () => Deploy.dialog({ ...e, workspace: e.workspace }, { onClose: load }) }, 'Review') : h('button', { class: 'btn', onclick: () => Deploy.navigate('env', [e.workspace, e.key]) }, action))))] : []));
+    action === 'Review'
+      ? [h('button', { class: 'btn', onclick: (ev) => Deploy.act(ev.target, async () => { await tool('deploy.dismiss_proposal', { workspace: e.workspace, env: e.key }); load(); }) }, 'Not now'), h('button', { class: 'btn primary', onclick: () => Deploy.dialog({ ...e, workspace: e.workspace }, { proposal: true, onClose: load }) }, 'Review')]
+      : h('button', { class: 'btn', onclick: () => Deploy.navigate('env', [e.workspace, e.key]) }, action))))] : []));
 
   // the table: problems first, then production, then by workspace
   let rows = envs.filter((e) => (!q || `${e.workspaceName} ${e.name} ${e.provider}`.toLowerCase().includes(q)) && (!f || (f === 'problems' ? ['down', 'degraded', 'failed'].includes(e.status) : e.status === f)));

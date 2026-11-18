@@ -81,10 +81,13 @@ export const tools = {
       if (env.protected && !args.protected) confirmName(ctx, env, args, 'stop protecting it');
       patch.protected = Boolean(args.protected);
     }
-    // auto-deploy on Production only when the user types its name
+    // auto-deploy on Production only when the user types its name; it stands as their approval until they turn it off
     if (args?.autoDeploy !== undefined) {
       if (args.autoDeploy && env.protected) confirmName(ctx, env, args, 'deploy it on landing');
       patch.autoDeploy = Boolean(args.autoDeploy);
+      const match = { workspace: w.id, env: env.key, auto: true };
+      if (args.autoDeploy && !env.autoDeploy) await ctx.host.standing.grant('deploy.run', match, `Deploy what lands on ${w.props.target ?? 'main'} to ${w.props.name} · ${env.name}`);
+      if (!args.autoDeploy && env.autoDeploy) await ctx.host.standing.revoke('deploy.run', match);
     }
     const { id, ...props } = env;
     await ctx.host.save({ collection: 'environments', id, props: { ...props, ...patch } });
@@ -156,6 +159,35 @@ export const tools = {
 
   'deploy.run': async (args: any, ctx: any) => deploy(args, ctx, args?.from ? 'promote' : 'deploy'),
   'deploy.rollback': async (args: any, ctx: any) => deploy(args, ctx, 'rollback'),
+
+  /** An agent proposes a deploy: the user sees it (the chat, Needs you, the centre) and decides. Agents never deploy to a server. */
+  'deploy.propose': async (args: any, ctx: any) => {
+    const w = await workspaceOf(ctx, args?.workspace ?? ctx.caller?.workspace);
+    const env = await envOf(ctx, w.id, args?.env);
+    if (env.key === 'local') fail('Local needs no proposal: start it with deploy.local');
+    const why = str(args?.why, 'why');
+    const by = ctx.caller?.kind === 'agent' ? String(ctx.caller.name ?? 'An agent') : 'You';
+    const proposal = { by, why: why.slice(0, 1000), commit: args?.commit ? String(args.commit) : null, at: now() };
+    const { id, ...props } = env;
+    await ctx.host.save({ collection: 'environments', id, props: { ...props, proposal } });
+    await ctx.host.post({ scope: `workspaces/${w.id}`, text: `${by} proposes deploying${proposal.commit ? ` ${proposal.commit.slice(0, 7)}` : ` the latest on ${w.props.target ?? 'main'}`} to ${env.name}: ${proposal.why}\n\nReview it in Deployments: it waits for you.`, summary: `Deploy to ${env.name}?` }).catch(() => {});
+    return { proposed: true, environment: env.key };
+  },
+
+  'deploy.dismiss_proposal': async (args: any, ctx: any) => {
+    userOnly(ctx, 'dismiss a proposal');
+    const w = await workspaceOf(ctx, args?.workspace);
+    const { id, ...props } = await envOf(ctx, w.id, args?.env);
+    await ctx.host.save({ collection: 'environments', id, props: { ...props, proposal: null } });
+    return { dismissed: true };
+  },
+
+  /** For agents: a workspace's environments in a few words each (status, address, what runs, an open incident, a proposal). */
+  'deploy.status': async (args: any, ctx: any) => {
+    const w = await workspaceOf(ctx, args?.workspace ?? ctx.caller?.workspace);
+    const envs = (await ctx.host.query('environments', { workspace: w.id }, { limit: 100 })).map((e: any) => ({ id: e.id, ...e.props }));
+    return envs.map((e: any) => ({ env: e.key, name: e.name, provider: e.provider, status: e.status, url: e.url ?? null, live: e.liveCommit ? { commit: e.liveCommit.slice(0, 7), message: e.liveMessage ?? null, at: e.liveAt ?? null } : null, incidentSince: e.incidentSince ?? null, lastError: e.lastError ? String(e.lastError).split('\n')[0] : null, proposal: e.proposal ?? null, autoDeploy: Boolean(e.autoDeploy) }));
+  },
 
   /** Cancel a deploy before its release goes out; after that, roll back instead. */
   'deploy.cancel': async (args: any, ctx: any) => {
