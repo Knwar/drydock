@@ -129,6 +129,17 @@ describe('moving on by itself', () => {
   });
 });
 
+describe('the PM waits on you', () => {
+  it('when its last message in Chat asks for your decision, whatever else waits', async () => {
+    await d.client.call('workspaces.send', { id: ws, text: 'Decision for you: run the spike, or skip it and note the fee as unchecked.' });
+    await idle();
+    const items = (await d.client.call('workspaces.activity', { id: ws })).items;
+    const asked = items.find((i) => /asked you something in Chat/.test(i.text));
+    assert.equal(asked?.waiting, 'you');
+    assert.equal(asked?.href, `workspaces/${ws}/chat`);
+  });
+});
+
 describe('what an agent does without asking', () => {
   it('a command that only reads runs; one that writes waits for the user', async () => {
     await d.client.call('workspaces.send', { id: ws, text: 'run-command: git log --oneline | head -5' });

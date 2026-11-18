@@ -16,12 +16,13 @@ import { FeedFilter, LiveReplies, isDecision, useLiveRuns } from '../components/
 import { go, href } from '../lib/router';
 import { clientFor, inSlot, useUi, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
-import { ChevronsUpDown, Code2, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban } from 'lucide-react';
+import { ChevronsUpDown, Code2, Gauge, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban } from 'lucide-react';
 import { fill } from '../lib/template';
 import { WorkspaceCode } from './WorkspaceCode';
 import { useWorkspaceSource } from './WorkspaceStart';
 import { WorkspaceFiles } from './WorkspaceFiles';
 import { WorkspaceNow } from './WorkspaceNow';
+import { WorkspaceOverview } from './WorkspaceOverview';
 
 const active = () => api.call('entities.query', { collection: 'workspaces', where: { status: 'active' }, limit: 100 });
 
@@ -36,7 +37,7 @@ export function lastWorkspace(): string | null {
 }
 
 /** Where a workspace's places sit: its core ones, then what packages add, then its settings. */
-const CORE: Record<string, string> = { chat: 'Chat', 'board.board': 'Board', brief: 'Brief', code: 'Code', files: 'Files' };
+const CORE: Record<string, string> = { overview: 'Overview', chat: 'Chat', 'board.board': 'Board', brief: 'Brief', code: 'Code', files: 'Files' };
 /** Pages that are another view of a place: Plan's roadmap is Board's. */
 const VIEW_OF: Record<string, string> = { 'plan.plan': 'board.board' };
 const VIEWS: Record<string, { key: string; label: string }[]> = { 'board.board': [{ key: 'board.board', label: 'Board' }, { key: 'plan.plan', label: 'Roadmap' }] };
@@ -67,7 +68,7 @@ export function WorkspaceSidebar({ route }: { route: string[] }) {
       </section>
     );
   }
-  return <WorkspacePlaces ws={ws} all={list.data} section={inRoute ? (route[2] === 'overview' ? 'settings' : (route[2] ?? 'chat')) : null} />;
+  return <WorkspacePlaces ws={ws} all={list.data} section={inRoute ? (route[2] ?? 'overview') : null} />;
 }
 
 function WorkspacePlaces({ ws, all, section }: { ws: Entity; all: Entity[]; section: string | null }) {
@@ -89,9 +90,9 @@ function WorkspacePlaces({ ws, all, section }: { ws: Entity; all: Entity[]; sect
   const place = (key: string, label: string) => {
     const Icon = SECTION_ICON[key] ?? LayoutGrid;
     return (
-      <a key={key} href={href('workspaces', ws.id, ...(key === 'chat' ? [] : [key]))} className={lit === key ? 'on' : undefined} aria-current={lit === key ? 'page' : undefined}>
+      <a key={key} href={href('workspaces', ws.id, ...(key === 'overview' ? [] : [key]))} className={lit === key ? 'on' : undefined} aria-current={lit === key ? 'page' : undefined}>
         <Icon size={15} aria-hidden /> <span className="place-label">{label}</span>
-        {key === 'chat' && forYou > 0 && <span className="pill a place-note" title="Waiting on you">{forYou}</span>}
+        {key === 'overview' && forYou > 0 && <span className="pill a place-note" title="Waiting on you">{forYou}</span>}
         {note[key] && <span className="muted place-note">{note[key]}</span>}
       </a>
     );
@@ -147,7 +148,7 @@ function WorkspaceSwitcher({ ws, all }: { ws: Entity; all: Entity[] }) {
   );
 }
 
-const SECTION_ICON: Record<string, typeof LayoutGrid> = { chat: MessageSquare, brief: FileText, files: FolderTree, code: Code2, 'board.board': SquareKanban, 'plan.plan': ListChecks, 'techspec.specs': ScrollText, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb };
+const SECTION_ICON: Record<string, typeof LayoutGrid> = { overview: Gauge, chat: MessageSquare, brief: FileText, files: FolderTree, code: Code2, 'board.board': SquareKanban, 'plan.plan': ListChecks, 'techspec.specs': ScrollText, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb };
 
 export function WorkspaceList() {
   const all = useQuery(() => api.call('entities.list', { collection: 'workspaces', limit: 500 }), [], ['workspaces']);
@@ -422,6 +423,7 @@ export function useWorkspaceSections(wsId: string): { key: string; label: string
   );
   const shown = placed.filter((p) => !p.list || (counts.data?.[listed.indexOf(p)] ?? 0) > 0);
   return [
+    { key: 'overview', label: 'Overview' },
     { key: 'chat', label: 'Chat' },
     { key: 'brief', label: 'Brief' },
     { key: 'files', label: 'Files' },
@@ -431,7 +433,7 @@ export function useWorkspaceSections(wsId: string): { key: string; label: string
   ];
 }
 
-export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: string; open?: string }) {
+export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?: string; open?: string }) {
   const w = useQuery(() => api.call('entities.get', { collection: 'workspaces', id }), [id], ['workspaces']);
   const ui = useUi();
   const listedSections = useWorkspaceSections(id);
@@ -442,7 +444,7 @@ export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: st
   const placed = inSlot(ui.data, 'workspace.tabs');
   // a listed section opened directly (its address) still opens, though the sidebar hides it while it is empty
   const sections = listedSections;
-  const asked = tab === 'overview' ? 'settings' : tab;
+  const asked = tab;
   const direct = placed.find((p) => `${p.package}.${p.id}` === asked);
   const current = sections.find((t) => t.key === asked) ?? (direct ? { key: asked, label: direct.label ?? direct.id } : sections[0]);
   const phase = PHASE[String(ws.props.phase ?? 'kickoff')] ?? PHASE.kickoff;
@@ -451,17 +453,18 @@ export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: st
       <div className="row" style={{ gap: 10 }}>
         <h1 style={{ margin: 0, fontSize: 20 }}>
           <a href={href('workspaces', id)} style={{ color: 'inherit', textDecoration: 'none' }}>{String(ws.props.name)}</a>
-          {current.key !== 'chat' && <span className="ws-crumb"> / {VIEW_OF[current.key] ? CORE[VIEW_OF[current.key]] ?? current.label : current.label}</span>}
+          {current.key !== 'overview' && <span className="ws-crumb"> / {VIEW_OF[current.key] ? CORE[VIEW_OF[current.key]] ?? current.label : current.label}</span>}
         </h1>
         <span className={`pill ${ws.props.phase === 'active' ? 'g' : 'a'}`} title={phase[1]}>{phase[0]}</span>
         {ws.props.status !== 'active' && <span className="muted">{String(ws.props.status)}</span>}
       </div>
-      {current.key === 'chat' && ws.props.description ? <div className="muted ws-desc">{String(ws.props.description)}</div> : null}
+      {current.key === 'overview' && ws.props.description ? <div className="muted ws-desc">{String(ws.props.description)}</div> : null}
     </header>
   );
   const slotted = placed.find((p) => `${p.package}.${p.id}` === current.key);
   let body: ReactNode = null;
-  if (current.key === 'brief') body = <BriefView id={id} />;
+  if (current.key === 'overview') body = <WorkspaceOverview ws={ws} />;
+  else if (current.key === 'brief') body = <BriefView id={id} />;
   else if (current.key === 'files') body = <WorkspaceFiles id={id} file={open} />;
   else if (current.key === 'code') body = <WorkspaceCode id={id} />;
   else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
@@ -478,7 +481,7 @@ export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: st
     );
   }
   else if (current.key === 'settings') body = <WorkspaceSettings ws={ws} />;
-  return <WorkspaceFrame ws={ws} header={header} body={body} flush={current.key === 'files'} open={current.key === 'chat' ? open : undefined} />;
+  return <WorkspaceFrame ws={ws} header={header} body={body} flush={current.key === 'files' || current.key === 'overview'} open={current.key === 'chat' ? open : undefined} />;
 }
 
 function WorkspaceSettings({ ws }: { ws: Entity }) {

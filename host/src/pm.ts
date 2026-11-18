@@ -229,7 +229,7 @@ export class Pm {
     const phase = this.phaseOf(w);
     if (phase !== 'active') {
       if (cards('brief').length) items.push({ text: 'The Brief is ready: read it, and approve it to start the work', waiting: 'you', href: `workspaces/${wsId}/brief`, source: 'core' });
-      else items.push({ text: `${phase === 'discovery' ? 'Discovery' : 'Kickoff'}: answer ${pmName} in Chat; it writes the Brief from what you say`, waiting: 'you', href: `workspaces/${wsId}`, source: 'core' });
+      else items.push({ text: `${phase === 'discovery' ? 'Discovery' : 'Kickoff'}: answer ${pmName} in Chat; it writes the Brief from what you say`, waiting: 'you', href: `workspaces/${wsId}/chat`, source: 'core' });
     }
     for (const p of cards('team')) {
       const n = ((p.props.card as { data?: { members?: MemberCard[] } }).data?.members ?? []).filter((m) => m.status === 'proposed').length;
@@ -259,12 +259,14 @@ export class Pm {
       const ok = StatusItem.safeParse(i);
       return ok.success ? [ok.data] : [];
     });
-    // nothing under way and nothing waiting: whoever spoke last is waited on (the PM's question waits on you; else the PM decides the next step)
-    if (phase === 'active' && pm && !all.length && !working.length) {
+    // whoever spoke last in Chat is waited on: the PM's question (or "Decision for you") waits on you, whatever else does, unless it is answering already;
+    // with nothing under way and nothing waiting, the PM decides the next step
+    if (phase === 'active' && pm) {
       const said = posts.filter((p) => p.props.kind !== 'line' || p.props.author === 'user').sort((x, y) => String(x.props.at).localeCompare(String(y.props.at))).at(-1);
-      const asked = said && String(said.props.author) === `agent:${pm.id}` && /\?\s*$|\?\s*\n|\?[*_]*\s*$/m.test(String(said.props.text ?? ''));
+      const text = String(said?.props.text ?? '');
+      const asked = said && String(said.props.author) === `agent:${pm.id}` && !working.some((r) => r.scope === home) && (/\?\s*$|\?\s*\n|\?[*_]*\s*$/m.test(text) || /\b(decision for you|your decision)\b/i.test(text));
       if (asked) all = [...all, { text: `${pmName} asked you something in Chat and waits for your answer`, waiting: 'you', href: `workspaces/${wsId}/chat`, since: String(said!.props.at), source: 'core' }];
-      else all = [...all, { text: `Nothing is under way: ${pmName} decides the next step from the Brief`, waiting: 'agent', agent: pmName, scope: home, ...(said ? { since: String(said.props.at) } : {}), source: 'core' }];
+      else if (!all.length && !working.length) all = [...all, { text: `Nothing is under way: ${pmName} decides the next step from the Brief`, waiting: 'agent', agent: pmName, scope: home, ...(said ? { since: String(said.props.at) } : {}), source: 'core' }];
     }
     const busy = (scope: string) => working.some((r) => r.scope === scope || inside(r.scope) && scopes.chain(r.scope).includes(scope)) || working.some((r) => r.scope === home && r.agent === pmName);
     return {

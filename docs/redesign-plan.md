@@ -45,11 +45,12 @@ Each phase is built, checked in the user's running Drydock, and committed before
 - [x] A phase strip over the lanes: the phase on the board, its goal, the other phases; picking one shows its cards
 - Verify: the pikachat board at full width; Roadmap one click away; Plan no longer in the sidebar
 
-### R4. Overview
-- [ ] Where the work is: Brief → Tech spec → Plan → Build → Review → Ship, with counts, each a link
-- [ ] Needs you, with each item's action inline (review, approve, decide, permission)
-- [ ] Widgets from `workspace.overview.cards`, labelled with their package; Working now; What changed today
-- [ ] The PM docked on the right: the last messages, live, and a message box; "Open chat"
+### R4. Overview (built; the first page of a workspace)
+- [x] Where the work is: Brief → Tech spec → Plan → Build → Review → Ship, with counts, each a link
+- [x] Needs you, with each item's action at hand (Review, Answer, Open; the Brief approved right there). A PM message that asks (a question, or "Decision for you") waits on you whatever else does
+- [x] Working now; What changed today
+- [ ] Widgets from packages: `workspace.overview.cards` turned out to be settings (git's pull requests, Tech spec's planning rule) and stays in Workspace settings; summaries need their own slot (R9)
+- [x] The PM docked on the right: the last messages, live, and a message box; "Open chat"
 - Verify: pikachat's overview shows its reviews, the spec approval and the decision, each answerable there
 
 ### R5. Inbox
@@ -75,6 +76,7 @@ Each phase is built, checked in the user's running Drydock, and committed before
 
 ### R9. Packages in their places
 - [ ] `workspace.tabs` may name a core place (`board`, `docs`, `code`); Plan's page becomes Board's Roadmap, Tech spec's goes in Docs
+- [ ] `workspace.widgets`: a package's summary on Overview (Board's lanes, git's open pull requests), apart from its settings, which `workspace.overview.cards` holds today (renamed `workspace.settings`, the old name kept)
 - [ ] `inbox.items`: packages add what waits on the user; it shows in Needs you and the Inbox
 - [ ] The base-system doc and the package guide (`skills/drydock-package`) describe the nine places
 - Verify: a test package that names `docs` shows in Docs, and its inbox item in the Inbox

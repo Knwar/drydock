@@ -8,13 +8,13 @@ import { go, href } from '../lib/router';
 
 const WATCH = ['sessions', 'posts', 'workspaces', 'assignments', 'changesets', 'specs', 'plans', 'phases', 'cards'];
 
-const ago = (iso: string | null) => {
+export const ago = (iso: string | null) => {
   if (!iso) return '';
   const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)} min` : s < 48 * 3600 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`;
 };
 
-const routeOf = (h: string) => href(...h.split('/'));
+export const routeOf = (h: string) => href(...h.split('/'));
 
 export function WorkspaceNow({ id }: { id: string }) {
   const a = useQuery(() => api.call('workspaces.activity', { id }), [id], WATCH);
@@ -84,7 +84,7 @@ export function WorkspaceNow({ id }: { id: string }) {
                   {i.stalled ? (
                     <span className="now-sub">
                       Nobody is on it{i.since ? ` (for ${ago(i.since)})` : ''}.{i.nudged ? ` Drydock woke the PM ${i.nudged === 1 ? 'once' : `${i.nudged} times`}.` : ' Drydock wakes the PM for it within a minute.'}{' '}
-                      <button className="btn quiet now-btn" disabled={busy === `n${n}`} onClick={() => act(`n${n}`, () => api.call('workspaces.nudge', { id, text: i.text }).then(() => go('workspaces', id)))}>
+                      <button className="btn quiet now-btn" disabled={busy === `n${n}`} onClick={() => act(`n${n}`, () => api.call('workspaces.nudge', { id, text: i.text }).then(() => go('workspaces', id, 'chat')))}>
                         {busy === `n${n}` ? 'Asking…' : 'Ask the PM to pick it up'}
                       </button>
                     </span>
