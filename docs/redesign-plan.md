@@ -40,9 +40,9 @@ Each phase is built, checked in the user's running Drydock, and committed before
 - [x] Decisions (posts that ask the user, approvals) are marked and keep their buttons; a filter for All · Decisions
 - Verify: with real Claude Code, a PM reply streams in the workspace chat and on Home; the finished post replaces it without a jump. Checked with the fake agent's `stream-words` cue (two steps, then words over a few seconds): the steps fold, the words stream with a caret, the post replaces it
 
-### R3. Board
-- [ ] Board is the kanban, full width; Roadmap (Plan's page) is a view beside it, not a separate place
-- [ ] A phase strip over the lanes: the phase on the board, its goal, the other phases; picking one shows its cards
+### R3. Board (built; the phase strip is Board 0.10.0)
+- [x] Board is the kanban, full width; Roadmap (Plan's page) is a view beside it, not a separate place
+- [x] A phase strip over the lanes: the phase on the board, its goal, the other phases; picking one shows its cards
 - Verify: the pikachat board at full width; Roadmap one click away; Plan no longer in the sidebar
 
 ### R4. Overview

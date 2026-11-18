@@ -37,6 +37,9 @@ export function lastWorkspace(): string | null {
 
 /** Where a workspace's places sit: its core ones, then what packages add, then its settings. */
 const CORE: Record<string, string> = { chat: 'Chat', 'board.board': 'Board', brief: 'Brief', code: 'Code', files: 'Files' };
+/** Pages that are another view of a place: Plan's roadmap is Board's. */
+const VIEW_OF: Record<string, string> = { 'plan.plan': 'board.board' };
+const VIEWS: Record<string, { key: string; label: string }[]> = { 'board.board': [{ key: 'board.board', label: 'Board' }, { key: 'plan.plan', label: 'Roadmap' }] };
 
 /** The sidebar of the workspace you are in: a switcher, its places with what is going on in each, and the pages packages add. */
 export function WorkspaceSidebar({ route }: { route: string[] }) {
@@ -81,11 +84,12 @@ function WorkspacePlaces({ ws, all, section }: { ws: Entity; all: Entity[]; sect
     code: review ? `${review} in review` : null,
   };
   const core = Object.keys(CORE).filter((k) => sections.some((t) => t.key === k));
-  const more = sections.filter((t) => !(t.key in CORE) && t.key !== 'settings');
+  const more = sections.filter((t) => !(t.key in CORE) && !(t.key in VIEW_OF) && t.key !== 'settings');
+  const lit = section && VIEW_OF[section] && core.includes(VIEW_OF[section]) ? VIEW_OF[section] : section;
   const place = (key: string, label: string) => {
     const Icon = SECTION_ICON[key] ?? LayoutGrid;
     return (
-      <a key={key} href={href('workspaces', ws.id, ...(key === 'chat' ? [] : [key]))} className={section === key ? 'on' : undefined} aria-current={section === key ? 'page' : undefined}>
+      <a key={key} href={href('workspaces', ws.id, ...(key === 'chat' ? [] : [key]))} className={lit === key ? 'on' : undefined} aria-current={lit === key ? 'page' : undefined}>
         <Icon size={15} aria-hidden /> <span className="place-label">{label}</span>
         {key === 'chat' && forYou > 0 && <span className="pill a place-note" title="Waiting on you">{forYou}</span>}
         {note[key] && <span className="muted place-note">{note[key]}</span>}
@@ -447,7 +451,7 @@ export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: st
       <div className="row" style={{ gap: 10 }}>
         <h1 style={{ margin: 0, fontSize: 20 }}>
           <a href={href('workspaces', id)} style={{ color: 'inherit', textDecoration: 'none' }}>{String(ws.props.name)}</a>
-          {current.key !== 'chat' && <span className="ws-crumb"> / {current.label}</span>}
+          {current.key !== 'chat' && <span className="ws-crumb"> / {VIEW_OF[current.key] ? CORE[VIEW_OF[current.key]] ?? current.label : current.label}</span>}
         </h1>
         <span className={`pill ${ws.props.phase === 'active' ? 'g' : 'a'}`} title={phase[1]}>{phase[0]}</span>
         {ws.props.status !== 'active' && <span className="muted">{String(ws.props.status)}</span>}
@@ -461,6 +465,18 @@ export function WorkspacePage({ id, tab = 'chat', open }: { id: string; tab?: st
   else if (current.key === 'files') body = <WorkspaceFiles id={id} file={open} />;
   else if (current.key === 'code') body = <WorkspaceCode id={id} />;
   else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
+  // a place with more than one view (Board and its Roadmap): switch between them above it
+  const views = (VIEWS[VIEW_OF[current.key] ?? current.key] ?? []).filter((v) => sections.some((t) => t.key === v.key));
+  if (body && views.length > 1) {
+    body = (
+      <>
+        <div className="view-switch" role="tablist" aria-label="View">
+          {views.map((v) => <a key={v.key} role="tab" aria-selected={v.key === current.key} href={href('workspaces', id, v.key)}>{v.label}</a>)}
+        </div>
+        {body}
+      </>
+    );
+  }
   else if (current.key === 'settings') body = <WorkspaceSettings ws={ws} />;
   return <WorkspaceFrame ws={ws} header={header} body={body} flush={current.key === 'files'} open={current.key === 'chat' ? open : undefined} />;
 }

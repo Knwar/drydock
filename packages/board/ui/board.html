@@ -33,7 +33,11 @@
   .fchip:hover { color: var(--text); background: var(--hover); }
   .fchip[aria-pressed="true"] { color: var(--text); border-color: var(--text); }
   .fchip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--edge, var(--muted)); }
-  .phase { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+  .phases { margin-left: auto; }
+  .fchip.later { cursor: default; border-style: dashed; }
+  .fchip.later:hover { background: none; color: var(--muted); }
+  .goal { margin: -4px 0 12px; font-size: 12.5px; color: var(--muted); }
+  .goal b { color: var(--text2, var(--text)); font-weight: 600; }
   .btn { border: 1px solid var(--border2); background: var(--surface); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
   .btn:hover { background: var(--hover); }
   .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
@@ -103,7 +107,7 @@
     .lane.open .cards { display: flex; }
     .lane .lane-chevron::before, .lane:not(.collapsed) .lane-chevron::before { transform: none; }
     .lane.open .lane-chevron::before { transform: rotate(90deg); }
-    .phase { margin-left: 0; width: 100%; order: 3; }
+    .phases { margin-left: 0; width: 100%; order: 3; }
   }
 
   /* the card, opened */
@@ -166,9 +170,10 @@
 <body>
 <div class="top">
   <div id="filters" class="chips" role="group" aria-label="Show the cards of a vertical"></div>
-  <span id="phase" class="phase"></span>
+  <div id="phases" class="chips phases" role="group" aria-label="Phase"></div>
   <button id="add" class="btn primary">+ New card</button>
 </div>
+<p id="goal" class="goal" hidden></p>
 <main id="board" class="lanes" aria-live="polite"></main>
 
 <div id="card" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="cm-title">
@@ -267,6 +272,7 @@ let names = new Map(); // agent profile id → name
 let hashes = null; // card id → hash, to glow the ones that changed
 let only = ''; // the vertical shown: '' all, '-' those with none
 let showAll = false; // the cards outside the active phases too
+let pick = null; // a phase picked in the strip: only its cards
 let openId = null;
 let editing = null;
 let drag = null;
@@ -372,21 +378,35 @@ const liveRun = (c) => { const r = runs.get(c.id); return r && LIVE.includes(r.p
 
 // ── phases: the board shows the active ones (and every done card) ──
 const shownPhases = () => phases.filter((p) => p.props.status === 'active' || p.props.status === 'review').map((p) => p.id);
-const inScope = (c) => { const act = shownPhases(); return !act.length || !c.props.phase || act.includes(c.props.phase) || c.props.lane === 'done'; };
+const inScope = (c) => {
+  if (pick) return c.props.phase === pick;
+  const act = shownPhases();
+  return !act.length || !c.props.phase || act.includes(c.props.phase) || c.props.lane === 'done';
+};
 const ofVertical = (c) => !only || (only === '-' ? !c.props.vertical : c.props.vertical === only);
-const visible = () => cards.filter((c) => ofVertical(c) && (showAll || inScope(c)));
+const visible = () => cards.filter((c) => ofVertical(c) && ((showAll && !pick) || inScope(c)));
 
 function header() {
   const f = document.getElementById('filters');
   const chip = (value, label, edge) => el('button', { class: 'fchip', 'aria-pressed': String(only === value), style: edge ? `--edge: ${edge}` : undefined, onclick: () => { only = value; header(); render(); } }, edge ? el('span', { class: 'dot', 'aria-hidden': 'true' }) : null, label);
   f.replaceChildren(...(verticals.length ? [chip('', 'All'), ...verticals.map((v) => chip(v, v, edgeOf(v))), chip('-', 'Shared')] : []));
-  const act = phases.filter((p) => p.props.status === 'active' || p.props.status === 'review');
-  const ph = document.getElementById('phase');
-  if (!act.length) ph.textContent = phases.length ? 'No phase is active' : '';
-  else ph.textContent = act.map((p) => {
+  // the phases: those with cards on the board can be picked; later ones are named, their cards still drafts in the roadmap
+  if (pick && !phases.some((p) => p.id === pick)) pick = null;
+  const strip = document.getElementById('phases');
+  const n = (p) => phases.indexOf(p) + 1;
+  strip.replaceChildren(...phases.map((p) => {
     const mine = cards.filter((c) => c.props.phase === p.id);
-    return `Phase ${phases.indexOf(p) + 1} of ${phases.length} · ${p.props.name} · ${mine.filter((c) => c.props.lane === 'done').length} of ${mine.length} done${p.props.status === 'review' ? ' · in review' : ''}`;
-  }).join('   ');
+    const status = p.props.status;
+    if (status === 'planned' || status === 'ready') return el('span', { class: 'fchip later', title: `${status === 'ready' ? 'Ready to start' : 'Planned'}: its cards are in the roadmap until it starts` }, `${n(p)} · ${p.props.name} · later`);
+    const on = pick ? pick === p.id : status === 'active' || status === 'review';
+    const label = `${n(p)} · ${p.props.name} · ${mine.filter((c) => c.props.lane === 'done').length}/${mine.length}${status === 'review' ? ' · in review' : status === 'done' ? ' · done' : ''}`;
+    return el('button', { class: 'fchip', 'aria-pressed': String(on), title: on && pick ? 'Show the active phase again' : `Show only ${p.props.name}`, onclick: () => { pick = pick === p.id ? null : p.id; header(); render(); } }, label);
+  }));
+  // what the phase on the board is for
+  const shown = pick ? phases.filter((p) => p.id === pick) : phases.filter((p) => p.props.status === 'active' || p.props.status === 'review');
+  const goal = document.getElementById('goal');
+  goal.hidden = !shown.some((p) => p.props.goal);
+  goal.replaceChildren(...shown.filter((p) => p.props.goal).flatMap((p, i) => [i ? ' · ' : '', el('b', {}, `${p.props.name}:`), ` done when ${String(p.props.goal).replace(/^done when:?\s*/i, '').replace(/^./, (x) => x.toLowerCase())}`]));
 }
 
 // ── the board (FLIP: moved cards slide from where they were) ──
@@ -434,7 +454,7 @@ function toggle(lane, laneEl, head) {
 
 // "2 cards in planned phases hidden · Show"
 function hiddenNote(lane) {
-  if (!shownPhases().length) return null;
+  if (pick || !shownPhases().length) return null;
   const out = cards.filter((c) => c.props.lane === lane && ofVertical(c) && !inScope(c));
   if (!out.length) return null;
   const planned = out.every((c) => ['planned', 'ready'].includes(phases.find((p) => p.id === c.props.phase)?.props.status));
