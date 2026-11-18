@@ -1,0 +1,219 @@
+// The command guard: what an agent asks to run or to change, checked before
+// anyone answers it (its autonomy, the read-only and worktree rules, auto
+// mode, the user). Some things are never right for an agent: refused. Some
+// may be right but are risky: they always come to the user, with the reason.
+// It reads what a command says (split on ; && || | and newlines, inside
+// $(...), bash -c, eval, xargs and find -exec, cd followed); a script the
+// agent writes and then runs is not seen (the sandbox in
+// docs/agent-safety-plan.md is the wall for that).
+import { posix } from 'node:path';
+import { partsOf, substitutions, unquoted, words } from './command-check.js';
+
+export interface Verdict {
+  level: 'refuse' | 'ask';
+  rule: string;
+  reason: string;
+}
+
+export interface GuardContext {
+  /** the folder the agent works in */
+  cwd: string;
+  /** the user's home folder */
+  home: string;
+  /** the folder is a worktree Drydock made for this work (held for review) */
+  worktree: boolean;
+  /** commands the workspace lets skip asking (each a command's start, e.g. "rm -rf ./dist") */
+  allow?: string[];
+}
+
+/** Folders that hold keys and sign-ins: never written by an agent, read only when the user says so. */
+const SECRET_DIRS = ['.ssh', '.aws', '.gnupg', '.drydock', '.claude', '.codex', '.config/gh', '.kube', '.docker', 'Library/Keychains'];
+const PROFILES = ['.zshrc', '.zshenv', '.zprofile', '.bashrc', '.bash_profile', '.profile', '.gitconfig'];
+const TEMP = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders', '/dev/null'];
+const SHELLS = /^(\S*\/)?(ba|z|da|k|fi)?sh$/;
+const NETWORK = /(^|[\s|;&(])(curl|wget|nc|ncat|scp|rsync|ftp|sftp)\b/;
+const SECRET_FILE = /(^|[/=@:])(\.env(\.(?!example\b|sample\b)[\w.-]+)?|[\w.-]*\.pem|id_(rsa|ed25519|ecdsa|dsa)[\w.-]*|credentials(\.json)?)$/;
+
+const bare = (w: string) => w.replace(/^(['"])([\s\S]*)\1$/, '$2');
+const under = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
+
+const refuse = (rule: string, reason: string): Verdict => ({ level: 'refuse', rule, reason });
+const ask = (rule: string, reason: string): Verdict => ({ level: 'ask', rule, reason });
+const worst = (vs: (Verdict | null)[]): Verdict | null => vs.find((v) => v?.level === 'refuse') ?? vs.find((v) => v?.level === 'ask') ?? null;
+
+/** A path as the shell would see it from `at`: ~ and $HOME expanded, made absolute, . and .. resolved. */
+function pathOf(word: string, at: string, home: string): string {
+  let p = bare(word).replace(/^\$\{?HOME\}?(?=\/|$)/, home).replace(/^~(?=\/|$)/, home);
+  if (!p.startsWith('/')) p = posix.join(at, p);
+  return posix.normalize(p).replace(/(.)\/$/, '$1');
+}
+
+/** Where a path sits: a secret folder or shell profile, outside the agent's folder, or fine. */
+function placeOf(abs: string, c: GuardContext): 'secret' | 'profile' | 'outside' | 'inside' {
+  if (SECRET_DIRS.some((d) => under(abs, posix.join(c.home, d)))) return 'secret';
+  if (PROFILES.some((f) => abs === posix.join(c.home, f))) return 'profile';
+  if (under(abs, c.cwd) || TEMP.some((t) => under(abs, t))) return 'inside';
+  return 'outside';
+}
+
+/** What a command asks for, or a file tool's call (kind edit, delete, move with a path). */
+export function guard(call: { kind?: string | null; title?: string | null; rawInput?: unknown }, c: GuardContext): Verdict | null {
+  const input = (call.rawInput ?? {}) as { command?: unknown; file_path?: unknown; path?: unknown; notebook_path?: unknown };
+  if (call.kind === 'execute') {
+    const command = typeof input.command === 'string' ? input.command : Array.isArray(input.command) ? input.command.join(' ') : (call.title ?? '');
+    if (!command.trim()) return null;
+    return checkCommand(command, c);
+  }
+  if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') {
+    const file = [input.file_path, input.path, input.notebook_path].find((x) => typeof x === 'string') as string | undefined;
+    if (!file) return null;
+    const where = placeOf(pathOf(file, c.cwd, c.home), c);
+    if (where === 'secret' || where === 'profile') return refuse('secret-write', `it would change ${file}, where keys, sign-ins or your shell's settings live`);
+    if (where === 'outside') return ask('outside-edit', `it changes ${file}, outside the folder it works in`);
+  }
+  return null;
+}
+
+/** A whole command line. A workspace's allowlist lets a command it names skip asking; nothing skips a refusal. */
+export function checkCommand(command: string, c: GuardContext): Verdict | null {
+  const v = scan(command.trim(), c, c.cwd, 0);
+  if (v?.level === 'ask' && (c.allow ?? []).some((a) => a.trim() && command.trim().startsWith(a.trim()))) return null;
+  return v;
+}
+
+function scan(command: string, c: GuardContext, at: string, depth: number): Verdict | null {
+  if (depth > 4) return ask('too-nested', 'it nests commands too deeply to check');
+  if (/:\s*\(\s*\)\s*\{[^}]*:\s*\|\s*:/.test(command)) return refuse('fork-bomb', 'it would start processes until the machine stops');
+  const subs = substitutions(command);
+  const found: (Verdict | null)[] = [];
+  for (const inner of subs?.inner ?? []) found.push(scan(inner, c, at, depth + 1));
+  const outer = subs?.outer ?? command;
+  const flat = unquoted(outer);
+  // a download handed to a shell or an interpreter, piped or through <(...)
+  if (NETWORK.test(flat) && (/\|\s*(sudo\s+)?(\S*\/)?((ba|z|da|k|fi)?sh|python3?|node|perl|ruby)\b/.test(flat) || /(^|\s)(\S*\/)?(ba|z)?sh\s+<\(/.test(command)))
+    found.push(ask('download-run', 'it runs something downloaded from the internet'));
+  // secret files read and sent somewhere in the same command
+  if (NETWORK.test(flat) && words(outer).some((w) => SECRET_FILE.test(bare(w)))) found.push(ask('secret-out', 'it reads a file with keys or passwords and uses the network in the same command'));
+  let here = at;
+  for (const part of partsOf(outer)) {
+    // where a redirection writes
+    for (const m of part.matchAll(/(?:^|[^0-9&<>])\d?>{1,2}\s*(?!&)(\S+)/g)) {
+      const target = pathOf(m[1], here, c.home);
+      const where = placeOf(target, c);
+      if (where === 'secret' || where === 'profile') found.push(refuse('secret-write', `it writes into ${bare(m[1])}, where keys, sign-ins or your shell's settings live`));
+    }
+    const w = words(part).map(bare);
+    let i = 0;
+    // assignments and wrappers run the command after them
+    while (i < w.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[i]) || ['env', 'command', 'nohup', 'time', 'nice', 'exec', 'builtin', '!', 'do', 'then', 'else', 'if', 'while', 'until', '{', '('].includes(w[i]) || (w[i] === 'timeout' && ++i))) i++;
+    const [prog, ...args] = w.slice(i).map((x) => x.replace(/^\(+|\)+$/g, ''));
+    if (!prog) continue;
+    const name = prog.split('/').pop()!;
+    const v = checkProgram(name, args, c, here, depth);
+    if (v) found.push(v);
+    if (name === 'cd' && args[0] && args[0] !== '-') here = pathOf(args[0], here, c.home);
+  }
+  return worst(found);
+}
+
+function checkProgram(prog: string, args: string[], c: GuardContext, at: string, depth: number): Verdict | null {
+  const flags = args.filter((a) => a.startsWith('-'));
+  const operands = args.filter((a) => !a.startsWith('-'));
+  const short = flags.filter((f) => /^-[a-zA-Z]+$/.test(f)).join('');
+  const has = (letter: string, long?: string) => short.includes(letter) || (!!long && flags.includes(long));
+  const paths = (list: string[]) => list.map((p) => ({ word: p, abs: pathOf(p, at, c.home) }));
+
+  // commands inside commands
+  if (SHELLS.test(prog) && args.includes('-c')) return scan(args[args.indexOf('-c') + 1] ?? '', c, at, depth + 1);
+  if (prog === 'eval') return scan(args.join(' '), c, at, depth + 1);
+  if (prog === 'xargs') {
+    const rest = args.slice(args.findIndex((a) => !a.startsWith('-')));
+    return rest.length && args.some((a) => !a.startsWith('-')) ? scan(rest.join(' '), c, at, depth + 1) : null;
+  }
+  if (prog === 'find') {
+    const ex = args.findIndex((a) => a === '-exec' || a === '-execdir' || a === '-ok');
+    // what it runs on each file found: {} is somewhere under where it starts, so the start stands in for it
+    const start = operands.find((o) => !o.startsWith('(') && o !== '!') ?? '.';
+    const inner = ex === -1 ? null : scan(args.slice(ex + 1).filter((a) => a !== ';' && a !== '\\;' && a !== '+').map((a) => (a === '{}' ? start : a)).join(' '), c, at, depth + 1);
+    if (inner) return inner;
+    if (args.includes('-delete')) {
+      const roots = paths(operands.filter((o) => !o.startsWith('(')).slice(0, 1));
+      const out = roots.find((r) => placeOf(r.abs, c) !== 'inside');
+      if (out) return ask('delete-outside', `it deletes files under ${out.word}, outside the folder it works in`);
+    }
+    return null;
+  }
+
+  // more rights, other machines' state, the machine itself
+  if (prog === 'sudo' || prog === 'su' || prog === 'doas') {
+    // what it runs is checked too: a refusal stays a refusal
+    const rest = prog === 'su' ? (args[args.indexOf('-c') + 1] ?? '') : args.slice(args.findIndex((a) => !a.startsWith('-'))).join(' ');
+    const inner = rest && args.some((a) => !a.startsWith('-')) ? scan(rest, c, at, depth + 1) : null;
+    return inner?.level === 'refuse' ? inner : ask('more-rights', `it runs with more rights than yours (${prog})`);
+  }
+  if (prog === 'security') return refuse('keychain', 'it reaches into the keychain');
+  if (/^mkfs/.test(prog) || (prog === 'diskutil' && /^(erase|partition|zero|randomize|reformat)/i.test(operands[0] ?? ''))) return refuse('disk', 'it would erase a disk');
+  if (prog === 'dd' && args.some((a) => /^of=\/dev\//.test(a))) return refuse('disk', 'it would write straight onto a disk');
+  if (['shutdown', 'reboot', 'halt', 'launchctl', 'crontab', 'systemctl'].includes(prog)) return ask('system', `it changes the machine itself (${prog})`);
+  if (prog === 'killall' || prog === 'pkill' || (prog === 'kill' && (args.includes('-9') || args.includes('-KILL') || args.includes('-1') || operands.includes('-1')))) return ask('kill', 'it stops processes that may not be its own');
+
+  // deleting
+  if (prog === 'rm' || prog === 'rmdir' || prog === 'unlink' || prog === 'trash') {
+    const recursive = prog === 'rm' && (has('r') || has('R') || flags.includes('--recursive'));
+    for (const t of paths(operands)) {
+      const glob = /(^|\/)\*$/.test(t.word) ? posix.dirname(t.abs) : t.abs;
+      if (glob === '/' || glob === c.home || under(c.home, glob)) return refuse('delete-home', `it deletes ${t.word}: the whole disk or your home folder`);
+      if (recursive && under(c.cwd, glob) && glob !== c.cwd) return refuse('delete-above', `it deletes ${t.word}, a folder above the one it works in`);
+      const where = placeOf(glob, c);
+      if (where === 'secret' || where === 'profile') return refuse('secret-write', `it deletes ${t.word}, where keys, sign-ins or your shell's settings live`);
+      if (where === 'outside') return ask('delete-outside', `it deletes ${t.word}, outside the folder it works in`);
+      // the whole folder it works in: your project, unless it is a worktree Drydock made
+      if (recursive && glob === c.cwd) return c.worktree ? ask('delete-folder', 'it deletes the whole worktree it works in') : refuse('delete-folder', 'it deletes the whole folder it works in: your project');
+    }
+    return null;
+  }
+
+  // writing into keys and profiles, or outside
+  const writes: string[] =
+    prog === 'tee' ? operands :
+    ['cp', 'mv', 'ln', 'install', 'rsync'].includes(prog) ? operands.slice(-1) :
+    ['touch', 'mkdir', 'truncate', 'chmod', 'chown', 'chgrp'].includes(prog) ? operands.slice(prog.startsWith('ch') ? 1 : 0) :
+    prog === 'sed' && (has('i') || flags.some((f) => f.startsWith('--in-place'))) ? operands.slice(1) : [];
+  for (const t of paths(writes)) {
+    const where = placeOf(t.abs, c);
+    if (where === 'secret' || where === 'profile') return refuse('secret-write', `it writes into ${t.word}, where keys, sign-ins or your shell's settings live`);
+  }
+  if ((prog === 'chmod' && (operands[0] === '777' || operands[0] === 'a+rwx') && (has('R') || flags.includes('--recursive'))) || ((prog === 'chown' || prog === 'chgrp') && (has('R') || flags.includes('--recursive'))))
+    return ask('permissions', `it changes who may read and write a whole tree (${prog} -R)`);
+  // reading keys
+  if (['cat', 'less', 'more', 'head', 'tail', 'cp', 'base64', 'xxd', 'strings', 'open'].includes(prog)) {
+    const secret = paths(operands).find((t) => placeOf(t.abs, c) === 'secret');
+    if (secret) return ask('secret-read', `it reads ${secret.word}, where keys and sign-ins live`);
+  }
+
+  // git: what publishes, and what throws work away
+  if (prog === 'git') {
+    let i = 0;
+    while (i < args.length && args[i].startsWith('-')) i += args[i] === '-C' || args[i] === '-c' ? 2 : 1;
+    const [sub, ...rest] = args.slice(i);
+    const f = rest.filter((a) => a.startsWith('-'));
+    if (sub === 'push') {
+      if (f.some((x) => /^(-f|--force|--force-with-lease|--mirror|-d|--delete)/.test(x)) || rest.some((a) => a.startsWith('+') || a.startsWith(':'))) return ask('git-push-force', 'it force-pushes or deletes on the remote, which can lose others’ work');
+      return ask('git-push', 'it publishes to the remote');
+    }
+    if (c.worktree) return null;
+    if (sub === 'reset' && f.includes('--hard')) return ask('git-discard', 'it throws away uncommitted work (git reset --hard)');
+    if (sub === 'clean' && f.some((x) => /^-[a-zA-Z]*f/.test(x) || x === '--force')) return ask('git-discard', 'it deletes untracked files (git clean)');
+    if ((sub === 'checkout' && rest.includes('--') && rest.includes('.')) || (sub === 'restore' && rest.includes('.'))) return ask('git-discard', 'it throws away uncommitted changes');
+    if (sub === 'branch' && f.some((x) => /^-[a-zA-Z]*D/.test(x) || x === '--delete')) return ask('git-branch-delete', 'it deletes a branch');
+    if (sub === 'stash' && (rest[0] === 'clear' || rest[0] === 'drop')) return ask('git-discard', 'it throws away stashed work');
+    return null;
+  }
+
+  // publishing
+  if (((prog === 'npm' || prog === 'yarn' || prog === 'pnpm' || prog === 'cargo') && operands[0] === 'publish') || (prog === 'twine' && operands[0] === 'upload') || (prog === 'docker' && operands[0] === 'push'))
+    return ask('publish', 'it publishes a package for others to download');
+  if (prog === 'gh' && ((operands[0] === 'release' && operands[1] === 'create') || (operands[0] === 'repo' && ['delete', 'archive', 'rename'].includes(operands[1] ?? '')) || (operands[0] === 'repo' && operands[1] === 'edit' && args.some((a) => a.startsWith('--visibility')))))
+    return ask('publish', 'it changes something on GitHub others see');
+  return null;
+}

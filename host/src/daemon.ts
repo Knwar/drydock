@@ -100,6 +100,17 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     log,
     profile: (id, fresh) => profiles.forRun(id, fresh),
     unaskedTools: () => packages.list().flatMap((p) => packages.active(p.name)?.manifest.tools.filter((t) => !t.ask).map((t) => t.name) ?? []),
+    // the workspace a run works in (its scope or one above it): its auto mode and the commands its guard lets through
+    workspaceOf: (scope) => {
+      let ref: string | undefined;
+      try {
+        ref = scope.startsWith('workspaces/') ? scope : scopes.chain(scope).find((x) => x.startsWith('workspaces/'));
+      } catch {
+        return null;
+      }
+      const w = ref ? store.index.get('workspaces', ref.slice('workspaces/'.length)) : null;
+      return w ? { id: w.id, auto: w.props.auto === true, allow: Array.isArray(w.props.guardAllow) ? w.props.guardAllow.map(String) : [] } : null;
+    },
   });
   const profiles: Profiles = new Profiles({ store, agents: () => agents, skills: () => skills, log, onProposed: (id) => home.proposed(id) });
   const automated = () => policyOf(providers.list(), clis.list().clis).automated;

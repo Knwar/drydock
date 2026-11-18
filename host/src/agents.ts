@@ -18,8 +18,10 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { createRequire } from 'node:module';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { readOnlyCommand, staysInside } from './command-check.js';
+import { guard } from './command-guard.js';
+import { homedir } from 'node:os';
 import { Readable, Writable } from 'node:stream';
-import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
+import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 import { SESSIONS_SCHEMA, type AgentKind, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
 import type { Auth } from './auth.js';
 import { claudePlanUsage, type PlanUsage } from './claude-usage.js';
@@ -245,6 +247,8 @@ export interface AgentDeps {
   profile: (id: string, fresh?: boolean) => RunProfile | null;
   /** the started packages' tools that agents use without asking (ask: false in their manifests, approved with them) */
   unaskedTools?: () => string[];
+  /** the workspace a scope is in, with its auto mode and the commands its guard lets run without asking */
+  workspaceOf?: (scope: string) => { id: string; auto: boolean; allow: string[] } | null;
 }
 
 export class Agents {
@@ -269,6 +273,71 @@ export class Agents {
       return at === cwd || at.startsWith(cwd + sep);
     }
     return false;
+  }
+
+/**
+   * An engine asks to use a tool. Packages answer first (tool.call.before: a
+   * veto refuses); then the command guard (a refusal is final; a risky call
+   * always comes to the user, with its reason); then what answers without the
+   * user: Drydock's own tools, packages' unasked tools, the read-only and
+   * worktree rules, the agent's autonomy, and the workspace's auto mode.
+   * Anything left comes to the user.
+   */
+  private async permission(l: Live, params: RequestPermissionRequest, run: { tools: boolean; profile: RunProfile | null; cwd: string }): Promise<RequestPermissionResponse> {
+    const call = params.toolCall;
+    const title = call.title ?? 'permission';
+    const answer = (verdict: 'allow' | 'refuse', why: string): RequestPermissionResponse => {
+      const pick = params.options.find((o) => o.kind === (verdict === 'allow' ? 'allow_once' : 'reject_once')) ?? params.options.find((o) => o.kind.startsWith(verdict === 'allow' ? 'allow' : 'reject'));
+      this.add(l, { kind: 'permission', text: `${title}: ${verdict === 'allow' ? 'allowed' : 'refused'} (${why})` });
+      if (verdict === 'refuse') l.signals.add('refused');
+      return { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } };
+    };
+    if (!run.tools) {
+      this.add(l, { kind: 'permission', text: `${title}: refused (this run has no tools)` });
+      return { outcome: { outcome: 'cancelled' } };
+    }
+    // packages first: what a package refuses is refused
+    const tool = call.kind === 'execute' ? 'Bash' : call.kind === 'edit' ? 'Edit' : call.kind === 'delete' ? 'Delete' : call.kind === 'move' ? 'Move' : title;
+    const vetoed = await this.d.bus.filter('tool.call.before', { tool, args: call.rawInput ?? {}, caller: { kind: 'agent', id: `session:${l.id}` } }).catch(() => null);
+    if (vetoed && 'veto' in vetoed) return answer('refuse', `refused by ${vetoed.veto.package}: ${vetoed.veto.message}`);
+    // then the command guard
+    const scope = String(this.d.store.index.get('sessions', l.id)?.props.scope ?? 'home');
+    const ws = this.d.workspaceOf?.(scope) ?? null;
+    const inTree = (run.cwd + sep).startsWith(join(this.d.store.lib.data, 'worktrees') + sep);
+    const verdict = guard(call, { cwd: run.cwd, home: homedir(), worktree: inTree, allow: ws?.allow });
+    if (verdict) this.d.log('command guard', { session: l.id, scope, level: verdict.level, rule: verdict.rule, title });
+    if (verdict?.level === 'refuse') return answer('refuse', `the command guard: ${verdict.reason}`);
+    // what answers without the user (never what the guard marks risky); keeping its memory is only ever a proposal to the user, so it is always allowed
+    const { profile } = run;
+    let auto: 'allow' | 'refuse' | 'ask' = 'ask';
+    let why: string = profile?.autonomy ?? '';
+    if (!verdict) {
+      auto = profile && (SAFE_DRYDOCK_TOOL.test(title) || this.unasked(title) || this.unattended(call, run.cwd)) ? 'allow' : profile ? decide(profile.autonomy, call.kind) : 'ask';
+      // auto mode answers what would have come to the user; a read-only agent stays read-only
+      if (auto === 'ask' && ws?.auto) (auto = 'allow'), (why = 'auto mode');
+    }
+    if (auto !== 'ask') return answer(auto, why);
+    return new Promise((resolve) => {
+      const pid = newId();
+      l.pending.set(pid, {
+        id: pid,
+        title: call.title ?? 'The agent asks to go on',
+        detail: detailOf(call.rawInput),
+        options: params.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })),
+        guard: verdict?.reason ?? null,
+        answer: (optionId) => {
+          l.pending.delete(pid);
+          if (!optionId || params.options.find((o) => o.optionId === optionId)?.kind.startsWith('reject')) l.signals.add('refused');
+          this.add(l, { kind: 'permission', text: optionId ? `${title}: ${params.options.find((o) => o.optionId === optionId)?.name ?? optionId}` : `${title}: refused` });
+          if (l.pending.size === 0 && l.busy) this.record(l.id, { status: 'running' });
+          resolve({ outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } });
+        },
+      });
+      this.record(l.id, { status: 'waiting' });
+      this.updated(l.id);
+      const waiting = l.pending.get(pid)!;
+      for (const fn of this.waitListeners) fn(l.id, { id: waiting.id, title: waiting.title, detail: waiting.detail, options: waiting.options, guard: waiting.guard });
+    });
   }
 
   private unasked(title: string): boolean {
@@ -521,40 +590,7 @@ export class Agents {
     const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {}, profile, preamble: null, signals: new Set(), reflecting: false, turnStart: 0 } as unknown as Live;
     const app = client({ name: 'drydock' })
       .onNotification(methods.client.session.update, ({ params }) => this.onUpdate_(l, params.update))
-      .onRequest(methods.client.session.requestPermission, ({ params }) =>
-        new Promise((resolve) => {
-          if (!tools) {
-            this.add(l, { kind: 'permission', text: `${params.toolCall.title ?? 'permission'}: refused (this run has no tools)` });
-            return resolve({ outcome: { outcome: 'cancelled' } });
-          }
-          // an agent's autonomy answers some requests by itself; keeping its memory is only ever a proposal to the user, so it is always allowed
-          const auto = profile && (SAFE_DRYDOCK_TOOL.test(params.toolCall.title ?? '') || this.unasked(params.toolCall.title ?? '') || this.unattended(params.toolCall, cwd)) ? 'allow' : profile ? decide(profile.autonomy, params.toolCall.kind) : 'ask';
-          if (auto !== 'ask') {
-            const pickOpt = params.options.find((o) => o.kind === (auto === 'allow' ? 'allow_once' : 'reject_once')) ?? params.options.find((o) => o.kind.startsWith(auto === 'allow' ? 'allow' : 'reject'));
-            this.add(l, { kind: 'permission', text: `${params.toolCall.title ?? 'permission'}: ${auto === 'allow' ? 'allowed' : 'refused'} (${profile!.autonomy})` });
-            if (auto === 'refuse') l.signals.add('refused');
-            return resolve({ outcome: pickOpt ? { outcome: 'selected', optionId: pickOpt.optionId } : { outcome: 'cancelled' } });
-          }
-          const pid = newId();
-          l.pending.set(pid, {
-            id: pid,
-            title: params.toolCall.title ?? 'The agent asks to go on',
-            detail: detailOf(params.toolCall.rawInput),
-            options: params.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })),
-            answer: (optionId) => {
-              l.pending.delete(pid);
-              if (!optionId || params.options.find((o) => o.optionId === optionId)?.kind.startsWith('reject')) l.signals.add('refused');
-              this.add(l, { kind: 'permission', text: optionId ? `${params.toolCall.title ?? 'permission'}: ${params.options.find((o) => o.optionId === optionId)?.name ?? optionId}` : `${params.toolCall.title ?? 'permission'}: refused` });
-              if (l.pending.size === 0 && l.busy) this.record(id, { status: 'running' });
-              resolve({ outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } });
-            },
-          });
-          this.record(id, { status: 'waiting' });
-          this.updated(id);
-          const waiting = l.pending.get(pid)!;
-          for (const fn of this.waitListeners) fn(id, { id: waiting.id, title: waiting.title, detail: waiting.detail, options: waiting.options });
-        }),
-      );
+      .onRequest(methods.client.session.requestPermission, ({ params }) => this.permission(l, params, { tools, profile, cwd }));
     l.conn = app.connect(ndJsonStream(Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(proc.stdout!) as ReadableStream<Uint8Array>));
     this.live.set(id, l);
     proc.on('exit', (code) => {

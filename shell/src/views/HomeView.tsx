@@ -54,7 +54,7 @@ function TaskCard({ post, open }: { post: Post; open: () => void }) {
 
 function ApprovalCard({ post }: { post: Post }) {
   const session = post.follows?.slice(9) ?? '';
-  const data = (post.card?.data ?? {}) as { request: string; title: string; detail?: string | null; options: PendingPermission['options'] };
+  const data = (post.card?.data ?? {}) as { request: string; title: string; detail?: string | null; options: PendingPermission['options']; guard?: string };
   // Drydock's own tools read as what they do: "delegate", not "mcp__drydock__delegate"
   const tool = /^(mcp__drydock__|mcp\.drydock\.)(.+)$/.exec(data.title);
   const what = tool ? (tool[2] === 'delegate' ? 'hand work to another agent' : `use Drydock’s ${tool[2].replace(/_/g, ' ')}`) : 'go on';
@@ -69,6 +69,7 @@ function ApprovalCard({ post }: { post: Post }) {
     <article className={`card hm-card${pending ? ' hm-wait' : ''}`} aria-label="Permission">
       <div className="row"><span className={`pill ${pending ? 'a' : ''}`}>{pending ? 'Needs you' : 'Answered'}</span><b>{post.authorName}</b><span>asks to {what}</span></div>
       <div className="mono hm-cmd" style={{ whiteSpace: 'pre-wrap' }}>{data.detail ?? data.title}</div>
+      {data.guard && <div className="guard-note"><b>Command guard:</b> {data.guard}. It always asks for this, even in auto mode.</div>}
       {pending && (
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           {[...data.options].reverse().map((o) => (

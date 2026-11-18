@@ -675,6 +675,15 @@ Answer with one JSON object and nothing else:
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
   'workspaces.setGit': ({ id, target, landing, push }, _p, s) => workspaceCall(() => s.workspaces.setGit(id, { target, landing, push })),
+  'workspaces.setAuto': ({ id, on }, _p, s) =>
+    workspaceCall(() => {
+      const was = s.store.index.get('workspaces', id)?.props.auto === true;
+      const saved = s.workspaces.setAuto(id, on);
+      // the chat says so: what runs without asking changes for everyone working there
+      if (was !== on) s.home.post(`workspaces/${id}`, { author: 'user', authorName: 'You', kind: 'line', text: on ? 'Auto mode is on: agents here run without asking, except what the command guard refuses or marks risky.' : 'Auto mode is off: agents here ask before what their autonomy does not cover.' });
+      return saved;
+    }),
+  'workspaces.setGuardAllow': ({ id, allow }, _p, s) => workspaceCall(() => s.workspaces.setGuardAllow(id, allow)),
   'library.backup': (_params, _p, s) => s.backup.info(),
   'library.setBackup': ({ remote, daily }, _p, s) => {
     try {

@@ -13,7 +13,7 @@ const GIT_READERS = new Set(['status', 'log', 'show', 'diff', 'rev-parse', 'ls-f
 const GIT_LISTERS: Record<string, RegExp> = { branch: /^(-[arvl]+|--(all|remotes|list|verbose|contains|merged|no-merged|show-current)(=\S+)?|--format=\S+)$/, remote: /^(-v|--verbose|show|get-url)$/, tag: /^(-l|--list|--contains|--sort=\S+)$/, stash: /^(list|show)$/, worktree: /^list$/, config: /^(--get|--get-all|--list|-l)$/ };
 
 /** A command split on ; & && || | and newlines, outside quotes (the & of 2>&1 is a redirection, not a split). */
-function partsOf(c: string): string[] {
+export function partsOf(c: string): string[] {
   const out: string[] = [];
   let cur = '';
   let q: string | null = null;
@@ -37,15 +37,15 @@ function partsOf(c: string): string[] {
 }
 
 /** The text outside quotes, for checks that quoted patterns must not trip. */
-const unquoted = (c: string) => c.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""');
+export const unquoted = (c: string) => c.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""');
 
 /** The words of a command part, quotes kept together (enough to see the program and its flags). */
-function words(part: string): string[] {
+export function words(part: string): string[] {
   return part.match(/'[^']*'|"(?:[^"\\]|\\.)*"|\S+/g) ?? [];
 }
 
 /** The $(...) of a command (outside single quotes), each replaced by a plain word, and the commands they held; null when one is not closed. */
-function substitutions(c: string): { outer: string; inner: string[] } | null {
+export function substitutions(c: string): { outer: string; inner: string[] } | null {
   let outer = '';
   const inner: string[] = [];
   let q: string | null = null;
@@ -88,7 +88,7 @@ function substitutions(c: string): { outer: string; inner: string[] } | null {
 }
 
 /** The words of a part with a loop's or condition's keywords and leading assignments taken off: what it runs. null when it runs nothing (done, fi, for x in …, n=…). */
-function program(part: string): string[] | null {
+export function program(part: string): string[] | null {
   let w = words(part.replace(/^[({\s]+|[)}\s]+$/g, ''));
   while (['do', 'then', 'else', 'elif', 'if', 'while', 'until', '!'].includes(w[0])) w = w.slice(1);
   if (w.length === 1 && ['done', 'fi', 'do', 'then', 'else'].includes(w[0])) return null;

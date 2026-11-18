@@ -452,6 +452,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
         </h1>
         <span className={`pill ${ws.props.phase === 'active' ? 'g' : 'a'}`} title={phase[1]}>{phase[0]}</span>
         {ws.props.status !== 'active' && <span className="muted">{String(ws.props.status)}</span>}
+        <AutoSwitch ws={ws} />
       </div>
       {current.key === 'overview' && ws.props.description ? <div className="muted ws-desc">{String(ws.props.description)}</div> : null}
     </header>
@@ -494,7 +495,8 @@ function WorkspaceSettings({ ws }: { ws: Entity }) {
       (e) => setError(message(e)),
     );
   // packages' settings sections (workspace.settings, and its old name)
-  const placed = [...inSlot(ui.data, 'workspace.settings'), ...inSlot(ui.data, 'workspace.overview.cards')];
+  // (Board's summary used the old name before Board 0.11; it is not a setting)
+  const placed = [...inSlot(ui.data, 'workspace.settings'), ...inSlot(ui.data, 'workspace.overview.cards').filter((p) => p.package !== 'board')];
   // a package's settings go with what they are about: git's with Code, the rest with how work gets done
   const codeFrom = (p: { package: string }) => p.package === 'git';
   const groups: { id: string; title: string; about: string; body: ReactNode }[] = [
@@ -526,8 +528,13 @@ function WorkspaceSettings({ ws }: { ws: Entity }) {
     {
       id: 'work',
       title: 'How work gets done',
-      about: 'The rules agents follow here, from the packages that run the work.',
-      body: placed.filter((p) => !codeFrom(p)).length ? placed.filter((p) => !codeFrom(p)).map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={{ workspace: ws.id }} />) : <p className="muted">No package adds rules here.</p>,
+      about: 'What agents may do here without asking you, and the rules they follow from the packages that run the work.',
+      body: (
+        <>
+          <GuardSettings ws={ws} />
+          {placed.filter((p) => !codeFrom(p)).map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={{ workspace: ws.id }} />)}
+        </>
+      ),
     },
     {
       id: 'code',
@@ -631,6 +638,47 @@ function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header:
       </div>
       {sheet ? <Sheet post={sheet} close={() => go('workspaces', ws.id, 'chat')} /> : !body && <Workbench ws={ws} />}
     </div>
+  );
+}
+
+/** Auto mode, at the top right of a workspace: agents here run without asking, but for what the command guard stops. */
+function AutoSwitch({ ws }: { ws: Entity }) {
+  const on = ws.props.auto === true;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const flip = () => (setBusy(true), api.call('workspaces.setAuto', { id: ws.id, on: !on }).then(() => setError(null), (e) => setError(message(e))).finally(() => setBusy(false)));
+  return (
+    <span className="auto-wrap">
+      {error && <span className="error auto-err">{error}</span>}
+      <button role="switch" aria-checked={on} disabled={busy} className={`auto-switch${on ? ' on' : ''}`} onClick={flip} title={on ? 'Auto mode is on: agents here run without asking you, except what the command guard refuses or marks risky. Click to turn it off.' : 'Turn auto mode on: agents here run without asking you, except what the command guard refuses or marks risky.'}>
+        <span className="auto-knob" aria-hidden />
+        Auto
+      </button>
+    </span>
+  );
+}
+
+/** In Workspace settings: auto mode explained, and the commands the guard lets run here without asking. */
+function GuardSettings({ ws }: { ws: Entity }) {
+  const saved = Array.isArray(ws.props.guardAllow) ? ws.props.guardAllow.map(String) : [];
+  const [text, setText] = useState(saved.join('\n'));
+  const [note, setNote] = useState<string | null>(null);
+  const changed = text.split('\n').map((l) => l.trim()).filter(Boolean).join('\n') !== saved.join('\n');
+  const save = () => api.call('workspaces.setGuardAllow', { id: ws.id, allow: text.split('\n').map((l) => l.trim()).filter(Boolean) }).then(() => setNote('Saved.'), (e) => setNote(message(e)));
+  return (
+    <section className="card stack">
+      <b>Auto mode and the command guard</b>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        With <b>Auto</b> on (top right of the workspace), agents here run what they ask for without asking you. The command guard still checks every request:
+        it refuses what is never right for an agent (deleting your home folder, formatting a disk, writing into keys and sign-ins), and it brings what is risky to you with its reason
+        (sudo, pushing, throwing work away, deleting outside the agent's folder, running a downloaded script, publishing). An agent whose autonomy is read-only stays read-only.
+      </p>
+      <label className="stack" style={{ gap: 4 }}>
+        <span className="muted">Commands that may run here without asking, one per line (each the start of a command). Nothing here lets through what the guard refuses.</span>
+        <textarea className="input mono" rows={3} value={text} placeholder={'rm -rf ./dist\ngit push origin main'} onChange={(e) => (setText(e.target.value), setNote(null))} />
+      </label>
+      <div className="row"><button className="btn primary" disabled={!changed} onClick={save}>Save</button>{note && <span className="muted">{note}</span>}</div>
+    </section>
   );
 }
 

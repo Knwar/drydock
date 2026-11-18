@@ -56,7 +56,7 @@ export class Home {
       const ws = this.workspaceOf(scope);
       const where = ws ?? (s.props.origin === 'home' ? scope : 'home');
       const on = ws && scope !== ws ? ` (on ${this.d.scopes().title(scope)})` : '';
-      this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)}${on} asks: ${pending.title}`, card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options } }, follows: `sessions/${session}`, session });
+      this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)}${on} asks: ${pending.title}${pending.guard ? ` (command guard: ${pending.guard})` : ''}`, card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options, ...(pending.guard ? { guard: pending.guard } : {}) } }, follows: `sessions/${session}`, session });
     });
   }
 

@@ -83,6 +83,7 @@ function LiveRun({ r }: { r: ActivityRun }) {
         <div key={p.id} className="wb-ask">
           <div className="wb-ask-h">{r.agent} asks to run</div>
           <div className="mono wb-cmd">{p.detail ?? p.title}</div>
+          {p.guard && <div className="guard-note"><b>Command guard:</b> {p.guard}.</div>}
           <div className="row" style={{ gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
             {[...p.options].reverse().map((o) => (
               <button key={o.optionId} className={`btn ${o.kind === 'allow_once' ? 'primary' : ''}`} onClick={() => api.call('agents.permit', { session: r.session, request: p.id, optionId: o.optionId }).then(() => setError(null), (e) => setError(message(e)))}>{o.name}</button>

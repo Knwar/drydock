@@ -282,6 +282,19 @@ export class Workspaces {
     return out;
   }
 
+  /** Auto mode: the agents working here run what they ask for without asking, but for what the command guard stops. */
+  setAuto(id: string, on: boolean): Entity {
+    const w = this.get(id);
+    return this.d.store.write('workspaces', w.id, { ...w.props, auto: on }, w.body ?? null, { kind: 'user' });
+  }
+
+  /** The commands the command guard lets run here without asking (each a command's start). */
+  setGuardAllow(id: string, allow: string[]): Entity {
+    const w = this.get(id);
+    const list = [...new Set(allow.map((a) => a.trim()).filter(Boolean))];
+    return this.d.store.write('workspaces', w.id, { ...w.props, guardAllow: list }, w.body ?? null, { kind: 'user' });
+  }
+
   /** The branch a workspace's cards land on, and how: squashed into one commit per card, or merged. */
   setGit(id: string, s: { target?: string; landing?: 'squash' | 'merge'; push?: boolean }): FolderInfo {
     const w = this.get(id);

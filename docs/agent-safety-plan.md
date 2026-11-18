@@ -46,6 +46,31 @@ The command guard is the only layer that works in every setup, so it comes first
    - Verify: a table of commands, each with blocked or allowed and why, as a unit test; an end-to-end test through the fake agent.
 4. **Stream audit.** Every `execute` tool call goes into the session's record. If a command the guard would have blocked ran anyway (a path the hook doesn't cover), the session is stopped (`session/cancel`) and the user is alerted on Home.
 
+### How the guard answers (decided 18 Nov 2026)
+
+Two levels, chosen per rule:
+- **Refuse:** what is never right for an agent, whoever asks: deleting `/`, the home folder or a folder above the agent's; formatting a disk (`mkfs`, `dd` onto a device); a fork bomb; writing into `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.drydock`, `~/.claude`, `~/.codex` or shell profiles; the keychain (`security`). Refused at once, the reason in the transcript, the agent told why.
+- **Always ask:** what may be right but is risky: `sudo`; a download piped into a shell; `git push` (forced or not: it publishes); `git reset --hard`, `git clean -f`, `git checkout -- .` outside a Drydock worktree; deleting a branch; `rm -r` of anything outside the agent's folder and temp; `chmod -R 777`, `chown -R`; `kill -9`, `killall`, `pkill`; `shutdown`, `reboot`, `launchctl`, `crontab`; publishing (`npm publish`, `gh release create`, `gh repo delete`); reading `~/.ssh` or `.env` files; an edit or a delete outside the agent's folder and temp. These come to the user with the guard's reason on the card, whatever else would have allowed them: the agent's autonomy, the read-only and worktree rules, auto mode. A workspace's allowlist lets named commands (`rm -rf ./dist`) skip asking; nothing skips a refusal.
+
+The guard sees what the engine asks permission for. Claude Code runs some commands without asking (its own allowlist, read-only ones); step 2's hook closes that gap, until then the guard covers what reaches the permission handler.
+
+### Status
+
+- [x] A1 packages answer permission requests (`tool.call.before`, tool Bash / Edit / Delete / Move as the vendor bridge names them, caller `session:<id>`); a veto refuses
+- [ ] A2 the per-session hook (needs a check with real Claude Code and Codex first)
+- [x] A3 the guard: rules, parsing, file tools, the two levels, a workspace's allowlist, decisions in the transcript and the daemon's log (`host/src/command-guard.ts`; rules written for Drydock, none copied from dcg or cc-safety-net)
+- [ ] A3 Settings › Command guard: the rules, and recent decisions
+- [ ] A4 stream audit
+
+## Auto mode (asked for 18 Nov 2026; built)
+
+A switch at the top right of a workspace's header, like Claude Code's auto mode: while it is on, the agents working there (the PM, card and spec agents, vertical teams) run what they ask permission for without asking the user. What the guard refuses is still refused, and what it marks risky still comes to the user, with its reason. It is off by default, per workspace, and remembered.
+
+- The engine stays in its asking mode; Drydock answers its requests. So every request still passes the guard (an engine's own "accept everything" mode would skip it).
+- An agent whose autonomy is read-only stays read-only: auto mode answers what would have come to the user, it does not widen what an agent may do.
+- The header shows it is on (and the chat says so when it changes); every request answered by it is in the run's transcript as "allowed (auto mode)".
+- Verify: with auto mode on, the fake agent's `npm install` runs without asking, `git push --force` still comes to the user with the guard's reason, and `rm -rf ~` is refused; off, `npm install` asks again. Built: `test/guard.test.ts`; the switch is at the top right of a workspace, the allowlist in Workspace settings › How work gets done.
+
 ## Phase B: the per-session sandbox (native install)
 
 1. **Check with real Claude Code** that the adapter's `sandbox` option turns on Claude Code's own sandbox (Anthropic's sandbox-runtime: Seatbelt on macOS, bubblewrap on Linux) for one session.

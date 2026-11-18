@@ -669,3 +669,17 @@ a.ov-row:hover { background: var(--hover); }
 .notes-more { margin-top: -10px; }
 .side-foot { margin-top: auto; position: sticky; bottom: -10px; background: var(--side); padding: 8px 0 10px; margin-bottom: -10px; border-top: 1px solid var(--border); }
 .live-steps-head { white-space: nowrap; }
+
+/* auto mode, and what the command guard says */
+.ws-head .row { flex-wrap: nowrap; }
+.auto-wrap { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
+.auto-err { font-size: 12px; padding: 2px 8px; }
+.auto-switch { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 6px; border-radius: 15px; border: 1px solid var(--border2); background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; }
+.auto-switch:hover { color: var(--text); }
+.auto-knob { width: 30px; height: 18px; border-radius: 9px; background: var(--hover); border: 1px solid var(--border2); position: relative; transition: background .15s; }
+.auto-knob::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+.auto-switch.on { color: var(--g-fg); border-color: color-mix(in srgb, var(--g-fg) 45%, transparent); background: var(--g-bg); }
+.auto-switch.on .auto-knob { background: color-mix(in srgb, var(--g-fg) 30%, transparent); border-color: var(--g-fg); }
+.auto-switch.on .auto-knob::after { transform: translateX(12px); background: var(--g-fg); }
+.guard-note { margin-top: 8px; padding: 7px 10px; border-radius: 6px; background: var(--r-bg); color: var(--r-fg); font-size: 12.5px; }
+.guard-note b { font-weight: 600; }
