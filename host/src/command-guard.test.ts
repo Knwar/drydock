@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
-import { checkCommand, guard, type GuardContext } from './command-guard.js';
+import { checkCommand, guard, keyReadRules, type GuardContext } from './command-guard.js';
 
 const c: GuardContext = { cwd: '/Users/me/projects/app', home: '/Users/me', worktree: false };
 const tree: GuardContext = { cwd: '/Users/me/lib/.drydock/worktrees/cards-1', home: '/Users/me', worktree: true };
@@ -104,7 +104,17 @@ describe('the command guard', () => {
     assert.equal(guard({ kind: 'edit', rawInput: { file_path: '/Users/me/.ssh/config' } }, c)?.level, 'refuse');
     assert.equal(guard({ kind: 'edit', rawInput: { file_path: '/Users/me/other/a.ts' } }, c)?.level, 'ask');
     assert.equal(guard({ kind: 'edit', rawInput: { file_path: 'src/a.ts' } }, c), null);
-    assert.equal(guard({ kind: 'read', rawInput: { file_path: '/Users/me/.ssh/config' } }, c), null, 'reads are for the engine to ask about');
+  });
+
+  it('refuses file tools reading keys and sign-ins', () => {
+    for (const file of ['/Users/me/.ssh/config', '~/.aws/credentials', '/Users/me/.drydock/token', '/Users/me/.claude/.credentials.json', '/Users/me/.npmrc', '.env', 'config/.env.production', 'certs/server.pem', 'deploy/credentials.json']) assert.equal(guard({ kind: 'read', rawInput: { file_path: file } }, c)?.level, 'refuse', file);
+    for (const file of ['src/a.ts', '.env.example', '/Users/me/.claude/skills/x/SKILL.md', '/Users/me/other/notes.md']) assert.equal(guard({ kind: 'read', rawInput: { file_path: file } }, c), null, file);
+  });
+
+  it('gives Claude Code the same files as deny rules', () => {
+    const rules = keyReadRules();
+    for (const r of ['Read(~/.ssh/**)', 'Read(~/.claude/.credentials.json)', 'Read(~/.drydock/**)', 'Read(**/.env)', 'Read(**/*.pem)']) assert.ok(rules.includes(r), r);
+    assert.ok(!rules.some((r) => r.includes('.env.example') || r === 'Read(~/.claude/**)'), 'skills and examples stay readable');
   });
 });
 

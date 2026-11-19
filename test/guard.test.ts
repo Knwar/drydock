@@ -44,7 +44,7 @@ before(async () => {
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, 'claude'), `#!/bin/sh\ncase "$1" in --version) echo "2.1.314 (Claude Code)";; auth) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}';; esac\n`, { mode: 0o755 });
   // keys' variables the daemon has, which its agents must not get
-  Object.assign(box.env, { SSH_AUTH_SOCK: join(box.dir, 'agent.sock'), BW_SESSION: 'pretend-bw-session', OP_SESSION_me: 'x' });
+  Object.assign(box.env, { SSH_AUTH_SOCK: join(box.dir, 'agent.sock'), BW_SESSION: 'pretend-bw-session', OP_SESSION_me: 'x', AWS_SECRET_ACCESS_KEY: 'pretend-aws-secret' });
   Object.assign(box.env, { DRYDOCK_KEEP_MS: '600000', DRYDOCK_ACP_AGENT: JSON.stringify({ command: process.execPath, args: ['--import', TSX, join(import.meta.dirname, 'fixtures', 'fake-agent.ts')] }) });
   d = await box.start();
   box.install('shellguard');
@@ -135,6 +135,7 @@ describe('keys out of an agent’s reach (docs/deploy-plan.md 11.2)', () => {
     assert.equal(await says('say-env: SSH_AUTH_SOCK', 'Env SSH_AUTH_SOCK'), 'unset');
     assert.equal(await says('say-env: BW_SESSION', 'Env BW_SESSION'), 'unset');
     assert.equal(await says('say-env: OP_SESSION_me', 'Env OP_SESSION_me'), 'unset');
+    assert.equal(await says('say-env: AWS_SECRET_ACCESS_KEY', 'Env AWS_SECRET_ACCESS_KEY'), 'unset');
     assert.equal(await says('say-env: PATH', 'Env PATH'), 'set');
   });
 

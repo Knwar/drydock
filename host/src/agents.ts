@@ -18,7 +18,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { createRequire } from 'node:module';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { readOnlyCommand, staysInside } from './command-check.js';
-import { guard } from './command-guard.js';
+import { guard, keyReadRules } from './command-guard.js';
 import { homedir } from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
@@ -33,13 +33,21 @@ import { keyName } from './providers.js';
 import type { Secrets } from './secrets.js';
 
 /**
- * What an agent's environment never holds (docs/deploy-plan.md 11.3 L5): the
- * user's ssh-agent (an agent could reach a deploy server with it) and the
- * password managers' sessions and tokens.
+ * What an agent's environment may hold from the daemon's (docs/deploy-plan.md
+ * 11.3 L5): a list of what tools need, not a list of what to drop, so a key
+ * exported in the user's shell (AWS_ACCESS_KEY_ID, GITHUB_TOKEN, DATABASE_URL),
+ * the ssh-agent and the password managers' sessions never reach a model.
+ * Toolchains' folders (JAVA_HOME, FLUTTER_ROOT, NVM_DIR) pass by their suffix.
  */
-export const AGENT_DROPS = ['SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'BW_SESSION', 'BWS_ACCESS_TOKEN', 'OP_SERVICE_ACCOUNT_TOKEN', 'OP_CONNECT_TOKEN', 'DRYDOCK_SECRETS_KEY'];
-export function dropKeys(env: Record<string, string | undefined>): void {
-  for (const k of Object.keys(env)) if (AGENT_DROPS.includes(k) || k.startsWith('OP_SESSION_')) delete env[k];
+const AGENT_ENV = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TMP', 'TEMP', 'TERM', 'COLORTERM', 'TERM_PROGRAM', 'LANG', 'TZ', 'EDITOR', 'VISUAL', 'PAGER', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'REQUESTS_CA_BUNDLE', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ANTHROPIC_BASE_URL', 'OPENAI_BASE_URL', 'VIRTUAL_ENV', 'CONDA_PREFIX', 'GOPATH', 'GOROOT']);
+const agentMay = (k: string) => AGENT_ENV.has(k) || /^(LC_|XDG_|CLAUDE_CODE_)/.test(k) || /_(HOME|ROOT|DIR)$/.test(k);
+
+/** An agent's environment: the daemon's, kept to AGENT_ENV, then its launch's own (a value, or null to leave it out). */
+export function agentEnv(base: NodeJS.ProcessEnv, launch: Record<string, string | null> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && agentMay(k)) env[k] = v;
+  for (const [k, v] of Object.entries(launch)) v === null ? delete env[k] : (env[k] = v);
+  return env;
 }
 import type { Store } from './store.js';
 
@@ -474,12 +482,7 @@ export class Agents {
     }
     let cached = this.plans.get(o.id);
     if (fresh || !cached || Date.now() - cached.at > PLAN_USAGE_TTL_MS) {
-      const env: NodeJS.ProcessEnv = { ...this.d.env };
-      delete env.ANTHROPIC_API_KEY;
-      delete env.ANTHROPIC_AUTH_TOKEN;
-      delete env.OPENAI_API_KEY;
-      delete env.DRYDOCK_TOKEN;
-      dropKeys(env);
+      const env = agentEnv(this.d.env);
       cached = { at: Date.now(), value: o.agent === 'codex' ? await codexPlanUsage(cliPath!, env) : await claudePlanUsage(cliPath, env) };
       this.plans.set(o.id, cached);
     }
@@ -591,10 +594,7 @@ export class Agents {
 
     // the session's own token: it may read and write the library and call package tools, nothing more
     const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates || opts.delegates), secrets: [], post: false, ask: false, push: false, processes: false } }, { ttlMs: TOKEN_TTL_MS });
-    const env: NodeJS.ProcessEnv = { ...this.d.env };
-    for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
-    delete env.DRYDOCK_TOKEN;
-    dropKeys(env);
+    const env = agentEnv(this.d.env, launch.env);
     const proc = spawn(launch.command, launch.args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     proc.stderr!.on('data', (b) => (stderr = (stderr + b).slice(-4000)));
@@ -620,6 +620,8 @@ export class Agents {
         cwd,
         mcpServers: tools ? [{ name: 'drydock', command: process.execPath, args: [BIN, 'mcp'], env: [{ name: 'DRYDOCK_MCP_TOKEN', value: token }, { name: 'DRYDOCK_HOME', value: this.d.home }] }] : [],
         ...(profile && systemPrompt ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: profile.instructions }] } } : {}),
+        // Claude Code reads without asking: its own deny rules keep files with keys out of the model's context
+        _meta: { claudeCode: { options: { settings: { permissions: { deny: keyReadRules() } } } } },
       });
       l.acpSession = created.sessionId;
       const model = modelName(created.configOptions);
@@ -798,10 +800,7 @@ export class Agents {
     const hit = this.modelCache.get(option.id);
     if (hit && Date.now() - hit.at < 86_400_000) return hit;
     const launch = this.launchFor(option);
-    const env: NodeJS.ProcessEnv = { ...this.d.env };
-    for (const [k, v] of Object.entries(launch.env)) v === null ? delete env[k] : (env[k] = v);
-    delete env.DRYDOCK_TOKEN;
-    dropKeys(env);
+    const env = agentEnv(this.d.env, launch.env);
     const cwd = join(this.d.store.lib.data, 'probe');
     mkdirSync(cwd, { recursive: true });
     const proc = spawn(launch.command, launch.args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] });

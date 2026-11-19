@@ -28,6 +28,8 @@ export interface GuardContext {
 
 /** Folders that hold keys and sign-ins: never written by an agent, read only when the user says so. */
 const SECRET_DIRS = ['.ssh', '.aws', '.gnupg', '.drydock', '.claude', '.codex', '.config/gh', '.kube', '.docker', 'Library/Keychains'];
+/** In the home folder, what holds keys and sign-ins themselves: never read by an agent's file tools. */
+const KEY_FILES = ['.ssh', '.aws', '.gnupg', '.drydock', '.config/gh', '.kube', '.docker/config.json', '.netrc', '.npmrc', '.pypirc', '.git-credentials', '.claude/.credentials.json', '.claude.json', '.codex/auth.json', '.config/op', '.config/Bitwarden CLI', 'Library/Keychains'];
 const PROFILES = ['.zshrc', '.zshenv', '.zprofile', '.bashrc', '.bash_profile', '.profile', '.gitconfig'];
 const TEMP = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders', '/dev/null'];
 const SHELLS = /^(\S*\/)?(ba|z|da|k|fi)?sh$/;
@@ -56,13 +58,31 @@ function placeOf(abs: string, c: GuardContext): 'secret' | 'profile' | 'outside'
   return 'outside';
 }
 
-/** What a command asks for, or a file tool's call (kind edit, delete, move with a path). */
+/** A file with keys: in KEY_FILES, or named like one anywhere (.env, *.pem, id_rsa, credentials.json). */
+const isKeyFile = (abs: string, c: GuardContext) => KEY_FILES.some((f) => under(abs, posix.join(c.home, f))) || SECRET_FILE.test(abs);
+
+/**
+ * The same files as Claude Code's own deny rules, given to each session
+ * (`settings.permissions.deny`): Claude Code reads without asking, so the
+ * guard never sees most reads; these it refuses itself, Grep and Glob too.
+ */
+export function keyReadRules(): string[] {
+  const home = KEY_FILES.flatMap((f) => [`Read(~/${f})`, `Read(~/${f}/**)`]);
+  const named = ['.env', '.env.local', '.env.*.local', '.env.development', '.env.production', '.env.staging', '.env.test', '*.pem', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', 'id_dsa*', 'credentials', 'credentials.json'];
+  return [...home, ...named.map((n) => `Read(**/${n})`)];
+}
+
+/** What a command asks for, or a file tool's call (kind read, edit, delete, move with a path). */
 export function guard(call: { kind?: string | null; title?: string | null; rawInput?: unknown }, c: GuardContext): Verdict | null {
   const input = (call.rawInput ?? {}) as { command?: unknown; file_path?: unknown; path?: unknown; notebook_path?: unknown };
   if (call.kind === 'execute') {
     const command = typeof input.command === 'string' ? input.command : Array.isArray(input.command) ? input.command.join(' ') : (call.title ?? '');
     if (!command.trim()) return null;
     return checkCommand(command, c);
+  }
+  if (call.kind === 'read') {
+    const file = [input.file_path, input.path, input.notebook_path].find((x) => typeof x === 'string') as string | undefined;
+    if (file && isKeyFile(pathOf(file, c.cwd, c.home), c)) return refuse('key-read', `it reads ${file}, which holds keys or sign-ins`);
   }
   if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') {
     const file = [input.file_path, input.path, input.notebook_path].find((x) => typeof x === 'string') as string | undefined;

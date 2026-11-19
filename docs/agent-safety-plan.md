@@ -58,7 +58,7 @@ The guard sees what the engine asks permission for. Claude Code runs some comman
 
 - [x] A1 packages answer permission requests (`tool.call.before`, tool Bash / Edit / Delete / Move as the vendor bridge names them, caller `session:<id>`); a veto refuses
 - [ ] A2 the per-session hook (needs a check with real Claude Code and Codex first)
-- [x] A3 the guard: rules, parsing, file tools, the two levels, a workspace's allowlist, decisions in the transcript and the daemon's log (`host/src/command-guard.ts`; rules written for Drydock, none copied from dcg or cc-safety-net)
+- [x] A3 the guard: rules, parsing, file tools (reads of files with keys refused, and the same files given to Claude Code as deny rules), the two levels, a workspace's allowlist, decisions in the transcript and the daemon's log (`host/src/command-guard.ts`; rules written for Drydock, none copied from dcg or cc-safety-net)
 - [ ] A3 Settings › Command guard: the rules, and recent decisions
 - [ ] A4 stream audit
 
@@ -81,6 +81,13 @@ A switch at the top right of a workspace's header, like Claude Code's auto mode:
 4. **Codex:** run it with `workspace-write` (no network by default), set through `codex-acp`.
 5. **Say when it's missing.** When a sandbox can't start (in Docker, or Linux without user namespaces), the session record says "not sandboxed" and its page shows it. The command guard still runs.
 6. **Known friction to check:** Docker commands, the keychain, and package installs that need the network. Each gets an allowed path or domain, or a documented way round.
+
+### Tried (18 Nov 2026, macOS 26.5, Claude Code 2.1.327)
+
+Drydock wrapping the whole agent in `sandbox-exec` (not Claude Code's own sandbox, which covers only its Bash), with a profile written for the session and a local proxy for the network:
+- **Held, with a real agent:** reading `~/.ssh` (Bash, and a Python script), reading a denied folder with the Read tool (EPERM), writing outside the worktree, `curl` to a domain not on the list (the proxy refused it; the model provider passed). The agent did its task in the worktree.
+- **Claude Code's sign-in needs the Keychain:** it reads it with `/usr/bin/security`. With `~/Library/Keychains` or `security` denied, it says "Not logged in". With them open, a value any `security` call stored (Drydock's secrets key, `gh`'s token) is readable from the sandbox: shown with a test item.
+- **To fix before this ships:** keep the Keychain closed to agents and give Claude Code its sign-in another way (a `claude setup-token` token held in Drydock's secrets, added by the daemon's proxy so the agent holds only a placeholder; to check against Anthropic's terms for plan use), or move Drydock's own key out of the Keychain if it must stay open. Claude Code also writes `/private/tmp/claude-*`; the user's own MCP servers' domains need the list too.
 
 ## Phase C: the Docker install
 

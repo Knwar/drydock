@@ -112,10 +112,28 @@ describe('the secrets key from a file (a Docker secret)', () => {
 });
 
 describe('agents never get the keys’ variables', () => {
-  it('drops ssh-agent and password managers’ sessions and tokens', async () => {
-    const { dropKeys } = await import('./agents.js');
-    const env: Record<string, string | undefined> = { PATH: '/bin', SSH_AUTH_SOCK: '/tmp/agent', BW_SESSION: 's', BWS_ACCESS_TOKEN: 't', OP_SESSION_my: 'x', OP_SERVICE_ACCOUNT_TOKEN: 'o', DRYDOCK_SECRETS_KEY: 'k', HOME: '/u' };
-    dropKeys(env);
-    assert.deepEqual(env, { PATH: '/bin', HOME: '/u' });
+  it('keeps only what tools need, then the launch’s own', async () => {
+    const { agentEnv } = await import('./agents.js');
+    const env = {
+      PATH: '/bin',
+      HOME: '/u',
+      LC_ALL: 'C',
+      JAVA_HOME: '/jdk',
+      FLUTTER_ROOT: '/flutter',
+      SSH_AUTH_SOCK: '/tmp/agent',
+      BW_SESSION: 's',
+      BWS_ACCESS_TOKEN: 't',
+      OP_SESSION_my: 'x',
+      OP_SERVICE_ACCOUNT_TOKEN: 'o',
+      DRYDOCK_SECRETS_KEY: 'k',
+      DRYDOCK_TOKEN: 'd',
+      AWS_ACCESS_KEY_ID: 'a',
+      AWS_SECRET_ACCESS_KEY: 'b',
+      GITHUB_TOKEN: 'g',
+      DATABASE_URL: 'postgres://u:p@h/db',
+      ANTHROPIC_API_KEY: 'from-shell',
+    };
+    assert.deepEqual(agentEnv(env), { PATH: '/bin', HOME: '/u', LC_ALL: 'C', JAVA_HOME: '/jdk', FLUTTER_ROOT: '/flutter' });
+    assert.deepEqual(agentEnv(env, { ANTHROPIC_API_KEY: 'profile', HOME: null }), { PATH: '/bin', LC_ALL: 'C', JAVA_HOME: '/jdk', FLUTTER_ROOT: '/flutter', ANTHROPIC_API_KEY: 'profile' });
   });
 });
