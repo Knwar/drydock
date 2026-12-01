@@ -6,7 +6,7 @@
 // in the feed. Agents post only in their own scope (the main agent: home).
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
-import { POSTS_SCHEMA, type Caller, type Catalog, type Entity, type Post, type PostCard } from '@drydock/sdk';
+import { POSTS_SCHEMA, type Caller, type Catalog, type Entity, type Post, type PostCard, type Question, type QuestionAnswer } from '@drydock/sdk';
 import type { Agents } from './agents.js';
 import { newId } from './files.js';
 import type { Packages } from './packages.js';
@@ -225,6 +225,46 @@ When the user floats a new idea, capture it on an idea board if a package offers
       if (problem) throw new HomeError(problem);
     }
     return this.post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile}`, authorName: this.nameOf(s), kind: 'card', summary: c.summary, card: { package: c.package, kind: c.kind, data: c.data }, ...(c.follows ? { follows: c.follows } : {}), session: s.id });
+  }
+
+  /**
+   * An agent asks the user something only they can decide: a question card with
+   * a button per answer and room for their own words. It goes where approvals
+   * go (the chat of the workspace the agent works in, else its own scope); the
+   * scope it asked from is kept, so the answer reaches it there.
+   */
+  ask(caller: Caller, questions: Question[], summary?: string): string {
+    const s = this.sessionOf(caller);
+    const scope = String(s.props.scope ?? 'home');
+    const where = this.workspaceOf(scope) ?? scope;
+    const name = this.nameOf(s);
+    return this.post(where, { author: `agent:${s.props.profile}`, authorName: name, kind: 'card', summary: summary?.trim() || `${name} asks: ${questions.map((q) => q.question).join(' · ')}`, card: { package: null, kind: 'question', data: { scope, profile: String(s.props.profile), questions, status: 'open' } }, session: s.id });
+  }
+
+  /** The user's answers to a question card, checked, as the message the agent gets; and where and to whom it goes. */
+  answerOf(postId: string, answers: QuestionAnswer[]): { scope: string; profile: string; text: string } {
+    const post = this.d.store.index.get('posts', postId);
+    const card = post?.props.card as { kind?: string; data?: { scope: string; profile: string; questions: Question[]; status: string } } | undefined;
+    if (!post || card?.kind !== 'question' || !card.data) throw new HomeError('that is not a question card', 'not-found');
+    if (card.data.status !== 'open') throw new HomeError('that question is answered already');
+    const qs = card.data.questions;
+    if (answers.length !== qs.length) throw new HomeError(`answer each of the ${qs.length} question${qs.length === 1 ? '' : 's'} (an empty answer skips one)`);
+    answers.forEach((a, i) => {
+      const bad = a.picked.find((p) => !qs[i].options.includes(p));
+      if (bad) throw new HomeError(`“${bad}” is not one of the answers to “${qs[i].question}”`);
+      if (a.picked.length > 1 && !qs[i].multiple) throw new HomeError(`pick one answer to “${qs[i].question}”`);
+    });
+    if (answers.every((a) => !a.picked.length && !a.text.trim())) throw new HomeError('answer at least one question');
+    const said = (a: QuestionAnswer) => [a.picked.join(', '), a.text.trim()].filter(Boolean).join('. ') || '(skipped)';
+    const text = qs.length === 1 ? `${qs[0].question}\n${said(answers[0])}` : `My answers:\n${qs.map((q, i) => `${i + 1}. ${q.question}\n   ${said(answers[i])}`).join('\n')}`;
+    return { scope: card.data.scope, profile: card.data.profile, text };
+  }
+
+  /** A question card answered: it shows the answers and takes no more. */
+  answered(postId: string, answers: QuestionAnswer[], reply: string): void {
+    const post = this.d.store.index.get('posts', postId)!;
+    const card = post.props.card as { data: object };
+    this.d.store.write('posts', post.id, { ...post.props, card: { ...card, data: { ...card.data, status: 'answered', answers, reply } } }, null, { kind: 'daemon' });
   }
 
   /** A package posts in a thread (capability post): text, or a card of its own kinds; `wake` tells whoever leads there. */

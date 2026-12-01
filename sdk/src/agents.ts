@@ -14,7 +14,7 @@ export const AgentOption = z.object({
   agent: AgentKind,
   /** "Claude Code · Claude Max subscription" */
   label: z.string(),
-  /** the provider it counts as: anthropic, openai, google */
+  /** the provider it counts as: anthropic, openai, google, or openrouter (an engine pointed at OpenRouter with its key) */
   vendor: z.string(),
   via: z.enum(['subscription', 'api-key', 'cloud']),
   /** the API-key profile it uses, if any */
@@ -35,7 +35,7 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
   name: 'sessions',
   title: 'Agent sessions',
   owner: 'core',
-  version: 6,
+  version: 7,
   views: [],
   fields: {
     title: { type: 'text', required: true, multiple: false, description: 'The first prompt, shortened' },
@@ -64,8 +64,27 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
     interrupted: { type: 'boolean', required: false, multiple: false, description: 'It stopped mid-turn (Drydock stopped, or the agent quit) and can be run again' },
     told: { type: 'boolean', required: false, multiple: false, description: 'Its thread was told it was cut off' },
     retried: { type: 'text', required: false, multiple: false, description: 'The session that ran it again, after it was cut off' },
+    sandbox: { type: 'select', required: false, options: ['on', 'partial', 'off'], multiple: false, description: 'Its wall: on (the OS keeps it to its folder and its workspace’s domains), partial (files only), off' },
+    sandboxNote: { type: 'text', required: false, multiple: false, description: 'Why it is not, or not wholly, sandboxed' },
   },
 };
+
+/** The sandbox on this machine: whether agents must run in it, whether it can start and holds, and each agent CLI's own sign-in for it. */
+export const SandboxStatus = z.object({
+  mode: z.enum(['required', 'preferred', 'off']),
+  /** DRYDOCK_SANDBOX set it, so it cannot be changed here */
+  fixed: z.boolean(),
+  kind: z.enum(['seatbelt', 'bwrap']).nullable(),
+  /** why this machine has no sandbox */
+  reason: z.string().nullable(),
+  /** does it limit the network to a list of domains (macOS), or files only (Linux)? */
+  network: z.boolean(),
+  /** the last self-test: the wall tried for real */
+  test: z.object({ ok: z.boolean(), checks: z.array(z.object({ name: z.string(), ok: z.boolean() })), at: z.string() }).nullable(),
+  /** what every sandboxed session may reach, before its workspace's own list */
+  domains: z.array(z.string()),
+});
+export type SandboxStatus = z.infer<typeof SandboxStatus>;
 
 /** One line of a session's transcript (<library>/.drydock/sessions/<id>.jsonl). */
 export const TranscriptEntry = z.object({

@@ -106,6 +106,53 @@ export interface ChangesDeps {
 export class Changes {
   constructor(private d: ChangesDeps) {
     if ((d.store.schema('changesets')?.version ?? 0) < CHANGESETS_SCHEMA.version) d.store.defineCollection(CHANGESETS_SCHEMA);
+    // a card done or gone, or the last run on it ended: a change set nothing was submitted to may go (after the write that told us)
+    d.store.onChange((c) => {
+      if (c.collection === 'changesets' || c.collection === 'posts') return;
+      const scope = c.collection === 'sessions' ? this.d.store.index.get('sessions', c.id)?.props.scope : `${c.collection}/${c.id}`;
+      if (typeof scope === 'string' && scope !== 'home' && !scope.startsWith('workspaces/')) setImmediate(() => {
+        try {
+          this.finished(scope);
+        } catch (e) {
+          this.d.log('could not tidy a finished change set', { scope, error: String(e) });
+        }
+      });
+    });
+  }
+
+  /**
+   * A change set opens when an agent first works on a card (for the card's
+   * worktree and branch), and holds nothing until the first submission. When the
+   * card is done, or gone, before anything was submitted, nothing ever will be:
+   * that change set goes, with its worktree, and with its branch when the branch
+   * has no commits of its own (one that has is kept, for the user to look at).
+   * Without this they stayed "open" in Code forever. Returns the ids that went.
+   */
+  finished(scope?: string): string[] {
+    const sets = (scope ? this.d.store.index.query('changesets', { scope }, 50) : this.d.store.index.list('changesets', 10_000, 0)).filter((cs) => !cs.props.pr && cs.props.status === 'open' && !Number(cs.props.version) && !((cs.props.held as Held[] | undefined) ?? []).length);
+    if (!sets.length) return [];
+    const live = new Set(this.d.store.index.list('sessions', 1000, 0).filter((s) => ['starting', 'running', 'waiting'].includes(String(s.props.status))).map((s) => String(s.props.scope)));
+    const gone: string[] = [];
+    for (const cs of sets) {
+      const sc = String(cs.props.scope);
+      const rec = this.record(sc);
+      if ((rec && rec.props.lane !== 'done') || live.has(sc)) continue;
+      const repo = cs.props.repo as string | undefined;
+      // its folder is not there now (a drive not plugged in, a folder moved): its cards are not gone, they cannot be seen
+      if (repo && !existsSync(repo)) continue;
+      // edits an agent left in the worktree without committing are work: it stays, for the user to see in Code
+      const tree = this.worktree(cs);
+      if (repo && tree && attempt(tree, ['status', '--porcelain']).out.trim()) continue;
+      if (repo) {
+        const branch = cs.props.branch ? String(cs.props.branch) : null;
+        const own = branch && cs.props.base ? Number(attempt(repo, ['rev-list', '--count', `${cs.props.base}..${branch}`]).out || 0) : 0;
+        removeWorktree(repo, this.worktree(cs), branch && !own ? branch : null);
+      }
+      this.d.store.delete(cs, { kind: 'daemon' });
+      gone.push(cs.id);
+    }
+    if (gone.length) this.d.log('closed change sets nothing was submitted to', { ids: gone });
+    return gone;
   }
 
   private sessionOf(caller: Caller): Entity | null {
@@ -747,10 +794,12 @@ export class Changes {
   }
 
   /**
-   * Tidy what work left behind: the worktrees of closed change sets, and their
-   * branches a week after they closed; worktrees git no longer finds are pruned.
+   * Tidy what work left behind: change sets of finished cards that nothing was
+   * submitted to, the worktrees of closed change sets, and their branches a
+   * week after they closed; worktrees git no longer finds are pruned.
    */
   housekeep(): void {
+    this.finished();
     const repos = new Set<string>();
     for (const cs of this.d.store.index.list('changesets', 10_000, 0)) {
       const repo = cs.props.repo as string | undefined;

@@ -19,7 +19,8 @@ const modelOption = () => ({ id: 'model', name: 'Model', category: 'model', type
 async function drydock(method: string, params: object) {
   const token = mcp!.env.find((e) => e.name === 'DRYDOCK_MCP_TOKEN')!.value;
   const home = mcp!.env.find((e) => e.name === 'DRYDOCK_HOME')!.value;
-  const { url } = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8'));
+  // a sandboxed session cannot read Drydock's home: it is told the address
+  const url = mcp!.env.find((e) => e.name === 'DRYDOCK_MCP_URL')?.value ?? JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')).url;
   const res = await fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
   const out = await res.json();
   return out.error ? { error: out.error.message } : out.result;
@@ -355,6 +356,11 @@ agent({ name: 'fake' })
       const bad = await drydock('home.showCard', { kind: 'nonsense', data: {}, summary: 'x' });
       await say(`\nCard: ${r.error ?? 'shown'} / ${bad.error ?? 'shown'}`);
     }
+    // ask-user: two questions on a card (ask_user), the second with several answers allowed
+    if (said.includes('ask-user')) {
+      const r = await drydock('home.ask', { questions: [{ question: 'Which database?', options: ['Postgres', 'SQLite'] }, { question: 'Who signs off?', options: ['Me', 'The client'], multiple: true }] });
+      await say(`\nAsked: ${r.error ?? r.post}`);
+    }
     if (said.includes('remember:')) {
       const r = await drydock('profiles.propose', { kind: 'memory', text: prompt.slice(prompt.lastIndexOf('remember:') + 9).trim() });
       await say(`\nRemembered: ${r.error ?? r.status}`);
@@ -387,10 +393,27 @@ agent({ name: 'fake' })
       });
       await say(`\nCommand: ${r.outcome.outcome === 'selected' ? r.outcome.optionId : 'cancelled'}`);
     }
+    // routed-to: where the engine was pointed (an OpenRouter option sets its address, key and model in the environment)
+    if (said.includes('routed-to')) {
+      const codex = JSON.parse(process.env.CODEX_CONFIG ?? '{}');
+      const gateway = JSON.parse(process.env.DEFAULT_AUTH_REQUEST ?? '{}')._meta?.gateway;
+      await say(`\nRouted: claude=${process.env.ANTHROPIC_BASE_URL ?? '-'} ${process.env.ANTHROPIC_MODEL ?? '-'} token=${process.env.ANTHROPIC_AUTH_TOKEN ? 'set' : '-'} codex=${gateway?.baseUrl ?? '-'} ${codex.model ?? '-'} key=${gateway?.headers?.Authorization ? 'set' : '-'}`);
+    }
+    // try-shell: <script>: run it in a shell, as an agent's own tool would, with no permission asked (what a sandbox must hold by itself)
+    const shell = /try-shell: (.+)/.exec(said);
+    if (shell) {
+      let out: string;
+      try {
+        out = `ok ${execFileSync('/bin/sh', ['-c', shell[1]], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000 }).trim()}`;
+      } catch (e) {
+        out = `failed ${String((e as { stderr?: string }).stderr ?? e).trim().split('\n').at(-1)}`;
+      }
+      await say(`\nShell: ${out}`);
+    }
     if (said.includes('note')) {
       const token = mcp!.env.find((e) => e.name === 'DRYDOCK_MCP_TOKEN')!.value;
       const home = mcp!.env.find((e) => e.name === 'DRYDOCK_HOME')!.value;
-      const { url } = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8'));
+      const url = mcp!.env.find((e) => e.name === 'DRYDOCK_MCP_URL')?.value ?? JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8')).url;
       const res = await fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'entities.save', params: { collection: 'notes', id: 'From agent', props: {}, body: 'written by the agent' } }) });
       const out = await res.json();
       await say(`\nWrote: ${out.error ? out.error.message : out.result.id}`);

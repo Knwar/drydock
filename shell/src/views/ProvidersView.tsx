@@ -1,7 +1,7 @@
 // Model providers and secrets: the agent runs use, agent CLIs found signed in here, add an API key (it is stored encrypted, outside
 // the library, and never shown again), check that it works, and see whether
 // the two-provider rule allows automated runs.
-import type { CliAgent, ProviderKind, ProviderProfile } from '@drydock/sdk';
+import type { CliAgent, ProviderKind, ProviderProfile, SandboxStatus } from '@drydock/sdk';
 import { useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
 import { useUi } from '../lib/ui';
@@ -53,6 +53,7 @@ function ProviderCard({ p, reload }: { p: ProviderProfile; reload: () => void })
         {!confirm ? <button className="btn danger" onClick={() => setConfirm(true)}>Remove</button> : <><button className="btn danger" disabled={busy} onClick={() => run(() => api.call('providers.delete', { name: p.name })).then(reload)}>Remove it and its key</button><button className="btn" onClick={() => setConfirm(false)}>Cancel</button></>}
       </div>
       {p.baseUrl && <div className="muted mono" style={{ marginTop: 6 }}>{p.baseUrl}</div>}
+      {p.kind === 'openrouter' && <OpenRouterModel p={p} reload={reload} />}
       {key !== null && (
         <div className="row" style={{ marginTop: 8 }}>
           <input className="input" style={{ flex: 1 }} type="password" autoComplete="off" placeholder="The new key" value={key} onChange={(e) => setKey(e.target.value)} aria-label={`New key for ${p.name}`} />
@@ -61,6 +62,27 @@ function ProviderCard({ p, reload }: { p: ProviderProfile; reload: () => void })
       )}
       {check && <div className={check.ok ? 'ok' : 'error'} style={{ marginTop: 6 }}>{check.message}</div>}
       {error && <div className="error">{error}</div>}
+    </div>
+  );
+}
+
+/** An OpenRouter key runs agents (on the Claude Code or Codex engine): the model they use unless an agent names its own. */
+function OpenRouterModel({ p, reload }: { p: ProviderProfile; reload: () => void }) {
+  const models = useQuery(() => api.call('profiles.models', { engine: `claude:key:${p.name}` }), [p.name]);
+  const { busy, error, run } = useAction();
+  const set = (model: string) => run(() => api.call('providers.save', { name: p.name, kind: p.kind, baseUrl: null, model: model || null })).then(reload);
+  return (
+    <div className="stack" style={{ marginTop: 8, gap: 4 }}>
+      <label className="row">
+        <span>Default model</span>
+        <select className="input" style={{ flex: 1 }} value={p.model ?? ''} disabled={busy || !models.data} onChange={(e) => void set(e.target.value)} aria-label={`Default model of ${p.name}`}>
+          <option value="">{models.data ? 'Choose a model…' : models.error ? 'Could not list models' : 'Asking OpenRouter…'}</option>
+          {p.model && !models.data?.models.some((m) => m.value === p.model) && <option value={p.model}>{p.model}</option>}
+          {models.data?.models.map((m) => <option key={m.value} value={m.value}>{m.name}</option>)}
+        </select>
+      </label>
+      <span className="muted">Agents can run on this key: pick “OpenRouter ({p.name})” as an agent's engine in Settings › Agents, on the Claude Code or the Codex engine. Models that cannot use tools are left out.</span>
+      {(error || models.error) && <span className="error">{error ?? models.error}</span>}
     </div>
   );
 }
@@ -115,6 +137,83 @@ function CliCard({ c }: { c: CliAgent }) {
       <span className="spacer" />
       <span className="muted mono">{c.path}</span>
     </div>
+  );
+}
+
+/** One agent CLI's sign-in for agents: its state, and the sign-in itself (a page to open, then a code to paste back or to type there). */
+function AgentSignInCard({ c, reload }: { c: CliAgent; reload: () => void }) {
+  const { busy, error, run } = useAction();
+  const [flow, setFlow] = useState<{ url: string; code: string | null; paste: boolean } | null>(null);
+  const [code, setCode] = useState('');
+  const [note, setNote] = useState<string | null>(null);
+  const agent = c.id as 'claude' | 'codex';
+  const done = (r: { signedIn: boolean; message: string }) => (setNote(r.message), r.signedIn && (setFlow(null), setCode('')), reload());
+  const on = c.forAgents?.signedIn === true;
+  return (
+    <div className="card stack">
+      <div className="row">
+        <b>{c.name}</b>
+        {on ? <span className="pill g">signed in for agents: {c.forAgents!.detail}</span> : <span className="pill a">not signed in for agents</span>}
+        <span className="spacer" />
+        {!flow && <button className="btn" disabled={busy} onClick={() => run(async () => (setNote(null), setFlow(await api.call('agents.signIn', { agent }))))}>{busy ? 'Starting…' : on ? 'Sign in again' : 'Sign in for agents'}</button>}
+      </div>
+      {flow && (
+        <div className="stack">
+          <span>1. Open this page in your browser and sign in: <a href={flow.url} target="_blank" rel="noreferrer">{new URL(flow.url).host} sign-in</a></span>
+          {flow.code && <span>2. Enter this code there: <b className="mono">{flow.code}</b></span>}
+          {flow.paste ? (
+            <form className="row" onSubmit={(e) => (e.preventDefault(), void run(async () => done(await api.call('agents.signInCode', { agent, code }))))}>
+              <span>2. Paste the code the page shows:</span>
+              <input className="input mono" style={{ flex: 1 }} value={code} autoComplete="off" onChange={(e) => setCode(e.target.value)} aria-label="The code from the sign-in page" />
+              <button className="btn primary" disabled={busy || !code.trim()}>{busy ? 'Signing in…' : 'Finish'}</button>
+            </form>
+          ) : (
+            <div className="row"><button className="btn primary" disabled={busy} onClick={() => run(async () => done(await api.call('agents.signInCheck', { agent })))}>{busy ? 'Checking…' : 'I have signed in'}</button></div>
+          )}
+          <span className="muted">The code goes straight to {c.name} and is not kept. <a onClick={() => (setFlow(null), setNote(null))} style={{ cursor: 'pointer' }}>Cancel</a></span>
+        </div>
+      )}
+      {(error || note) && <span className={error ? 'error' : 'muted'}>{error ?? note}</span>}
+    </div>
+  );
+}
+
+/** The sandbox agents run in: whether they must, whether its wall held when tried, and each agent's own sign-in for it. */
+function SandboxSection({ clis, reload }: { clis: CliAgent[]; reload: () => void }) {
+  const status = useQuery(() => api.call('sandbox.status'), []);
+  const { busy, error, run } = useAction();
+  const s: SandboxStatus | undefined = status.data;
+  if (!s) return null;
+  const set = (mode: SandboxStatus['mode']) => run(() => api.call('sandbox.setMode', { mode })).then(status.reload);
+  const failed = s.test?.checks.filter((c) => !c.ok) ?? [];
+  return (
+    <>
+      <h2>The sandbox</h2>
+      <p className="sub">
+        Agents run inside a sandbox of the operating system: they write only in their workspace, read nothing else of yours (your home folder, other workspaces, your keys and sign-ins), and
+        {s.network ? ' reach only the domains their workspace allows.' : ' — on this system — can still reach any address on the network.'} It holds whatever a model decides to try, scripts included.
+        For that, each agent has a sign-in of its own, kept apart from yours.
+      </p>
+      <div className="card stack">
+        <div className="row">
+          {s.kind ? (s.test ? (s.test.ok ? <span className="pill g">Holds on this machine</span> : <span className="pill r">Did not hold: {failed.map((c) => c.name).join(', ')}</span>) : <span className="pill">Not tried yet</span>) : <span className="pill r">No sandbox here</span>}
+          <span className="muted">{s.kind ? `${s.kind === 'seatbelt' ? 'macOS Seatbelt' : 'bubblewrap'}${s.test ? `, tried at ${new Date(s.test.at).toLocaleTimeString()}` : ''}` : s.reason}</span>
+          <span className="spacer" />
+          {s.kind && <button className="btn" disabled={busy} onClick={() => run(() => api.call('sandbox.test')).then(status.reload)}>{busy ? 'Trying…' : 'Try it again'}</button>}
+        </div>
+        <label className="row">
+          <span>When an agent cannot be sandboxed</span>
+          <select className="input" value={s.mode} disabled={s.fixed || busy} onChange={(e) => void set(e.target.value as SandboxStatus['mode'])}>
+            <option value="required">do not run it</option>
+            <option value="preferred">run it, and say it is not sandboxed</option>
+            <option value="off">never sandbox (off)</option>
+          </select>
+          {s.fixed && <span className="muted">set by DRYDOCK_SANDBOX</span>}
+        </label>
+        {error && <span className="error">{error}</span>}
+      </div>
+      <div className="stack" style={{ marginTop: 8 }}>{clis.filter((c) => c.installed && (c.id === 'claude' || c.id === 'codex')).map((c) => <AgentSignInCard key={c.id} c={c} reload={reload} />)}</div>
+    </>
   );
 }
 
@@ -204,7 +303,7 @@ export function ProvidersView() {
   const { busy, run } = useAction();
   const policy = list.data?.policy;
   // signed-in CLIs have a card above; these are found but cannot run
-  const clis = list.data?.clis.filter((c) => c.installed && c.signedIn !== true) ?? [];
+  const clis = list.data?.clis.filter((c) => c.installed && c.signedIn !== true && c.forAgents?.signedIn !== true) ?? [];
   const profiles = list.data?.profiles ?? [];
   return (
     <div className="page">
@@ -217,6 +316,7 @@ export function ProvidersView() {
       {list.error && <div className="error">Could not load providers: {list.error}</div>}
       <p className="sub" style={{ marginTop: 6 }}>Coding agents you are signed in to on this machine are picked up by themselves, subscriptions included: no key needed. Drydock asks each one whether it is signed in and uses that sign-in only by running the agent itself; it never reads or copies its login. API keys are the other way in.</p>
       <UsageCards />
+      <SandboxSection clis={list.data?.clis ?? []} reload={list.reload} />
       {clis.length > 0 && (
         <>
           <h2>Found, not signed in</h2>

@@ -114,7 +114,7 @@ export function LiveReplies({ live, posts }: { live: ReturnType<typeof useLiveRu
   return <>{live.runs.map((s) => <LiveReply key={s.id} session={s} name={live.nameOf(s)} posts={posts} />)}</>;
 }
 
-const DECISION_CARDS = ['approval', 'brief', 'team', 'vertical', 'workspace', 'stopped', 'review', 'phase'];
+const DECISION_CARDS = ['approval', 'brief', 'team', 'vertical', 'workspace', 'stopped', 'review', 'phase', 'question'];
 
 /** A post that asks the user for something: a card to answer, or an agent's message ending on a question. */
 export function isDecision(p: Post): boolean {

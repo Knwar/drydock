@@ -9,7 +9,19 @@ export const PostKind = z.enum(['text', 'line', 'card']);
 export type PostKind = z.infer<typeof PostKind>;
 
 /** The core's card kinds; a package's are `<package>.<kind>`. */
-export const CoreCardKind = z.enum(['task', 'approval', 'learning', 'text', 'findings', 'workspace', 'change', 'review', 'applied', 'brief', 'team', 'vertical', 'new-workspace']);
+export const CoreCardKind = z.enum(['task', 'approval', 'learning', 'text', 'findings', 'workspace', 'change', 'review', 'applied', 'brief', 'team', 'vertical', 'new-workspace', 'question']);
+
+/** A question an agent asks the user on a card: the answers to pick from (the user can always add their own words), one or several. */
+export const Question = z.object({
+  question: z.string().min(1).max(500),
+  options: z.array(z.string().min(1).max(200)).max(8).default([]),
+  multiple: z.boolean().default(false),
+});
+export type Question = z.infer<typeof Question>;
+
+/** The user's answer to one question: the options picked, and their own words. */
+export const QuestionAnswer = z.object({ picked: z.array(z.string()).max(8).default([]), text: z.string().max(4000).default('') });
+export type QuestionAnswer = z.infer<typeof QuestionAnswer>;
 
 export const PostCard = z.object({
   /** null for the core's own kinds */

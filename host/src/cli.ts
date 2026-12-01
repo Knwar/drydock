@@ -156,7 +156,7 @@ const MCP_DIR = join(HOME, 'mcp');
 const tokenFile = (name: string) => join(MCP_DIR, `${name}.token`);
 
 /** The address of the running daemon (or where it would run). */
-const daemonUrl = () => running()?.url ?? `http://127.0.0.1:${readConfig().port ?? DEFAULT_PORT}`;
+const daemonUrl = () => process.env.DRYDOCK_MCP_URL ?? running()?.url ?? `http://127.0.0.1:${readConfig().port ?? DEFAULT_PORT}`;
 
 async function mcp(args: string[]): Promise<void> {
   const [sub, name] = args;

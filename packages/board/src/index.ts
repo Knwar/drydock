@@ -13,6 +13,10 @@
 
 // a change set's status → the lane its card belongs in
 const LANE_OF: Record<string, string> = { in_review: 'in_review', ready: 'in_review', changes_requested: 'in_progress', applied: 'done', rejected: 'in_progress', reverted: 'in_progress' };
+// how long a card may sit in a lane before the board flags it stuck (hours; ui/board.html shows the same)
+const STUCK_H: Record<string, number> = { queued: 72, in_progress: 24, in_review: 24 };
+const LANE_NAME: Record<string, string> = { queued: 'queued', in_progress: 'in progress', in_review: 'in review' };
+const days = (ms: number) => (ms < 48 * 3600_000 ? `${Math.round(ms / 3600_000)} h` : `${Math.round(ms / 86_400_000)} days`);
 
 interface Criterion {
   text: string;
@@ -72,6 +76,23 @@ export default {
       const card = await ctx.host.get('cards', String(cs.props.scope).slice('cards/'.length));
       if (!card || card.props.lane === to) return;
       await ctx.host.save({ collection: 'cards', id: card.id, props: { ...card.props, lane: to }, ifHash: card.hash });
+    },
+
+    // cards the board flags stuck (over their lane's time) wait on the user: one line for them all, opening the board
+    async 'workspace.status'(payload: any, ctx: any) {
+      const ws = String(payload.workspace);
+      const now = Date.now();
+      const since = (c: any) => Date.parse(c.props.laneSince ?? '') || c.updatedAt;
+      const stuck = (await ctx.host.query('cards', { workspace: ws }, { limit: 1000 }))
+        .filter((c: any) => c.props.lane in STUCK_H && now - since(c) > STUCK_H[c.props.lane] * 3600_000)
+        .sort((a: any, b: any) => since(a) - since(b));
+      if (!stuck.length) return;
+      const first = stuck[0];
+      const text = stuck.length === 1
+        ? `“${first.props.title}” is stuck on the Board: ${LANE_NAME[first.props.lane]} for ${days(now - since(first))}`
+        : `${stuck.length} cards are stuck on the Board: “${first.props.title}” (${LANE_NAME[first.props.lane]} for ${days(now - since(first))})${stuck.length > 2 ? `, “${stuck[1].props.title}” and ${stuck.length - 2} more` : ` and “${stuck[1].props.title}”`}`;
+      const item = { text, waiting: 'you', href: `workspaces/${ws}/board.board`, since: new Date(since(first)).toISOString(), source: 'board' };
+      return { value: { ...payload, items: [...payload.items, item] } };
     },
 
     async 'workspace.archive.before'(payload: any, ctx: any) {

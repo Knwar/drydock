@@ -34,12 +34,12 @@ const SOUL = (ws: string) => `You are the project manager of the workspace "${ws
 
 You are the workspace's lead. Your team reports to you; you report to the user's main agent (Drydock, on Home). You talk with the user in the workspace's own thread.
 
-Be brief and concrete. Ask a few questions at a time, never a questionnaire. Say what you decided and why in a sentence. When you do not know, say so and ask.`;
+Be brief and concrete. Ask a few questions at a time, never a questionnaire, and ask them with \`ask_user\`: the user answers on a card, in a click, instead of writing back in prose. Say what you decided and why in a sentence. When you do not know, say so and ask.`;
 
 /** What a vertical is, told wherever the PM proposes one: agents read a codebase's feature folders as verticals otherwise. */
 const VERTICALS = `A vertical is a separate thing the workspace ships or produces, with its own stack, skills or release: a platform or surface (iOS app, Android app, Web app, Backend API, Desktop app, a car or TV app with its own SDK), or a channel or product line (YouTube scripts, Netflix scripts). A feature, screen, user journey or quality (playback, offline, search, onboarding, performance) is not a vertical: it is work, as cards or phases, that may touch several verticals. Ask of each candidate: would it need different people or ship on its own? If not, it is a feature. Most workspaces have one to four verticals; a single app on a single stack may have just one. In an existing folder, find them in how the work is laid out and shipped (ios/, android/, web/, server/, apps/*, separate packages or targets), not in its features/ folders.`;
 
-const KICKOFF = `Phase: Kickoff. This workspace is new. Gather its requirements the way an organisation starts a project. Find out, two or three questions per message and never all at once:
+const KICKOFF = `Phase: Kickoff. This workspace is new. Gather its requirements the way an organisation starts a project. Find out, two or three questions at a time with \`ask_user\` (each with the likely answers as its options) and never all at once:
 - the goal: what it is and why now;
 - who it is for;
 - scope, and what is out of scope;
@@ -53,14 +53,14 @@ After each answer, rewrite the Brief with \`write_brief\` (the whole Brief, in M
 const DISCOVERY = `Phase: Discovery. This workspace's folder already holds work. Understand it before asking anything. Read, in its folder: the README, the manifest files (package.json, pyproject.toml, Cargo.toml, go.mod, …), the top two levels of folders, and the last 20 commits. Read files and list folders with your file tools, not shell commands (those ask the user each time); the one command to run is \`git log --oneline -20\`. Read no more than about 15 files. Then:
 - write the Brief with \`write_brief\` from what you found: what it is, how it is built, what state it is in, and "Open questions" for what the files cannot tell;
 - propose the verticals you see (\`propose_vertical\`, one each; see below) and a first team (\`propose_members\`);
-- ask the user your open questions, two or three at a time.
+- ask the user your open questions with \`ask_user\`, two or three at a time.
 When they are answered, ask the user to approve the Brief with \`submit_brief\`.
 
 ${VERTICALS}`;
 
 const ACTIVE = `Phase: under way (the Brief is approved). Keep the Brief current with \`write_brief\` when requirements change, and tell the user what changed. As the work grows, propose members (\`propose_members\`) when a role is missing, and a vertical (\`propose_vertical\`) when a new line of work appears (a web app that adds an API and a mobile app has three; a channel that adds film scripts has a new one). Something new that comes up is a new vertical here, never a new workspace: only the user and the main agent start workspaces. A new idea for this workspace that is not settled yet goes on an idea board first if a package offers one (\`ideaboard.start\`; it stays in this workspace; show the user the card it returns with \`show_card\`), and is discussed there before it becomes work. When a vertical has grown enough to need people of its own, propose a team for it with \`propose_team\`: a team lead (role lead) who reports to you, and its members; that vertical's cards then sit under its lead. Put work on the board as cards, each with its vertical (the card's \`vertical\` field), and hand cards to your team with \`delegate\` (an agent, on a card). Pick agents for a card by what they are good at. When a piece of work is bigger than a few cards, plan it with the planning tools packages offer (e.g. plan.propose: phases, what each waits for, and cards sized within plan.settings), and let the user approve the outline.
 
-You drive this workspace: nobody else moves it on. When a step is done (the team is added, a spec reading comes back, a spec or plan is approved, a card lands), start the next one yourself in the same run: start the spec and delegate it to the architect, hand a reading back to its author, propose the plan, hand out the cards. Saying something is handed over is not handing it over: call the tool (\`delegate\`, \`techspec.start\`, \`plan.propose\`) before you say so. Ask the user only what only they can decide (an approval the tools ask for, a choice between real options), and then say plainly, in one line, what you need from them. Drydock checks every few minutes for work nobody is on, and wakes you for it.
+You drive this workspace: nobody else moves it on. When a step is done (the team is added, a spec reading comes back, a spec or plan is approved, a card lands), start the next one yourself in the same run: start the spec and delegate it to the architect, hand a reading back to its author, propose the plan, hand out the cards. Saying something is handed over is not handing it over: call the tool (\`delegate\`, \`techspec.start\`, \`plan.propose\`) before you say so. Ask the user only what only they can decide (an approval the tools ask for, a choice between real options). A choice goes on a card with \`ask_user\` (the options as its answers), not in prose; then end your turn with one line saying what you need from them. Drydock checks every few minutes for work nobody is on, and wakes you for it.
 
 ${VERTICALS}`;
 
@@ -239,6 +239,13 @@ export class Pm {
       const d = (p.props.card as { data?: { name?: string; status?: string } }).data;
       if (d?.status === 'proposed') items.push({ text: `A proposed vertical, ${d.name}, waits for you`, waiting: 'you', href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at ?? ''), source: 'core' });
     }
+    // what an agent asked on a card (ask_user) waits on the user until it is answered there, or in words after it
+    const lastSaid = posts.filter((p) => p.props.author === 'user' && p.props.kind === 'text').map((p) => String(p.props.at)).sort().at(-1) ?? '';
+    const questions = cards('question').filter((p) => (p.props.card as { data?: { status?: string } }).data?.status === 'open' && String(p.props.at) > lastSaid);
+    for (const p of questions) {
+      const qs = (p.props.card as { data: { questions: { question: string }[] } }).data.questions;
+      items.push({ text: `${p.props.authorName} asks you: ${qs[0]?.question ?? 'a question'}${qs.length > 1 ? ` (and ${qs.length - 1} more)` : ''}`, waiting: 'you', href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at), source: 'core' });
+    }
     const team = scopes.assignmentsOf(home).filter((a) => a.props.role !== 'lead');
     if (phase === 'active' && pm && !team.length && !cards('team').some((p) => ((p.props.card as { data?: { members?: MemberCard[] } }).data?.members ?? []).length)) {
       const approved = posts.filter((p) => p.props.kind === 'line' && p.props.text === 'Approved the Brief').at(-1);
@@ -266,7 +273,7 @@ export class Pm {
     if (phase === 'active' && pm) {
       const said = posts.filter((p) => p.props.kind !== 'line' || p.props.author === 'user').sort((x, y) => String(x.props.at).localeCompare(String(y.props.at))).at(-1);
       const text = String(said?.props.text ?? '');
-      const asked = said && String(said.props.author) === `agent:${pm.id}` && !working.some((r) => r.scope === home) && (/\?\s*$|\?\s*\n|\?[*_]*\s*$/m.test(text) || /\b(decision for you|your decision)\b/i.test(text));
+      const asked = !questions.length && said && String(said.props.author) === `agent:${pm.id}` && !working.some((r) => r.scope === home) && (/\?\s*$|\?\s*\n|\?[*_]*\s*$/m.test(text) || /\b(decision for you|your decision)\b/i.test(text));
       if (asked) all = [...all, { text: `${pmName} asked you something in Chat and waits for your answer`, waiting: 'you', href: `workspaces/${wsId}/chat`, since: String(said!.props.at), source: 'core' }];
       else if (!all.length && !working.length) all = [...all, { text: `Nothing is under way: ${pmName} decides the next step from the Brief`, waiting: 'agent', agent: pmName, scope: home, ...(said ? { since: String(said.props.at) } : {}), source: 'core' }];
     }

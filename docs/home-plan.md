@@ -57,3 +57,13 @@ Each milestone is usable on its own; each ends with its own check.
 
 - Where this sits against the plan's Phase 3 (the OBS overlay and the secretary dashboard as packages), which has not started.
 - Notifications outside Drydock (a ready review, a blocked card) are not designed yet.
+
+## Chat apart from activity, and one inbox (30 Nov 2026)
+
+Asked for by the user after using Home with three workspaces: the conversation with the main agent was buried under workspaces' reports, and the counts of what waits on them disagreed.
+
+- **Two sides of the feed** (`shell/src/views/HomeView.tsx`): **Chat** is what the user said, what the main agent said and did, and any agent's full answer. **Activity** is the rest: one-line reports, findings, learnings, changes applied. Activity shows how many posts arrived since it was last opened (kept in the browser). An agent's repeated one-line reports fold into its latest ("and 3 earlier updates"). Both have day separators.
+- **One "Needs you" list, one count** (`useHome`), used by the header and the rail: changes to review, permissions asked, what each workspace waits on the user for (from `workspaces.activity`: a Brief, a spec's verdict, a PM's question), and memories to approve. Each opens where it is answered.
+- **Memories are decided in the rail**: kept or turned down one by one, or all of one agent's at once (not offered when the danger checks flagged any).
+- **A strip of workspaces** under the greeting: phase, how many are at work, how many things wait on the user.
+- The rail no longer repeats plan usage (the sidebar has it); "Up next" names each card's workspace and opens it. The message box shows the agent's model, not the week's usage.

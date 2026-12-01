@@ -4,7 +4,7 @@
 // result, so nothing the schemas do not allow leaves the daemon.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest, type ToolCaller } from '@drydock/sdk';
+import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest, type SandboxStatus, type ToolCaller } from '@drydock/sdk';
 import { allowed, canCallTool, canRead, canReadSecret, canSpawnAgents, canWrite, type Auth, type Principal } from './auth.js';
 import type { Dispatcher } from './dispatcher.js';
 import { ProcessError, type Processes } from './processes.js';
@@ -20,6 +20,7 @@ import type { PackageManager } from './package-manager.js';
 import type { Packages } from './packages.js';
 import { AgentError, type Agents } from './agents.js';
 import type { CliScanner } from './clis.js';
+import { SignInError, type AgentSignIn } from './agent-signin.js';
 import { blockedReason, checkDir, SkillError, type Skills } from './skills.js';
 import { ProfileError, type Profiles } from './profiles.js';
 import { HomeError, type Home } from './home.js';
@@ -45,6 +46,8 @@ export interface Services {
   secrets: Secrets;
   providers: Providers;
   clis: CliScanner;
+  signIn: AgentSignIn;
+  sandbox: { status(): SandboxStatus; setMode(mode: SandboxStatus['mode']): SandboxStatus; test(): Promise<SandboxStatus> };
   agents: Agents;
   skills: Skills;
   profiles: Profiles;
@@ -204,6 +207,14 @@ function changeCall<T>(fn: () => T): T {
 }
 
 /** Run a workspaces call; its errors are the caller's to see. */
+async function signInCall<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    throw e instanceof SignInError ? new Fault(ErrorCode.InvalidParams, e.message) : e;
+  }
+}
+
 function workspaceCall<T>(fn: () => T): T {
   const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict, vetoed: ErrorCode.Vetoed, forbidden: ErrorCode.Forbidden };
   const fault = (e: unknown) => (e instanceof WorkspaceError ? new Fault(code[e.kind], e.message) : e);
@@ -682,6 +693,12 @@ const HANDLERS: Handlers = {
     return { profiles, clis, scannedAt, policy: policyOf(profiles, clis) };
   },
   'providers.scan': (_params, _p, s) => s.clis.scan(),
+  'sandbox.status': (_params, _p, s) => s.sandbox.status(),
+  'sandbox.setMode': ({ mode }, _p, s) => s.sandbox.setMode(mode),
+  'sandbox.test': (_params, _p, s) => s.sandbox.test(),
+  'agents.signIn': ({ agent }, _p, s) => signInCall(() => s.signIn.start(agent)),
+  'agents.signInCode': ({ agent, code }, _p, s) => signInCall(() => s.signIn.code(agent, code)),
+  'agents.signInCheck': ({ agent }, _p, s) => signInCall(() => s.signIn.check(agent)),
   'providers.save': (input, _p, s) => secretsCall(() => s.providers.save(input)),
   'providers.delete': ({ name }, _p, s) => ({ deleted: s.providers.delete(name) }),
   'providers.check': ({ name }, _p, s) => secretsCall(() => s.providers.check(name)),
@@ -836,6 +853,15 @@ Answer with one JSON object and nothing else:
   },
   'home.post': ({ text, line }, p, s) => ({ post: homeCall(() => s.home.agentPost(callerOf(p), text, line)) }),
   'home.showCard': (c, p, s) => ({ post: homeCall(() => s.home.showCard(callerOf(p), c)) }),
+  'home.ask': ({ questions, summary }, p, s) => ({ post: homeCall(() => s.home.ask(callerOf(p), questions, summary)) }),
+  'home.answer': async ({ post, answers }, _p, s) => {
+    // the answer is the user's message to the agent that asked, where it asked; the card is marked once it is sent
+    const a = homeCall(() => s.home.answerOf(post, answers));
+    const ws = chatPlace(a.scope, s);
+    const out = await (ws ? pmCall(() => agentCall(() => s.pm.send(ws, a.text, a.profile, [], a.scope))) : homeCall(() => agentCall(() => s.home.send(a.text, a.profile, [], a.scope))));
+    s.home.answered(post, answers, out.post);
+    return out;
+  },
   'home.catalog': (_params, _p, s) => s.home.catalog(),
   'home.delegate': ({ agent, task, scope, fresh }, p, s) => {
     if (!canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not hand work to other agents');
@@ -858,6 +884,7 @@ Answer with one JSON object and nothing else:
       return saved;
     }),
   'workspaces.setGuardAllow': ({ id, allow }, _p, s) => workspaceCall(() => s.workspaces.setGuardAllow(id, allow)),
+  'workspaces.setSandbox': ({ id, domains, folders }, _p, s) => workspaceCall(() => s.workspaces.setSandbox(id, domains, folders)),
   'library.backup': (_params, _p, s) => s.backup.info(),
   'library.setBackup': ({ remote, daily }, _p, s) => {
     try {
@@ -894,7 +921,7 @@ Answer with one JSON object and nothing else:
   'workspaces.state': ({ id }, _p, s) => pmCall(() => s.pm.state(id)),
   'workspaces.activity': ({ id }, _p, s) => pmCall(() => s.pm.activity(id)),
   'workspaces.nudge': ({ id, text }, _p, s) => pmCall(async () => ({ session: await s.pm.pickUp(id, text) })),
-  'workspaces.send': ({ id, text, to, attachments }, _p, s) => pmCall(() => s.pm.send(id, text, to, attachments)),
+  'workspaces.send': ({ id, text, to, attachments }, _p, s) => pmCall(() => agentCall(() => s.pm.send(id, text, to, attachments))),
   'workspaces.setBrief': ({ id, text }, _p, s) => pmCall(() => (s.pm.setBrief(id, text), { ok: true as const })),
   'workspaces.approveBrief': ({ id }, _p, s) => pmCall(() => s.pm.approveBrief(id)),
   'workspaces.decideMember': ({ post, index, add }, _p, s) => pmCall(() => s.pm.decideMember(post, index, add)),

@@ -14,9 +14,9 @@
 // signs in by itself; Drydock never touches its credentials.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { attempt, run } from './git.js';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { isAbsolute, join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { readOnlyCommand, staysInside } from './command-check.js';
 import { guard, keyReadRules } from './command-guard.js';
 import { homedir } from 'node:os';
@@ -27,9 +27,11 @@ import type { Auth } from './auth.js';
 import { claudePlanUsage, type PlanUsage } from './claude-usage.js';
 import { codexPlanUsage } from './codex-usage.js';
 import { searchDirs } from './clis.js';
+import { AGENT_DOMAINS, DEFAULT_DOMAINS, type Egress } from './egress.js';
+import { real, sandboxHere, sessionPolicy, toolchainDirs, wrap, type SandboxMode } from './sandbox.js';
 import { newId } from './files.js';
 import type { HookBus } from './hook-bus.js';
-import { keyName } from './providers.js';
+import { keyName, openrouterBase } from './providers.js';
 import type { Secrets } from './secrets.js';
 
 /**
@@ -51,7 +53,10 @@ export function agentEnv(base: NodeJS.ProcessEnv, launch: Record<string, string 
 }
 import type { Store } from './store.js';
 
-const BIN = join(import.meta.dirname, '..', '..', 'bin', 'drydock.js');
+const INSTALL = join(import.meta.dirname, '..', '..');
+/** Where the agents' own home is, in Drydock's. */
+export const agentHomeOf = (drydockHome: string) => join(drydockHome, 'agent-home');
+const BIN = join(INSTALL, 'bin', 'drydock.js');
 const CLAUDE_ADAPTER = join(createRequire(import.meta.url).resolve('@agentclientprotocol/claude-agent-acp/package.json'), '..', 'dist', 'index.js');
 
 /** agent.run.before: at most this many characters from one package, and in all. */
@@ -90,6 +95,8 @@ interface Spec {
   keyEnv: string;
   /** how to start its ACP adapter; a string says why it cannot */
   launch(cli: CliAgent | undefined, dirs: string[]): Omit<Launch, 'env'> | string;
+  /** how to point it at OpenRouter instead of its own vendor: the environment for a key, a model and OpenRouter's API root. Without it, the engine cannot be */
+  gateway?(key: string, model: string, base: string): Record<string, string | null>;
 }
 
 const find = (bin: string, dirs: string[]) => dirs.map((d) => join(d, bin)).find((p) => existsSync(p)) ?? null;
@@ -103,6 +110,8 @@ const SPECS: Spec[] = [
     keyEnv: 'ANTHROPIC_API_KEY',
     // the adapter runs the Claude Agent SDK, which ships Claude Code itself
     launch: () => ({ command: process.execPath, args: [CLAUDE_ADAPTER] }),
+    // OpenRouter speaks Anthropic's API at <base>/v1/messages; every model name Claude Code may ask for is the one chosen
+    gateway: (key, model, base) => ({ ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: key, ANTHROPIC_API_KEY: '', ANTHROPIC_MODEL: model, ANTHROPIC_DEFAULT_OPUS_MODEL: model, ANTHROPIC_DEFAULT_SONNET_MODEL: model, ANTHROPIC_DEFAULT_HAIKU_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' }),
   },
   {
     agent: 'codex',
@@ -114,6 +123,8 @@ const SPECS: Spec[] = [
       const acp = find('codex-acp', dirs);
       return acp ? { command: acp, args: [] } : 'needs the Codex ACP adapter: npm install -g @agentclientprotocol/codex-acp';
     },
+    // the adapter's own "custom model gateway" sign-in, given at its start; Codex speaks the Responses API, at <base>/v1/responses
+    gateway: (key, model, base) => ({ OPENAI_API_KEY: null, CODEX_API_KEY: null, CODEX_CONFIG: JSON.stringify({ model }), DEFAULT_AUTH_REQUEST: JSON.stringify({ methodId: 'gateway', _meta: { gateway: { baseUrl: `${base}/v1`, headers: { Authorization: `Bearer ${key}` }, providerName: 'OpenRouter' } } }) }),
   },
   {
     agent: 'gemini',
@@ -143,6 +154,8 @@ const who = (c: Caller) => (c.kind === 'package' || c.kind === 'agent' ? `${c.ki
 
 interface Live {
   id: string;
+  /** takes its sandbox's way out and its temp folder away */
+  unbox?: () => void;
   option: AgentOption;
   proc: ChildProcess;
   conn: ClientConnection;
@@ -258,6 +271,13 @@ export interface AgentDeps {
   getDefault: () => string | null;
   home: string;
   env: NodeJS.ProcessEnv;
+  /** must agents be sandboxed? (config.json; DRYDOCK_SANDBOX overrides it) */
+  sandbox: () => SandboxMode;
+  egress: Egress;
+  /** what no session reads unless it is its own: every workspace's folder, and where new ones are made */
+  keep: () => string[];
+  /** the daemon's address, for a session's MCP server (it cannot read ~/.drydock from inside the sandbox) */
+  url: () => string;
   kick: () => void;
   log: (msg: string, data?: object) => void;
   /** an agent profile by id, ready to run */
@@ -266,7 +286,7 @@ export interface AgentDeps {
   /** the started packages' tools that agents use without asking (ask: false in their manifests, approved with them) */
   unaskedTools?: () => string[];
   /** the workspace a scope is in, with its auto mode and the commands its guard lets run without asking */
-  workspaceOf?: (scope: string) => { id: string; auto: boolean; allow: string[] } | null;
+  workspaceOf?: (scope: string) => { id: string; auto: boolean; allow: string[]; domains?: string[]; folders?: string[] } | null;
 }
 
 export class Agents {
@@ -417,13 +437,14 @@ export class Agents {
       const launch = this.d.env.DRYDOCK_ACP_AGENT ? null : spec.launch(cli, dirs);
       const cannot = typeof launch === 'string' ? launch : null;
       if (cli?.installed) {
-        const signedIn = cli.signedIn === true;
+        // its sign-in for agents (their own home) counts as much as the user's own
+        const signedIn = cli.signedIn === true || cli.forAgents?.signedIn === true;
         out.push({
           id: `${spec.agent}:cli`,
           agent: spec.agent,
-          label: `${spec.name} · ${cli.detail ?? 'its own sign-in'}`,
+          label: `${spec.name} · ${(cli.signedIn ? cli.detail : cli.forAgents?.detail) ?? cli.detail ?? 'its own sign-in'}`,
           vendor: spec.vendor,
-          via: cli.auth ?? 'subscription',
+          via: (cli.signedIn ? cli.auth : cli.forAgents?.auth) ?? cli.auth ?? 'subscription',
           profile: null,
           available: signedIn && !cannot,
           reason: !signedIn ? (cli.detail ?? `not signed in to ${spec.name}`) : cannot,
@@ -432,6 +453,12 @@ export class Agents {
       }
       for (const p of this.d.profiles().filter((x) => x.kind === spec.keyKind)) {
         out.push({ id: `${spec.agent}:key:${p.name}`, agent: spec.agent, label: `${spec.name} · API key (${p.name})`, vendor: spec.vendor, via: 'api-key', profile: p.name, available: !cannot, reason: cannot, notice: null });
+      }
+      // an OpenRouter key runs on each engine that can be pointed at it: its models, that engine's tools
+      if (spec.gateway) {
+        for (const p of this.d.profiles().filter((x) => x.kind === 'openrouter')) {
+          out.push({ id: `${spec.agent}:key:${p.name}`, agent: spec.agent, label: `OpenRouter (${p.name}) · ${spec.name} engine`, vendor: 'openrouter', via: 'api-key', profile: p.name, available: !cannot, reason: cannot, notice: null });
+        }
       }
     }
     return out;
@@ -443,7 +470,119 @@ export class Agents {
     return all.find((o) => o.id === this.d.getDefault()) ?? all[0] ?? null;
   }
 
-  private launchFor(option: AgentOption): Launch {
+  /** The agents' own home: their sign-ins and caches, apart from the user's. Made on first use, with the user's git name so their commits are signed the same. */
+  agentHome(): string {
+    const dir = agentHomeOf(this.d.home);
+    if (!existsSync(join(dir, '.gitconfig'))) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const get = (k: string) => attempt(this.d.store.lib.root, ['config', '--global', '--get', k]);
+      const [name, email] = [get('user.name'), get('user.email')];
+      writeFileSync(join(dir, '.gitconfig'), `[user]\n${name.ok && name.out ? `\tname = ${name.out}\n` : ''}${email.ok && email.out ? `\temail = ${email.out}\n` : ''}`);
+    }
+    return dir;
+  }
+
+  /** The home a CLI is asked from when Drydock asks it something itself (its models, its plan's usage): the agents', once it is signed in there. */
+  private askEnv(agent: AgentKind): Record<string, string | null> {
+    return this.d.clis().find((c) => c.id === agent)?.forAgents?.signedIn === true ? { HOME: this.agentHome(), CLAUDE_CONFIG_DIR: null, CODEX_HOME: null } : {};
+  }
+
+  /** Is this option's own CLI signed in at the agents' home? An API key, and a stand-in agent (tests), need no sign-in. */
+  private signedInForAgents(option: AgentOption): boolean {
+    return Boolean(option.profile || this.d.env.DRYDOCK_ACP_AGENT) || this.d.clis().find((c) => c.id === option.agent)?.forAgents?.signedIn === true;
+  }
+
+  /**
+   * A session's wall (sandbox.ts): its launch wrapped in the OS sandbox, in the
+   * agents' home, with the proxy as its only way out. When there can be no
+   * wall, the session is refused, or (when the user lets agents run without
+   * one) runs as before and says so.
+   */
+  private box(id: string, option: AgentOption, cwd: string, scope: string, launch: Launch): { launch: Launch; state: 'on' | 'partial' | 'off'; note: string | null; undo: () => void; onDenied: (fn: (host: string) => void) => void } {
+    const mode = this.d.sandbox();
+    const none = (note: string) => ({ launch, state: 'off' as const, note, undo: () => {}, onDenied: () => {} });
+    if (mode === 'off') return none('The sandbox is switched off (Settings › Providers and secrets).');
+    const here = sandboxHere(this.d.env);
+    const name = specOf(option.agent).name;
+    const why = !here.kind ? here.reason : !this.signedInForAgents(option) ? `${name} is not signed in for agents yet (Settings › Providers and secrets): sandboxed agents use a sign-in of their own, kept apart from yours` : null;
+    if (why || !here.kind) {
+      if (mode === 'required') throw new AgentError(`${option.label} cannot run: agents run sandboxed, and ${why}. To let agents run without a sandbox, change it in Settings › Providers and secrets.`);
+      return none(`Not sandboxed: ${why}.`);
+    }
+    const home = this.d.env.HOME ?? homedir();
+    const agentHome = this.agentHome();
+    const tmp = join(agentHome, 'tmp', id);
+    mkdirSync(tmp, { recursive: true });
+    const lib = this.d.store.lib;
+    const inLibrary = cwd === lib.root || (cwd + sep).startsWith(lib.root + sep);
+    const worktree = (cwd + sep).startsWith(join(lib.data, 'worktrees') + sep);
+    const common = attempt(cwd, ['rev-parse', '--git-common-dir']);
+    const ws = this.d.workspaceOf?.(scope) ?? null;
+    // what the launch itself runs from: node, the adapter, the CLI (each where it really is)
+    const runs = [launch.command, launch.env.CLAUDE_CODE_EXECUTABLE, process.execPath].filter((p): p is string => !!p && isAbsolute(p)).map((p) => dirname(real(p)));
+    const policy = sessionPolicy({
+      home,
+      folder: cwd,
+      // a session in the library reads it, and changes it through Drydock's tools
+      writable: !inLibrary || worktree,
+      agentHome,
+      libraryData: lib.data,
+      gitDir: common.ok ? resolve(cwd, common.out) : null,
+      toolchains: [...toolchainDirs(this.d.env, home), ...runs],
+      install: INSTALL,
+      keep: [lib.root, this.d.home, ...this.d.keep()],
+      extraWrite: ws?.folders ?? [],
+    });
+    const wrapped = wrap(here, policy, launch, tmp);
+    const listeners: ((host: string) => void)[] = [];
+    const told = new Set<string>();
+    // the network is closed only where the sandbox can close it (Seatbelt): there the proxy is the one way out
+    const proxy =
+      here.kind === 'seatbelt'
+        ? this.d.egress.open(
+            id,
+            () => [...DEFAULT_DOMAINS, ...(option.vendor === 'openrouter' ? [new URL(openrouterBase(this.d.env)).hostname] : (AGENT_DOMAINS[option.agent] ?? [])), ...(this.d.workspaceOf?.(scope)?.domains ?? [])],
+            (host) => {
+              if (told.has(host)) return;
+              told.add(host);
+              this.d.log('sandbox: domain refused', { session: id, host });
+              for (const fn of listeners) fn(host);
+            },
+          )
+        : null;
+    const env: Record<string, string | null> = {
+      ...launch.env,
+      HOME: agentHome,
+      TMPDIR: tmp,
+      CLAUDE_CODE_TMPDIR: tmp,
+      // these would point the agent back at the user's own home
+      CLAUDE_CONFIG_DIR: null,
+      CODEX_HOME: null,
+      XDG_CONFIG_HOME: null,
+      XDG_DATA_HOME: null,
+      XDG_CACHE_HOME: null,
+      XDG_STATE_HOME: null,
+      ...(proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: null, http_proxy: proxy, https_proxy: proxy, all_proxy: null, NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1' } : {}),
+    };
+    return {
+      launch: { ...wrapped, env },
+      state: proxy ? 'on' : 'partial',
+      note: proxy ? null : 'Files are walled in; the network is not (on Linux the sandbox cannot yet limit it to a list of domains).',
+      undo: () => {
+        this.d.egress.close(id);
+        rmSync(tmp, { recursive: true, force: true });
+      },
+      onDenied: (fn) => void listeners.push(fn),
+    };
+  }
+
+  /** The OpenRouter profile an option runs on, when it does. */
+  private gatewayOf(option: AgentOption): ProviderProfile | null {
+    return option.vendor === 'openrouter' ? (this.d.profiles().find((p) => p.name === option.profile && p.kind === 'openrouter') ?? null) : null;
+  }
+
+  /** `model`: the one its agent names; an OpenRouter option runs on it, else on its provider's default. */
+  private launchFor(option: AgentOption, model?: string | null): Launch {
     const override = this.d.env.DRYDOCK_ACP_AGENT;
     const spec = specOf(option.agent);
     const cli = this.d.clis().find((c) => c.id === option.agent);
@@ -453,7 +592,12 @@ export class Agents {
     if (option.profile) {
       const key = this.d.secrets.get(keyName(option.profile));
       if (!key) throw new AgentError(`the API key of ${option.profile} is not set`);
-      env[spec.keyEnv] = key;
+      const gateway = this.gatewayOf(option);
+      if (gateway) {
+        const m = model || gateway.model;
+        if (!m) throw new AgentError(`${option.label} has no model yet: choose the default model of ${gateway.name} in Settings › Providers and secrets, or the agent's own in Settings › Agents`);
+        Object.assign(env, spec.gateway!(key, m, openrouterBase(this.d.env)), { DRYDOCK_MODEL: m });
+      } else env[spec.keyEnv] = key;
     } else {
       // the CLI's own sign-in: a key in the daemon's environment must not take over
       env[spec.keyEnv] = null;
@@ -477,12 +621,12 @@ export class Agents {
     const cliPath = this.d.clis().find((c) => c.id === o.agent)?.path ?? undefined;
     // plan usage: Claude Code and Codex report theirs
     if (o.id !== 'claude:cli' && !(o.id === 'codex:cli' && cliPath)) {
-      const vendor = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google' }[o.vendor] ?? o.vendor;
+      const vendor = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', openrouter: 'OpenRouter' }[o.vendor] ?? o.vendor;
       return { ...base, note: o.via === 'api-key' ? `${vendor} does not tell an API key how much it has left.` : `Drydock cannot read ${name}'s plan usage yet.` };
     }
     let cached = this.plans.get(o.id);
     if (fresh || !cached || Date.now() - cached.at > PLAN_USAGE_TTL_MS) {
-      const env = agentEnv(this.d.env);
+      const env = agentEnv(this.d.env, this.askEnv(o.agent));
       cached = { at: Date.now(), value: o.agent === 'codex' ? await codexPlanUsage(cliPath!, env) : await claudePlanUsage(cliPath, env) };
       this.plans.set(o.id, cached);
     }
@@ -574,7 +718,15 @@ export class Agents {
       cwd = path;
     }
 
-    const launch = this.launchFor(option);
+    const scope = typeof opts.props?.scope === 'string' ? opts.props.scope : 'home';
+    let box: ReturnType<Agents['box']>;
+    try {
+      box = this.box(id, option, cwd, scope, this.launchFor(option, profile?.model));
+    } catch (e) {
+      if (branch) attempt(input.cwd ?? cwd, ['worktree', 'remove', '--force', cwd]);
+      throw e;
+    }
+    const launch = box.launch;
     this.record(id, {
       title: opts.title ?? input.prompt.replace(/\s+/g, ' ').slice(0, 80),
       option: option.id,
@@ -586,6 +738,8 @@ export class Agents {
       startedAt: new Date().toISOString(),
       cwd,
       ...(branch ? { worktree: branch } : {}),
+      sandbox: box.state,
+      ...(box.note ? { sandboxNote: box.note } : {}),
       startedBy: who(caller),
       turns: 0,
       contextChars: 0,
@@ -599,7 +753,8 @@ export class Agents {
     let stderr = '';
     proc.stderr!.on('data', (b) => (stderr = (stderr + b).slice(-4000)));
 
-    const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {}, profile, preamble: null, signals: new Set(), reflecting: false, turnStart: 0 } as unknown as Live;
+    const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {}, profile, preamble: null, signals: new Set(), reflecting: false, turnStart: 0, unbox: box.undo } as unknown as Live;
+    box.onDenied((host) => this.add(l, { kind: 'status', text: `Network: ${host} is not on this workspace’s list of allowed domains, so the sandbox refused it.` }));
     const app = client({ name: 'drydock' })
       .onNotification(methods.client.session.update, ({ params }) => this.onUpdate_(l, params.update))
       .onRequest(methods.client.session.requestPermission, ({ params }) => this.permission(l, params, { tools, profile, cwd }));
@@ -618,7 +773,7 @@ export class Agents {
       if (profile && !systemPrompt) l.preamble = profile.instructions;
       const created: NewSessionResponse = await l.conn.agent.request(methods.agent.session.new, {
         cwd,
-        mcpServers: tools ? [{ name: 'drydock', command: process.execPath, args: [BIN, 'mcp'], env: [{ name: 'DRYDOCK_MCP_TOKEN', value: token }, { name: 'DRYDOCK_HOME', value: this.d.home }] }] : [],
+        mcpServers: tools ? [{ name: 'drydock', command: process.execPath, args: [BIN, 'mcp'], env: [{ name: 'DRYDOCK_MCP_TOKEN', value: token }, { name: 'DRYDOCK_HOME', value: this.d.home }, { name: 'DRYDOCK_MCP_URL', value: this.d.url() }] }] : [],
         ...(profile && systemPrompt ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: profile.instructions }] } } : {}),
         // Claude Code reads without asking: its own deny rules keep files with keys out of the model's context
         _meta: { claudeCode: { options: { settings: { permissions: { deny: keyReadRules() } } } } },
@@ -627,7 +782,10 @@ export class Agents {
       const model = modelName(created.configOptions);
       if (model) this.record(id, { model });
       // after the engine's own model: the agent's choice replaces it on the record
-      if (profile) await this.applyProfile(l, profile, created);
+      // (an OpenRouter option's model was set when it started: the engine's own list does not have it)
+      const routed = launch.env.DRYDOCK_MODEL;
+      if (profile) await this.applyProfile(l, routed ? { ...profile, model: null } : profile, created);
+      if (routed) this.record(id, { model: routed });
     } catch (e) {
       this.end(l, 'failed', `the agent did not start: ${(e as Error).message}${stderr ? ` (${stderr.trim().split('\n').slice(-2).join(' ')})` : ''}`);
       throw new AgentError(`${option.label} did not start: ${(e as Error).message}`);
@@ -798,9 +956,24 @@ export class Agents {
     if (!option) throw new AgentError(optionId ? `no agent option ${optionId}` : 'no agent can run', 'not-found');
     if (!option.available) throw new AgentError(`${option.label} cannot run: ${option.reason}`);
     const hit = this.modelCache.get(option.id);
-    if (hit && Date.now() - hit.at < 86_400_000) return hit;
+    const gateway = this.gatewayOf(option);
+    if (hit && Date.now() - hit.at < 86_400_000) return gateway ? { ...hit, current: gateway.model ?? null } : hit;
+    // OpenRouter's own list: the models that can call tools (an agent is of no use without), by name
+    if (gateway) {
+      let list: { id: string; name?: string; supported_parameters?: string[] }[];
+      try {
+        const res = await fetch(`${openrouterBase(this.d.env)}/v1/models`, { signal: AbortSignal.timeout(20_000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        list = ((await res.json()) as { data: typeof list }).data;
+      } catch (e) {
+        throw new AgentError(`OpenRouter did not list its models: ${(e as Error).message}`);
+      }
+      const models = list.filter((m) => m.supported_parameters?.includes('tools')).map((m) => ({ value: m.id, name: m.name ?? m.id })).sort((a, b) => a.name.localeCompare(b.name));
+      this.modelCache.set(option.id, { at: Date.now(), models, current: null });
+      return { models, current: gateway.model ?? null };
+    }
     const launch = this.launchFor(option);
-    const env = agentEnv(this.d.env, launch.env);
+    const env = agentEnv(this.d.env, { ...launch.env, ...(option.profile ? {} : this.askEnv(option.agent)) });
     const cwd = join(this.d.store.lib.data, 'probe');
     mkdirSync(cwd, { recursive: true });
     const proc = spawn(launch.command, launch.args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -876,6 +1049,7 @@ export class Agents {
     this.d.auth.revoke(l.token);
     l.conn?.close();
     l.proc.kill();
+    l.unbox?.();
     this.record(l.id, { status, endedAt: new Date().toISOString(), ...(error ? { error: error.slice(0, 2000) } : {}), ...(interrupted ? { interrupted: true } : {}) });
     if (l.busy) this.d.store.index.appendEvent('agent.run.after', { session: l.id, agent: l.option.id, ok: false });
     this.updated(l.id);

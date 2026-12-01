@@ -188,7 +188,7 @@ export const CodeInfo = z.object({
       behind: z.number(),
       conflicts: z.array(z.string()),
       last: z.object({ sha: z.string(), subject: z.string(), author: z.string(), at: z.string() }),
-      changeset: z.object({ id: z.string(), title: z.string(), status: z.string(), pr: z.boolean(), worktree: z.string().nullable() }).nullable(),
+      changeset: z.object({ id: z.string(), title: z.string(), status: z.string(), pr: z.boolean(), worktree: z.string().nullable(), version: z.number().optional().describe('submissions so far: 0 until the first'), items: z.number().optional().describe('what its latest version changes'), worker: z.string().nullable().optional().describe('the agent doing the work, by name') }).nullable(),
     }),
   ),
   log: z.array(z.object({ sha: z.string(), subject: z.string(), author: z.string(), at: z.string(), card: z.string().nullable(), cardTitle: z.string().nullable(), pr: z.string().nullable() })),

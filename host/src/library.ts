@@ -16,6 +16,8 @@ export interface HomeConfig {
   defaultAgent?: string | null;
   /** where new workspaces' folders are made (and repositories cloned), on this machine: chosen once, at onboarding */
   projects?: string;
+  /** must agents run sandboxed? required (the default): a session that cannot be is refused; preferred: it runs and says so; off */
+  sandbox?: 'required' | 'preferred' | 'off';
 }
 
 export interface LibraryPaths {

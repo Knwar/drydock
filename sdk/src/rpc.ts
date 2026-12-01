@@ -5,10 +5,10 @@ import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from 
 import { HookKind } from './hooks.js';
 import { Grant } from './grants.js';
 import { Contribution, ViewSpec } from './manifest.js';
-import { AgentOption, AgentUsage, PendingPermission, TranscriptEntry } from './agents.js';
+import { AgentOption, AgentUsage, PendingPermission, SandboxStatus, TranscriptEntry } from './agents.js';
 import { AiReview, StagedSkill } from './skills.js';
 import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
-import { Catalog, Post } from './home.js';
+import { Catalog, Post, Question, QuestionAnswer } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
 import { ChangeItem, ChecksSettings } from './changes.js';
 import { BackupInfo } from './library.js';
@@ -301,11 +301,22 @@ export const METHODS = {
     z.object({}).default({}),
     z.object({ profiles: z.array(ProviderProfile), clis: z.array(CliAgent), scannedAt: z.string().nullable(), policy: ProviderPolicy }),
   ),
+  'sandbox.status': m('owner', 'The sandbox agents run in on this machine: whether they must, whether it can start, and its last self-test.', z.object({}).default({}), SandboxStatus),
+  'sandbox.setMode': m('owner', 'Must agents run sandboxed? required: a session that cannot be is refused; preferred: it runs and says it is not sandboxed; off.', z.object({ mode: z.enum(['required', 'preferred', 'off']) }), SandboxStatus),
+  'sandbox.test': m('owner', 'Try the wall for real: a write inside works; a hidden read, a write outside and a direct connection are refused.', z.object({}).default({}), SandboxStatus),
+  'agents.signIn': m(
+    'owner',
+    'Start signing an agent CLI in at the agents’ own home (sandboxed agents never use your own sign-in). Returns the page to open in your browser; nothing is opened on the computer Drydock runs on.',
+    z.object({ agent: z.enum(['claude', 'codex']) }),
+    z.object({ url: z.string(), code: z.string().nullable(), paste: z.boolean() }),
+  ),
+  'agents.signInCode': m('owner', 'The code the sign-in page showed (Claude Code): handed to the CLI and not kept.', z.object({ agent: z.enum(['claude', 'codex']), code: z.string().min(1).max(2000) }), z.object({ signedIn: z.boolean(), message: z.string() })),
+  'agents.signInCheck': m('owner', 'Has a sign-in that needs no code pasted (Codex) finished?', z.object({ agent: z.enum(['claude', 'codex']) }), z.object({ signedIn: z.boolean(), message: z.string(), waiting: z.boolean() })),
   'providers.scan': m('owner', 'Look for agent CLIs again now (Drydock also does on start and every 15 minutes).', z.object({}).default({}), z.object({ clis: z.array(CliAgent), scannedAt: z.string() })),
   'providers.save': m(
     'owner',
-    'Add or change a provider. Leave out key to keep the one it has. Every kind but compatible needs a key.',
-    z.object({ name: ProviderProfile.shape.name, kind: ProviderKind, baseUrl: z.string().url().nullable().default(null), key: z.string().min(8).max(4096).optional() }),
+    'Add or change a provider. Leave out key to keep the one it has (and model, for OpenRouter, to keep its default model). Every kind but compatible needs a key.',
+    z.object({ name: ProviderProfile.shape.name, kind: ProviderKind, baseUrl: z.string().url().nullable().default(null), key: z.string().min(8).max(4096).optional(), model: z.string().max(200).nullable().optional() }),
     ProviderProfile,
   ),
   'providers.delete': m('owner', 'Remove a provider and its key.', z.object({ name: z.string() }), z.object({ deleted: z.boolean() })),
@@ -405,6 +416,8 @@ export const METHODS = {
   ),
   'home.post': m('granted', 'For an agent session: post a message or a one-line update in the session’s own scope.', z.object({ text: z.string().min(1).max(20_000), line: z.boolean().default(false) }), z.object({ post: z.string() })),
   'home.showCard': m('granted', 'For an agent session: show a card in the session’s scope. A core kind (text…) or a package’s kind; the summary is what it says in plain words.', z.object({ kind: z.string(), package: z.string().nullable().default(null), data: z.unknown().default({}), summary: z.string().min(1).max(2000), follows: z.string().optional() }), z.object({ post: z.string() })),
+  'home.ask': m('granted', 'For an agent session: ask the user one or more questions on a card, each with the answers to pick from (they can always add their own words). Posted in the workspace’s chat (else the session’s scope); the answer comes back to the agent as the user’s next message.', z.object({ questions: z.array(Question).min(1).max(6), summary: z.string().max(500).optional() }), z.object({ post: z.string() })),
+  'home.answer': m('owner', 'Answer a question card: for each question, the options picked and any words of your own. Sent to the agent that asked, as your message, where it asked.', z.object({ post: EntityId, answers: z.array(QuestionAnswer).min(1).max(6) }), z.object({ post: z.string(), session: z.string() })),
   'home.catalog': m('granted', 'What exists: packages with their tools and card kinds, and the agents with their roles.', z.object({}).default({}), Catalog),
   'home.delegate': m(
     'granted',
@@ -444,6 +457,12 @@ export const METHODS = {
   'workspaces.folder': m('owner', 'A workspace’s folder: whether it is there, and its git branch and remote.', z.object({ id: EntityId }), FolderInfo),
   'workspaces.setFolder': m('owner', 'Give a workspace a folder, or point it at where its folder moved. What it holds moves with it.', z.object({ id: EntityId, path: z.string().min(1), create: z.boolean().default(false) }), Entity),
   'workspaces.setAuto': m('owner', 'Auto mode for a workspace: while on, the agents working there run what they ask permission for without asking the user, except what the command guard refuses or marks risky (that still comes to the user). An agent whose autonomy is read-only stays read-only.', z.object({ id: EntityId, on: z.boolean() }), Entity),
+  'workspaces.setSandbox': m(
+    'owner',
+    'What the sandbox adds for a workspace’s agents: domains they may reach (exact, or *.example.com) beyond the usual ones, and folders outside the workspace they may write.',
+    z.object({ id: EntityId, domains: z.array(z.string().min(1).max(253)).max(100), folders: z.array(z.string().min(1).max(1000)).max(20) }),
+    Entity,
+  ),
   'workspaces.setGuardAllow': m('owner', 'Commands the command guard lets run in a workspace without asking (each the start of a command, e.g. "rm -rf ./dist"). Nothing on it skips what the guard refuses.', z.object({ id: EntityId, allow: z.array(z.string().min(1).max(300)).max(50) }), Entity),
   'workspaces.setGit': m('owner', 'A workspace’s git settings: the branch its cards land on (target), how (landing: squash, one commit per card; merge, a merge commit), and whether a package you approved with the push capability may push its branches (push).', z.object({ id: EntityId, target: z.string().min(1).max(250).optional(), landing: z.enum(['squash', 'merge']).optional(), push: z.boolean().optional() }), FolderInfo),
   'library.backup': m('owner', 'Where the library is backed up (a git remote of yours), whether daily, and how the last backup went.', z.object({}).default({}), BackupInfo),

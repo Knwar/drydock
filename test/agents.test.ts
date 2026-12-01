@@ -2,6 +2,7 @@
 // default, a session's life, context from packages, permissions, the MCP token
 // a session gets, and who may start one.
 import { strict as assert } from 'node:assert';
+import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,6 +13,9 @@ import { Sandbox, until, type Proc } from './helpers.js';
 const box = new Sandbox();
 const TSX = createRequire(import.meta.url).resolve('tsx');
 let d: Proc;
+let openrouter: Server;
+let OR = '';
+const asked: string[] = [];
 
 const transcript = async (session: string) => (await d.client.call('agents.transcript', { session })).entries;
 const said = async (session: string) => (await transcript(session)).filter((e) => e.kind === 'text').map((e) => e.text).join('\n');
@@ -27,6 +31,14 @@ before(async () => {
     DRYDOCK_ACP_AGENT: JSON.stringify({ command: process.execPath, args: ['--import', TSX, join(import.meta.dirname, 'fixtures', 'fake-agent.ts')] }),
     ANTHROPIC_API_KEY: 'sk-in-the-daemon-env-must-not-reach-a-subscription-run',
   });
+  // a stand-in for OpenRouter's model list (which needs no key)
+  openrouter = createServer((req, res) => {
+    asked.push(req.url ?? '');
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'acme/coder-1', name: 'Acme: Coder 1', supported_parameters: ['tools', 'max_tokens'] }, { id: 'acme/talker', name: 'Acme: Talker', supported_parameters: ['max_tokens'] }, { id: 'zeta/builder', name: 'Zeta: Builder', supported_parameters: ['tools'] }] }));
+  });
+  await new Promise<void>((r) => openrouter.listen(0, '127.0.0.1', r));
+  OR = `http://127.0.0.1:${(openrouter.address() as { port: number }).port}/api`;
+  Object.assign(box.env, { DRYDOCK_OPENROUTER_URL: OR });
   d = await box.start();
   box.install('briefing');
   await d.stop();
@@ -34,6 +46,7 @@ before(async () => {
   await d.client.call('providers.scan');
 });
 after(async () => {
+  openrouter?.close();
   await d?.kill();
   box.cleanup();
 });
@@ -116,6 +129,56 @@ describe('a session', () => {
     assert.match(await said(session), /key=set/);
     assert.doesNotMatch(JSON.stringify(await transcript(session)), /sk-ant-work/);
     await d.client.call('agents.close', { session });
+  });
+});
+
+describe('agents on OpenRouter', () => {
+  it('an OpenRouter key is an option on each engine that can be pointed at it', async () => {
+    await d.client.call('providers.save', { name: 'or', kind: 'openrouter', key: 'sk-or-v1-secret-key-0001' });
+    const { options } = await d.client.call('agents.options');
+    const claude = options.find((o) => o.id === 'claude:key:or')!;
+    assert.deepEqual([claude.label, claude.vendor, claude.via, claude.available], ['OpenRouter (or) · Claude Code engine', 'openrouter', 'api-key', true]);
+    assert.equal(options.find((o) => o.id === 'codex:key:or')!.label, 'OpenRouter (or) · Codex engine');
+    assert.equal(options.some((o) => o.id === 'gemini:key:or'), false, 'Gemini CLI cannot be pointed at it');
+    // an Anthropic key is still Claude Code's own, not Codex's
+    assert.equal(options.some((o) => o.id === 'codex:key:work'), false);
+  });
+
+  it('its models are OpenRouter’s own, those that can use tools; it needs one chosen to run', async () => {
+    const listed = await d.client.call('profiles.models', { engine: 'claude:key:or' });
+    assert.deepEqual(listed, { models: [{ value: 'acme/coder-1', name: 'Acme: Coder 1' }, { value: 'zeta/builder', name: 'Zeta: Builder' }], current: null });
+    assert.deepEqual(asked, ['/api/v1/models']);
+    await assert.rejects(d.client.call('agents.run', { prompt: 'routed-to', option: 'claude:key:or' }), /has no model yet/);
+    const saved = await d.client.call('providers.save', { name: 'or', kind: 'openrouter', model: 'acme/coder-1' });
+    assert.deepEqual([saved.model, saved.keyHint], ['acme/coder-1', '0001'], 'the key is kept');
+    assert.equal((await d.client.call('profiles.models', { engine: 'claude:key:or' })).current, 'acme/coder-1');
+  });
+
+  it('the Claude Code engine is pointed at OpenRouter with the key and the model', async () => {
+    const { session } = await d.client.call('agents.run', { prompt: 'routed-to', option: 'claude:key:or' });
+    await settled(session);
+    assert.match(await said(session), new RegExp(`Routed: claude=${OR} acme/coder-1 token=set codex=- - key=-`));
+    assert.equal((await d.client.call('entities.get', { collection: 'sessions', id: session }))!.props.model, 'acme/coder-1');
+    assert.doesNotMatch(JSON.stringify(await transcript(session)), /sk-or-v1/);
+    await d.client.call('agents.close', { session });
+  });
+
+  it('the Codex engine too, as a model provider of its own kind', async () => {
+    const { session } = await d.client.call('agents.run', { prompt: 'routed-to', option: 'codex:key:or' });
+    await settled(session);
+    assert.match(await said(session), new RegExp(`codex=${OR}/v1 acme/coder-1 key=set`));
+    await d.client.call('agents.close', { session });
+  });
+
+  it('an agent’s own model comes before the provider’s default', async () => {
+    const agent = await d.client.call('profiles.save', { name: 'Router', soul: 'Works through OpenRouter.', engine: 'claude:key:or', model: 'zeta/builder' });
+    const { session } = await d.client.call('agents.run', { prompt: 'routed-to', profile: agent.id });
+    await settled(session);
+    assert.match(await said(session), /zeta\/builder token=set/);
+    assert.equal((await d.client.call('entities.get', { collection: 'sessions', id: session }))!.props.model, 'zeta/builder');
+    assert.doesNotMatch(JSON.stringify(await transcript(session)), /does not offer the model/);
+    await d.client.call('agents.close', { session });
+    await d.client.call('providers.delete', { name: 'or' });
   });
 });
 

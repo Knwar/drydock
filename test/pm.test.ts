@@ -116,6 +116,48 @@ describe('the team', () => {
   });
 });
 
+describe('questions on a card', () => {
+  it('the PM asks with buttons; the question waits on the user; the answer reaches the PM as the user’s message', async () => {
+    await d.client.call('workspaces.send', { id: ws, text: 'ask-user' });
+    const c = await card(ws, 'question');
+    const data = c.card!.data as { status: string; questions: { question: string; options: string[]; multiple: boolean }[] };
+    assert.equal(c.authorName, 'Punjab Garage PM');
+    assert.equal(data.status, 'open');
+    assert.deepEqual(data.questions.map((q) => [q.question, q.options, q.multiple]), [['Which database?', ['Postgres', 'SQLite'], false], ['Who signs off?', ['Me', 'The client'], true]]);
+    await idle();
+    // it waits on the user, opening the card; the PM's "asked you something" is not said twice
+    const waits = (await d.client.call('workspaces.activity', { id: ws })).items.filter((i) => i.waiting === 'you');
+    assert.ok(waits.some((i) => i.text === 'Punjab Garage PM asks you: Which database? (and 1 more)' && i.href === `workspaces/${ws}/chat/${c.id}`));
+    assert.ok(!waits.some((i) => /asked you something/.test(i.text)));
+    // only the answers it offers, one where one is asked for, and something answered
+    await assert.rejects(d.client.call('home.answer', { post: c.id, answers: [{ picked: ['MySQL'] }, {}] }), /“MySQL” is not one of the answers/);
+    await assert.rejects(d.client.call('home.answer', { post: c.id, answers: [{ picked: ['Postgres', 'SQLite'] }, {}] }), /pick one answer/);
+    await assert.rejects(d.client.call('home.answer', { post: c.id, answers: [{}, {}] }), /answer at least one/);
+    const out = await d.client.call('home.answer', { post: c.id, answers: [{ picked: ['Postgres'], text: 'Hosted for us' }, { picked: ['Me', 'The client'] }] });
+    const posts = await feed(ws);
+    assert.equal(posts.find((p) => p.id === out.post)?.text, 'My answers:\n1. Which database?\n   Postgres. Hosted for us\n2. Who signs off?\n   Me, The client');
+    await answered(ws, /The user says:\nMy answers:\n1\. Which database\?\n {3}Postgres\. Hosted for us/);
+    const after = (await feed(ws)).find((p) => p.id === c.id)!.card!.data as { status: string; reply: string };
+    assert.deepEqual([after.status, after.reply], ['answered', out.post]);
+    await assert.rejects(d.client.call('home.answer', { post: c.id, answers: [{ picked: ['SQLite'] }, {}] }), /answered already/);
+    await idle();
+    assert.ok(!(await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.href === `workspaces/${ws}/chat/${c.id}`));
+  });
+
+  it('a question answered in words instead no longer waits', async () => {
+    await d.client.call('workspaces.send', { id: ws, text: 'ask-user' });
+    const c = await until(async () => {
+      const qs = (await feed(ws)).filter((p) => p.card?.kind === 'question');
+      return qs.length === 2 ? qs[1] : null;
+    }, 30_000, 'a second question');
+    await idle();
+    assert.ok((await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.href === `workspaces/${ws}/chat/${c.id}`));
+    await d.client.call('workspaces.send', { id: ws, text: 'Postgres, and I sign off' });
+    assert.ok(!(await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.href === `workspaces/${ws}/chat/${c.id}`));
+    await idle();
+  });
+});
+
 describe('Discovery', () => {
   it('a folder with work in it is discovered first', async () => {
     const folder = join(box.dir, 'app');

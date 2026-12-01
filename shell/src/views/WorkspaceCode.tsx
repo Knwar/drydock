@@ -51,7 +51,9 @@ export function WorkspaceCode({ id, open }: { id: string; open?: string }) {
   const [error, setError] = useState<string | null>(null);
   const [tabs, setTabs] = useState<Open[]>([]);
   const c = code.data;
-  const waiting = (c?.branches ?? []).filter((b) => b.changeset && OPEN_STATUS.includes(b.changeset.status)).sort((a, b) => OPEN_STATUS.indexOf(a.changeset!.status) - OPEN_STATUS.indexOf(b.changeset!.status));
+  // a card's change set before its first submission holds nothing to review yet: listed last, as work in progress
+  const rank = (b: CodeInfo['branches'][number]) => OPEN_STATUS.indexOf(b.changeset!.status) + (unsubmitted(b) ? OPEN_STATUS.length : 0);
+  const waiting = (c?.branches ?? []).filter((b) => b.changeset && OPEN_STATUS.includes(b.changeset.status)).sort((a, b) => rank(a) - rank(b));
   const parse = (key?: string): Open | null => {
     if (!key) return null;
     if (key.startsWith('f:')) return { kind: 'file', path: key.slice(2) };
@@ -65,8 +67,8 @@ export function WorkspaceCode({ id, open }: { id: string; open?: string }) {
     }
     return key === 'branches' || key === 'folder' || key === 'history' ? { kind: key } : null;
   };
-  // what opens with no address: the first change waiting for you, else your folder
-  const first = waiting.find((b) => b.changeset!.status === 'ready') ?? waiting[0];
+  // what opens with no address: the first change waiting for you, else the first with something to read, else your folder
+  const first = waiting.find((b) => b.changeset!.status === 'ready') ?? waiting.find((b) => !unsubmitted(b));
   const current = parse(open) ?? (first ? { kind: 'change' as const, id: first.changeset!.id, title: first.changeset!.title } : { kind: 'folder' as const });
   useEffect(() => {
     if (c) setTabs((t) => (t.some((x) => keyOf(x) === keyOf(current)) ? t : [...t, current].slice(-6)));
@@ -93,7 +95,7 @@ export function WorkspaceCode({ id, open }: { id: string; open?: string }) {
               <button key={b.name} className={`ide-row${on(o) ? ' on' : ''}`} onClick={() => show(o)} title={b.name}>
                 <span className={`ide-dot ${b.changeset!.status === 'ready' ? 'you' : ''}`} aria-hidden />
                 <span className="ide-name">{b.changeset!.title}</span>
-                <span className="muted ide-meta">{STATUS[b.changeset!.status] ?? b.changeset!.status}</span>
+                <span className="muted ide-meta">{unsubmitted(b) ? (b.changeset!.worker ? `${b.changeset!.worker} on it, nothing yet` : 'nothing submitted yet') : (STATUS[b.changeset!.status] ?? b.changeset!.status)}{b.conflicts.length ? ' · conflicts' : ''}</span>
               </button>
             );
           })}
@@ -144,6 +146,9 @@ export function WorkspaceCode({ id, open }: { id: string; open?: string }) {
     </div>
   );
 }
+
+/** A card's change set that nothing was submitted to yet (an agent works on the card; a daemon from before 30 Nov 2026 does not say). */
+const unsubmitted = (b: CodeInfo['branches'][number]) => !!b.changeset && !b.changeset.pr && b.changeset.version === 0;
 
 const STATUS: Record<string, string> = { open: 'open', checking: 'being checked', in_review: 'with the reviewer', changes_requested: 'changes asked', ready: 'waiting for you', applied: 'landed', rejected: 'turned down', reverted: 'undone' };
 

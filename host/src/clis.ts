@@ -114,7 +114,13 @@ function which(bin: string, dirs: string[]): string | null {
   return null;
 }
 
-async function scanOne(spec: Spec, dirs: string[], env: NodeJS.ProcessEnv): Promise<CliAgent> {
+/** The environment of a CLI at the agents' own home: its sign-in there is another one than the user's. */
+export const atAgentHome = (env: NodeJS.ProcessEnv, agentHome: string): NodeJS.ProcessEnv => {
+  const { CLAUDE_CONFIG_DIR: _c, CODEX_HOME: _x, XDG_CONFIG_HOME: _g, ...rest } = env;
+  return { ...rest, HOME: agentHome };
+};
+
+async function scanOne(spec: Spec, dirs: string[], env: NodeJS.ProcessEnv, agentHome: string | null): Promise<CliAgent> {
   const base = { id: spec.id, name: spec.name, vendor: spec.vendor };
   const none: CliAgent = { ...base, installed: false, path: null, version: null, ...unknown };
   const path = spec.bins.map((b) => which(b, dirs)).find(Boolean) ?? null;
@@ -125,7 +131,8 @@ async function scanOne(spec: Spec, dirs: string[], env: NodeJS.ProcessEnv): Prom
   const version = v.code === 0 ? (v.out.match(VERSION)?.[0] ?? null) : null;
   // a stub that is not the CLI (VS Code's copilot asks to install it) has no version
   if (!version) return none;
-  return { ...base, installed: true, path, version, ...(await spec.status(path, runEnv)) };
+  const forAgents = agentHome && existsSync(agentHome) ? await spec.status(path, atAgentHome(runEnv, agentHome)) : undefined;
+  return { ...base, installed: true, path, version, ...(await spec.status(path, runEnv)), ...(forAgents ? { forAgents } : {}) };
 }
 
 /** Scans on demand and keeps the last result in ~/.drydock/clis.json. */
@@ -137,6 +144,8 @@ export class CliScanner {
     home: string,
     private env: NodeJS.ProcessEnv = process.env,
     private dirs: () => string[] = () => searchDirs(env),
+    /** the agents' own home (agent-home.ts): each CLI is asked about its sign-in there too */
+    private agentHome: string | null = null,
   ) {
     this.file = join(home, 'clis.json');
     try {
@@ -152,7 +161,7 @@ export class CliScanner {
 
   async scan(now = new Date()): Promise<{ clis: CliAgent[]; scannedAt: string }> {
     const dirs = this.dirs();
-    const clis = await Promise.all(SPECS.map((s) => scanOne(s, dirs, this.env)));
+    const clis = await Promise.all(SPECS.map((s) => scanOne(s, dirs, this.env, this.agentHome)));
     const result = { clis, scannedAt: now.toISOString() };
     this.last = result;
     writeFileSync(this.file, JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });

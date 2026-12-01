@@ -22,6 +22,7 @@ function PrHead({ s }: { s: Info }) {
   const st = STATUS[String(p.status)] ?? ['', String(p.status)];
   // a card's work is in its own worktree; a pull request you started is your branch, in your folder
   const where = s.worktree;
+  const note = guidance(s);
   return (
     <div className="pr-set">
       <div className="row">
@@ -39,6 +40,7 @@ function PrHead({ s }: { s: Info }) {
         </div>
       ) : null}
       {p.summary ? <div className="pr-desc">{String(p.summary)}</div> : null}
+      {note && <div className={`pr-note${note.bad ? ' bad' : ''}`}>{note.text}</div>}
       {checks && checks.version === p.version && (
         <div className="pr-checks">
           <div className="row" style={{ fontSize: 13 }}>
@@ -66,6 +68,27 @@ function PrHead({ s }: { s: Info }) {
 }
 
 type Info = Awaited<ReturnType<typeof api.call<'changes.get'>>>;
+
+/** What a change set that cannot simply be approved is, and what you can do about it: one that conflicts with its target, one nothing was submitted to yet, one that changes nothing. */
+function guidance(s: Info): { text: string; bad: boolean } | null {
+  const p = s.changeset.props;
+  const st = String(p.status);
+  if (['applied', 'rejected', 'reverted'].includes(st)) return null;
+  const fresh = p.fresh as { target: string; conflicts: string[] } | undefined;
+  const target = String(p.target ?? fresh?.target ?? 'its target');
+  const files = fresh?.conflicts ?? [];
+  const where = files.length > 3 ? `${files.slice(0, 3).join(', ')} and ${files.length - 3} more` : files.join(', ');
+  const unsubmitted = !p.pr && Number(p.version) === 0;
+  if (files.length) {
+    if (p.pr) return { bad: true, text: `Your branch conflicts with ${target} in ${where}. Merge ${target} into it (git merge ${target}), resolve the conflicts and commit: the next version shows here.` };
+    if (unsubmitted) return { bad: true, text: `Its branch already conflicts with ${target} in ${where}. Its agent merges ${target} in before it submits; nothing to do yet.` };
+    if (st === 'changes_requested') return { bad: true, text: `It conflicts with ${target} in ${where}. Drydock sent it back to its agent to merge ${target} in and resolve them; it comes back to you when it is submitted again. If it is no longer wanted, turn it down.` };
+    return { bad: true, text: `It conflicts with ${target} in ${where}, so it cannot land as it is. Request changes (its agent merges ${target} in and resolves them), or turn it down.` };
+  }
+  if (unsubmitted) return { bad: false, text: 'Nothing submitted yet: an agent works on this card on its own branch, and what it changes shows here when it submits. Nothing to do until then.' };
+  if (!s.items.length) return { bad: false, text: 'This version changes nothing: it was submitted with no files, notes or records. Request changes to ask for the work, or turn it down.' };
+  return null;
+}
 
 /** Word-level tracked changes between two texts (a longest common subsequence over words). */
 function tracked(before: string, after: string) {
@@ -134,7 +157,8 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const all = useMemo(() => (sets.data ?? []).flatMap((s) => s.items.map((it) => ({ set: s.changeset.id, it }))), [sets.data]);
   const current = sel ?? (all[0] ? { set: all[0].set, path: all[0].it.path } : null);
-  const curSet = sets.data?.find((s) => s.changeset.id === current?.set);
+  // with nothing to show, the (first) change set itself, so it can still be sent back with a comment
+  const curSet = sets.data?.find((s) => s.changeset.id === current?.set) ?? (all.length ? undefined : sets.data?.[0]);
   const curItem = curSet?.items.find((it) => it.path === current?.path);
   const status = new Set((sets.data ?? []).map((s) => String(s.changeset.props.status)));
   const ready = sets.data?.every((s) => s.changeset.props.status === 'ready');
@@ -219,7 +243,15 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
               <textarea id="rv-c" ref={box} className="input" rows={2} placeholder={curSet.changeset.props.pr ? `Comment on ${curItem.path}: kept on the pull request` : `Comment on ${curItem.path}: it goes back to the worker, the lead is told`} value={comment} onChange={(e) => setComment(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical' }} />
             </>
           ) : (
-            <div className="muted">Nothing in this change set.</div>
+            <>
+              <div className="muted">{sets.data.some((s) => !s.changeset.props.pr && Number(s.changeset.props.version) === 0) ? 'Nothing submitted yet.' : 'Nothing in this version.'}</div>
+              {curSet && Number(curSet.changeset.props.version) > 0 && (
+                <>
+                  <label htmlFor="rv-c" className="sr-only">Comment</label>
+                  <textarea id="rv-c" ref={box} className="input" rows={2} placeholder="What should it do? It goes back to the worker, the lead is told" value={comment} onChange={(e) => setComment(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical' }} />
+                </>
+              )}
+            </>
           )}
         </div>
       </div>

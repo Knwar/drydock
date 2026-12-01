@@ -5,7 +5,8 @@
 // (requirements with a "Done when" line) become a description and a criterion.
 // Against the fake agent.
 import { strict as assert } from 'node:assert';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -104,5 +105,22 @@ describe('acceptance criteria', () => {
     assert.equal((await get(card)).props.laneSince, before, 'kept when only its title changes');
     await d.client.call('tools.call', { tool: 'board.move', args: { id: card, to: 'in_review' } });
     assert.ok(Date.parse((await get(card)).props.laneSince as string) >= Date.parse(before), 'set again on the next move');
+  });
+
+  it('cards the board flags stuck wait on the user, in one line that opens the board', async () => {
+    const stuck = (t: string) => (i: { text: string }) => i.text.includes(t);
+    const items = async () => (await d.client.call('workspaces.activity', { id: ws })).items;
+    assert.ok(!(await items()).some(stuck('stuck on the Board')), 'nothing is stuck yet');
+    // a card that entered in progress three days ago (over its 24 h), and one queued a day ago (under its 72 h): written as the files say, past the hooks
+    const old = await newCard('Slot rules', []);
+    const fresh = await newCard('Reminders', []);
+    const backdate = (id: string, lane: string, ms: number) => {
+      const file = execFileSync('find', [box.dir, '-name', `${id}.*`, '-path', '*cards*'], { encoding: 'utf8' }).trim().split('\n')[0];
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), lane, laneSince: new Date(Date.now() - ms).toISOString() }, null, 2));
+    };
+    backdate(old, 'in_progress', 3 * 86_400_000);
+    backdate(fresh, 'queued', 86_400_000);
+    const item = await until(async () => (await items()).find(stuck('stuck on the Board')) ?? null, 10_000, 'the stuck card waits on you');
+    assert.deepEqual([item.text, item.waiting, item.href, item.source], ['“Slot rules” is stuck on the Board: in progress for 3 days', 'you', `workspaces/${ws}/board.board`, 'board']);
   });
 });

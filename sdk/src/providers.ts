@@ -17,6 +17,8 @@ export const ProviderProfile = z.object({
   baseUrl: z.string().url().nullable(),
   /** the key's last 4 characters, to tell keys apart; null when it has none */
   keyHint: z.string().nullable(),
+  /** 'openrouter' only: the model its agents run on unless an agent names its own, e.g. anthropic/claude-sonnet-4.5 */
+  model: z.string().nullable().optional(),
   createdAt: z.string(),
 });
 export type ProviderProfile = z.infer<typeof ProviderProfile>;
@@ -36,6 +38,8 @@ export const CliAgent = z.object({
   auth: z.enum(['subscription', 'api-key', 'cloud']).nullable(),
   /** what to show, e.g. "Claude Max subscription" */
   detail: z.string().nullable(),
+  /** its sign-in at the agents' own home, which sandboxed agents use (kept apart from the user's own) */
+  forAgents: z.object({ signedIn: z.boolean().nullable(), auth: z.enum(['subscription', 'api-key', 'cloud']).nullable(), detail: z.string().nullable() }).optional(),
 });
 export type CliAgent = z.infer<typeof CliAgent>;
 

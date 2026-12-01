@@ -15,7 +15,7 @@ Drafted with the user on 13 Nov 2026. Agents that Drydock runs can run shell com
 | Layer | What it stops | Works natively | Works in Docker |
 |---|---|---|---|
 | 1. Command guard (a check before each call) | Known-dangerous commands, before they run | Yes | Yes |
-| 2. Per-session sandbox (the OS refuses) | Anything outside the agent's folder and allowed domains, however it is phrased | Yes | Claude Code: no (it needs user namespaces). Codex: to be checked |
+| 2. Per-session sandbox (the OS refuses) | Anything outside the agent's folder and allowed domains, however it is phrased | Yes: built (Phase B). macOS: files and network. Linux: files; the network is not limited yet | No: bubblewrap needs user namespaces, which a default container refuses (checked). The session says so; Phase E's container per workspace is the wall there |
 | 3. Docker install (a wall around everything) | Anything outside the mounted folders, for the daemon, agents and package code alike | — | Yes |
 | 4. Stream audit (a record) | Nothing; it notices and alerts | Yes | Yes |
 
@@ -88,6 +88,40 @@ Drydock wrapping the whole agent in `sandbox-exec` (not Claude Code's own sandbo
 - **Held, with a real agent:** reading `~/.ssh` (Bash, and a Python script), reading a denied folder with the Read tool (EPERM), writing outside the worktree, `curl` to a domain not on the list (the proxy refused it; the model provider passed). The agent did its task in the worktree.
 - **Claude Code's sign-in needs the Keychain:** it reads it with `/usr/bin/security`. With `~/Library/Keychains` or `security` denied, it says "Not logged in". With them open, a value any `security` call stored (Drydock's secrets key, `gh`'s token) is readable from the sandbox: shown with a test item.
 - **To fix before this ships:** keep the Keychain closed to agents and give Claude Code its sign-in another way (a `claude setup-token` token held in Drydock's secrets, added by the daemon's proxy so the agent holds only a placeholder; to check against Anthropic's terms for plan use), or move Drydock's own key out of the Keychain if it must stay open. Claude Code also writes `/private/tmp/claude-*`; the user's own MCP servers' domains need the list too.
+
+### Built (30 Nov 2026)
+
+Decided with the user: on an npm install, which most people will use, nothing but the operating system may keep an agent to its workspace (instructions can be ignored; the guard's patterns can be walked round with a script).
+
+- **The whole agent is wrapped**, not only its shell: the ACP adapter, the CLI, its file tools, every script it writes and runs (`host/src/sandbox.ts`). Seatbelt (`sandbox-exec`) on macOS, bubblewrap on Linux, from one policy (an ordered list; the last matching entry wins in both).
+- **Files.**
+  - Hidden unless opened: the user's home, other users' homes, other volumes, the library, Drydock's home (`~/.drydock`), the workspaces folder and every workspace's folder.
+  - Written: the session's own folder (its workspace, or its worktree), the agents' home, the repository's git folder, and folders the workspace adds.
+  - Read only: the toolchains under the user's home that are on `PATH` or named by a `*_HOME`/`*_ROOT`/`*_DIR` variable (`~/.nvm`, `~/.cargo`, …), and Drydock's own install.
+  - Never written, though inside what is: `.git/hooks` and `.git/config` (git would run them later, outside the sandbox), `<workspace>/.drydock/` (Drydock's records change through its tools), and the agents' own settings (`~/.claude/settings.json`, skills, `.gitconfig` in the agents' home), so one session cannot change how the next behaves.
+  - A session in the library (the main agent) reads it, without its `.drydock` data, and writes nothing there: it changes notes and records through Drydock's tools.
+- **The agents' home** (`~/.drydock/agent-home`): sandboxed agents run with `HOME` there. Their sign-ins, caches and temp files are theirs; the user's Keychain, `~/.ssh` and other sign-ins are out of reach because nothing of the user's home is readable. This closes the Keychain gap found on 18 Nov without `claude setup-token`.
+  - **Signing in** (Settings › Providers and secrets, `host/src/agent-signin.ts`): Drydock runs the CLI's own login there and shows the link it prints; the user opens it in their own browser. Claude Code's page shows a code, pasted back into Drydock and handed to the CLI (not kept). Codex gives a code to type on its page. Nothing is opened on the computer Drydock runs on, so it works the same from another machine.
+  - The scanner asks each CLI about its sign-in there too (`forAgents` on a CLI); either sign-in makes the agent available.
+- **The network (macOS).** The sandbox allows connections to this machine only. The way out is the daemon's proxy (`host/src/egress.ts`), which each session reaches with its own name and password and which lets through: where packages come from (npm, PyPI, GitHub, crates.io, Go, pub.dev, RubyGems), the agent's own provider, and the domains its workspace adds. A refused domain is said once in the session's transcript. https passes as a tunnel: the proxy sees the name, never the content.
+- **The network (Linux): not limited yet.** bubblewrap can only remove the network whole; limiting it to a list needs a bridge to the proxy (as Anthropic's sandbox-runtime does with socat). Sessions there are marked "sandboxed (files only)".
+- **When there can be no sandbox** (no bubblewrap, user namespaces refused, or the agent not signed in for agents): the session is refused, with the reason. The user can choose "run it, and say it is not sandboxed" or "off" (Settings › Providers and secrets; `sandbox` in `~/.drydock/config.json`; `DRYDOCK_SANDBOX` overrides it). Every session's record says `sandbox: on | partial | off`, shown on its page.
+- **Tried for real at every start:** a self-test (a write inside works; a hidden read, a write outside and a direct connection are refused), shown in Settings with "Try it again".
+- **Per workspace** (Workspace settings › How work gets done): more domains, and more folders agents may write (`workspaces.setSandbox`).
+- A session's MCP server is told the daemon's address (`DRYDOCK_MCP_URL`): it cannot read `~/.drydock/daemon.json` from inside.
+
+Checked:
+- macOS (`test/sandbox.test.ts`, a stand-in agent whose shell asks no permission, inside the real sandbox): it works in its workspace and commits; it cannot read the user's home (also not with a script it wrote), other workspaces, the library's data or Drydock's home; it cannot write outside, plant a git hook or change `.drydock`; a direct connection is refused, a domain not on the list is refused by the proxy and said in the transcript, an allowed one passes, and the proxy refuses a request without the session's password.
+- Linux (bubblewrap in a Debian container given user namespaces, 30 Nov 2026): the same policy held on 20 checks (workspace, worktree and library sessions). In a default Docker container bubblewrap does not start, and Drydock says why.
+- Real Claude Code 2.1.333 and its ACP adapter start inside the sandbox with the agents' home, and stop at "Not logged in".
+
+Still to do:
+- [ ] **A real agent, signed in for agents, doing work in the sandbox** (needs the user's sign-in): that Claude Code keeps its login in the agents' home when the Keychain is not there, stays signed in, and what else it needs opened (its own files, domains).
+- [ ] The same for Codex. Its own sandbox would be a sandbox inside ours, which macOS refuses: it may need its own switched off (`danger-full-access`) under Drydock's.
+- [ ] The network on Linux, through the proxy.
+- [ ] Bringing the user's Claude setup into the agents' home when they ask (global instructions, skills, chosen MCP servers and their domains). Until then sandboxed agents have Drydock's skills and tools, not the user's personal ones.
+- [ ] `.env` files inside a workspace are readable from a shell there (the app needs them); only the guard and Claude Code's deny rules keep them from file tools.
+- [ ] Windows: no sandbox; WSL2 or Docker.
 
 ## Phase C: the Docker install
 

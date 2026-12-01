@@ -221,7 +221,7 @@ export class Workspaces {
         behind: Number(attempt(repo, ['rev-list', '--count', `${sha}..${target}`]).out || 0),
         conflicts: files,
         last: { sha, subject, author, at },
-        changeset: cs ? { id: cs.id, title: cs.props.pr ? String(cs.props.title ?? name) : this.d.scopes().title(String(cs.props.scope)), status: String(cs.props.status), pr: !!cs.props.pr, worktree: typeof cs.props.worktree === 'string' ? cs.props.worktree : existsSync(join(this.d.store.lib.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-'))) ? join(this.d.store.lib.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-')) : null } : null,
+        changeset: cs ? { id: cs.id, title: cs.props.pr ? String(cs.props.title ?? name) : this.d.scopes().title(String(cs.props.scope)), status: String(cs.props.status), pr: !!cs.props.pr, version: Number(cs.props.version ?? 0), items: ((cs.props.items as unknown[] | undefined) ?? []).length, worker: cs.props.worker ? String(this.d.store.index.get('agent_profiles', String(cs.props.worker))?.props.name ?? '') || null : null, worktree: typeof cs.props.worktree === 'string' ? cs.props.worktree : existsSync(join(this.d.store.lib.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-'))) ? join(this.d.store.lib.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-')) : null } : null,
       });
     }
     for (const l of lines(['log', target, '-n', '40', `--format=%H${SEP}%s${SEP}%an${SEP}%aI${SEP}%(trailers:key=Drydock-Card,valueonly,separator=)${SEP}%(trailers:key=Drydock-PR,valueonly,separator=)`])) {
@@ -293,6 +293,20 @@ export class Workspaces {
   setAuto(id: string, on: boolean): Entity {
     const w = this.get(id);
     return this.d.store.write('workspaces', w.id, { ...w.props, auto: on }, w.body ?? null, { kind: 'user' });
+  }
+
+  /** What the sandbox adds for this workspace's agents: domains they may reach, and folders outside it they may write. */
+  setSandbox(id: string, domains: string[], folders: string[]): Entity {
+    const w = this.get(id);
+    const names = [...new Set(domains.map((x) => x.trim().toLowerCase()).filter(Boolean))];
+    const bad = names.find((x) => !/^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(x));
+    if (bad) throw new WorkspaceError(`${bad} is not a domain (use example.com, or *.example.com for every name under it)`);
+    const dirs = [...new Set(folders.map((f) => f.trim()).filter(Boolean).map(expand))];
+    for (const dir of dirs) {
+      if (dir === '/' || dir === resolve(homedir())) throw new WorkspaceError('a folder of its own, not / or your home folder');
+      if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new WorkspaceError(`${dir} is not a folder on the computer Drydock runs on`);
+    }
+    return this.d.store.write('workspaces', w.id, { ...w.props, sandboxDomains: names, sandboxFolders: dirs }, w.body ?? null, { kind: 'user' });
   }
 
   /** The commands the command guard lets run here without asking (each a command's start). */

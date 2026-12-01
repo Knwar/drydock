@@ -160,6 +160,21 @@ const HOME_TOOLS: Tool[] = [
     description: 'Show a card in your scope: a widget with a plain-text summary. kind "text" with data {title, body} for a highlighted note; kind "workspace" with data {workspace: its id} for a workspace, live; a package’s kind (see catalog) with its data.',
     inputSchema: object({ kind: str('the card kind'), package: str('the package that draws it; leave out for the core’s kinds'), data: anyObject('the card’s data'), summary: str('what it says in plain words'), follows: str('a record it follows live, as collection/id') }, ['kind', 'summary']),
   },
+  {
+    name: 'ask_user',
+    description: 'Ask the user what only they can decide, on a card with a button per answer and a box for their own words: one or more questions (a few at most), each with the answers to pick from when there are sensible ones. Use it instead of asking in prose whenever you need a decision or a fact from them. Their answers come back to you as their next message, so end your turn after asking, with one short line (do not repeat the questions).',
+    inputSchema: object(
+      {
+        questions: {
+          type: 'array',
+          description: 'one to six questions',
+          items: { type: 'object', properties: { question: str('the question, one sentence'), options: { type: 'array', items: { type: 'string' }, description: 'the answers to pick from (up to 8, short); leave out for an open question' }, multiple: { type: 'boolean', description: 'true: several answers can apply' } }, required: ['question'] },
+        },
+        summary: str('optional: the card in plain words'),
+      },
+      ['questions'],
+    ),
+  },
   { name: 'catalog', description: 'What exists: the packages (their tools and card kinds) and the agents (their roles, engines and skills).', inputSchema: object({}) },
   { name: 'read_brief', description: 'The Brief of the workspace you work in (or of the one named): what it is for, who it is for, what is decided and what is open. Read it before designing or planning its work.', inputSchema: object({ workspace: str('optional: a workspace id') }) },
   { name: 'report_of', description: 'A session’s report: headline (one line), summary (its last answer and what it did) or full (the transcript). Ask for more only when you need it.', inputSchema: object({ session: str('the session id'), depth: str('headline, summary or full') }, ['session']) },
@@ -278,6 +293,8 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
             return ok(await api.call('home.post', { text: String(args.text ?? ''), line: Boolean(args.line) }));
           case 'show_card':
             return ok(await api.call('home.showCard', { kind: String(args.kind), package: args.package ? String(args.package) : null, data: args.data ?? {}, summary: String(args.summary ?? ''), ...(args.follows ? { follows: String(args.follows) } : {}) }));
+          case 'ask_user':
+            return ok(await api.call('home.ask', { questions: Array.isArray(args.questions) ? args.questions : [], ...(args.summary ? { summary: String(args.summary) } : {}) }));
           case 'catalog':
             return ok(await api.call('home.catalog'));
           case 'read_brief':

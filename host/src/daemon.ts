@@ -5,7 +5,12 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spacesOf, type Services } from './api.js';
-import { Agents } from './agents.js';
+import { Agents, agentHomeOf } from './agents.js';
+import { Egress } from './egress.js';
+import { sandboxHere, sandboxMode, selfTest } from './sandbox.js';
+import { AgentSignIn } from './agent-signin.js';
+import { DEFAULT_DOMAINS } from './egress.js';
+import type { SandboxStatus } from '@drydock/sdk';
 import { Auth } from './auth.js';
 import { CliScanner } from './clis.js';
 import { Dispatcher } from './dispatcher.js';
@@ -73,7 +78,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const auth = new Auth(drydockHome(env), env);
   const secrets = new Secrets(drydockHome(env), env);
   const providers = new Providers(drydockHome(env), secrets);
-  const clis = new CliScanner(drydockHome(env), env);
+  const clis = new CliScanner(drydockHome(env), env, undefined, agentHomeOf(drydockHome(env)));
+  const egress = new Egress();
   const index = new Index(lib.index);
   const store = new Store(lib, index);
   let url = '';
@@ -102,6 +108,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     getDefault: () => readConfig(env).defaultAgent ?? null,
     home: drydockHome(env),
     env,
+    sandbox: () => sandboxMode(env, readConfig(env).sandbox),
+    egress,
+    keep: () => [readConfig(env).projects, ...store.index.list('workspaces', 1000, 0).map((w) => w.props.folder)].filter((f): f is string => typeof f === 'string' && f.length > 0),
+    url: () => `http://127.0.0.1:${port}`,
     kick,
     log,
     profile: (id, fresh) => profiles.forRun(id, fresh),
@@ -115,7 +125,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         return null;
       }
       const w = ref ? store.index.get('workspaces', ref.slice('workspaces/'.length)) : null;
-      return w ? { id: w.id, auto: w.props.auto === true, allow: Array.isArray(w.props.guardAllow) ? w.props.guardAllow.map(String) : [] } : null;
+      const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+      return w ? { id: w.id, auto: w.props.auto === true, allow: list(w.props.guardAllow), domains: list(w.props.sandboxDomains), folders: list(w.props.sandboxFolders) } : null;
     },
   });
   const profiles: Profiles = new Profiles({ store, agents: () => agents, skills: () => skills, log, onProposed: (id) => home.proposed(id) });
@@ -173,7 +184,26 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const net = new Net({ secret: keyFor, domains: (pkg) => packages.active(pkg)?.manifest.capabilities.domains ?? [] });
   let port = 0;
   const previews = new Previews(() => ({ daemon: port, web: opts.webPort }), log);
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), startedAt: Date.now(), kick };
+  const signIn = new AgentSignIn({ agentHome: () => agents.agentHome(), env, clis: () => clis.list().clis, rescan: () => clis.scan(), log });
+  // the sandbox on this machine, and the last time its wall was tried for real
+  let lastTest: SandboxStatus['test'] = null;
+  const sandbox = {
+    status(): SandboxStatus {
+      const here = sandboxHere(env);
+      return { mode: sandboxMode(env, readConfig(env).sandbox), fixed: env.DRYDOCK_SANDBOX !== undefined, kind: here.kind, reason: here.kind ? null : here.reason, network: here.kind === 'seatbelt', test: lastTest, domains: DEFAULT_DOMAINS };
+    },
+    setMode(mode: SandboxStatus['mode']): SandboxStatus {
+      writeConfig({ sandbox: mode }, env);
+      log('sandbox mode', { mode });
+      return sandbox.status();
+    },
+    async test(): Promise<SandboxStatus> {
+      const here = sandboxHere(env);
+      if (here.kind) lastTest = { ...(await selfTest(here, join(agents.agentHome(), 'tmp', 'self-test'))), at: new Date().toISOString() };
+      return sandbox.status();
+    },
+  };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();
@@ -194,6 +224,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   keeper.unref();
 
   const server = new ApiServer(auth, services, join(lib.data, 'log'), log, opts.webPort);
+  await egress.start();
   port = await server.listen(opts.port ?? readConfig(env).port ?? DEFAULT_PORT);
   url = `http://127.0.0.1:${port}`;
   writeFileSync(runFile(env), JSON.stringify({ pid: process.pid, port, url, library: lib.root, startedAt: new Date().toISOString() }, null, 2) + '\n');
@@ -231,6 +262,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     void skills.scan().catch((e) => log('skills scan failed', { error: String(e) }));
   };
   scanClis();
+  // the wall, tried for real at every start: what Settings shows is what was seen to hold
+  if (sandboxMode(env, readConfig(env).sandbox) !== 'off') void sandbox.test().catch((e) => log('sandbox self-test failed', { error: String(e) }));
   const rescan = setInterval(scanClis, CLI_SCAN_MS);
   log('daemon started', { url, library: lib.root, caughtUp, packages: packages.list().length });
 
@@ -250,6 +283,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         clearInterval(keeper);
         backup.stop();
         agents.stopAll();
+        egress.stop();
+        signIn.stop();
         await processes.stopAll();
         passwords.lock();
         watcher?.stop();

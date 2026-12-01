@@ -334,6 +334,33 @@ describe('pull requests you start, and the Code tab', () => {
   });
 });
 
+describe('a card finished with nothing submitted', () => {
+  it('its change set goes, with its worktree and empty branch; one on a card still in progress stays', async () => {
+    const done = await cardIn('Talk to the supplier');
+    const going = await cardIn('Price list');
+    const gone = await cardIn('Old idea');
+    for (const c of [done, going, gone]) {
+      await d.client.call('scopes.assign', { scope: `cards/${c}`, profile: ids.Dev, role: 'worker' });
+      await d.client.call('scopes.say', { scope: `cards/${c}`, to: ids.Dev, text: 'Look around' });
+    }
+    await idle();
+    for (const c of [done, going, gone]) assert.deepEqual([(await setOf(c))?.props.status, (await setOf(c))?.props.version], ['open', 0], 'a run on a card opens its change set');
+    const code = await d.client.call('workspaces.code', { id: project });
+    const placeholder = code.branches.find((b) => b.name === `drydock/cards-${going}`)?.changeset;
+    assert.deepEqual([placeholder?.version, placeholder?.items, placeholder?.worker], [0, 0, 'Dev'], 'Code says nothing was submitted yet, and who works on it');
+    const c = (await d.client.call('entities.get', { collection: 'cards', id: done }))!;
+    await d.client.call('entities.save', { collection: 'cards', id: done, props: { ...c.props, lane: 'done' } });
+    await d.client.call('entities.delete', { collection: 'cards', id: gone });
+    await until(async () => (!(await setOf(done)) && !(await setOf(gone)) ? true : null), 10_000, 'the finished cards’ change sets gone');
+    for (const x of [done, gone]) {
+      assert.equal(git('branch', '--list', `drydock/cards-${x}`), '', 'its branch had no commits of its own: it goes');
+      assert.ok(!git('worktree', 'list').includes(`cards-${x}`), 'its worktree goes');
+    }
+    assert.equal((await setOf(going))?.props.status, 'open', 'a card in progress keeps its change set');
+    assert.ok(git('branch', '--list', `drydock/cards-${going}`));
+  });
+});
+
 describe('notes', () => {
   let card: string;
 

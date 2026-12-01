@@ -178,6 +178,7 @@ export function SessionView({ id }: { id: string }) {
         <span>{String(s.props.label)}</span>
         <span className="mono">{String(s.props.cwd)}</span>
         {s.props.worktree ? <span className="mono">branch {String(s.props.worktree)}</span> : null}
+        {s.props.sandbox === 'on' ? <span className="pill g" title="The operating system keeps this agent to its folder and its workspace's domains">sandboxed</span> : s.props.sandbox === 'partial' ? <span className="pill a" title={String(s.props.sandboxNote ?? '')}>sandboxed (files only)</span> : s.props.sandbox === 'off' ? <span className="pill r" title={String(s.props.sandboxNote ?? '')}>not sandboxed</span> : null}
         {typeof s.props.contextTokens === 'number' && <span>{s.props.contextTokens.toLocaleString()} tokens in context</span>}
         {Number(s.props.contextChars) > 0 && <span title={(s.props.contextSources as string[] | undefined)?.join(', ')}>{Number(s.props.contextChars).toLocaleString()} characters of context from packages</span>}
         {s.props.fresh === true && <span title="It ran with its soul and skill, without its memory and learnings">fresh</span>}

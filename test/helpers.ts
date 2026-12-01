@@ -27,7 +27,7 @@ export class Sandbox {
   readonly dir = realpathSync(mkdtempSync(join(tmpdir(), 'drydock-it-')));
   readonly home = join(this.dir, 'home');
   readonly library = join(this.dir, 'lib');
-  readonly env = { ...process.env, DRYDOCK_HOME: this.home, DRYDOCK_TOKEN: TOKEN, DRYDOCK_SECRETS_KEY: 'ab'.repeat(32), DRYDOCK_CLI_PATH: join(this.dir, 'bin'), HOME: join(this.dir, 'user') };
+  readonly env = { ...process.env, DRYDOCK_HOME: this.home, DRYDOCK_TOKEN: TOKEN, DRYDOCK_SECRETS_KEY: 'ab'.repeat(32), DRYDOCK_CLI_PATH: join(this.dir, 'bin'), HOME: join(this.dir, 'user'), DRYDOCK_SANDBOX: 'off' };
 
   /** Copy a package from test-packages/ (or `from`, a folder under the repo such as packages/deploy) into the library and enable it. */
   install(name: string, from = join('test-packages', name)): void {

@@ -17,6 +17,9 @@ const BASE: Record<Exclude<ProviderKind, 'compatible'>, string> = {
   openrouter: 'https://openrouter.ai/api/v1',
 };
 
+/** OpenRouter's API root, without /v1: it speaks OpenAI's API there and Anthropic's too, which is how each engine is pointed at it. DRYDOCK_OPENROUTER_URL replaces it (tests). */
+export const openrouterBase = (env: NodeJS.ProcessEnv) => (env.DRYDOCK_OPENROUTER_URL ?? 'https://openrouter.ai/api').replace(/\/+$/, '');
+
 export class ProviderError extends Error {}
 
 export const keyName = (profile: string) => `provider:${profile}`;
@@ -26,7 +29,7 @@ export const vendorOf = (p: Pick<ProviderProfile, 'kind' | 'baseUrl'>) => (p.kin
 
 /** Separate providers: API-key profiles by vendor, plus each signed-in agent CLI's vendor (a Claude subscription through Claude Code is anthropic). */
 export function policyOf(profiles: ProviderProfile[], clis: CliAgent[] = []): ProviderPolicy {
-  const providers = [...new Set([...profiles.map(vendorOf), ...clis.filter((c) => c.signedIn).map((c) => c.vendor)])].sort();
+  const providers = [...new Set([...profiles.map(vendorOf), ...clis.filter((c) => c.signedIn || c.forAgents?.signedIn).map((c) => c.vendor)])].sort();
   return { providers, needed: PROVIDERS_NEEDED, automated: providers.length >= PROVIDERS_NEEDED };
 }
 
@@ -52,7 +55,7 @@ export class Providers {
     writeFileSync(this.file, JSON.stringify(profiles, null, 2) + '\n', { mode: 0o600 });
   }
 
-  save(input: { name: string; kind: ProviderKind; baseUrl: string | null; key?: string }, now = new Date()): ProviderProfile {
+  save(input: { name: string; kind: ProviderKind; baseUrl: string | null; key?: string; model?: string | null }, now = new Date()): ProviderProfile {
     const before = this.get(input.name);
     if (input.kind === 'compatible' && !input.baseUrl) throw new ProviderError('a compatible provider needs its URL, e.g. http://127.0.0.1:11434/v1');
     if (input.kind !== 'compatible' && input.baseUrl) throw new ProviderError(`${input.kind} has a fixed URL; a URL is for compatible providers only`);
@@ -66,6 +69,7 @@ export class Providers {
       baseUrl: input.baseUrl,
       keyHint: input.key !== undefined ? input.key.slice(-4) : hasKey ? (before?.keyHint ?? null) : null,
       createdAt: before?.createdAt ?? now.toISOString(),
+      ...(input.kind === 'openrouter' ? { model: input.model === undefined ? (before?.model ?? null) : input.model?.trim() || null } : {}),
     };
     this.write([...this.list().filter((p) => p.name !== input.name), profile].sort((a, b) => a.name.localeCompare(b.name)));
     return profile;

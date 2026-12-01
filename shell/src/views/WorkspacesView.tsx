@@ -16,12 +16,11 @@ import { FeedFilter, LiveReplies, isDecision, useLiveRuns } from '../components/
 import { go, href } from '../lib/router';
 import { clientFor, inSlot, useUi, type Item, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
-import { ChevronDown, ChevronRight, Code2, Gauge, Inbox, Users, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban, Rocket } from 'lucide-react';
+import { ChevronDown, ChevronRight, Code2, Gauge, FileText, FolderTree, LayoutGrid, Lightbulb, ListChecks, MessageSquare, ScrollText, Settings, SquareKanban, Rocket } from 'lucide-react';
 import { fill } from '../lib/template';
 import { CodeSettings, WorkspaceCode } from './WorkspaceCode';
 import { useWorkspaceSource } from './WorkspaceStart';
 import { WorkspaceOverview } from './WorkspaceOverview';
-import { WorkspaceInbox } from './WorkspaceInbox';
 import { WorkspaceDocs } from './WorkspaceDocs';
 import { Workbench } from './WorkspaceWorkbench';
 
@@ -37,8 +36,8 @@ export function lastWorkspace(): string | null {
   }
 }
 
-/** Where a workspace's places sit: its core ones, then what packages add, then its settings. */
-const CORE: Record<string, string> = { overview: 'Overview', inbox: 'Inbox', chat: 'Chat', 'board.board': 'Board', docs: 'Docs', code: 'Code', team: 'Team' };
+/** A workspace's five places, in order; then what packages add. Its settings are the gear beside its name. */
+const CORE: Record<string, string> = { overview: 'Overview', chat: 'Chat', 'board.board': 'Board', code: 'Code', docs: 'Docs' };
 /** The place a package's page names (its manifest's place) as the key of that place. */
 const PLACE_KEY: Record<string, string> = { board: 'board.board', docs: 'docs', code: 'code' };
 /** Where Plan's and Tech spec's pages go in their versions from before manifests named a place (until they are upgraded). */
@@ -83,6 +82,7 @@ export function WorkspacesTree({ route }: { route: string[] }) {
             <div className={`ws-node${w.id === inRoute ? ' here' : ''}`}>
               <button className="ws-caret" aria-expanded={open} aria-label={`${open ? 'Fold' : 'Open'} ${name}`} onClick={() => setToggled((t) => ({ ...t, [w.id]: !open }))}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>
               <a href={href('workspaces', w.id)}>{name}</a>
+              <a className={`ws-gear${route[2] === 'settings' && w.id === inRoute ? ' on' : ''}`} href={href('workspaces', w.id, 'settings')} title={`${name}: settings`} aria-label={`${name}: settings`}><Settings size={13} aria-hidden /></a>
               <span className={`ws-phase ${w.props.phase === 'active' ? 'g' : 'a'}`}>{(PHASE[String(w.props.phase ?? 'kickoff')] ?? PHASE.kickoff)[0]}</span>
             </div>
             {open && <div className="ws-sub"><WorkspacePlaces ws={w} section={w.id === inRoute ? (route[2] ?? 'overview') : null} /></div>}
@@ -98,14 +98,18 @@ function WorkspacePlaces({ ws, section }: { ws: Entity; section: string | null }
   const sections = useWorkspaceSections(ws.id);
   const activity = useQuery(() => api.call('workspaces.activity', { id: ws.id }), [ws.id], ['sessions', 'posts', 'cards', 'changesets', 'specs', 'workspaces']);
   const cards = useQuery(() => api.call('entities.query', { collection: 'cards', where: { workspace: ws.id }, limit: 1000 }).catch(() => [] as Entity[]), [ws.id], ['cards']);
+  const unread = useUnread(ws.id, section === 'chat');
   const working = activity.data?.working.length ?? 0;
-  const forYou = activity.data?.items.filter((i) => i.waiting === 'you').length ?? 0;
+  const forYou = activity.data?.items.filter((i) => i.waiting === 'you') ?? [];
+  const reviews = forYou.filter((i) => i.href?.startsWith('pr/')).length;
   const done = (cards.data ?? []).filter((c) => c.props.lane === 'done').length;
   const review = (cards.data ?? []).filter((c) => c.props.lane === 'in_review').length;
+  // what waits on you: everything on Overview; posts you have not seen on Chat; reviews on Code
+  const badge: Record<string, [number, string]> = { overview: [forYou.length, 'Waiting on you'], chat: [unread, 'New since you last opened it'], code: [reviews, 'Reviews waiting on you'] };
   const note: Record<string, ReactNode> = {
     chat: working ? <><span className="dot-live" aria-hidden /> {working} working</> : null,
     'board.board': cards.data?.length ? `${done}/${cards.data.length}` : null,
-    code: review ? `${review} in review` : null,
+    code: review && !reviews ? `${review} in review` : null,
   };
   const tabs = inSlot(ui.data, 'workspace.tabs');
   const { viewOf } = placesOf(tabs);
@@ -120,8 +124,8 @@ function WorkspacePlaces({ ws, section }: { ws: Entity; section: string | null }
     return (
       <a key={key} href={href('workspaces', ws.id, ...(key === 'overview' ? [] : [key]))} className={lit === key ? 'on' : undefined} aria-current={lit === key ? 'page' : undefined}>
         <Icon size={15} aria-hidden /> <span className="place-label">{label}</span>
-        {key === 'inbox' && forYou > 0 && <span className="pill a place-note" title="Waiting on you">{forYou}</span>}
         {note[key] && <span className="muted place-note">{note[key]}</span>}
+        {badge[key]?.[0] > 0 && <span className="pill a place-note" title={badge[key][1]}>{badge[key][0]}</span>}
       </a>
     );
   };
@@ -137,12 +141,37 @@ function WorkspacePlaces({ ws, section }: { ws: Entity; section: string | null }
           {more.map((t) => place(t.key, t.label))}
         </section>
       )}
-      <section className="places">{place('settings', 'Workspace settings')}</section>
     </>
   );
 }
 
-const SECTION_ICON: Record<string, typeof LayoutGrid> = { overview: Gauge, inbox: Inbox, team: Users, docs: FileText, chat: MessageSquare, brief: FileText, files: FolderTree, code: Code2, 'board.board': SquareKanban, 'plan.plan': ListChecks, 'techspec.specs': ScrollText, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb, 'deploy.deploy': Rocket };
+/** How many posts in a workspace's chat came since you last opened it (kept in this browser); opening it reads them. */
+function useUnread(wsId: string, reading: boolean): number {
+  const posts = useQuery(() => api.call('home.feed', { scope: `workspaces/${wsId}`, limit: 100 }).catch(() => []), [wsId], ['posts']).data ?? [];
+  const key = `drydock.chat.seen.${wsId}`;
+  const read = () => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  };
+  const [seen, setSeen] = useState(read);
+  const latest = posts.at(-1)?.at ?? '';
+  useEffect(() => {
+    // the first time (or while reading it), what is there counts as seen
+    if (!latest || (!reading && seen !== null) || latest <= (seen ?? '')) return;
+    try {
+      localStorage.setItem(key, latest);
+    } catch {
+      /* a convenience only */
+    }
+    setSeen(latest);
+  }, [reading, latest, seen, key]);
+  return reading ? 0 : posts.filter((p) => p.author !== 'user' && p.at > (seen ?? latest)).length;
+}
+
+const SECTION_ICON: Record<string, typeof LayoutGrid> = { overview: Gauge, docs: FileText, chat: MessageSquare, brief: FileText, files: FolderTree, code: Code2, 'board.board': SquareKanban, 'plan.plan': ListChecks, 'techspec.specs': ScrollText, settings: Settings, 'ideaboard.workspace-ideas': Lightbulb, 'deploy.deploy': Rocket };
 
 export function WorkspaceList() {
   const all = useQuery(() => api.call('entities.list', { collection: 'workspaces', limit: 500 }), [], ['workspaces']);
@@ -418,12 +447,10 @@ export function useWorkspaceSections(wsId: string): { key: string; label: string
   const shown = placed.filter((p) => !p.list || (counts.data?.[listed.indexOf(p)] ?? 0) > 0);
   return [
     { key: 'overview', label: 'Overview' },
-    { key: 'inbox', label: 'Inbox' },
     { key: 'chat', label: 'Chat' },
     { key: 'docs', label: 'Docs' },
     { key: 'code', label: 'Code' },
     ...shown.map((p) => ({ key: `${p.package}.${p.id}`, label: p.label ?? p.id })),
-    { key: 'team', label: 'Team' },
     { key: 'settings', label: 'Settings' },
   ];
 }
@@ -432,12 +459,13 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
   const w = useQuery(() => api.call('entities.get', { collection: 'workspaces', id }), [id], ['workspaces']);
   const ui = useUi();
   const listedSections = useWorkspaceSections(id);
-  // the old Files address opens Code, with the file
+  // old addresses: Files opens Code, with the file; the Brief opens in Docs; the Inbox and Team are on Overview (an Inbox item opens there)
   useEffect(() => {
     if (tab === 'files') go('workspaces', id, 'code', ...(open ? [`f:${open}`] : []));
     if (tab === 'brief') go('workspaces', id, 'docs', 'brief');
+    if (tab === 'inbox' || tab === 'team') go('workspaces', id, ...(tab === 'inbox' && open ? ['overview', open] : []));
   }, [tab, open, id]);
-  if (tab === 'files' || tab === 'brief') return null;
+  if (tab === 'files' || tab === 'brief' || tab === 'inbox' || tab === 'team') return null;
   if (w.error) return <div className="page error">{w.error}</div>;
   if (w.data === null) return <div className="page muted">There is no such workspace.</div>;
   if (!w.data) return <div className="page muted">Loading…</div>;
@@ -455,8 +483,9 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
       <div className="row" style={{ gap: 10 }}>
         <h1 style={{ margin: 0, fontSize: 20 }}>
           <a href={href('workspaces', id)} style={{ color: 'inherit', textDecoration: 'none' }}>{String(ws.props.name)}</a>
-          {current.key !== 'overview' && <span className="ws-crumb"> / {viewOf[current.key] ? CORE[viewOf[current.key]] ?? current.label : current.label}</span>}
+          {current.key !== 'overview' && <span className="ws-crumb"> / {viewOf[current.key] ? CORE[viewOf[current.key]] ?? current.label : current.key === 'settings' ? 'Workspace settings' : current.label}</span>}
         </h1>
+        <a className={`btn quiet ws-head-gear${current.key === 'settings' ? ' on' : ''}`} href={href('workspaces', id, 'settings')} title="Workspace settings" aria-label="Workspace settings"><Settings size={15} aria-hidden /></a>
         <span className={`pill ${ws.props.phase === 'active' ? 'g' : 'a'}`} title={phase[1]}>{phase[0]}</span>
         {ws.props.status !== 'active' && <span className="muted">{String(ws.props.status)}</span>}
         <AutoSwitch ws={ws} />
@@ -466,10 +495,8 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
   );
   const slotted = placed.find((p) => `${p.package}.${p.id}` === current.key);
   let body: ReactNode = null;
-  if (current.key === 'overview') body = <WorkspaceOverview ws={ws} />;
-  else if (current.key === 'inbox') body = <WorkspaceInbox ws={ws} pick={open} />;
+  if (current.key === 'overview') body = <WorkspaceOverview ws={ws} pick={open} />;
   else if (current.key === 'docs') body = <WorkspaceDocs ws={ws} pick={open} />;
-  else if (current.key === 'team') body = <TeamView ws={ws} />;
   else if (current.key === 'code') body = <WorkspaceCode id={id} open={open} />;
   else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
   // a place with more than one view (Board and its Roadmap): switch between them above it
@@ -485,7 +512,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
     );
   }
   else if (current.key === 'settings') body = <WorkspaceSettings ws={ws} />;
-  return <WorkspaceFrame ws={ws} header={header} body={body} flush={['code', 'overview', 'inbox', 'docs'].includes(current.key)} open={current.key === 'chat' ? open : undefined} />;
+  return <WorkspaceFrame ws={ws} header={header} body={body} flush={['code', 'overview', 'docs'].includes(current.key)} open={current.key === 'chat' ? open : undefined} />;
 }
 
 function WorkspaceSettings({ ws }: { ws: Entity }) {
@@ -539,6 +566,7 @@ function WorkspaceSettings({ ws }: { ws: Entity }) {
       body: (
         <>
           <GuardSettings ws={ws} />
+          <SandboxSettings ws={ws} />
           {placed.filter((p) => !codeFrom(p)).map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={{ workspace: ws.id }} />)}
         </>
       ),
@@ -689,89 +717,33 @@ function GuardSettings({ ws }: { ws: Entity }) {
   );
 }
 
-/** A workspace's team: who is on it and whom each reports to, the verticals' own teams, members proposed, the verticals, and where it lives. */
-function TeamView({ ws }: { ws: Entity }) {
-  const state = useQuery(() => api.call('workspaces.state', { id: ws.id }), [ws.id, String(ws.props.phase)], ['workspaces', 'agent_profiles']).data;
-  const team = useQuery(() => api.call('scopes.get', { scope: `workspaces/${ws.id}` }), [ws.id], ['assignments', 'agent_profiles']).data;
-  // team proposals can be further back than the chat has loaded
-  const recent = useQuery(() => api.call('home.feed', { scope: `workspaces/${ws.id}`, limit: 200 }), [ws.id], ['posts']);
-  const posts = recent.data ?? [];
-  const phase = PHASE[state?.phase ?? 'kickoff'];
-  const [vertical, setVertical] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const brief = state?.brief.trim() ?? '';
-  const words = brief ? brief.split(/\s+/).length : 0;
-  const proposed = posts.filter((p) => p.card?.kind === 'team' && (p.card.data as { members: { status: string }[] }).members.some((m) => m.status === 'proposed'));
-  const verticals = state?.verticals ?? [];
-  const setV = (list: string[]) => api.call('workspaces.setVerticals', { id: ws.id, verticals: list }).then(() => setError(null), (e) => setError(message(e)));
+/** In Workspace settings: what the sandbox adds for this workspace's agents (domains they may reach, folders outside it they may write). */
+function SandboxSettings({ ws }: { ws: Entity }) {
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+  const lines = (t: string) => t.split('\n').map((l) => l.trim()).filter(Boolean);
+  const [domains, setDomains] = useState(list(ws.props.sandboxDomains).join('\n'));
+  const [folders, setFolders] = useState(list(ws.props.sandboxFolders).join('\n'));
+  const [note, setNote] = useState<string | null>(null);
+  const usual = useQuery(() => api.call('sandbox.status'), []).data;
+  const changed = lines(domains).join('\n') !== list(ws.props.sandboxDomains).join('\n') || lines(folders).join('\n') !== list(ws.props.sandboxFolders).join('\n');
+  const save = () => api.call('workspaces.setSandbox', { id: ws.id, domains: lines(domains), folders: lines(folders) }).then(() => setNote('Saved. It applies to agents started from now on.'), (e) => setNote(message(e)));
   return (
-    <div className="team-page">
-      <section>
-        <div className="row hm-rail-h"><b>Phase</b><span className={`pill ${state?.phase === 'active' ? 'g' : 'a'}`}>{phase[0]}</span></div>
-        <div className="card hm-rail-card stack" style={{ gap: 6, fontSize: 13 }}>
-          <div className="muted">{phase[1]}</div>
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <a href={href('workspaces', ws.id, 'brief')}>{words ? `The Brief · ${words} words` : 'No Brief yet'}</a>
-            {state && state.phase !== 'active' && words > 0 && <button className="btn primary" onClick={() => api.call('workspaces.approveBrief', { id: ws.id }).catch((e) => setError(message(e)))}>Approve</button>}
-          </div>
-        </div>
-      </section>
-      <section>
-        <div className="row hm-rail-h"><b>Team</b><span className="muted">{team?.assignments.length ?? 0}</span></div>
-        <div className="card hm-rail-card">
-          {team?.assignments.length === 0 && <div className="muted">Nobody yet.</div>}
-          {team?.assignments.map((a) => (
-            <div key={a.id} className="hm-rail-item" style={{ flexDirection: 'column', gap: 2 }}>
-              <div className="row" style={{ gap: 6 }}><b>{a.name}</b><span className="pill">{a.role === 'lead' ? 'PM' : a.role}</span></div>
-              <span className="muted" style={{ fontSize: 12 }}>reports to {a.reportsTo}</span>
-              {a.headline && <span style={{ fontSize: 12 }}>{a.headline}</span>}
-            </div>
-          ))}
-          {state?.teams.map((t) => <VerticalTeam key={t.id} id={t.id} name={t.name} />)}
-          {proposed.map((p) => <a key={p.id} className="hm-rail-item" href={href('workspaces', ws.id, 'chat', p.id)}><span className="pill a">proposed</span>{(p.card!.data as { members: { status: string }[] }).members.filter((m) => m.status === 'proposed').length} members wait for you</a>)}
-        </div>
-      </section>
-      <section>
-        <div className="row hm-rail-h"><b>Verticals</b><span className="muted">{verticals.length}</span></div>
-        <div className="card hm-rail-card stack" style={{ gap: 8 }}>
-          {verticals.length === 0 && <div className="muted" style={{ fontSize: 13 }}>None yet. Each card on the board can belong to one.</div>}
-          {verticals.length > 0 && (
-            <div className="row" style={{ gap: 4 }}>
-              {verticals.map((v) => <span key={v} className="pill">{v} <button className="hm-x" aria-label={`Remove ${v}`} onClick={() => setV(verticals.filter((x) => x !== v))}>✕</button></span>)}
-            </div>
-          )}
-          <form className="row" onSubmit={(e) => (e.preventDefault(), vertical.trim() && setV([...verticals, vertical.trim()]).then(() => setVertical('')))}>
-            <label htmlFor="ws-v" className="sr-only">New vertical</label>
-            <input id="ws-v" className="input" style={{ flex: 1 }} placeholder="Add a vertical" value={vertical} onChange={(e) => setVertical(e.target.value)} />
-            <button className="btn" disabled={!vertical.trim()}>Add</button>
-          </form>
-        </div>
-      </section>
-      <section>
-        <div className="row hm-rail-h"><b>Folder</b></div>
-        <div className="card hm-rail-card" style={{ fontSize: 12 }}>
-          {ws.props.folder ? <span className="mono" style={{ wordBreak: 'break-all' }}>{String(ws.props.folder)}</span> : <span className="muted">None yet.</span>} <a href={href('workspaces', ws.id, 'settings')}>Settings</a>
-        </div>
-      </section>
-      {error && <div className="error">{error}</div>}
-    </div>
-  );
-}
-
-/** A vertical's own team, under the PM: its lead and members. */
-function VerticalTeam({ id, name }: { id: string; name: string }) {
-  const t = useQuery(() => api.call('scopes.get', { scope: `teams/${id}` }), [id], ['assignments', 'agent_profiles']).data;
-  return (
-    <div className="hm-rail-item" style={{ flexDirection: 'column', gap: 4 }}>
-      <b style={{ fontSize: 12, textTransform: 'uppercase', letterSpacing: '.04em', color: 'var(--muted)' }}>{name}</b>
-      {t?.assignments.length === 0 && <span className="muted">Nobody yet.</span>}
-      {t?.assignments.map((a) => (
-        <div key={a.id} className="stack" style={{ gap: 0, paddingLeft: 8, borderLeft: '2px solid var(--border)' }}>
-          <span className="row" style={{ gap: 6 }}><b>{a.name}</b><span className="pill">{a.role === 'lead' ? 'team lead' : a.role}</span></span>
-          <span className="muted" style={{ fontSize: 12 }}>reports to {a.reportsTo}</span>
-        </div>
-      ))}
-    </div>
+    <section className="card stack">
+      <b>The sandbox</b>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        Agents here are kept to this workspace's folder by the operating system: they cannot read your other files or other workspaces, and write nowhere else.
+        {usual?.network ? <> They reach their own model provider and where packages come from ({usual.domains.filter((d) => !d.startsWith('*.')).slice(0, 4).join(', ')}, …), and nothing else unless you add it.</> : usual ? <> On this system the sandbox does not limit the network.</> : null}
+      </p>
+      <label className="stack" style={{ gap: 4 }}>
+        <span className="muted">More domains agents here may reach, one per line (api.example.com, or *.example.com for every name under it).</span>
+        <textarea className="input mono" rows={3} value={domains} placeholder={'api.stripe.com\n*.supabase.co'} onChange={(e) => (setDomains(e.target.value), setNote(null))} />
+      </label>
+      <label className="stack" style={{ gap: 4 }}>
+        <span className="muted">Folders outside this workspace that agents here may also write, one per line (on the computer Drydock runs on).</span>
+        <textarea className="input mono" rows={2} value={folders} placeholder={'~/Library/Caches/my-build-cache'} onChange={(e) => (setFolders(e.target.value), setNote(null))} />
+      </label>
+      <div className="row"><button className="btn primary" disabled={!changed} onClick={save}>Save</button>{note && <span className="muted">{note}</span>}</div>
+    </section>
   );
 }
 
