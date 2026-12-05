@@ -1,8 +1,10 @@
 // The shell: one sidebar, one view at a time, and the command palette. On a
 // narrow screen (a phone) the sidebar is a drawer behind a top bar. It holds
-// no state of its own; everything it shows comes from the daemon's API.
+// no state of its own; everything it shows comes from the daemon's API. The
+// permission tray sits over every page, in a corner of the frame.
 import { useEffect, useState } from 'react';
 import { CommandPalette } from './components/CommandPalette';
+import { PermissionTray } from './components/PermissionTray';
 import { Menu, Search } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { useRoute } from './lib/router';
@@ -72,16 +74,18 @@ export function App() {
   else view = <HomeView />;
 
   return (
-    <div className={`app${drawer ? ' drawer-open' : ''}`}>
-      <header className="mbar">
-        <button className="mbar-btn" aria-label="Open the menu" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={20} aria-hidden /></button>
-        <a href="#/" className="mbar-brand">Drydock</a>
-        <button className="mbar-btn" aria-label="Search or run a command" onClick={() => setPalette(true)}><Search size={19} aria-hidden /></button>
-      </header>
-      {drawer && <button className="drawer-scrim" aria-label="Close the menu" onClick={() => setDrawer(false)} />}
-      <Sidebar route={route} theme={theme} toggleTheme={toggleTheme} openPalette={() => (setDrawer(false), setPalette(true))} />
-      <main className="main">{view}</main>
-      {palette && <CommandPalette close={() => setPalette(false)} toggleTheme={toggleTheme} />}
-    </div>
+    <PermissionTray>
+      <div className={`app${drawer ? ' drawer-open' : ''}`}>
+        <header className="mbar">
+          <button className="mbar-btn" aria-label="Open the menu" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={20} aria-hidden /></button>
+          <a href="#/" className="mbar-brand">Drydock</a>
+          <button className="mbar-btn" aria-label="Search or run a command" onClick={() => setPalette(true)}><Search size={19} aria-hidden /></button>
+        </header>
+        {drawer && <button className="drawer-scrim" aria-label="Close the menu" onClick={() => setDrawer(false)} />}
+        <Sidebar route={route} theme={theme} toggleTheme={toggleTheme} openPalette={() => (setDrawer(false), setPalette(true))} />
+        <main className="main">{view}</main>
+        {palette && <CommandPalette close={() => setPalette(false)} toggleTheme={toggleTheme} />}
+      </div>
+    </PermissionTray>
   );
 }

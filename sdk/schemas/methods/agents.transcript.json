@@ -102,13 +102,21 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "guard": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
             "id",
             "title",
             "detail",
-            "options"
+            "options",
+            "guard"
           ],
           "additionalProperties": false
         }

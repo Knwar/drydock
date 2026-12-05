@@ -6,7 +6,7 @@
 # bigger than the largest size allowed, nor a phase than its cap (Settings ›
 # Planning, or per workspace on its Plan tab).
 name: plan
-version: 0.5.0
+version: 0.5.1
 description: Phases and their cards, planned by the PM and sized in points.
 hostApi: ">=0.1 <1"
 
@@ -34,7 +34,10 @@ tools:
     ask: false
     schema: schema/tools/phases.json
     description: "As a workspace's PM: propose changes to the approved plan: the phases not started yet, as a whole new list (same form as plan.propose; dependsOn may name started or finished phases' keys). Started and finished phases stay as they are."
+  # breaking down a card of its own workspace is the PM's or lead's work (the tool checks who); another workspace's card asks
   - name: plan.split_card
+    ask: outside
+    records: { card: cards }
     schema: schema/tools/split.json
     description: "As the PM, or a team lead or senior over the card: break a card into smaller ones. card (id), into [{ title, what, where, verify, criteria, size }]. Each no bigger than the largest size allowed; the card is done when its parts are."
   - name: plan.settings

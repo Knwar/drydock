@@ -1,8 +1,9 @@
 // Settings › Agents: named agents, each with a soul, a skill, an engine, a
 // model, an autonomy level and a memory that grows from its mistakes. What an
 // agent wants to keep waits here for approval; memory over budget is compacted.
-import type { Entity, MemoryLine, ProfileContext } from '@drydock/sdk';
+import type { AgentOption, Entity, LevelTable, MemoryLine, ModelLevel, ProfileContext } from '@drydock/sdk';
 import { useEffect, useState } from 'react';
+import { ModelPicker } from '../components/ModelPicker';
 import { api, message, useQuery } from '../lib/api';
 import { go, href } from '../lib/router';
 
@@ -16,7 +17,18 @@ Style: direct but not cold; pushes back on bad ideas; says when unsure.
 Avoid: flattery, hype, over-explaining.
 Stance: prefers simple systems; treats edge cases as part of the design.`;
 
+const LEVELS: Record<ModelLevel, string> = { high: 'High', moderate: 'Moderate', light: 'Light' };
+
 type Profile = Entity & { props: Record<string, any> };
+
+/** What an agent runs on: its own provider and model, else the default provider's model for its level. */
+function runsOn(p: Record<string, any>, o: { options: AgentOption[]; default: string | null; levels: Record<string, LevelTable> } | undefined): string {
+  const level = (p.level ?? 'moderate') as ModelLevel;
+  const engine = p.engine ? (o?.options.find((x) => x.id === p.engine)?.label ?? p.engine) : null;
+  if (engine || p.model) return `${engine ?? 'the default provider'}, ${p.model ?? `its ${level} model`}`;
+  const def = o?.options.find((x) => x.id === o.default);
+  return `Default (${LEVELS[level].toLowerCase()} level): ${def ? `${def.label}, ${o!.levels[def.id]?.[level] ?? 'its default model'}` : 'no provider yet'}`;
+}
 
 function useAction() {
   const [busy, setBusy] = useState<string | null>(null);
@@ -55,7 +67,9 @@ function Meter({ c }: { c: ProfileContext }) {
 
 function ProfileForm({ initial, soul, done, cancel }: { initial?: Profile; soul?: string; done: (id: string) => void; cancel: () => void }) {
   const p = initial?.props ?? {};
-  const [f, setF] = useState({ name: p.name ?? '', soul: soul ?? '', engine: p.engine ?? '', model: p.model ?? '', autonomy: p.autonomy ?? 'ask', skill: p.skill ?? '', folder: p.folder ?? '', budget: p.budget ?? 1500, approval: p.approval ?? 'approve' });
+  const [f, setF] = useState({ name: p.name ?? '', soul: soul ?? '', engine: p.engine ?? '', model: p.model ?? '', level: (p.level ?? 'moderate') as ModelLevel, autonomy: p.autonomy ?? 'ask', skill: p.skill ?? '', folder: p.folder ?? '', budget: p.budget ?? 1500, approval: p.approval ?? 'approve' });
+  // Default (by level), or a provider and model of its own
+  const [own, setOwn] = useState(Boolean(p.engine || p.model));
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: k === 'budget' ? Number(e.target.value) : e.target.value });
   const options = useQuery(() => api.call('agents.options'), []);
   const skills = useQuery(() => api.call('entities.list', { collection: 'skills', limit: 1000 }), []);
@@ -66,12 +80,12 @@ function ProfileForm({ initial, soul, done, cancel }: { initial?: Profile; soul?
   useEffect(() => {
     setModels(null);
     setModelsError(null);
-    api.call('profiles.models', { engine: f.engine || null }).then((r) => setModels(r.models), (e) => setModelsError(message(e)));
-  }, [f.engine]);
+    if (own) api.call('profiles.models', { engine: f.engine || null }).then((r) => setModels(r.models), (e) => setModelsError(message(e)));
+  }, [f.engine, own]);
 
   const save = () =>
     run('save', async () => {
-      const saved = await api.call('profiles.save', { ...(initial ? { id: initial.id } : {}), name: f.name.trim(), soul: f.soul, engine: f.engine || null, model: f.model || null, autonomy: f.autonomy as 'ask', skill: f.skill || null, folder: f.folder.trim() || null, budget: f.budget, approval: f.approval as 'approve' });
+      const saved = await api.call('profiles.save', { ...(initial ? { id: initial.id } : {}), name: f.name.trim(), soul: f.soul, engine: own ? f.engine || null : null, model: own ? f.model || null : null, level: f.level, autonomy: f.autonomy as 'ask', skill: f.skill || null, folder: f.folder.trim() || null, budget: f.budget, approval: f.approval as 'approve' });
       done(saved.id);
     });
   const available = options.data?.options.filter((o) => o.available) ?? [];
@@ -88,18 +102,27 @@ function ProfileForm({ initial, soul, done, cancel }: { initial?: Profile; soul?
           <textarea id="pf-soul" className="input" style={{ width: '100%', minHeight: 120, resize: 'vertical' }} value={f.soul} onChange={set('soul')} placeholder={SOUL_EXAMPLE} />
           <div className="muted" style={{ fontSize: 12 }}>Who it is and how it works, in a few short lines. It follows the agent into every session. Saved as {f.name ? `Agents/${initial ? p.notes.slice(7) : f.name}/SOUL.md` : 'SOUL.md'} in your notes.</div>
         </div>
-        <label htmlFor="pf-engine">Engine</label>
-        <select id="pf-engine" className="input" value={f.engine} onChange={(e) => setF({ ...f, engine: e.target.value, model: '' })}>
-          <option value="">The default agent</option>
-          {available.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-        </select>
-        <label htmlFor="pf-model">Model</label>
-        <div>
-          <select id="pf-model" className="input" value={f.model} onChange={set('model')} disabled={!models}>
-            <option value="">{models ? 'The engine’s default' : modelsError ? 'The engine’s default' : 'Asking the engine…'}</option>
-            {models?.filter((m) => m.value !== 'default').map((m) => <option key={m.value} value={m.value}>{m.name}</option>)}
+        <label htmlFor="pf-level">Level</label>
+        <div className="row">
+          <select id="pf-level" className="input" value={f.level} onChange={set('level')}>
+            {Object.entries(LEVELS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
-          {modelsError && <div className="muted" style={{ fontSize: 12 }}>{modelsError}</div>}
+          <span className="muted">how strong a model it needs; each provider’s model for it is in Settings › Providers</span>
+        </div>
+        <span>Runs on</span>
+        <div className="stack" style={{ gap: 4 }}>
+          <label className="row" style={{ gap: 6 }}><input type="radio" name="pf-runs" checked={!own} onChange={() => setOwn(false)} /><b>Default (by level)</b><span className="muted">{runsOn({ level: f.level }, options.data)}</span></label>
+          <label className="row" style={{ gap: 6 }}><input type="radio" name="pf-runs" checked={own} onChange={() => setOwn(true)} /><b>A provider and model of its own</b></label>
+          {own && (
+            <div className="row" style={{ paddingLeft: 22 }}>
+              <select id="pf-engine" className="input" aria-label="Provider" value={f.engine} onChange={(e) => setF({ ...f, engine: e.target.value, model: '' })}>
+                <option value="">The default provider</option>
+                {available.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
+              <span style={{ flex: 1, display: 'flex' }}><ModelPicker models={models} value={f.model} onPick={(m) => setF({ ...f, model: m })} label="Model" placeholder={models ? 'Its model for the level (type to search)' : modelsError ? 'Its model for the level' : 'Asking for its models…'} /></span>
+            </div>
+          )}
+          {own && modelsError && <div className="muted" style={{ fontSize: 12 }}>{modelsError}</div>}
         </div>
         <span>Autonomy</span>
         <div className="stack" style={{ gap: 4 }}>
@@ -148,7 +171,7 @@ function Lines({ lines, pin }: { lines: MemoryLine[]; pin?: (l: MemoryLine) => v
 }
 
 function ProfilePage({ id, back }: { id: string; back: () => void }) {
-  const data = useQuery(() => api.call('profiles.get', { id }), [id], ['agent_profiles', 'notes', 'skills']);
+  const data = useQuery(() => api.call('profiles.get', { id }), [id], ['agent_profiles', 'notes', 'skills', 'assignments']);
   const proposals = useQuery(() => api.call('entities.query', { collection: 'agent_proposals', where: { profile: id, status: 'proposed' }, limit: 100 }), [id], ['agent_proposals']);
   const sessions = useQuery(() => api.call('entities.query', { collection: 'sessions', where: { profile: id }, limit: 20 }), [id], ['sessions']);
   const options = useQuery(() => api.call('agents.options'), []);
@@ -161,7 +184,6 @@ function ProfilePage({ id, back }: { id: string; back: () => void }) {
   if (!d) return null;
   const p = d.profile.props as Record<string, any>;
   if (editing) return <ProfileForm initial={d.profile as Profile} soul={d.soul} done={() => (setEditing(false), data.reload())} cancel={() => setEditing(false)} />;
-  const engine = p.engine ? (options.data?.options.find((o) => o.id === p.engine)?.label ?? p.engine) : 'the default agent';
   const notes = String(p.notes);
 
   return (
@@ -175,7 +197,7 @@ function ProfilePage({ id, back }: { id: string; back: () => void }) {
         <button className="btn" onClick={() => setEditing(true)}>Edit</button>
         {!confirm ? <button className="btn danger" onClick={() => setConfirm(true)}>Remove</button> : <><button className="btn danger" onClick={() => run('delete', async () => { await api.call('profiles.delete', { id }); back(); })}>Remove; keep its notes</button><button className="btn" onClick={() => setConfirm(false)}>Cancel</button></>}
       </div>
-      <div className="muted" style={{ marginTop: 4 }}>Runs on {engine}{p.model ? `, model ${p.model}` : ''}{p.folder ? `, in ${p.folder}` : ''}. Notes in <a href={href('notes', `${notes}/SOUL`)}>{notes}</a>.</div>
+      <div className="muted" style={{ marginTop: 4 }}>Runs on {runsOn(p, options.data)}{p.folder ? `, in ${p.folder}` : ''}. Notes in <a href={href('notes', `${notes}/SOUL`)}>{notes}</a>.</div>
       {error && <div className="error">{error}</div>}
 
       {(proposals.data?.length ?? 0) > 0 && (
@@ -185,6 +207,7 @@ function ProfilePage({ id, back }: { id: string; back: () => void }) {
             <div key={x.id} className="card" style={{ marginBottom: 8 }}>
               <div className="row">
                 <span className="pill">{x.props.kind === 'memory' ? 'remember' : 'learning'}</span>
+                {x.props.workspace ? <span className="pill" title="Told to it only on this workspace">{d.workspaces.find((w) => w.id === x.props.workspace)?.name ?? 'a workspace'}</span> : null}
                 {x.props.risk !== 'none' && <span className={`pill ${x.props.risk === 'low' ? '' : 'r'}`} title={(x.props.findings as string[] | undefined)?.join('; ')}>{String(x.props.risk)} risk</span>}
                 <input className="input" style={{ flex: 1 }} value={reword[x.id] ?? String(x.props.text)} onChange={(e) => setReword({ ...reword, [x.id]: e.target.value })} aria-label="What it wants to keep" />
                 <button className="btn primary" disabled={!!busy} onClick={() => run('decide', () => api.call('profiles.decide', { proposal: x.id, approve: true, ...(reword[x.id] && reword[x.id] !== x.props.text ? { text: reword[x.id] } : {}) }))}>Keep</button>
@@ -206,6 +229,18 @@ function ProfilePage({ id, back }: { id: string; back: () => void }) {
       <h3 className="sk-h">Memory ({d.memory.length})</h3>
       <Lines lines={d.memory} />
 
+      <h3 className="sk-h">Workspaces ({d.workspaces.length})</h3>
+      {d.workspaces.length ? (
+        d.workspaces.map((w) => (
+          <div key={w.id} style={{ marginBottom: 8 }}>
+            <a href={href('workspaces', w.id)}>{w.name}</a> <span className="muted">{w.roles.join(', ')}</span>
+            {w.memory.length ? <Lines lines={w.memory} /> : <div className="muted" style={{ fontSize: 12 }}>Nothing remembered about it yet; what it keeps there is told to it only there.</div>}
+          </div>
+        ))
+      ) : (
+        <div className="muted">On no workspace’s team.</div>
+      )}
+
       <h3 className="sk-h">What it is told in every session</h3>
       <Meter c={d.context} />
       <div className="row" style={{ marginTop: 6, gap: 10, fontSize: 12 }}>
@@ -226,10 +261,9 @@ function ProfilePage({ id, back }: { id: string; back: () => void }) {
 
 // ── the list ──
 
-function ProfileCard({ p, open, options }: { p: Profile; open: () => void; options: { id: string; label: string }[] }) {
+function ProfileCard({ p, open, options }: { p: Profile; open: () => void; options: { options: AgentOption[]; default: string | null; levels: Record<string, LevelTable> } | undefined }) {
   const ctx = useQuery(() => api.call('profiles.get', { id: p.id }).then((r) => r.context), [p.id], ['notes', 'agent_profiles']);
   const waiting = useQuery(() => api.call('entities.query', { collection: 'agent_proposals', where: { profile: p.id, status: 'proposed' }, limit: 100 }), [p.id], ['agent_proposals']);
-  const engine = p.props.engine ? (options.find((o) => o.id === p.props.engine)?.label ?? p.props.engine) : 'default agent';
   const n = waiting.data?.length ?? 0;
   return (
     <div className="card" role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open()}>
@@ -239,7 +273,7 @@ function ProfileCard({ p, open, options }: { p: Profile; open: () => void; optio
         <span className="spacer" />
         <span className="pill">{AUTONOMY[p.props.autonomy]?.[0]}</span>
       </div>
-      <div className="muted" style={{ fontSize: 12.5, margin: '4px 0 8px' }}>{engine}{p.props.model ? ` · ${p.props.model}` : ''}</div>
+      <div className="muted" style={{ fontSize: 12.5, margin: '4px 0 8px' }}>{runsOn(p.props, options)}</div>
       {ctx.data && <Meter c={ctx.data} />}
     </div>
   );
@@ -257,12 +291,12 @@ export function AgentProfilesView() {
   return (
     <div className="page">
       <div className="row" style={{ marginBottom: 12 }}>
-        <p className="sub" style={{ margin: 0, flex: 1 }}>Agents with their own soul, skill, engine and autonomy. Each keeps a memory that grows from its mistakes: what it wants to keep waits for your approval, and it is compacted when it outgrows its budget.</p>
+        <p className="sub" style={{ margin: 0, flex: 1 }}>Agents with their own soul, skill, level and autonomy. Each keeps a memory that grows from its mistakes: what it wants to keep waits for your approval, and it is compacted when it outgrows its budget.</p>
         <button className="btn primary" onClick={() => setCreating(true)}>New agent</button>
       </div>
       {list.error && <div className="error">{list.error}</div>}
       {list.data && !all.length && <p className="muted">No agents yet. Make one: give it a name, a soul and a skill.</p>}
-      <div className="aw-grid">{all.map((p) => <ProfileCard key={p.id} p={p} open={() => setOpen(p.id)} options={options.data?.options ?? []} />)}</div>
+      <div className="aw-grid">{all.map((p) => <ProfileCard key={p.id} p={p} open={() => setOpen(p.id)} options={options.data} />)}</div>
     </div>
   );
 }

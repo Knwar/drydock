@@ -1,0 +1,40 @@
+{
+  "access": "granted",
+  "description": "For a package with the processes capability: show what listens on a loopback port at http://<workspace>.localhost:<daemon port>/ (websockets too). Returns the address.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1024,
+        "maximum": 65535
+      }
+    },
+    "required": [
+      "workspace",
+      "port"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string"
+      },
+      "host": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "url",
+      "host"
+    ],
+    "additionalProperties": false
+  }
+}

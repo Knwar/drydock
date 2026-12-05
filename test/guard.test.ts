@@ -121,6 +121,92 @@ describe('auto mode', () => {
   });
 });
 
+describe('inside its own workspace an agent does not ask; outside it, it does', () => {
+  let dock: string;
+  let pier: string;
+  let folder: string;
+  const dockFeed = async () => (await d.client.call('home.feed', { scope: `workspaces/${dock}`, limit: 300 })) as Post[];
+  /** Say something to the PM (or wake an agent on the workspace): what the fake agent said came back (Tool, Edit, Called), or the card that asks the user, which is turned down. */
+  async function attempt(text: string, to?: string): Promise<string> {
+    const before = (await dockFeed()).length;
+    if (to) await d.client.call('scopes.say', { scope: `workspaces/${dock}`, text, to });
+    else await d.client.call('workspaces.send', { id: dock, text });
+    const out = await until(async () => {
+      const posts = (await dockFeed()).slice(before);
+      const card = posts.find((p) => p.card?.kind === 'approval');
+      if (card) return { card };
+      const said = posts.map((p) => [...(p.text ?? '').matchAll(/(?:^|\n)(?:Tool|Edit|Called): (.+)/g)].at(-1)?.[1]).find(Boolean);
+      return said ? { said } : null;
+    }, 20_000, `an answer to ${text}`);
+    if ('said' in out) {
+      await idle();
+      return out.said!;
+    }
+    await reject(out.card);
+    return 'asked';
+  }
+
+  before(async () => {
+    for (const source of ['bundled:board', 'bundled:plan', 'bundled:techspec']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
+    // waking a team member is an automated run: it needs a second provider
+    await d.client.call('providers.save', { name: 'openai', kind: 'openai', key: 'sk-test-0000000000' });
+    folder = join(box.dir, 'dock');
+    dock = (await d.client.call('workspaces.create', { name: 'Dock', folder: { mode: 'new', path: folder } })).id;
+    pier = (await d.client.call('workspaces.create', { name: 'Pier', folder: { mode: 'new', path: join(box.dir, 'pier') } })).id;
+    await idle();
+  });
+
+  it('the PM uses its workspace’s package tools without a card; naming another workspace asks', async () => {
+    assert.equal(await attempt(`use-tool: mcp__drydock__techspec_settings {"workspace":"${dock}"}`), 'allow');
+    assert.equal(await attempt('use-tool: mcp__drydock__techspec_settings {"workspace":"Dock"}'), 'allow', 'by its name, as agents write it');
+    assert.equal(await attempt('use-tool: mcp__drydock__techspec_settings {}'), 'allow', 'left out: its own');
+    assert.equal(await attempt(`use-tool: mcp__drydock__techspec_settings {"workspace":"${pier}"}`), 'asked');
+    assert.equal(await attempt('use-tool: mcp__drydock__techspec_settings'), 'asked', 'arguments it cannot see: it asks');
+  });
+
+  it('a team member breaks down its workspace’s card without a card; another workspace’s card asks', async () => {
+    const member = (await d.client.call('profiles.save', { name: 'Lead dev', soul: 'Leads.' })).id;
+    await d.client.call('scopes.assign', { scope: `workspaces/${dock}`, profile: member, role: 'senior' });
+    const mine = await d.client.call('entities.save', { collection: 'cards', props: { title: 'Mine', workspace: dock, lane: 'queued' } });
+    const theirs = await d.client.call('entities.save', { collection: 'cards', props: { title: 'Theirs', workspace: pier, lane: 'queued' } });
+    assert.equal(await attempt(`use-tool: mcp__drydock__plan_split_card {"card":"${mine.id}"}`, member), 'allow');
+    assert.equal(await attempt(`use-tool: mcp__drydock__plan_split_card {"card":"${theirs.id}"}`, member), 'asked');
+  });
+
+  it('a file edit inside the workspace’s folder does not ask; one outside does', async () => {
+    assert.equal(await attempt(`edit-file: ${join(folder, 'README.md')}`), 'allow');
+    assert.equal(await attempt('edit-file: notes/todo.md'), 'allow', 'relative to where it works');
+    assert.equal(await attempt(`edit-file: ${join(box.dir, 'pier', 'README.md')}`), 'asked');
+    assert.equal(await attempt(`edit-file: ${join(folder, '..', 'elsewhere.md')}`), 'asked');
+  });
+
+  it('another MCP server’s tool still asks, whatever its arguments', async () => {
+    assert.equal(await attempt(`use-tool: mcp__github__create_issue {"workspace":"${dock}"}`), 'asked');
+  });
+
+  it('a decision that is the user’s stays the user’s: the card stays, and the tool refuses an agent', async () => {
+    assert.equal(await attempt('use-tool: mcp__drydock__techspec_approve {"spec":"x"}'), 'asked');
+    assert.equal(await attempt('use-tool: mcp__drydock__plan_approve {}'), 'asked');
+    assert.match(await attempt(`call-tool: techspec.settings {"workspace":"${dock}","required":false}`), /the user decides this, not an agent/);
+    assert.equal(((await d.client.call('tools.call', { tool: 'techspec.settings', args: { workspace: dock } })).result as { required: boolean }).required, true, 'still on');
+  });
+
+  it('a risky command still asks', async () => {
+    const before = (await dockFeed()).length;
+    await d.client.call('workspaces.send', { id: dock, text: 'run-command: git push --force origin main' });
+    const card = await until(async () => (await dockFeed()).slice(before).find((p) => p.card?.kind === 'approval') ?? null, 20_000, 'asked');
+    assert.match(String((card.card!.data as { guard?: string }).guard), /force-pushes/);
+    await reject(card);
+  });
+
+  it('a read-only agent stays read-only inside its workspace', async () => {
+    const reader = (await d.client.call('profiles.save', { name: 'Auditor', soul: 'Reads.', autonomy: 'read-only' })).id;
+    await d.client.call('scopes.assign', { scope: `workspaces/${dock}`, profile: reader, role: 'worker' });
+    assert.equal(await attempt(`edit-file: ${join(folder, 'README.md')}`, reader), 'reject');
+    assert.equal(await attempt(`use-tool: mcp__drydock__techspec_settings {"workspace":"${dock}"}`, reader), 'reject');
+  });
+});
+
 describe('keys out of an agent’s reach (docs/deploy-plan.md 11.2)', () => {
   /** What the fake agent said back to a message, by a line it starts with. */
   async function says(text: string, prefix: string): Promise<string> {

@@ -1,0 +1,38 @@
+{
+  "access": "granted",
+  "description": "The user: the passkeys set up for protected actions (names and when, never keys).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "rpId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "createdAt",
+        "rpId"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

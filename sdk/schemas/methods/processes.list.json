@@ -1,0 +1,109 @@
+{
+  "access": "granted",
+  "description": "For a package: its processes, running and recently exited.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "workspace": {
+          "type": "string"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "pid": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "call": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keep": {
+          "type": "boolean"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "signal": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "signal"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "workspace",
+        "command",
+        "cwd",
+        "pid",
+        "call",
+        "keep",
+        "startedAt",
+        "running",
+        "exit"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

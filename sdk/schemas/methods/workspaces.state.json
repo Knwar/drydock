@@ -80,6 +80,43 @@
           ],
           "additionalProperties": false
         }
+      },
+      "starter": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "brief": {
+                "type": "boolean"
+              },
+              "team": {
+                "type": "boolean"
+              },
+              "spec": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "card": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "brief",
+              "team",
+              "spec",
+              "card"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -87,7 +124,8 @@
       "brief",
       "pm",
       "verticals",
-      "teams"
+      "teams",
+      "starter"
     ],
     "additionalProperties": false
   }

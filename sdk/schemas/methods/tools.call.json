@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "Call a package tool. Runs tool.call.before filters.",
+  "description": "Call a package tool. Runs tool.call.before filters. `call`: an id the caller picks, to follow the call’s tool.progress notifications (WebSocket) and to cancel it.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -10,6 +10,21 @@
       },
       "args": {
         "default": {}
+      },
+      "call": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$"
+      },
+      "parent": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$"
+      },
+      "presence": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "standing": {
+        "type": "boolean"
       }
     },
     "required": [

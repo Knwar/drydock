@@ -162,8 +162,13 @@ export const Manifest = z.object({
         description: z.string().optional(),
         /** a JSON Schema file for its arguments, shown to agents */
         schema: z.string().optional(),
-        /** false: agents use it without asking the user each time. Only for a tool that reads, or that only proposes what the user then approves; the user approves this list with the package. */
-        ask: z.boolean().default(true),
+        /**
+         * false: agents use it without asking the user each time. Only for a tool that reads, or that only proposes what the user then approves; the user approves this list with the package.
+         * "outside": an agent on a workspace uses it without asking when the call is about that workspace (its `workspace` argument, left out or naming it, and the records `records` names are in it); outside it, and for an agent on no workspace, it asks. Never for a decision that is the user's.
+         */
+        ask: z.union([z.boolean(), z.literal('outside')]).default(true),
+        /** with ask "outside": the arguments that name a record, and its collection ({ card: cards }); the record must be in the agent's workspace */
+        records: z.record(z.string(), CollectionName).default({}),
         /** how long a call may run, in seconds: 30 by default, up to an hour (a build, a deploy). It reports progress with ctx.progress and stops when ctx.signal aborts. */
         timeout_s: z.number().int().positive().max(3600).default(30),
       }),

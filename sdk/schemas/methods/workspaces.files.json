@@ -1,6 +1,6 @@
 {
-  "access": "owner",
-  "description": "What is in a folder of a workspace (its top folder when `path` is empty): folders first, then files, each marked when git ignores it. Read-only.",
+  "access": "granted",
+  "description": "What is in a folder of a workspace (its top folder when `path` is empty): folders first, then files, each marked when git ignores it. Read-only. The user, or a package with the processes capability.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",

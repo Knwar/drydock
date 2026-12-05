@@ -4,7 +4,9 @@
 // for a folder that already holds something (understanding it first). Either
 // ends when the user approves the Brief. Then it keeps the Brief current,
 // proposes team members as the work needs them (the user adds one, all, or
-// turns one down) and the workspace's verticals.
+// turns one down) and the workspace's verticals. Team members are shared
+// across workspaces, like employees: one agent per role, on every team that
+// needs it; each workspace keeps its own PM.
 //
 // The Brief is Markdown in <folder>/.drydock/brief.md (in the library's
 // private data for a workspace with no folder).
@@ -15,7 +17,8 @@ import type { Agents } from './agents.js';
 import type { HookBus } from './hook-bus.js';
 import { newId, writeAtomic } from './files.js';
 import type { Home } from './home.js';
-import type { Profiles } from './profiles.js';
+import type { Packages } from './packages.js';
+import { levelOf, type Profiles } from './profiles.js';
 import type { Scopes } from './scopes.js';
 import type { Store } from './store.js';
 
@@ -66,12 +69,25 @@ ${VERTICALS}`;
 
 const name40 = (s: string) => s.replace(/[^A-Za-z0-9 _-]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[^A-Za-z0-9]+/, '').slice(0, 37).trim() || 'Workspace';
 
+/** A member's name without a workspace's in front ("Meal Finder architect" → "Architect"): agents are shared, named for their role. */
+export function roleName(name: string, workspaces: string[]): string {
+  for (const w of workspaces) {
+    for (const pre of [w, name40(w)]) {
+      if (!name.toLowerCase().startsWith(`${pre.toLowerCase()} `)) continue;
+      const rest = name.slice(pre.length).trim();
+      if (/^[A-Za-z0-9]/.test(rest)) return rest[0].toUpperCase() + rest.slice(1);
+    }
+  }
+  return name;
+}
+
 export interface PmDeps {
   store: Store;
   profiles: () => Profiles;
   scopes: () => Scopes;
   home: () => Home;
   agents: () => Agents;
+  packages: Packages;
   bus: HookBus;
   log: (msg: string, data?: object) => void;
   /** an item with an agent and no run on it for this long has stalled */
@@ -170,7 +186,20 @@ export class Pm {
   state(wsId: string): WorkspaceState {
     const w = this.ws(wsId);
     const pm = this.pmOf(wsId);
-    return { phase: this.phaseOf(w), brief: this.brief(wsId), pm: pm ? { id: pm.id, name: String(pm.props.name) } : null, verticals: (w.props.verticals as string[] | undefined) ?? [], teams: this.teams(wsId).map((t) => ({ id: t.id, name: String(t.props.name), vertical: String(t.props.vertical) })) };
+    return { phase: this.phaseOf(w), brief: this.brief(wsId), pm: pm ? { id: pm.id, name: String(pm.props.name) } : null, verticals: (w.props.verticals as string[] | undefined) ?? [], teams: this.teams(wsId).map((t) => ({ id: t.id, name: String(t.props.name), vertical: String(t.props.vertical) })), starter: this.starter(w) };
+  }
+
+  /** The steps that get a new workspace going, each from what is so; none once its first card is done (with Board off, once every step is). */
+  private starter(w: Entity): WorkspaceState['starter'] {
+    const on = (pkg: string, done: () => boolean) => (this.d.packages.active(pkg) ? done() : null);
+    const card = on('board', () => this.d.store.index.query('cards', { workspace: w.id, lane: 'done' }, 1).length > 0);
+    const s = {
+      brief: this.phaseOf(w) === 'active',
+      team: this.d.scopes().assignmentsOf(`workspaces/${w.id}`).some((a) => a.props.role !== 'lead'),
+      spec: on('techspec', () => this.d.store.index.query('specs', { workspace: w.id, status: 'approved' }, 1).length > 0),
+      card,
+    };
+    return card || (card === null && Object.values(s).every((v) => v !== false)) ? null : s;
   }
 
   /** What is going on in a workspace now: who works on what, what waits on the user or on an agent, and what just ran. */
@@ -227,9 +256,11 @@ export class Pm {
     const cards = (kind: string) => posts.filter((p) => (p.props.card as { kind?: string } | undefined)?.kind === kind);
     const items: StatusItem[] = [];
     const phase = this.phaseOf(w);
+    // since when each waits, where it is known: the Brief from its card, Kickoff from the PM's last word
+    const at = (p: Entity | undefined) => (p ? { since: String(p.props.at) } : {});
     if (phase !== 'active') {
-      if (cards('brief').length) items.push({ text: 'The Brief is ready: read it, and approve it to start the work', waiting: 'you', href: `workspaces/${wsId}/brief`, source: 'core' });
-      else items.push({ text: `${phase === 'discovery' ? 'Discovery' : 'Kickoff'}: answer ${pmName} in Chat; it writes the Brief from what you say`, waiting: 'you', href: `workspaces/${wsId}/chat`, source: 'core' });
+      if (cards('brief').length) items.push({ text: 'The Brief is ready: read it, and approve it to start the work', waiting: 'you', href: `workspaces/${wsId}/brief`, ...at(cards('brief').at(-1)), source: 'core' });
+      else items.push({ text: `${phase === 'discovery' ? 'Discovery' : 'Kickoff'}: answer ${pmName} in Chat; it writes the Brief from what you say`, waiting: 'you', href: `workspaces/${wsId}/chat`, ...at(pm ? posts.filter((p) => p.props.author === `agent:${pm.id}`).sort((x, y) => String(x.props.at).localeCompare(String(y.props.at))).at(-1) : undefined), source: 'core' });
     }
     for (const p of cards('team')) {
       const n = ((p.props.card as { data?: { members?: MemberCard[] } }).data?.members ?? []).filter((m) => m.status === 'proposed').length;
@@ -255,11 +286,15 @@ export class Pm {
     if (phase === 'active' && typeof w.props.folder === 'string' && (w.props.git as { checks?: unknown } | undefined)?.checks === undefined) items.push({ text: 'No checks are set up, so nothing verifies the agents’ changes: set them up in Code (Drydock suggests them from the project), or save none', waiting: 'you', href: `workspaces/${wsId}/code`, source: 'core' });
     for (const c of this.d.store.index.query('changesets', { workspace: home }, 500)) {
       const card = scopes.title(String(c.props.scope));
-      if (c.props.status === 'ready') items.push({ text: `Changes on “${card}” are ready for your review`, waiting: 'you', href: `pr/${c.id}`, source: 'core' });
+      if (c.props.status === 'ready') items.push({ text: `Changes on “${card}” are ready for your review`, waiting: 'you', href: `pr/${c.id}`, since: new Date(c.updatedAt).toISOString(), source: 'core' });
       else if (c.props.status === 'in_review') items.push({ text: `The reviewer reads the changes on “${card}”`, waiting: 'agent', agent: 'The reviewer', scope: String(c.props.scope), since: new Date(c.updatedAt).toISOString(), source: 'core' });
       else if (c.props.status === 'changes_requested') items.push({ text: `Changes were asked for on “${card}”`, waiting: 'agent', agent: 'Its agent', scope: String(c.props.scope), since: new Date(c.updatedAt).toISOString(), source: 'core' });
     }
-    for (const r of working.filter((r) => r.status === 'waiting')) items.push({ text: `${r.agent} asks your permission: ${r.doing?.replace(/^Asks you: /, '') ?? 'a tool'}`, waiting: 'you', href: r.scope === home ? `workspaces/${wsId}/chat` : `agents/${r.session}`, source: 'core' });
+    // a permission names the run that asks: the shell answers it in its permission tray
+    for (const r of working.filter((r) => r.status === 'waiting')) {
+      const s = sessions.find((x) => x.id === r.session);
+      items.push({ text: `${r.agent} asks your permission: ${r.doing?.replace(/^Asks you: /, '') ?? 'a tool'}`, waiting: 'you', href: `agents/${r.session}`, ...(s ? { since: new Date(s.updatedAt).toISOString() } : {}), source: 'core' });
+    }
 
     // and what packages know (a spec with its architect, a plan to approve)
     let all = items;
@@ -467,8 +502,9 @@ export class Pm {
     return this.state(wsId);
   }
 
-  proposeMembers(caller: Caller, members: ProposedMember[], why: string): string {
+  proposeMembers(caller: Caller, proposed: ProposedMember[], why: string): string {
     const c = this.mine(caller);
+    const members = proposed.map((m) => ({ ...m, name: roleName(m.name, [String(c.ws.props.name)]), level: m.level ?? levelOf(`${m.name} ${m.role}`) }));
     if (members.some((m) => m.role === 'lead')) throw new PmError('you are the workspace’s lead; a team lead belongs to a vertical’s team (propose_team)');
     const scopes = this.d.scopes();
     const team = scopes.assignmentsOf(`workspaces/${c.ws.id}`);
@@ -484,8 +520,9 @@ export class Pm {
   }
 
   /** A team of its own for a vertical: a team lead (role lead) under the PM, and its members under the lead. */
-  proposeTeam(caller: Caller, vertical: string, name: string | undefined, members: ProposedMember[], why: string): string {
+  proposeTeam(caller: Caller, vertical: string, name: string | undefined, proposed: ProposedMember[], why: string): string {
     const c = this.mine(caller);
+    const members = proposed.map((m) => ({ ...m, name: roleName(m.name, [String(c.ws.props.name)]), level: m.level ?? levelOf(`${m.name} ${m.role}`) }));
     const v = vertical.trim();
     const leads = members.filter((m) => m.role === 'lead');
     const had = this.d.store.index.query('teams', { workspace: c.ws.id, vertical: v }, 1)[0];
@@ -523,12 +560,15 @@ export class Pm {
       }
       const all = this.d.store.index.list('agent_profiles', 10_000, 0);
       let agent = m.reuse ? (all.find((p) => p.id === m.reuse) ?? all.find((p) => String(p.props.name).toLowerCase() === m.reuse!.toLowerCase())) : undefined;
+      // one agent per role, shared by every workspace that needs it (never a PM or the main agent)
+      const role = roleName(m.name, [String(this.ws(wsId).props.name)]);
+      agent ??= all.find((p) => !p.props.pm && !p.props.main && String(p.props.name).toLowerCase() === role.toLowerCase());
       if (!agent) {
         const skill = m.skill ? this.d.store.index.list('skills', 10_000, 0).find((s) => s.id === m.skill || String(s.props.name).toLowerCase() === m.skill!.toLowerCase()) : undefined;
         const taken = new Set(all.map((p) => String(p.props.name).toLowerCase()));
-        let name = m.name;
-        for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${m.name.slice(0, 36)} ${n}`;
-        agent = profiles.save({ name, soul: m.soul, engine: m.engine ?? null, model: m.model ?? null, autonomy: 'ask', skill: skill?.id ?? null, folder: null, budget: 1500, approval: 'approve' });
+        let name = role;
+        for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${role.slice(0, 36)} ${n}`;
+        agent = profiles.save({ name, soul: m.soul, engine: null, model: null, level: m.level ?? levelOf(`${m.name} ${m.role}`), autonomy: 'ask', skill: skill?.id ?? null, folder: null, budget: 1500, approval: 'approve' });
       }
       if (m.role === 'lead' && !card.data.vertical) throw new PmError('a team lead belongs to a vertical’s team');
       this.d.scopes().assign(scopeOf(), agent.id, m.role);
@@ -541,6 +581,77 @@ export class Pm {
     if (done.length || declined.length) this.tellPm(wsId, `The user ${[done.length ? `added to ${card.data.vertical ? `the ${card.data.vertical} team` : 'the team'}: ${done.join(', ')}` : '', declined.length ? `turned down: ${declined.join(', ')}` : ''].filter(Boolean).join('; ')}${members.some((m) => m.status === 'proposed') ? '' : '. Every proposed member is decided'}. Carry on with the next step.`);
     if (done.length) this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: `Added to ${card.data.vertical ? `the ${card.data.team ?? `${card.data.vertical} team`}` : 'the team'}: ${done.join(', ')}` });
     return { members: members.map((m) => ({ name: m.name, status: m.status, ...(m.agent ? { agent: m.agent } : {}) })) };
+  }
+
+  /**
+   * Before 4 Dec 2026 each workspace's team had agents of its own ("Meal Finder
+   * architect"). Agents are shared now: those of one role (the name without a
+   * workspace's in front) become one agent, named for the role, keeping one
+   * that has that name already, else the oldest. Only agents on a workspace's
+   * team, never a PM or the main agent. Run on start; a second run finds
+   * nothing to do.
+   */
+  shareAgents(): void {
+    const scopes = this.d.scopes();
+    const names = new Map(this.d.store.index.list('workspaces', 10_000, 0).map((w) => [w.id, String(w.props.name)]));
+    const all = this.d.store.index.list('agent_profiles', 10_000, 0);
+    const groups = new Map<string, { p: Entity; ws: string[]; role: string }[]>();
+    for (const p of all) {
+      if (p.props.pm || p.props.main) continue;
+      const ws = new Set<string>();
+      for (const a of this.d.store.index.query('assignments', { profile: p.id }, 10_000)) {
+        try {
+          const w = scopes.workspaceOf(String(a.props.scope));
+          if (w && names.has(w)) ws.add(w);
+        } catch {}
+      }
+      if (!ws.size) continue;
+      const role = roleName(String(p.props.name), [...ws].map((w) => names.get(w)!));
+      groups.set(role.toLowerCase(), [...(groups.get(role.toLowerCase()) ?? []), { p, ws: [...ws], role }]);
+    }
+    for (const g of groups.values()) {
+      const named = g.find((x) => String(x.p.props.name) === x.role);
+      if (g.length === 1 && named) continue;
+      const role = named?.role ?? g[0].role;
+      // a name the user gave an agent on no team stays theirs
+      const free = !all.some((p) => String(p.props.name).toLowerCase() === role.toLowerCase() && !g.some((x) => x.p.id === p.id));
+      if (g.length === 1 && !free) continue;
+      const into = named ?? [...g].sort((a, b) => a.p.id.localeCompare(b.p.id))[0];
+      // what a workspace's own agent remembered was about that workspace
+      const facts = new Map(g.filter((x) => x !== named && x.ws.length === 1).map((x) => [x.p.id, x.ws[0]]));
+      const name = named || free ? role : String(into.p.props.name);
+      this.d.log('one agent for a role across workspaces', { name, into: into.p.id, from: g.filter((x) => x !== into).map((x) => `${x.p.props.name} (${x.p.id})`) });
+      this.d.profiles().merge(into.p.id, g.filter((x) => x !== into).map((x) => x.p.id), name, facts);
+    }
+  }
+
+  /**
+   * Before 4 Dec 2026 agents had no level, and one the PM proposed carried the
+   * engine and model it named. Each agent with no level gets one from its role
+   * (its name and its places on teams). One made from a PM's team card (added
+   * there, and made after the card was posted, so not one reused) whose engine
+   * and model are still the card's runs by level now: they are cleared. Any
+   * other's engine and model were the user's, and stay as its override. A
+   * second run finds every agent with a level, and nothing to do.
+   */
+  giveLevels(): void {
+    const todo = this.d.store.index.list('agent_profiles', 10_000, 0).filter((p) => !p.props.level);
+    if (!todo.length) return;
+    // which agent each team card made, with the engine and model it proposed
+    const made = new Map<string, { post: string; engine: unknown; model: unknown }>();
+    for (const post of this.d.store.index.list('posts', 1_000_000, 0)) {
+      const card = post.props.card as { kind?: string; data?: { members?: (Partial<MemberCard> & { engine?: string; model?: string })[] } } | undefined;
+      if (card?.kind !== 'team') continue;
+      for (const m of card.data?.members ?? []) if (m.status === 'added' && m.agent) made.set(m.agent, { post: post.id, engine: m.engine ?? null, model: m.model ?? null });
+    }
+    for (const p of todo) {
+      const roles = this.d.store.index.query('assignments', { profile: p.id }, 10_000).map((a) => String(a.props.role));
+      const c = made.get(p.id);
+      const byLevel = !!c && p.id > c.post && (p.props.engine ?? null) === c.engine && (p.props.model ?? null) === c.model;
+      const { engine, model, ...rest } = p.props;
+      this.d.log('an agent gets its level', { agent: p.id, name: p.props.name, ...(byLevel && (engine || model) ? { cleared: { engine, model } } : {}) });
+      this.d.store.write('agent_profiles', p.id, { ...(byLevel ? rest : p.props), level: levelOf(`${p.props.name} ${roles.join(' ')}`) }, null, DAEMON);
+    }
   }
 
   // ── verticals ──

@@ -48,6 +48,7 @@ function Capabilities({ caps }: { caps: any }) {
       {caps.processes && <li>May run commands in workspaces’ folders (each checked by the command guard) and show running apps at their preview address</li>}
       {caps.push && <li>May push a workspace’s branches to its remote, in workspaces where you allow pushing</li>}
       {caps.unasked?.length > 0 && <li>Tools agents use without asking you each time: {list(caps.unasked)}</li>}
+      {caps.unaskedInside?.length > 0 && <li>Tools agents use without asking you inside their own workspace: {list(caps.unaskedInside)}</li>}
     </ul>
   );
 }

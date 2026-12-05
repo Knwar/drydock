@@ -162,7 +162,7 @@ const HOME_TOOLS: Tool[] = [
   },
   {
     name: 'ask_user',
-    description: 'Ask the user what only they can decide, on a card with a button per answer and a box for their own words: one or more questions (a few at most), each with the answers to pick from when there are sensible ones. Use it instead of asking in prose whenever you need a decision or a fact from them. Their answers come back to you as their next message, so end your turn after asking, with one short line (do not repeat the questions).',
+    description: 'Ask whoever is above you what you cannot settle yourself: one or more questions (a few at most), each with the answers to pick from when there are sensible ones. It goes up the hierarchy, as in a company: from a worker to its team lead or senior, else the PM; from a team lead to the PM; from the PM (and the main agent) to the user, on a card with a button per answer and a box for their own words. Whoever can answer does; the answer comes back to you as your next message, so end your turn after asking, with one short line (do not repeat the questions). Use it instead of asking in prose whenever you need a decision or a fact. When you were woken with a question from below that you cannot settle, use it to pass that question up.',
     inputSchema: object(
       {
         questions: {
@@ -175,6 +175,7 @@ const HOME_TOOLS: Tool[] = [
       ['questions'],
     ),
   },
+  { name: 'answer', description: 'Answer the question an agent below you asked (when you were woken with one): your answer to each of its questions. It goes back to that agent, who carries on.', inputSchema: object({ text: str('your answer to each question') }, ['text']) },
   { name: 'catalog', description: 'What exists: the packages (their tools and card kinds) and the agents (their roles, engines and skills).', inputSchema: object({}) },
   { name: 'read_brief', description: 'The Brief of the workspace you work in (or of the one named): what it is for, who it is for, what is decided and what is open. Read it before designing or planning its work.', inputSchema: object({ workspace: str('optional: a workspace id') }) },
   { name: 'report_of', description: 'A session’s report: headline (one line), summary (its last answer and what it did) or full (the transcript). Ask for more only when you need it.', inputSchema: object({ session: str('the session id'), depth: str('headline, summary or full') }, ['session']) },
@@ -208,14 +209,14 @@ const PM_TOOLS: Tool[] = [
   { name: 'submit_brief', description: 'Ask the user to approve the Brief: it ends Kickoff or Discovery. Only when every heading has an answer or an agreed open question.', inputSchema: object({ summary: str('one or two sentences on what it says') }) },
   {
     name: 'propose_members',
-    description: 'Propose members for the workspace’s team, on one card the user decides from (one by one, or all). Under you: a senior or reviewer reports to you; a worker to the senior or reviewer when there is one. Reuse an agent Drydock already has (see catalog) when one fits.',
+    description: 'Propose members for the workspace’s team, on one card the user decides from (one by one, or all). Under you: a senior or reviewer reports to you; a worker to the senior or reviewer when there is one. Agents are shared across workspaces, like employees: one agent per role (Architect, Developer, Reviewer…) works on every workspace that needs it. Name each member by its role alone, never with the workspace’s name; when Drydock has an agent of that role already (see catalog), it is the one put on this team, with its own soul, skill and learnings. So write a soul about the role and its skill, not about this project: what it needs to know of this workspace it reads here, and what it remembers here is kept for here. Give each a level, how strong a model it needs (Drydock picks the model for the level): high for work that needs the most judgement (an architect, a senior, a reviewer, a lead), moderate for most (a developer), light for simple, repetitive work; left out, it comes from the role.',
     inputSchema: object(
       {
         members: {
           type: 'array',
           items: {
             type: 'object',
-            properties: { name: str('its name: letters, digits, spaces, _ and -'), role: str('senior, reviewer or worker'), soul: str('who it is and what it is there for, a few sentences'), why: str('why the team needs it now'), reuse: str('optional: an existing agent’s name to put on the team instead'), skill: str('optional: a skill by name'), engine: str('optional: an agent option, e.g. claude:cli or codex:cli'), model: str('optional: a model') },
+            properties: { name: str('its role as its name (Architect, Developer), without the workspace’s name: letters, digits, spaces, _ and -'), role: str('senior, reviewer or worker'), soul: str('who it is and what it is there for, a few sentences'), why: str('why the team needs it now'), reuse: str('optional: an existing agent’s name to put on the team instead'), skill: str('optional: a skill by name'), level: str('optional: high, moderate or light: how strong a model it needs; left out, from its role') },
             required: ['name', 'role', 'soul'],
           },
         },
@@ -231,7 +232,7 @@ const PM_TOOLS: Tool[] = [
       {
         vertical: str('the vertical it works on'),
         name: str('optional: its name; default "<vertical> team"'),
-        members: { type: 'array', items: { type: 'object', properties: { name: str('its name'), role: str('lead (the team lead, one), senior, reviewer or worker'), soul: str('who it is and what it is there for'), why: str('why the team needs it'), reuse: str('optional: an existing agent’s name instead of a new one'), skill: str('optional: a skill by name'), engine: str('optional: an agent option'), model: str('optional: a model') }, required: ['name', 'role', 'soul'] } },
+        members: { type: 'array', items: { type: 'object', properties: { name: str('its role as its name, without the workspace’s name (an agent of that role is shared, as in propose_members)'), role: str('lead (the team lead, one), senior, reviewer or worker'), soul: str('who it is in that role, not about this project'), why: str('why the team needs it'), reuse: str('optional: an existing agent’s name instead of a new one'), skill: str('optional: a skill by name'), level: str('optional: high, moderate or light (as in propose_members)') }, required: ['name', 'role', 'soul'] } },
         why: str('optional: why this vertical needs its own team now'),
       },
       ['vertical', 'members'],
@@ -295,6 +296,8 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
             return ok(await api.call('home.showCard', { kind: String(args.kind), package: args.package ? String(args.package) : null, data: args.data ?? {}, summary: String(args.summary ?? ''), ...(args.follows ? { follows: String(args.follows) } : {}) }));
           case 'ask_user':
             return ok(await api.call('home.ask', { questions: Array.isArray(args.questions) ? args.questions : [], ...(args.summary ? { summary: String(args.summary) } : {}) }));
+          case 'answer':
+            return ok(await api.call('home.reply', { text: String(args.text ?? '') }));
           case 'catalog':
             return ok(await api.call('home.catalog'));
           case 'read_brief':

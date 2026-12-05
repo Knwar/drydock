@@ -1,0 +1,25 @@
+{
+  "access": "granted",
+  "description": "The user, in Drydock’s own app: start adding a passkey (the options for navigator.credentials.create).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "origin": {
+        "type": "string",
+        "format": "uri"
+      }
+    },
+    "required": [
+      "origin"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "propertyNames": {
+      "type": "string"
+    },
+    "additionalProperties": {}
+  }
+}

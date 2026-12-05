@@ -13,7 +13,7 @@
 # reviewer handed the spec without its memory; and when a phase is done, a
 # fresh reviewer lists where the code drifted from the spec.
 name: techspec
-version: 0.4.0
+version: 0.4.1
 description: Technical specs and their decisions, written by the architect, reviewed, and approved before work is planned.
 hostApi: ">=0.1 <1"
 
@@ -94,7 +94,9 @@ tools:
     description: "The user reopens a finding its author contested: { spec, finding }."
   - name: techspec.drop
     description: The user drops a spec that is no longer wanted.
+  # reading it is about the agent's own workspace; changing it is the user's (the tool refuses an agent)
   - name: techspec.settings
+    ask: outside
     description: "The user turns the requirement on or off for a workspace, and sets its review rounds: { workspace, required, rounds }. Read it with { workspace }."
 
 ui:

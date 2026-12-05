@@ -24,6 +24,7 @@ import { SKILLS_SCHEMA, type AiReview, type SkillAgent, type SkillFinding, type 
 import { searchDirs } from './clis.js';
 import { newId } from './files.js';
 import { readSkill, riskOf, riskScan, specCheck, type ReadSkill } from './skill-checks.js';
+import { qualityOf } from './skill-quality.js';
 import type { Store } from './store.js';
 
 const DRYDOCK_SKILLS = join(import.meta.dirname, '..', '..', 'skills');
@@ -223,18 +224,18 @@ interface CiscoResult {
   findings: SkillFinding[];
 }
 
-/** A skill's checks: the spec, Drydock's rules, and Cisco's findings when they are for these exact files. */
+/** A skill's checks: the spec, Drydock's rules, Cisco's findings when they are for these exact files, and its quality. */
 function checks(s: ReadSkill, cisco: CiscoResult | undefined) {
   const spec = specCheck(s);
   const findings = [...riskScan(s), ...(cisco && cisco.hash === s.hash ? cisco.findings : [])];
-  return { spec, findings, risk: riskOf(findings) };
+  return { spec, findings, risk: riskOf(findings), quality: qualityOf(s) };
 }
 
 /** One skill folder's checks, as shown before installing it or turning on the package that ships it. */
 export function checkDir(dir: string): Omit<StagedSkill, 'dir'> {
   const s = readSkill(dir);
-  const { spec, findings, risk } = checks(s, undefined);
-  return { name: typeof s.frontmatter?.name === 'string' ? s.frontmatter.name : basename(dir), description: typeof s.frontmatter?.description === 'string' ? s.frontmatter.description : null, spec: spec.spec, specIssues: spec.issues, risk, findings, hash: s.hash };
+  const { spec, findings, risk, quality } = checks(s, undefined);
+  return { name: typeof s.frontmatter?.name === 'string' ? s.frontmatter.name : basename(dir), description: typeof s.frontmatter?.description === 'string' ? s.frontmatter.description : null, spec: spec.spec, specIssues: spec.issues, risk, findings, quality, hash: s.hash };
 }
 
 /** Why a package's skill keeps the package off: it breaks the spec, or it was flagged high or critical risk. */
@@ -243,6 +244,26 @@ export function blockedReason(c: Pick<StagedSkill, 'name' | 'spec' | 'specIssues
   if (c.risk === 'high' || c.risk === 'critical')
     return `its skill ${c.name} was flagged ${c.risk} risk: ${c.findings.filter((f) => f.severity === 'high' || f.severity === 'critical').map((f) => f.message).join('; ')}`;
   return null;
+}
+
+/**
+ * The files of a new skill an agent wrote in its answer, each between
+ * "===== NEW FILE: <path> =====" and "===== END FILE =====", and the folder to
+ * stage it in (the name in its SKILL.md). Paths stay inside the skill; the
+ * name must differ from the original's, so it installs as a new skill.
+ */
+export function improvedFiles(answer: string, original: string): { folder: string; files: { path: string; text: string }[] } {
+  const files = [...answer.matchAll(/^===== NEW FILE: (.+?) =====\r?\n([\s\S]*?)\r?\n?===== END FILE =====/gm)].map((m) => ({ path: m[1].trim().replace(/^\.\//, ''), text: m[2] + '\n' }));
+  if (!files.length) throw new SkillError(`the agent did not answer with files in the expected form: ${answer.slice(0, 300)}`);
+  if (files.length > 30) throw new SkillError('the agent wrote more than 30 files');
+  for (const f of files) if (isAbsolute(f.path) || f.path.split(/[\\/]/).includes('..') || !f.path) throw new SkillError(`the agent wrote a file outside the skill: ${f.path}`);
+  const md = files.find((f) => f.path === 'SKILL.md');
+  if (!md) throw new SkillError('the agent wrote no SKILL.md');
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(md.text)?.[1] ?? '';
+  const name = /^name:\s*["']?([a-z0-9-]{1,64})["']?\s*$/m.exec(fm)?.[1];
+  if (!name) throw new SkillError('the new SKILL.md has no valid name');
+  if (name === original) throw new SkillError(`the new skill kept the name ${original}: it must install as a new skill`);
+  return { folder: name, files };
 }
 
 interface Stage {
@@ -319,7 +340,7 @@ export class Skills {
         this.d.log('skill not readable', { dir: f.dir, error: String(e) });
         continue;
       }
-      const { spec, findings, risk } = checks(s, cisco[id]);
+      const { spec, findings, risk, quality } = checks(s, cisco[id]);
       const fm = s.frontmatter ?? {};
       const meta = (fm.metadata && typeof fm.metadata === 'object' ? fm.metadata : {}) as Record<string, unknown>;
       const approved = approvals[id];
@@ -342,6 +363,9 @@ export class Skills {
         specIssues: spec.issues,
         risk,
         findings,
+        quality: quality.score,
+        needsWork: quality.needsWork,
+        qualityFindings: quality.findings,
         hash: s.hash,
         review: !approved ? 'new' : approved.hash === s.hash ? 'approved' : 'changed',
         ...(approved ? { approvedAt: approved.at } : {}),
@@ -474,8 +498,8 @@ export class Skills {
     this.scanNow();
   }
 
-  /** What a review reads: every text file, hidden characters made visible, capped. */
-  reviewText(id: string): { name: string; hash: string; text: string; findings: SkillFinding[] } {
+  /** What a review (or an improvement) reads: every text file, hidden characters made visible, capped; and what the checks found. */
+  reviewText(id: string): { name: string; hash: string; text: string; findings: SkillFinding[]; quality: number; qualityFindings: string[] } {
     const r = this.record(id);
     const s = readSkill(String(r.props.path));
     let room = 60_000;
@@ -486,7 +510,7 @@ export class Skills {
       room -= body.length;
       parts.push(`===== FILE: ${f.rel} =====\n${body}`);
     }
-    return { name: String(r.props.name), hash: s.hash, text: parts.join('\n\n'), findings: (r.props.findings as SkillFinding[]) ?? [] };
+    return { name: String(r.props.name), hash: s.hash, text: parts.join('\n\n'), findings: (r.props.findings as SkillFinding[]) ?? [], quality: Number(r.props.quality ?? 0), qualityFindings: (r.props.qualityFindings as string[]) ?? [] };
   }
 
   // ── installing, after a look ────────────────────────────────────────
@@ -512,29 +536,52 @@ export class Skills {
         root = gh?.[4] ? join(dir, 'repo', gh[4]) : join(dir, 'repo');
         if (!existsSync(root)) throw new SkillError(`${gh![4]} is not in that repository`, 'not-found');
       } else throw new SkillError('give a folder (absolute path), a git URL, owner/repo, or a GitHub folder URL');
-
-      const found: string[] = [];
-      const look = (d: string, depth: number) => {
-        if (existsSync(join(d, 'SKILL.md'))) return void found.push(d);
-        if (depth > 0) for (const n of subdirs(d)) look(join(d, n), depth - 1);
-      };
-      look(root, 4);
-      if (!found.length) throw new SkillError('no skill there: no folder holds a SKILL.md', 'not-found');
-      const bin = findCisco(this.d.env);
-      const skills: StagedSkill[] = [];
-      for (const sd of found.slice(0, 50)) {
-        const s = readSkill(sd);
-        const extra = bin ? await runCisco(bin, sd) : null;
-        const { spec, findings, risk } = checks(s, extra && !('error' in extra) ? { hash: s.hash, at: '', findings: extra.findings } : undefined);
-        skills.push({ dir: relative(dir, sd), name: typeof s.frontmatter?.name === 'string' ? s.frontmatter.name : basename(sd), description: typeof s.frontmatter?.description === 'string' ? s.frontmatter.description : null, spec: spec.spec, specIssues: spec.issues, risk, findings, hash: s.hash });
-      }
-      const stage = { id, dir, source, skills };
-      this.stages.set(id, stage);
-      return stage;
+      return await this.checkStaged(id, dir, root, source);
     } catch (e) {
       rmSync(dir, { recursive: true, force: true });
       throw e;
     }
+  }
+
+  /** Stage a skill written as text (an improved version an agent wrote): its files go into a staging area and are checked like any other. */
+  async stageFiles(folder: string, files: { path: string; text: string }[], source: string): Promise<Stage> {
+    const id = newId();
+    const dir = join(this.d.paths.drydock, 'skills-staging', id);
+    const root = join(dir, folder);
+    try {
+      for (const f of files) {
+        const to = resolve(root, f.path);
+        if (!to.startsWith(root + '/')) throw new SkillError(`${f.path} is outside the skill`);
+        mkdirSync(dirname(to), { recursive: true });
+        writeFileSync(to, f.text);
+      }
+      return await this.checkStaged(id, dir, root, source);
+    } catch (e) {
+      rmSync(dir, { recursive: true, force: true });
+      throw e;
+    }
+  }
+
+  /** Check every skill under a staging area's root, and keep the staging. */
+  private async checkStaged(id: string, dir: string, root: string, source: string): Promise<Stage> {
+    const found: string[] = [];
+    const look = (d: string, depth: number) => {
+      if (existsSync(join(d, 'SKILL.md'))) return void found.push(d);
+      if (depth > 0) for (const n of subdirs(d)) look(join(d, n), depth - 1);
+    };
+    look(root, 4);
+    if (!found.length) throw new SkillError('no skill there: no folder holds a SKILL.md', 'not-found');
+    const bin = findCisco(this.d.env);
+    const skills: StagedSkill[] = [];
+    for (const sd of found.slice(0, 50)) {
+      const s = readSkill(sd);
+      const extra = bin ? await runCisco(bin, sd) : null;
+      const { spec, findings, risk, quality } = checks(s, extra && !('error' in extra) ? { hash: s.hash, at: '', findings: extra.findings } : undefined);
+      skills.push({ dir: relative(dir, sd), name: typeof s.frontmatter?.name === 'string' ? s.frontmatter.name : basename(sd), description: typeof s.frontmatter?.description === 'string' ? s.frontmatter.description : null, spec: spec.spec, specIssues: spec.issues, risk, findings, quality, hash: s.hash });
+    }
+    const stage = { id, dir, source, skills };
+    this.stages.set(id, stage);
+    return stage;
   }
 
   /** Install staged skills into an agent's folder, approved as they were checked. */

@@ -45,6 +45,8 @@ export const caps = (m: Manifest) => ({
   ...(m.schedule.length ? { schedule: m.schedule.map((s) => `${s.tool} every ${s.every_s} s`).sort() } : {}),
   // tools agents may use without asking each time
   ...(m.tools.some((t) => !t.ask) ? { unasked: m.tools.filter((t) => !t.ask).map((t) => t.name).sort() } : {}),
+  // and those they use without asking inside their own workspace
+  ...(m.tools.some((t) => t.ask === 'outside') ? { unaskedInside: m.tools.filter((t) => t.ask === 'outside').map((t) => t.name).sort() } : {}),
   // agent skills it ships, by folder name
   ...(m.skills.length ? { skills: m.skills.map((s) => basename(s)).sort() } : {}),
 });
@@ -60,6 +62,7 @@ export function asksForMore(approved: unknown, next: ReturnType<typeof caps>): b
     missing(next.connectors, a.connectors) ||
     missing(next.tools, a.tools) ||
     missing(next.unasked ?? [], a.unasked) ||
+    missing(next.unaskedInside ?? [], a.unaskedInside) ||
     missing(next.skills ?? [], a.skills) ||
     missing(next.domains ?? [], a.domains) ||
     missing(next.schedule ?? [], a.schedule) ||

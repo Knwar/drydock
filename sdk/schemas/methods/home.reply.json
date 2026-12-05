@@ -1,0 +1,31 @@
+{
+  "access": "granted",
+  "description": "For an agent session woken with a question from an agent below: answer it. The answer is posted, and the agent that first asked runs on with it.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20000
+      }
+    },
+    "required": [
+      "text"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post"
+    ],
+    "additionalProperties": false
+  }
+}

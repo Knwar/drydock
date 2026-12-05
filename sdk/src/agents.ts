@@ -7,14 +7,23 @@ import type { CollectionSchema } from './entities.js';
 export const AgentKind = z.enum(['claude', 'codex', 'gemini']);
 export type AgentKind = z.infer<typeof AgentKind>;
 
+/** How strong a model an agent needs: each provider maps each level to one of its models (Settings › Providers). */
+export const ModelLevel = z.enum(['high', 'moderate', 'light']);
+export type ModelLevel = z.infer<typeof ModelLevel>;
+
+/** One provider's model for each level; null: none chosen (the engine's own default, or an OpenRouter key's default model). */
+export const LevelTable = z.object({ high: z.string().nullable(), moderate: z.string().nullable(), light: z.string().nullable() });
+export type LevelTable = z.infer<typeof LevelTable>;
+
 /** One way to run an agent: which agent, signed in how. What the picker lists. */
 export const AgentOption = z.object({
-  /** e.g. claude:cli (the CLI's own sign-in) or claude:key:work (the API-key profile "work") */
+  /** e.g. claude:cli (the CLI's own sign-in), claude:key:work (the API-key profile "work") or openrouter:or (the OpenRouter key "or") */
   id: z.string(),
+  /** the engine; for OpenRouter, the one its default model runs on (each run picks by its model) */
   agent: AgentKind,
   /** "Claude Code · Claude Max subscription" */
   label: z.string(),
-  /** the provider it counts as: anthropic, openai, google, or openrouter (an engine pointed at OpenRouter with its key) */
+  /** the provider it counts as: anthropic, openai, google, or openrouter (Claude Code or Codex pointed at OpenRouter with its key) */
   vendor: z.string(),
   via: z.enum(['subscription', 'api-key', 'cloud']),
   /** the API-key profile it uses, if any */
@@ -107,6 +116,24 @@ export const PendingPermission = z.object({
   guard: z.string().nullable().default(null),
 });
 export type PendingPermission = z.infer<typeof PendingPermission>;
+
+/** A permission waiting on the user anywhere: the request, who asks, since when, and in which project. */
+export const WaitingPermission = PendingPermission.extend({
+  session: z.string(),
+  /** the agent that asks, by name */
+  agent: z.string(),
+  /** the tool call's kind as the engine says it (execute, edit, delete, move, fetch, other), when it says */
+  kind: z.string().nullable(),
+  /** when it was asked */
+  at: z.string(),
+  /** the workspace it is asked in (its id), or null outside any */
+  workspace: z.string().nullable(),
+  /** that workspace's name */
+  project: z.string().nullable(),
+  /** what in the workspace the agent works on (a card, a spec), when not its chat */
+  on: z.string().nullable(),
+});
+export type WaitingPermission = z.infer<typeof WaitingPermission>;
 
 /** A plan limit window, as the agent reports it: how much of it is used and when it resets. */
 export const UsageWindow = z.object({ label: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable() });

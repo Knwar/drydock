@@ -1,0 +1,44 @@
+{
+  "access": "owner",
+  "description": "Start signing an agent CLI in at the agents’ own home (sandboxed agents never use your own sign-in). Returns the page to open in your browser; nothing is opened on the computer Drydock runs on.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "agent": {
+        "type": "string",
+        "enum": [
+          "claude",
+          "codex"
+        ]
+      }
+    },
+    "required": [
+      "agent"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string"
+      },
+      "code": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "paste": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "url",
+      "code",
+      "paste"
+    ],
+    "additionalProperties": false
+  }
+}

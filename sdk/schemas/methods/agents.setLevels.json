@@ -1,0 +1,75 @@
+{
+  "access": "owner",
+  "description": "One option’s model for each level (high, moderate, light), from its own model list; null: none chosen.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "option": {
+        "type": "string"
+      },
+      "levels": {
+        "type": "object",
+        "properties": {
+          "high": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "moderate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "light": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "high",
+          "moderate",
+          "light"
+        ]
+      }
+    },
+    "required": [
+      "option",
+      "levels"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "high": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "moderate": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "light": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "high",
+      "moderate",
+      "light"
+    ],
+    "additionalProperties": false
+  }
+}

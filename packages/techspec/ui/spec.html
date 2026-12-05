@@ -32,7 +32,7 @@ const html = (cls, markup) => {
 };
 
 function actions(s) {
-  if (!['awaiting_user', 'in_review', 'draft', 'checking', 'checked', 'changes'].includes(s.status)) return null;
+  if (!['awaiting_user', 'in_review', 'draft', 'checking', 'checked', 'reader_failed', 'changes'].includes(s.status)) return null;
   const decide = ['awaiting_user', 'in_review'].includes(s.status);
   if (sending) {
     const box = el('textarea', { class: 'input', rows: '3', placeholder: 'What should change?', 'aria-label': 'What should change' });

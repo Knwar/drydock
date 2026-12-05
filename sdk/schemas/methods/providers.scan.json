@@ -73,6 +73,44 @@
                 "string",
                 "null"
               ]
+            },
+            "forAgents": {
+              "type": "object",
+              "properties": {
+                "signedIn": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "auth": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "subscription",
+                        "api-key",
+                        "cloud"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "detail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "signedIn",
+                "auth",
+                "detail"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

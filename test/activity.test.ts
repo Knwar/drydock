@@ -43,6 +43,7 @@ describe('the live panel', () => {
     assert.deepEqual(a.working, []);
     assert.deepEqual(a.items.map((i) => [i.waiting, i.source, i.stalled]), [['you', 'core', false]]);
     assert.match(a.items[0].text, /^Kickoff: answer Garage PM in Chat/);
+    assert.equal(a.items[0].since, (await feed()).filter((p) => p.authorName === 'Garage PM').at(-1)?.at, 'waiting since the PM’s last word');
     assert.equal(a.recent[0].agent, 'Garage PM', 'the opening run just ended');
   });
 
@@ -108,6 +109,8 @@ describe('moving on by itself', () => {
     await idle();
     await d.client.call('workspaces.send', { id: ws, text: 'submit-brief' });
     await idle();
+    const brief = (await d.client.call('workspaces.activity', { id: ws })).items.find((i) => i.href === `workspaces/${ws}/brief`);
+    assert.equal(brief?.since, (await feed()).filter((p) => p.card?.kind === 'brief').at(-1)?.at, 'the Brief waits since its card');
     await d.client.call('workspaces.approveBrief', { id: ws });
     await idle();
     const item = (await d.client.call('workspaces.activity', { id: ws })).items.find((i) => /proposes the first team/.test(i.text));
@@ -164,6 +167,42 @@ describe('where a permission is asked', () => {
     assert.ok(!home.some((p) => p.card?.kind === 'approval' && p.follows === `sessions/${woke.id}`), 'not on Home');
     const s = woke;
     await d.client.call('agents.permit', { session: s!.id, request: (asks.card!.data as { request: string }).request, optionId: 'reject' });
+    await idle();
+  });
+});
+
+describe('the permission tray’s source', () => {
+  const waitingFor = (command: string) => until(async () => (await d.client.call('agents.waiting', {})).find((p) => p.detail === command) ?? null, 20_000, `asked to run ${command}`);
+  const cardOf = async (request: string) => (await feed()).find((p) => p.card?.kind === 'approval' && (p.card.data as { request: string }).request === request)!;
+
+  it('lists every request waiting, with who asks, where and since when; its Overview item names the run', async () => {
+    const t0 = new Date().toISOString();
+    await d.client.call('workspaces.send', { id: ws, text: 'run-command: npm install left-pad' });
+    const p = await waitingFor('npm install left-pad');
+    assert.deepEqual([p.agent, p.workspace, p.project, p.on, p.kind, p.guard, p.options.map((o) => o.optionId)], ['Workshop PM', ws, 'Workshop', null, 'execute', null, ['allow', 'reject']]);
+    assert.ok(p.at >= t0, 'since when');
+    const item = (await d.client.call('workspaces.activity', { id: ws })).items.find((i) => /asks your permission/.test(i.text));
+    assert.equal(item?.href, `agents/${p.session}`);
+    assert.ok(!(await d.client.call('agents.transcript', { session: p.session, after: 0 })).pending.some((x) => 'at' in x || 'kind' in x), 'the transcript is as before');
+  });
+
+  it('answered, it leaves the list, and its card in the chat keeps the answer', async () => {
+    const p = (await d.client.call('agents.waiting', {})).find((x) => x.detail === 'npm install left-pad')!;
+    await d.client.call('agents.permit', { session: p.session, request: p.id, optionId: 'allow' });
+    assert.ok(!(await d.client.call('agents.waiting', {})).some((x) => x.id === p.id));
+    const data = (await until(async () => (((await cardOf(p.id)).card!.data as { answer?: unknown }).answer ? await cardOf(p.id) : null), 10_000, 'the answer kept')).card!.data as { status: string; kind: string; answer: { optionId: string; name: string; kind: string; by: string; at: string } };
+    assert.deepEqual([data.status, data.kind, data.answer.optionId, data.answer.name, data.answer.kind, data.answer.by], ['answered', 'execute', 'allow', 'Allow', 'allow_once', 'you']);
+    assert.ok(data.answer.at >= p.at);
+    await idle();
+  });
+
+  it('a run stopped before the user answered says so on its card', async () => {
+    await d.client.call('workspaces.send', { id: ws, text: 'run-command: npm install right-pad' });
+    const p = await waitingFor('npm install right-pad');
+    await d.client.call('agents.cancel', { session: p.session });
+    const data = (await until(async () => (((await cardOf(p.id)).card!.data as { answer?: unknown }).answer ? await cardOf(p.id) : null), 10_000, 'the end kept')).card!.data as { answer: { optionId: string | null; by: string } };
+    assert.deepEqual([data.answer.optionId, data.answer.by], [null, 'stopped']);
+    assert.deepEqual(await d.client.call('agents.waiting', {}), []);
     await idle();
   });
 });

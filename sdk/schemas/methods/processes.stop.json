@@ -1,0 +1,29 @@
+{
+  "access": "granted",
+  "description": "For a package: stop one of its processes (SIGTERM to its group, SIGKILL after 5 s).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "stopped": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "stopped"
+    ],
+    "additionalProperties": false
+  }
+}

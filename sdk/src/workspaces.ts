@@ -3,6 +3,7 @@
 // workspaces); what belongs to a workspace (its cards, feed, change sets) lives
 // in the folder, under .drydock/, which is never committed to the folder's git.
 import { z } from 'zod';
+import { ModelLevel } from './agents.js';
 import type { CollectionSchema } from './entities.js';
 
 export const WORKSPACES_SCHEMA: CollectionSchema = {
@@ -50,10 +51,10 @@ export const ProposedMember = z.object({
   why: z.string().max(1000).default(''),
   /** an agent already in Drydock to put on the team instead of making a new one (its id or name) */
   reuse: z.string().optional(),
-  /** a skill by name, an agent option (claude:cli, codex:cli…) and a model; left out: none and the defaults */
+  /** a skill by name; left out: none */
   skill: z.string().optional(),
-  engine: z.string().optional(),
-  model: z.string().optional(),
+  /** how strong a model it needs; left out: from its role (see levelOf in host/src/profiles.ts) */
+  level: ModelLevel.optional(),
 });
 export type ProposedMember = z.infer<typeof ProposedMember>;
 
@@ -69,6 +70,12 @@ export const WorkspaceState = z.object({
   verticals: z.array(z.string()),
   /** the verticals that have a team of their own */
   teams: z.array(z.object({ id: z.string(), name: z.string(), vertical: z.string() })),
+  /**
+   * Getting a new workspace going, each step from what is so: the Brief approved, a team member
+   * added, a tech spec approved, a card done (null: its package is off). Null itself once a card
+   * is done (with Board off, once every step is), when the list retires.
+   */
+  starter: z.object({ brief: z.boolean(), team: z.boolean(), spec: z.boolean().nullable(), card: z.boolean().nullable() }).nullable(),
 });
 export type WorkspaceState = z.infer<typeof WorkspaceState>;
 

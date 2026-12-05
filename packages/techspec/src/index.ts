@@ -14,8 +14,8 @@
 // of rounds, by a reviewer handed the spec fresh (without its memory). When a
 // phase is done, a fresh reviewer lists where the code drifted from the spec.
 
-const IN_PROGRESS = ['draft', 'checking', 'checked', 'in_review', 'changes', 'awaiting_user'];
-const STATUS: Record<string, string> = { draft: 'being written', checking: 'with a fresh reader', checked: 'back with its author after a fresh reading', in_review: 'with the reviewer', changes: 'sent back for changes', awaiting_user: 'waiting for the user', approved: 'approved', dropped: 'dropped' };
+const IN_PROGRESS = ['draft', 'checking', 'checked', 'reader_failed', 'in_review', 'changes', 'awaiting_user'];
+const STATUS: Record<string, string> = { draft: 'being written', checking: 'with a fresh reader', checked: 'back with its author after a fresh reading', reader_failed: 'waiting for the user: its fresh reader could not run', in_review: 'with the reviewer', changes: 'sent back for changes', awaiting_user: 'waiting for the user', approved: 'approved', dropped: 'dropped' };
 /** Review rounds before a spec goes to the user with its open findings, unless the workspace sets another number. */
 const ROUNDS = 3;
 /** A check that has not come back in this long is given up: the ask is capped at 4 minutes. */
@@ -171,7 +171,7 @@ async function pmContext(ctx: any, workspace: string): Promise<string | null> {
   const lines = ['Tech specs: new work is planned only from an approved tech spec. Before you plan a piece of work (plan.propose, or plan.revise for new work), start its spec with techspec.start (size note: a half-page design note for a small change; full: a new system or a big change).'];
   lines.push(architects.length ? `Your architect: ${architects.join(', ')}. Have them write it: delegate with scope specs/<id>.` : 'Your team has no architect: for software work of any size, propose one with propose_members (role senior, skill architect); until then, write the spec yourself in its scope.');
   lines.push(reviewers.length ? `Your reviewer${reviewers.length > 1 ? 's' : ''} (${reviewers.join(', ')}) review${reviewers.length > 1 ? '' : 's'} it before the user.` : 'With no reviewer on the team, a submitted spec goes straight to the user.');
-  if (open) lines.push(`In progress: "${open.props.title}" (specs/${open.id}, ${open.props.size}), ${STATUS[open.props.status]}${open.props.status === 'checked' ? ` (its ${ordinal(Number(open.props.readings ?? 1))} reading, of its current text: it waits until its author${open.props.by ? `, ${open.props.by},` : ''} compares it; hand it over with delegate unless they are at it now)` : ''}${open.props.status === 'changes' && (open.props.reviewComments || open.props.comments) ? `: ${cut(String(open.props.comments ?? open.props.reviewComments), 600)}` : ''}. Plans wait for it.`);
+  if (open) lines.push(`In progress: "${open.props.title}" (specs/${open.id}, ${open.props.size}), ${STATUS[open.props.status]}${open.props.status === 'checked' ? ` (its ${ordinal(Number(open.props.readings ?? 1))} reading, of its current text: it waits until its author${open.props.by ? `, ${open.props.by},` : ''} compares it; hand it over with delegate unless they are at it now)` : ''}${open.props.status === 'changes' && (open.props.reviewComments || open.props.comments) ? `: ${cut(String(open.props.comments ?? open.props.reviewComments), 600)}` : ''}${open.props.status === 'reader_failed' ? ` (${cut(String(open.props.comprehension?.failed ?? ''), 600)}). Do not hand it on: nothing changes until the user fixes the reader's provider; when they tell you it is fixed, have its author submit it again` : ''}. Plans wait for it.`);
   const ready = all.filter((s: any) => s.props.status === 'approved' && !s.props.planned);
   if (ready.length) lines.push(`Approved and not yet planned: ${ready.map((s: any) => `"${s.props.title}" (specs/${s.id})`).join(', ')}. Plan from it: read it with techspec.read; make each unknown it lists a spike card in the first phase; point each card's description at the section it implements; take criteria from its testing section.`);
   return lines.join('\n');
@@ -187,7 +187,7 @@ async function specContext(ctx: any, spec: any, profile: string | null): Promise
   if (decisions.length) lines.push('Decisions in force (record new ones with techspec.decide; one may replace an earlier one):', ...decisions.map(adrLine));
   const findings: any[] = spec.props.findings ?? [];
   const reading = spec.props.comprehension;
-  if (['draft', 'changes', 'checked'].includes(spec.props.status)) {
+  if (['draft', 'changes', 'checked', 'reader_failed'].includes(spec.props.status)) {
     if (spec.props.status === 'changes') {
       if (spec.props.comments) lines.push(`The user sent it back: ${spec.props.comments}`);
       else if (spec.props.reviewComments) lines.push(`Sent back by the reviewer: ${cut(String(spec.props.reviewComments), 1500)}`);
@@ -252,15 +252,23 @@ async function check(ctx: any, id: string, avoid: string | undefined, who: strin
   const spec = await ctx.host.get('specs', id);
   if (spec?.props.status !== 'checking') return;
   const hash = hashOf(String(spec.props.text));
+  const failed = (e: unknown) => ({ failed: e instanceof Error ? e.message : String(e), hash, at: now() });
+  let r: any = null;
   let comprehension: Record<string, unknown>;
   try {
-    const r = await ctx.host.ask({ prompt: readerPrompt(spec), title: `A fresh reading of "${spec.props.title}"`, ...(avoid ? { avoid } : {}) });
+    r = await ctx.host.ask({ prompt: readerPrompt(spec), title: `A fresh reading of "${spec.props.title}"`, ...(avoid ? { avoid } : {}) });
     comprehension = { ...parseReading(r.text), by: r.label, hash, at: now() };
   } catch (e) {
-    comprehension = { failed: e instanceof Error ? e.message : String(e), hash, at: now() };
+    comprehension = failed(e);
   }
   const cur = await ctx.host.get('specs', id);
   if (cur?.props.status !== 'checking') return; // dropped, or submitted again, meanwhile
+  // the reader could not run at all (a model or sign-in its provider refuses, no provider): the same would fail again, so it stops and waits for the user, said once
+  if (!r) {
+    await ctx.host.save({ collection: 'specs', id, props: { ...cur.props, status: 'reader_failed', comprehension, checkingSince: undefined }, ifHash: cur.hash });
+    await post(ctx, cur.props.workspace, `A fresh reader could not read the tech spec "${cur.props.title}": ${cut(String(comprehension.failed), 600)} It waits for you: fix the reader's provider (Settings › Providers), then tell the PM to have it submitted again.`);
+    return;
+  }
   if (comprehension.failed) {
     await forward(ctx, cur, { comprehension }, who);
     return;
@@ -332,6 +340,7 @@ export default {
         if (p.status === 'draft') items.push({ text: `${author} writes ${t}`, waiting: 'agent', agent: author, scope: `specs/${s.id}`, ...at });
         else if (p.status === 'checking') items.push({ text: `A fresh reader reads ${t}, to see whether it says enough on its own`, waiting: 'agent', agent: 'A fresh reader', ...at });
         else if (p.status === 'checked') items.push({ text: `${t[0].toUpperCase()}${t.slice(1)} is back with ${author}, to compare its ${ordinal(Number(p.readings ?? 1))} fresh reading with what was meant`, waiting: 'agent', agent: author, scope: `specs/${s.id}`, ...at });
+        else if (p.status === 'reader_failed') items.push({ text: `A fresh reader could not read ${t}: ${cut(String(p.comprehension?.failed ?? ''), 300)} Fix the reader's provider, then tell ${pmName} to have it submitted again`, waiting: 'you', ...at });
         else if (p.status === 'in_review') items.push({ text: `${reviewer} reviews ${t}`, waiting: 'agent', agent: reviewer, scope: `specs/${s.id}`, ...at });
         else if (p.status === 'changes') items.push({ text: `${author} revises ${t}: changes were asked for`, waiting: 'agent', agent: author, scope: `specs/${s.id}`, ...at });
         else if (p.status === 'awaiting_user') items.push({ text: `${t[0].toUpperCase()}${t.slice(1)} waits for your approval; plans start from it`, waiting: 'you', ...at });
@@ -385,7 +394,7 @@ export default {
     async write(args: any, ctx: any) {
       const spec = await specFor(ctx, args?.spec);
       authorOnly(ctx, spec);
-      if (!['draft', 'changes', 'checked'].includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: it is written while it is a draft or sent back`);
+      if (!['draft', 'changes', 'checked', 'reader_failed'].includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: it is written while it is a draft or sent back`);
       let text = str(args?.text) || fail(str(args?.section) ? 'give the section’s new text' : 'give the whole spec, in Markdown');
       // one section: its heading stays, its body is replaced
       if (str(args?.section)) {
@@ -423,7 +432,7 @@ export default {
       const spec = await specFor(ctx, args?.spec);
       authorOnly(ctx, spec);
       const stale = spec.props.status === 'checking' && Date.now() - Date.parse(String(spec.props.checkingSince ?? 0)) > CHECK_STALE_MS;
-      if (!['draft', 'changes', 'checked'].includes(spec.props.status) && !stale) fail(`the spec is ${STATUS[spec.props.status]} already`);
+      if (!['draft', 'changes', 'checked', 'reader_failed'].includes(spec.props.status) && !stale) fail(`the spec is ${STATUS[spec.props.status]} already`);
       if (!str(spec.props.text)) fail('write it first, with techspec.write');
       const lacks = missing(String(spec.props.text), spec.props.size);
       if (lacks.length) fail(`it still needs these headings: ${lacks.join('; ')}`);

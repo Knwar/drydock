@@ -1,0 +1,40 @@
+{
+  "access": "granted",
+  "description": "The user: the browser’s answer to registerBegin, checked and kept (the public key only).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "clientDataJSON": {
+        "type": "string",
+        "maxLength": 20000
+      },
+      "attestationObject": {
+        "type": "string",
+        "maxLength": 100000
+      },
+      "name": {
+        "default": "Passkey",
+        "type": "string",
+        "maxLength": 80
+      }
+    },
+    "required": [
+      "clientDataJSON",
+      "attestationObject"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,6 +1,6 @@
 {
-  "access": "owner",
-  "description": "A file in a workspace’s folder, as text (nothing for a binary file or one over 1 MB). Read-only; changes to a workspace’s files go through review.",
+  "access": "granted",
+  "description": "A file in a workspace’s folder, as text (nothing for a binary file or one over 1 MB). Read-only; changes to a workspace’s files go through review. The user, or a package with the processes capability (never a file that holds keys: .env, *.pem, id_*, credentials).",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",

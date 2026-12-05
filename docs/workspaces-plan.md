@@ -19,7 +19,7 @@ Projects become **workspaces**, built into Drydock. A workspace is a folder on t
   - **Kickoff** (a new folder): the PM asks the questions an organisation asks when a project starts, a few at a time: the goal, who it is for, scope and what is out of scope, constraints, deadline and budget, how success is measured, risks, and stakeholders. The answers go into a living **Brief** note. Kickoff ends when you approve the Brief.
   - **Discovery** (an existing folder or a clone): the PM reads a bounded amount (the README, manifest files, the folder structure, recent git history). It writes the Brief from what it finds, lists open questions for you, and proposes verticals and a first team.
 - **Team:**
-  - The PM proposes members as approval cards. Each shows a name, role, a short soul, a skill, a model, and who they report to. It reuses an existing agent when one fits.
+  - The PM proposes members as approval cards. Each shows a name, role, a short soul, a skill, a model, and who they report to. Agents are shared across workspaces, like employees (agreed 4 Dec 2026): a member is named for its role (Architect, Developer), and the agent of that role Drydock already has is put on the team instead of a new one; its place on the team (role, whom it reports to) is this workspace's. Each workspace keeps its own PM. What an agent remembers on a workspace is told to it only there; its learnings go everywhere (`docs/agents.md`).
   - You approve members one by one. When several are suggested together, the card also has **Add all**.
   - When you approve, the agent is created if needed and assigned with its role. The PM keeps proposing members as requirements come in.
 - **Verticals:**
@@ -28,6 +28,7 @@ Projects become **workspaces**, built into Drydock. A workspace is a folder on t
   - Agents are not tied to verticals yet.
 - **Who starts workspaces:** the user, and the main agent, which only proposes one on a card in the conversation (when what is discussed should be a workspace of its own); nothing is made until the user starts it there. What the conversation settled goes to the new workspace's PM. **Agents never archive or delete workspaces.** A PM never starts workspaces: something new inside its workspace is a new vertical. (Agreed 5 Nov 2026.)
 - **A vertical's own team:** when a vertical grows, the PM can propose a team for it with a team lead, who reports to the PM; that vertical's cards then sit under the team. Agents are otherwise picked for a card by what they are good at, not by vertical.
+- **Questions follow the team:** an agent asks whom it reports to (a worker its team lead or senior, else the PM; a team lead the PM), who answers from the Brief, the specs and what is decided, or passes it up. Only what the PM cannot settle reaches you, as a question card in the workspace's chat; the questions and answers below you show there as plain posts (`docs/home-plan.md`).
 - **Existing projects** become workspaces with no folder. You can attach a folder later.
 
 ## Build order
@@ -61,7 +62,7 @@ Each milestone is usable on its own and ends with its own check.
 
 ### W3. The team: done
 - [x] `propose_members` (PM only): a team card with each member (role, soul, why, whom it reports to; optionally an agent to reuse, a skill, an engine, a model); add one, turn one down, **Add all**
-- [x] On adding: the agent is made (or reused) and assigned its role on the workspace; the rail shows the team with whom each reports to. A worker reports to a senior before a reviewer
+- [x] On adding: the agent is made (or reused: the one named for the role, shared with other workspaces) and assigned its role on the workspace; the rail shows the team with whom each reports to. A worker reports to a senior before a reviewer
 - **Check: passed.** Tests: adding one, turning one down, adding the rest, and the resulting hierarchy. In the browser: Add all on the PM's proposed team of four
 
 ### W4. Verticals: done
@@ -79,7 +80,7 @@ Each milestone is usable on its own and ends with its own check.
 ### Choosing a folder (5 Nov 2026)
 - [x] The computer's own folder dialog (`fs.pick`, run by the daemon: Finder on a Mac, zenity or kdialog on Linux); a browser page is never told a folder's path. The in-page browser is the fallback where there is no dialog
 - [x] Two choices instead of three: a folder on this computer (the project, or a new one made with New Folder in the dialog; empty starts Kickoff, with work in it starts Discovery, and the form says which) or a clone. A folder inside a project offers the project itself; a new folder or clone inside a git repository is refused
-- [x] Remove from Drydock (`workspaces.remove`): an archived workspace's record, PM and team go; its folder stays on disk
+- [x] Remove from Drydock (`workspaces.remove`): an archived workspace's record, PM and places on teams go (the team's agents stay: they are shared); its folder stays on disk
 
 ### Sections in the sidebar; Files; Settings (13 Nov 2026)
 - [x] Each workspace opens in the sidebar into its sections: Chat, Brief, Files, what packages place in `workspace.tabs` (Board, Plan), Settings. The page has no tab bar; its header and the rail stay in place on every section

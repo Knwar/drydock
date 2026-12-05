@@ -133,51 +133,62 @@ describe('a session', () => {
 });
 
 describe('agents on OpenRouter', () => {
-  it('an OpenRouter key is an option on each engine that can be pointed at it', async () => {
+  const record = async (session: string) => (await d.client.call('entities.get', { collection: 'sessions', id: session }))!.props;
+
+  it('an OpenRouter key is one option, whatever engine runs it', async () => {
     await d.client.call('providers.save', { name: 'or', kind: 'openrouter', key: 'sk-or-v1-secret-key-0001' });
     const { options } = await d.client.call('agents.options');
-    const claude = options.find((o) => o.id === 'claude:key:or')!;
-    assert.deepEqual([claude.label, claude.vendor, claude.via, claude.available], ['OpenRouter (or) · Claude Code engine', 'openrouter', 'api-key', true]);
-    assert.equal(options.find((o) => o.id === 'codex:key:or')!.label, 'OpenRouter (or) · Codex engine');
-    assert.equal(options.some((o) => o.id === 'gemini:key:or'), false, 'Gemini CLI cannot be pointed at it');
+    const or = options.filter((o) => o.vendor === 'openrouter');
+    assert.deepEqual(or.map((o) => [o.id, o.label, o.via, o.available]), [['openrouter:or', 'OpenRouter (or)', 'api-key', true]]);
     // an Anthropic key is still Claude Code's own, not Codex's
     assert.equal(options.some((o) => o.id === 'codex:key:work'), false);
   });
 
   it('its models are OpenRouter’s own, those that can use tools; it needs one chosen to run', async () => {
-    const listed = await d.client.call('profiles.models', { engine: 'claude:key:or' });
+    const listed = await d.client.call('profiles.models', { engine: 'openrouter:or' });
     assert.deepEqual(listed, { models: [{ value: 'acme/coder-1', name: 'Acme: Coder 1' }, { value: 'zeta/builder', name: 'Zeta: Builder' }], current: null });
     assert.deepEqual(asked, ['/api/v1/models']);
-    await assert.rejects(d.client.call('agents.run', { prompt: 'routed-to', option: 'claude:key:or' }), /has no model yet/);
+    await assert.rejects(d.client.call('agents.run', { prompt: 'routed-to', option: 'openrouter:or' }), /has no model yet/);
     const saved = await d.client.call('providers.save', { name: 'or', kind: 'openrouter', model: 'acme/coder-1' });
     assert.deepEqual([saved.model, saved.keyHint], ['acme/coder-1', '0001'], 'the key is kept');
-    assert.equal((await d.client.call('profiles.models', { engine: 'claude:key:or' })).current, 'acme/coder-1');
+    assert.equal((await d.client.call('profiles.models', { engine: 'openrouter:or' })).current, 'acme/coder-1');
+    assert.deepEqual((await d.client.call('agents.options')).levels['openrouter:or'], { high: null, moderate: null, light: null }, 'nothing chosen for its levels until the user picks');
   });
 
-  it('the Claude Code engine is pointed at OpenRouter with the key and the model', async () => {
-    const { session } = await d.client.call('agents.run', { prompt: 'routed-to', option: 'claude:key:or' });
+  it('a model not Anthropic’s runs on Codex (installed here), with the key and the model', async () => {
+    const { session } = await d.client.call('agents.run', { prompt: 'routed-to', option: 'openrouter:or' });
     await settled(session);
-    assert.match(await said(session), new RegExp(`Routed: claude=${OR} acme/coder-1 token=set codex=- - key=-`));
-    assert.equal((await d.client.call('entities.get', { collection: 'sessions', id: session }))!.props.model, 'acme/coder-1');
+    assert.match(await said(session), new RegExp(`Routed: claude=- - token=- codex=${OR}/v1 acme/coder-1 key=set`));
+    const rec = await record(session);
+    assert.deepEqual([rec.option, rec.agent, rec.model, rec.label], ['openrouter:or', 'codex', 'acme/coder-1', 'OpenRouter (or)']);
     assert.doesNotMatch(JSON.stringify(await transcript(session)), /sk-or-v1/);
     await d.client.call('agents.close', { session });
   });
 
-  it('the Codex engine too, as a model provider of its own kind', async () => {
-    const { session } = await d.client.call('agents.run', { prompt: 'routed-to', option: 'codex:key:or' });
+  it('an Anthropic model runs on Claude Code, pointed at OpenRouter; an agent’s own model comes before the default', async () => {
+    const agent = await d.client.call('profiles.save', { name: 'Router', soul: 'Works through OpenRouter.', engine: 'openrouter:or', model: 'anthropic/claude-test' });
+    const { session } = await d.client.call('agents.run', { prompt: 'routed-to', profile: agent.id });
     await settled(session);
-    assert.match(await said(session), new RegExp(`codex=${OR}/v1 acme/coder-1 key=set`));
+    assert.match(await said(session), new RegExp(`Routed: claude=${OR} anthropic/claude-test token=set codex=- - key=-`));
+    assert.deepEqual([(await record(session)).agent, (await record(session)).model], ['claude', 'anthropic/claude-test']);
+    assert.doesNotMatch(JSON.stringify(await transcript(session)), /does not offer the model/);
     await d.client.call('agents.close', { session });
   });
 
-  it('an agent’s own model comes before the provider’s default', async () => {
-    const agent = await d.client.call('profiles.save', { name: 'Router', soul: 'Works through OpenRouter.', engine: 'claude:key:or', model: 'zeta/builder' });
+  it('the ids it had before, one per engine, still run (and name its one option)', async () => {
+    for (const old of ['claude:key:or', 'codex:key:or']) {
+      const { session, option } = await d.client.call('agents.run', { prompt: 'routed-to', option: old });
+      assert.equal(option, 'openrouter:or');
+      await settled(session);
+      assert.match(await said(session), /acme\/coder-1 key=set/);
+      await d.client.call('agents.close', { session });
+    }
+    const agent = await d.client.call('profiles.save', { name: 'Old router', soul: 'Saved before.', engine: 'codex:key:or' });
     const { session } = await d.client.call('agents.run', { prompt: 'routed-to', profile: agent.id });
     await settled(session);
-    assert.match(await said(session), /zeta\/builder token=set/);
-    assert.equal((await d.client.call('entities.get', { collection: 'sessions', id: session }))!.props.model, 'zeta/builder');
-    assert.doesNotMatch(JSON.stringify(await transcript(session)), /does not offer the model/);
+    assert.match(await said(session), /acme\/coder-1 key=set/);
     await d.client.call('agents.close', { session });
+    assert.equal((await d.client.call('profiles.models', { engine: 'claude:key:or' })).current, 'acme/coder-1');
     await d.client.call('providers.delete', { name: 'or' });
   });
 });
@@ -217,5 +228,77 @@ describe('who may start agents', () => {
     await d.stop();
     d = await box.start();
     assert.equal(await status(session), 'closed');
+  });
+});
+
+describe('model levels', () => {
+  const record = async (session: string) => (await d.client.call('entities.get', { collection: 'sessions', id: session }))!.props;
+  const run = async (profile: string) => {
+    const { session } = await d.client.call('agents.run', { prompt: 'routed-to', profile });
+    await settled(session);
+    const out = { said: await said(session), rec: await record(session) };
+    await d.client.call('agents.close', { session });
+    return out;
+  };
+
+  it('an agent’s level comes from its role, and can be changed', async () => {
+    const architect = await d.client.call('profiles.save', { name: 'Architect', soul: 'Designs.' });
+    const dev = await d.client.call('profiles.save', { name: 'Developer', soul: 'Builds.' });
+    assert.deepEqual([architect.props.level, dev.props.level], ['high', 'moderate']);
+    const light = await d.client.call('profiles.save', { id: dev.id, name: 'Developer', soul: 'Builds.', level: 'light' });
+    assert.equal(light.props.level, 'light');
+    assert.equal((await d.client.call('profiles.save', { id: dev.id, name: 'Developer', soul: 'Builds more.' })).props.level, 'light', 'kept when left out');
+  });
+
+  it('each provider’s table is saved and read back', async () => {
+    const saved = await d.client.call('agents.setLevels', { option: 'claude:cli', levels: { high: 'fast', moderate: 'default', light: null } });
+    assert.deepEqual(saved, { high: 'fast', moderate: 'default', light: null });
+    const { levels, default: def } = await d.client.call('agents.options');
+    assert.equal(def, 'claude:cli');
+    assert.deepEqual(levels['claude:cli'], { high: 'fast', moderate: 'default', light: null });
+    await assert.rejects(d.client.call('agents.setLevels', { option: 'nope', levels: { high: null, moderate: null, light: null } }), /no agent option nope/);
+  });
+
+  it('with no override, an agent runs on the default provider’s model for its level', async () => {
+    const architect = (await d.client.call('entities.query', { collection: 'agent_profiles', where: { name: 'Architect' } }))[0].id;
+    const { said: text, rec } = await run(architect);
+    assert.match(text, /model=fast/);
+    assert.deepEqual([rec.option, rec.model], ['claude:cli', 'Fast'], 'the session shows what it ran on');
+  });
+
+  it('a run with no agent (a package’s ask, a review) runs on its provider’s model for the moderate level', async () => {
+    await d.client.call('agents.setLevels', { option: 'claude:cli', levels: { high: 'fast', moderate: 'fast', light: null } });
+    const { session } = await d.client.call('agents.run', { prompt: 'which model' });
+    await settled(session);
+    assert.match(await said(session), /model=fast/);
+    assert.equal((await record(session)).model, 'Fast', 'the session shows what it ran on');
+    await d.client.call('agents.close', { session });
+    await d.client.call('agents.setLevels', { option: 'claude:cli', levels: { high: 'fast', moderate: 'default', light: null } });
+  });
+
+  it('the default provider decides: on OpenRouter, its model for the level', async () => {
+    await d.client.call('providers.save', { name: 'or', kind: 'openrouter', key: 'sk-or-v1-secret-key-0002', model: 'acme/coder-1' });
+    await d.client.call('agents.setLevels', { option: 'openrouter:or', levels: { high: 'zeta/builder', moderate: null, light: null } });
+    await d.client.call('agents.setDefault', { option: 'openrouter:or' });
+    const architect = (await d.client.call('entities.query', { collection: 'agent_profiles', where: { name: 'Architect' } }))[0].id;
+    const { said: text, rec } = await run(architect);
+    assert.match(text, new RegExp(`codex=${OR}/v1 zeta/builder key=set`));
+    assert.deepEqual([rec.option, rec.model], ['openrouter:or', 'zeta/builder']);
+    // a level with nothing chosen: the key's default model
+    const dev = (await d.client.call('entities.query', { collection: 'agent_profiles', where: { name: 'Developer' } }))[0].id;
+    assert.equal((await run(dev)).rec.model, 'acme/coder-1');
+  });
+
+  it('an agent’s own provider and model win over the level table', async () => {
+    const own = await d.client.call('profiles.save', { name: 'Senior reviewer', soul: 'Reviews.', engine: 'claude:cli', model: 'default' });
+    assert.equal(own.props.level, 'high');
+    const { said: text, rec } = await run(own.id);
+    assert.match(text, /model=default/, 'not high’s fast');
+    assert.equal(rec.option, 'claude:cli', 'not the default provider');
+    // its own provider, no model: that provider's model for its level
+    await d.client.call('profiles.save', { id: own.id, name: 'Senior reviewer', soul: 'Reviews.', engine: 'claude:cli', model: null });
+    assert.match((await run(own.id)).said, /model=fast/);
+    await d.client.call('agents.setDefault', { option: 'claude:cli' });
+    await d.client.call('providers.delete', { name: 'or' });
   });
 });

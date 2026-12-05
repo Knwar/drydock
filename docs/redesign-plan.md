@@ -41,21 +41,20 @@ Each phase is built, checked in the user's running Drydock, and committed before
 - Verify: the pikachat board at full width; Roadmap one click away; Plan no longer in the sidebar
 
 ### R4. Overview (built; the first page of a workspace)
-- [x] Where the work is: Brief → Tech spec → Plan → Build → Review → Ship, with counts, each a link
-- [x] Needs you, with each item's action at hand (Review, Answer, Open; the Brief approved right there). A PM message that asks (a question, or "Decision for you") waits on you whatever else does
-- [x] Working now; What changed today
+- [x] Where things stand and Your next step lead the page (4 Dec 2026; see "Overview leads with the next step" below); the other things that wait on you follow, grouped by what you do with them, each with its action at hand (Review, Answer, Open). A PM message that asks (a question, or "Decision for you") waits on you whatever else does
+- [x] Working now (a line when nobody is); Changed today and Team, a line each that opens
 - [ ] Widgets from packages: `workspace.overview.cards` turned out to be settings (git's pull requests, Tech spec's planning rule) and stays in Workspace settings; summaries need their own slot (R9)
 - [x] The PM docked on the right: the last messages, live, and a message box; "Open chat"
 - Verify: pikachat's overview shows its reviews, the spec approval and the decision, each answerable there
 
 ### R5. Inbox (built)
 - [x] Everything that waits on you in the workspace, filterable (Reviews, Decisions, Approvals, Permissions), with the agents' work in progress below
-- [x] The selected item beside the list, where it is acted on: a review's changes (the review sheet), a spec (its page), the Brief, the run that asks (its session), the PM's question (the conversation with a message box)
+- [x] The selected item beside the list, where it is acted on: a review's changes (the review sheet), a spec (its page), the Brief, the run that asks (its session; a permission now opens the permission tray instead), the PM's question (the conversation with a message box)
 - Verify: reviewing and approving a card from the Inbox lands it
 
 ### R6. Chat as the cockpit (built)
 - [x] The conversation on the left; a workbench on the right: Live (the run being followed, its steps and what it asks), Board, Tech spec, Changes; "Follow the agents"
-- [x] Permission requests show in Live beside the run that asks
+- [x] Permission requests show in Live beside the run that asks (since 4 Dec 2026 they are answered in the permission tray: Live names the request and opens the tray on it; `docs/agent-safety-plan.md`)
 - Verify: during a card's run, Live follows it and its permission is answered there. Checked with the fake agent: a PM run asking to run npm install shows in Live with Allow and Reject; allowed there, the run goes on and the chat's card reads Answered
 
 ### R7. Code (built)
@@ -87,6 +86,24 @@ Six changes the user agreed after using the redesign for a while: too many place
 - **Questions on a card.** Any agent (a PM above all) asks with the `ask_user` tool (`home.ask`): one to six questions, each with the answers to pick from and room for the user's own words. The card goes where approvals go (the workspace's chat, else the agent's scope), counts in Needs you ("<PM> asks you: …") until it is answered there or the user writes after it, and the answers reach the agent as the user's message where it asked (`home.answer`). One question with one answer to pick is answered in a click. The PM's instructions tell it to ask this way. The Ideaboard's own `ideaboard.ask` stays for the whiteboard. Tests: `test/pm.test.ts`.
 - **Inbox folded into Overview.** Overview is the one place for what needs the user: an item opens beside the list, where it is acted on (a review, a spec, the Brief, a run, or the card that asks, with the conversation under it). Home's Needs you opens a workspace's items there too. The old `#/workspaces/<id>/inbox` address lands on Overview (with its item open).
 - **Five places.** Overview, Chat, Board, Code, Docs; then what packages add. Team is a panel on Overview (members, the verticals' teams, members proposed, the verticals); Workspace settings is the gear beside the workspace's name, in the sidebar and on the page. The old Team address lands on Overview.
-- **Where things stand.** When nobody works and nothing ran today, the Working now and What changed today panels give way to one line ("Stalled 13 days: waiting on your answer"), the last seven days in a sentence (cards done, changes landed, messages), and the last word said. Every step of Brief → Tech spec → Plan → Build → Review → Ship opens the page that shows it (Docs, Roadmap or Board, Code, Code's history).
+- **Where things stand.** When nobody works and nothing ran today, the Working now and What changed today panels give way to one line ("Stalled 13 days: waiting on your answer"), the last seven days in a sentence (cards done, changes landed, messages), and the last word said. (Replaced on 4 Dec 2026 by the section below, shown always.)
 - **Badges.** Overview counts what needs the user; Chat counts posts since the user last opened it (kept in the browser); Code counts reviews waiting. Board 0.14.0 adds the cards it flags stuck (over their lane's time) to Needs you, in one line that opens the board.
 - **Code without stale change sets.** The cause: a change set opens when an agent first works on a card (for its worktree and branch) and stayed "open" with nothing in it when the card was finished, or dropped, before anything was submitted. Now such a change set goes when its card is done or deleted and no run is on it (and at start), with its worktree, and with its branch when the branch has no commits of its own (`Changes.finished`, tested in `test/changes.test.ts`). Code lists a card's change set that nothing was submitted to yet last, as "<agent> on it, nothing yet", and opens it only when asked. A change set that conflicts with its target, one with nothing submitted yet, and a version that changes nothing each say what they are and what the user can do; an empty version can be sent back with a comment.
+
+### Overview leads with the next step (4 Dec 2026)
+
+People opened a project's Overview and did not know what to do: it opened on lists and left them to work out where the project stood. Research on Linear, Asana, Jira, Shopify and agent tools gave one pattern, approved as a mockup: a short written statement of where the project stands and one clear next action; lists after. Top to bottom, beside the docked PM (whose message box now invites plain words: "Tell <PM> what you want, in your own words"):
+
+- [x] **Where things stand**, always: a health mark, two or three sentences, and who said them and when. The words are the PM's last report as the workspace's lead (its headline and the start of its summary); before it reports, a sentence from the phase (the PM is finding out what you want, reading the folder, has written the Brief for you, or the Brief is approved and what is under way). The mark: Waiting on you (the Brief to approve, or anything once under way), Just started (Kickoff or Discovery otherwise), On track (agents at work, or a run ended in the last day), else Quiet today / Quiet for N days since the last thing said in the workspace (or Nothing has happened yet)
+- [x] **Your next step**, always, one main action. Something waits on you: the most important (the Brief, then reviews, permissions, answers, decisions, stuck cards; a particular question before "answer in Chat"), named as an action ("Read and approve the Brief", "Review the change: <card>", "Answer <PM>"), what it unlocks where known, its button (opens it beside the list; the Brief can also be approved there) and "Ask <PM> about it" (the message box). Nothing waits and agents work: "Nothing needs you right now", with Watch the team work (Chat's Live) and Tell the PM what to build next. Nobody works: Tell the PM what to build next. Amber only when it asks something of you
+- [x] **Getting this project going**, until the first card is done: the Brief approved, the team added (a member besides the PM), the first tech spec approved, the first card done; each from what is so (`workspaces.state`'s `starter`, null once retired), the current one marked, a step left out while its package (Tech spec, Board) is off. With Board off it retires once every step is done. It is not the old lifecycle strip: a project loops through specs and builds, this list does not
+- [x] **Also waiting on you**: the rest, under Approve, Review, Allow, Answer, Decide, Unblock; hidden when empty
+- [x] **Working now** as before while agents work, a line when nobody is; **Changed today** (cards done, changes landed, runs ended in a line, opening to the runs) and **Team** (names, opening to the team panel); then packages' widgets
+- Nothing is said until its data has loaded: the page shows grey blocks in their place
+- Tests: `shell/src/lib/overview.test.ts` (the next step, its words, the groups, the health mark, the starter steps); `test/pm.test.ts` and `test/techspec.test.ts` (`starter`)
+- Verify: in the user's Drydock, a new workspace, one waiting on the Brief, and one under way read like the mockups
+
+### Home as lines (4 Dec 2026)
+
+Home's page view is redesigned from the mockup "The line"; the sidebar and frame stay. Every project is one line: what happened, your desk (one column through every line, a button naming what waits on you there), and what comes next. A desk button opens the decision under its line, with the same pieces the Overview opens beside its list. The main agent's chat is the message box at the foot and a dock beside the lines (Chat and Activity), like the PM's dock on Overview. On a narrow page the lines become vertical strips. Details in `docs/home-plan.md` ("Home as lines").
+

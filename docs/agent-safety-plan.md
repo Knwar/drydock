@@ -52,6 +52,15 @@ Two levels, chosen per rule:
 - **Refuse:** what is never right for an agent, whoever asks: deleting `/`, the home folder or a folder above the agent's; formatting a disk (`mkfs`, `dd` onto a device); a fork bomb; writing into `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.drydock`, `~/.claude`, `~/.codex` or shell profiles; the keychain (`security`). Refused at once, the reason in the transcript, the agent told why.
 - **Always ask:** what may be right but is risky: `sudo`; a download piped into a shell; `git push` (forced or not: it publishes); `git reset --hard`, `git clean -f`, `git checkout -- .` outside a Drydock worktree; deleting a branch; `rm -r` of anything outside the agent's folder and temp; `chmod -R 777`, `chown -R`; `kill -9`, `killall`, `pkill`; `shutdown`, `reboot`, `launchctl`, `crontab`; publishing (`npm publish`, `gh release create`, `gh repo delete`); reading `~/.ssh` or `.env` files; an edit or a delete outside the agent's folder and temp. These come to the user with the guard's reason on the card, whatever else would have allowed them: the agent's autonomy, the read-only and worktree rules, auto mode. A workspace's allowlist lets named commands (`rm -rf ./dist`) skip asking; nothing skips a refusal.
 
+### Where permissions are answered (decided 4 Dec 2026; built)
+
+A permission card in every chat feed, and the whole session opened from Home for one, pushed the pages about. Now:
+- **One permission tray** in a corner of the frame (top right, below the header; on a phone a pill in the top bar that opens to a bar across the bottom), on every page. It shows every permission any agent waits on, the main agent's too, from `agents.waiting` (live sessions' requests, oldest first, with who asks, the project and what in it, and since when). One at a time ("1 of 3", previous and next); it collapses to a pill ("3 permissions waiting") and stays until each is answered. A new one is announced (aria-live), never focused or opened over what the user is doing; the tab's title says how many wait ("(2) Drydock"). Answers go through `agents.permit` with the request's own options.
+- **What the guard marks risky** (a request carrying its reason, `guard`) is shown with the reason and its command in full, never cut; other long commands are cut with "Show the whole of it".
+- **The chat keeps a line** of what was decided, nothing while it waits: "You allowed <agent> to run …" or "You refused …", with the time, opening to the whole command. The daemon writes the answer on the approval card (`answer`: the option, its kind, `by: you`, when), or `by: stopped` when the run stopped or ended first. A run's page and Live name the request and open the tray.
+- **Home and the Overview** still show the line as stopped at the desk; opening a permission there opens the tray on it.
+- Shell: `shell/src/components/PermissionTray.tsx`, decided in `shell/src/lib/permissions.ts` (tests beside it). Tests: `test/activity.test.ts` ("the permission tray's source").
+
 The guard sees what the engine asks permission for. Claude Code runs some commands without asking (its own allowlist, read-only ones); step 2's hook closes that gap, until then the guard covers what reaches the permission handler.
 
 ### Status
@@ -68,6 +77,7 @@ A switch at the top right of a workspace's header, like Claude Code's auto mode:
 
 - The engine stays in its asking mode; Drydock answers its requests. So every request still passes the guard (an engine's own "accept everything" mode would skip it).
 - An agent whose autonomy is read-only stays read-only: auto mode answers what would have come to the user, it does not widen what an agent may do.
+- With auto mode off, an agent working in a workspace still does not ask inside it (agreed 4 Dec 2026, `docs/agents.md`, "Model and autonomy"): an edit inside the workspace's folder, and a package tool marked `ask: outside` whose arguments name that workspace and its records. It asks outside it, and for commands as before; the guard, a package's veto and a read-only autonomy come first, as for auto mode.
 - The header shows it is on (and the chat says so when it changes); every request answered by it is in the run's transcript as "allowed (auto mode)".
 - Verify: with auto mode on, the fake agent's `npm install` runs without asking, `git push --force` still comes to the user with the guard's reason, and `rm -rf ~` is refused; off, `npm install` asks again. Built: `test/guard.test.ts`; the switch is at the top right of a workspace, the allowlist in Workspace settings › How work gets done.
 

@@ -167,6 +167,35 @@ describe('learning from mistakes', () => {
   });
 });
 
+describe('an agent on several workspaces', () => {
+  it('keeps a fact for the workspace it learned it on, and is told it only there; lessons and other facts go everywhere', async () => {
+    const north = (await d.client.call('workspaces.create', { name: 'North', pm: false })).id;
+    const south = (await d.client.call('workspaces.create', { name: 'South', pm: false })).id;
+    const p = await d.client.call('profiles.save', { name: 'Scout', soul: 'Finds things out.', approval: 'auto' });
+    for (const w of [north, south]) await d.client.call('scopes.assign', { scope: `workspaces/${w}`, profile: p.id, role: 'worker' });
+    const answer = async (ws: string, text: string, re: RegExp) => {
+      const { session } = await d.client.call('workspaces.send', { id: ws, to: 'Scout', text });
+      await until(async () => (await said(session)).match(re) ?? null, 30_000, `${re}`);
+    };
+    await answer(north, 'remember: North runs on Rails', /Remembered: approved/);
+    const [pr] = await d.client.call('entities.query', { collection: 'agent_proposals', where: { profile: p.id } });
+    assert.equal(pr.props.workspace, north);
+    assert.equal(await note(`Agents/Scout/Workspaces/${north}`), '# Memory: North\n\n- North runs on Rails\n');
+    let page = await d.client.call('profiles.get', { id: p.id });
+    assert.deepEqual(page.memory, []);
+    assert.deepEqual(page.workspaces.map((w) => [w.name, w.memory.map((m) => m.text)]).sort(), [['North', ['North runs on Rails']], ['South', []]]);
+    await answer(north, 'told: North_runs_on_Rails', /Told North_runs_on_Rails: yes/);
+    await answer(south, 'told: North_runs_on_Rails', /Told North_runs_on_Rails: no/);
+    // outside any workspace, a fact is shared
+    const { session } = await d.client.call('agents.run', { prompt: 'remember: the user likes short answers', profile: p.id });
+    await until(async () => (await said(session)).includes('Remembered: approved') || null, 30_000, 'the shared memory');
+    page = await d.client.call('profiles.get', { id: p.id });
+    assert.deepEqual(page.memory.map((m) => m.text), ['the user likes short answers']);
+    await answer(south, 'told: the_user_likes_short_answers', /Told the_user_likes_short_answers: yes/);
+    await d.client.call('agents.close', { session });
+  });
+});
+
 describe('compaction', () => {
   it('over budget, memory and learnings are compacted (pinned ones kept), and it can be undone', async () => {
     const lines = Array.from({ length: 12 }, (_, i) => `- When test suite ${i} fails, read the error message in full before changing any code at all.`);

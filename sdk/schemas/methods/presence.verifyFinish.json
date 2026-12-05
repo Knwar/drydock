@@ -1,0 +1,49 @@
+{
+  "access": "granted",
+  "description": "The user: the browser’s answer to verifyBegin. When it checks out, a token that lets one protected action through in the next five minutes (tools.call presence).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "maxLength": 2000
+      },
+      "clientDataJSON": {
+        "type": "string",
+        "maxLength": 20000
+      },
+      "authenticatorData": {
+        "type": "string",
+        "maxLength": 20000
+      },
+      "signature": {
+        "type": "string",
+        "maxLength": 20000
+      }
+    },
+    "required": [
+      "id",
+      "clientDataJSON",
+      "authenticatorData",
+      "signature"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string"
+      },
+      "until": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "token",
+      "until"
+    ],
+    "additionalProperties": false
+  }
+}

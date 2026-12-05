@@ -72,7 +72,8 @@ The architect is our elephant. The agents that build the cards are goldfish alre
      - The author compares the paraphrase with what it meant. It either revises the spec, or confirms with `techspec.submit` and `checked: true`, which sends it on to the reviewer (or to the user) as now.
    - **Which version counts:** a spec edited after the check is checked again on its next submit.
    - **Where it shows:** the spec's page shows the paraphrase and the guesses under "How a fresh reader understood it", so the user and the reviewer see them too.
-   - **When the check fails:** if no provider is set up, or the run fails, the spec goes on with "not checked" shown. It is never shown as passed.
+   - **When the check fails:** if the reader answers nothing usable, the spec goes on with "not checked" shown. It is never shown as passed.
+   - **When the reader cannot run at all** (changed 4 Dec 2026): no provider, or a model or sign-in the provider refuses. Some engines say so as text, not as an error (Codex: "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."), and the core's `ask` takes such an answer for the engine's own error (`ENGINE_ERROR`, `host/src/agents.ts`). The spec stops (`reader_failed`, "waiting for you"), with the provider's words on its page, in one post in the workspace's thread and on the live panel as waiting on you, and nobody is woken. Before, the error was saved as the reading, the author could not act on it and reported it blocked, and the PM, woken by that report and by the keeper's "Stalled" nudges every ten minutes for the spec "back with its author" (an item with new words for each reading, so its three-nudge cap began again), handed it back at least five rounds in 40 minutes. Once the user fixes the provider and says so, the author submits it again. A run with no agent now uses its provider's model for `moderate` (`docs/agents.md`), so a level table set to a model the account takes is what the reader runs on.
    - **Verify:** a fake-agent cue answers the check; submit → `checking` → the author is woken with the paraphrase → a confirmed submit reaches the reviewer. A spec saved after its check is checked again. When the run fails, the spec shows "not checked".
 2. **Review rounds that come to an end.**
    - **Findings:**
@@ -130,7 +131,7 @@ The architect is our elephant. The agents that build the cards are goldfish alre
     - the `ask` capability shown, and refused to anyone else;
     - on submit, a fresh reader (another provider, no tools) reads the spec alone and its reading goes back to the author, who must confirm with `checked: true`;
     - the reviewer, handed it fresh, has no memory in its instructions; nits alone don't send a spec back; a blocker does, as F1;
-    - each open finding is answered before resubmitting; an edited spec is read again, and goes on marked unread when no reader answers;
+    - each open finding is answered before resubmitting; an edited spec is read again; a reader whose provider refuses its model stops the spec for the user, said once, with nobody woken and nothing nudged; submitted again, it goes on marked unread when the reader answers nothing;
     - a fix that isn't one stays open under its ID; a contested finding is settled and can't be raised again;
     - at the cap of 3 rounds, it goes to the user with what is open; the user reopens a contested finding and sends it back for a fourth round; the reviewer approves;
     - approved by the user;

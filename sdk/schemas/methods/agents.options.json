@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "Every way to run an agent here (agent × sign-in), which can run, and the default.",
+  "description": "Every way to run an agent here (agent × sign-in; an OpenRouter key once), which can run, the default (the provider agents run on unless they name one), and each option’s model for each level.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "default": {},
@@ -82,11 +82,47 @@
           "string",
           "null"
         ]
+      },
+      "levels": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "high": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "moderate": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "light": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "high",
+            "moderate",
+            "light"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "required": [
       "options",
-      "default"
+      "default",
+      "levels"
     ],
     "additionalProperties": false
   }

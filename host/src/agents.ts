@@ -22,7 +22,7 @@ import { guard, keyReadRules } from './command-guard.js';
 import { homedir } from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
-import { SESSIONS_SCHEMA, type AgentKind, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
+import { SESSIONS_SCHEMA, type AgentKind, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type LevelTable, type ModelLevel, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
 import type { Auth } from './auth.js';
 import { claudePlanUsage, type PlanUsage } from './claude-usage.js';
 import { codexPlanUsage } from './codex-usage.js';
@@ -137,6 +137,33 @@ const SPECS: Spec[] = [
 ];
 const specOf = (agent: AgentKind) => SPECS.find((s) => s.agent === agent)!;
 
+/** Each level's family in an engine's model list: Claude's Opus, Sonnet and Haiku; OpenAI's GPT (Codex), its mini for light. */
+const FAMILIES: Record<ModelLevel, { family: RegExp; word: string }> = {
+  high: { family: /opus(?!plan)|^(?!.*(mini|nano)).*(gpt|codex)/i, word: 'high' },
+  moderate: { family: /sonnet|^(?!.*(mini|nano)).*(gpt|codex)/i, word: 'medium' },
+  light: { family: /haiku|(gpt|codex).*(mini|nano)/i, word: 'low' },
+};
+
+/**
+ * A level table from an engine's model list, where the family is plain: the
+ * newest of each (an alias with no version, like "opus", is the newest; a
+ * reasoning variant named for the level, like gpt-5-codex/high, before the others).
+ */
+export function suggestLevels(models: { value: string; name: string }[]): LevelTable {
+  const version = (m: { value: string; name: string }) => (m.value.match(/\d+/g) ?? []).map(Number);
+  const newer = (a: number[], b: number[]) => {
+    if (!a.length || !b.length) return a.length - b.length;
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (b[i] ?? 0) - (a[i] ?? 0);
+    return 0;
+  };
+  const pick = (level: ModelLevel) => {
+    const { family, word } = FAMILIES[level];
+    const found = models.filter((m) => m.value !== 'default' && family.test(`${m.value} ${m.name}`));
+    return found.sort((a, b) => newer(version(a), version(b)) || Number(`${b.value} ${b.name}`.toLowerCase().includes(word)) - Number(`${a.value} ${a.name}`.toLowerCase().includes(word)))[0]?.value ?? null;
+  };
+  return { high: pick('high'), moderate: pick('moderate'), light: pick('light') };
+}
+
 /** The model a session runs on: the current value of its "model" config option, by name. */
 function modelName(options: { category?: string | null; type: string; currentValue?: unknown; options?: unknown }[] | null | undefined): string | null {
   const o = options?.find((x) => x.category === 'model' && x.type === 'select');
@@ -162,7 +189,7 @@ interface Live {
   acpSession: string;
   token: string;
   entries: TranscriptEntry[];
-  pending: Map<string, PendingPermission & { answer: (optionId: string | null) => void }>;
+  pending: Map<string, PendingPermission & { kind: string | null; at: string; answer: (optionId: string | null, by: PermissionAnswer['by']) => void }>;
   busy: boolean;
   startedBy: string;
   usage: { contextTokens?: number; cost?: number };
@@ -183,6 +210,8 @@ export interface RunProfile {
   name: string;
   engine: string | null;
   model: string | null;
+  /** how strong a model it needs: with no model of its own, it runs on its option's model for this level */
+  level: ModelLevel;
   autonomy: 'read-only' | 'ask' | 'edits';
   folder: string | null;
   /** soul, skill, memory, learnings and how to keep them, as one text */
@@ -198,6 +227,15 @@ export interface TurnEnd {
   text: string;
   headline: string | null;
   ok: boolean;
+}
+
+/** How a permission stopped waiting: the user picked an option (or refused, null), or the run stopped or ended before anyone answered. */
+export interface PermissionAnswer {
+  optionId: string | null;
+  name: string | null;
+  kind: string | null;
+  by: 'you' | 'stopped';
+  at: string;
 }
 
 /** The first sentence of an answer, at most 160 characters: what goes up as a headline. */
@@ -238,12 +276,21 @@ export const REFLECT = 'Before you finish: something in this task went wrong (an
 
 /**
  * Drydock's own tools an agent may use without asking: reading the library,
- * posting in its own scope, and proposing memories (the user approves those).
+ * posting in its own scope, asking the user a question (a card in its
+ * workspace's chat), and proposing memories (the user approves those).
  * As Claude Code (mcp__drydock__read_note) and Codex (mcp.drydock.read_note) name them.
  * Handing work to other agents (delegate) is bounded by scopes and budgets.
  * Writing still asks, but in a worktree held for review (see `unattended`).
  */
-const SAFE_DRYDOCK_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember|post|show_card|catalog|read_brief|report_of|report|submit|changes_of|review_changes|search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|hook_points|package_guide|skill|write_brief|submit_brief|propose_members|propose_vertical|propose_team|propose_workspace|delegate)\b/;
+const SAFE_DRYDOCK_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember|post|show_card|ask_user|answer|catalog|read_brief|report_of|report|submit|changes_of|review_changes|search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|hook_points|package_guide|skill|write_brief|submit_brief|propose_members|propose_vertical|propose_team|propose_workspace|delegate)\b/;
+
+/**
+ * An answer that is the engine's own error, not a reply: it could not run (a
+ * model the account refuses, no sign-in, no credit). Some come as plain text:
+ * Codex says "The 'gpt-…' model is not supported when using Codex with a
+ * ChatGPT account." On a line of its own (not JSON), in a short answer.
+ */
+const ENGINE_ERROR = /^(?![\s{["])(api error: \d{3}\b|invalid api key|authentication required|not logged in|credit balance is too low|you've hit your usage limit|.{0,60}\bmodel\b.{0,80}\b(is not supported|does not exist|not found|is not available)\b)/im;
 
 /** A user's prompt that corrects the agent. */
 const CORRECTION = /^(no\b|nope\b|wrong\b|that'?s (not|wrong)|not (what|like)|you (forgot|missed|broke)|don'?t\b|stop\b|undo\b|actually\b|instead\b)|\b(that'?s incorrect|that is wrong|you were wrong|i said|i told you)\b/i;
@@ -269,6 +316,9 @@ export interface AgentDeps {
   clis: () => CliAgent[];
   /** the default option, from ~/.drydock/config.json */
   getDefault: () => string | null;
+  /** each option's model for each level, from ~/.drydock/config.json, and saving them */
+  levels: () => Record<string, LevelTable>;
+  setLevels: (levels: Record<string, LevelTable>) => void;
   home: string;
   env: NodeJS.ProcessEnv;
   /** must agents be sandboxed? (config.json; DRYDOCK_SANDBOX overrides it) */
@@ -282,11 +332,14 @@ export interface AgentDeps {
   log: (msg: string, data?: object) => void;
   /** an agent profile by id, ready to run */
   /** fresh: its soul and skill, without its memory and learnings */
-  profile: (id: string, fresh?: boolean) => RunProfile | null;
+  /** scope: where it runs, so it is told what it remembers about that workspace */
+  profile: (id: string, fresh?: boolean, scope?: string) => RunProfile | null;
   /** the started packages' tools that agents use without asking (ask: false in their manifests, approved with them) */
   unaskedTools?: () => string[];
-  /** the workspace a scope is in, with its auto mode and the commands its guard lets run without asking */
-  workspaceOf?: (scope: string) => { id: string; auto: boolean; allow: string[]; domains?: string[]; folders?: string[] } | null;
+  /** the started packages' tools that agents on a workspace use without asking when the call is about it (ask: outside), and the arguments that name a record, with its collection */
+  insideTools?: () => { name: string; records: Record<string, string> }[];
+  /** the workspace a scope is in, with its folder, its auto mode and the commands its guard lets run without asking */
+  workspaceOf?: (scope: string) => { id: string; name?: string; folder?: string | null; auto: boolean; allow: string[]; domains?: string[]; folders?: string[] } | null;
 }
 
 export class Agents {
@@ -313,12 +366,47 @@ export class Agents {
     return false;
   }
 
+  /**
+   * Is this call about the agent's own workspace, so it need not ask? An edit
+   * of a file inside the workspace's folder by an agent working there (one in
+   * a worktree edits its worktree, above); a
+   * package tool marked `ask: outside` whose `workspace` argument names this
+   * workspace (or is left out) and whose record arguments name records in it.
+   * Anything else is outside: another workspace, the library, other files,
+   * another MCP server's tools. A call whose arguments the engine did not
+   * send cannot be told, so it asks.
+   */
+  private inside(call: { kind?: string | null; title?: string | null; rawInput?: unknown }, ws: { id: string; name?: string; folder?: string | null }, cwd: string): boolean {
+    const input = call.rawInput;
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
+    const args = input as Record<string, unknown>;
+    if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') {
+      const file = [args.file_path, args.path, args.notebook_path].find((x) => typeof x === 'string') as string | undefined;
+      if (!file || !ws.folder) return false;
+      // an agent that works in the folder (not one in a worktree, whose work is held for review there)
+      const folder = resolve(ws.folder);
+      const within = (p: string) => p === folder || p.startsWith(folder + sep);
+      return within(resolve(cwd)) && within(resolve(cwd, file));
+    }
+    const m = /^(?:mcp__drydock__|mcp\.drydock\.)(\S+)$/.exec(call.title ?? '');
+    const tool = m && (this.d.insideTools?.() ?? []).find((t) => t.name === m[1] || t.name.replace(/\./g, '_') === m[1]);
+    if (!tool) return false;
+    const named = args.workspace;
+    if (named !== undefined && named !== null && named !== '' && named !== ws.id && !(typeof named === 'string' && ws.name && named.toLowerCase() === ws.name.toLowerCase())) return false;
+    return Object.entries(tool.records).every(([arg, collection]) => {
+      const v = args[arg];
+      if (v === undefined || v === null || v === '') return true;
+      return typeof v === 'string' && this.d.store.index.get(collection, v)?.props.workspace === ws.id;
+    });
+  }
+
 /**
    * An engine asks to use a tool. Packages answer first (tool.call.before: a
    * veto refuses); then the command guard (a refusal is final; a risky call
    * always comes to the user, with its reason); then what answers without the
    * user: Drydock's own tools, packages' unasked tools, the read-only and
-   * worktree rules, the agent's autonomy, and the workspace's auto mode.
+   * worktree rules, what an agent does inside its own workspace (`inside`),
+   * the agent's autonomy, and the workspace's auto mode.
    * Anything left comes to the user.
    */
   private async permission(l: Live, params: RequestPermissionRequest, run: { tools: boolean; profile: RunProfile | null; cwd: string }): Promise<RequestPermissionResponse> {
@@ -350,7 +438,10 @@ export class Agents {
     let auto: 'allow' | 'refuse' | 'ask' = 'ask';
     let why: string = profile?.autonomy ?? '';
     if (!verdict) {
-      auto = profile && (SAFE_DRYDOCK_TOOL.test(title) || this.unasked(title) || this.unattended(call, run.cwd)) ? 'allow' : profile ? decide(profile.autonomy, call.kind) : 'ask';
+      // inside its own workspace an agent does not ask (a read-only one stays read-only)
+      const own = !!profile && profile.autonomy !== 'read-only' && !!ws && this.inside(call, ws, run.cwd);
+      if (own) why = 'inside its workspace';
+      auto = profile && (SAFE_DRYDOCK_TOOL.test(title) || this.unasked(title) || this.unattended(call, run.cwd) || own) ? 'allow' : profile ? decide(profile.autonomy, call.kind) : 'ask';
       // auto mode answers what would have come to the user; a read-only agent stays read-only
       if (auto === 'ask' && ws?.auto) (auto = 'allow'), (why = 'auto mode');
     }
@@ -363,18 +454,23 @@ export class Agents {
         detail: detailOf(call.rawInput),
         options: params.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })),
         guard: verdict?.reason ?? null,
-        answer: (optionId) => {
+        kind: call.kind ?? null,
+        at: new Date().toISOString(),
+        answer: (optionId, by) => {
           l.pending.delete(pid);
-          if (!optionId || params.options.find((o) => o.optionId === optionId)?.kind.startsWith('reject')) l.signals.add('refused');
-          this.add(l, { kind: 'permission', text: optionId ? `${title}: ${params.options.find((o) => o.optionId === optionId)?.name ?? optionId}` : `${title}: refused` });
+          const option = params.options.find((o) => o.optionId === optionId);
+          if (!optionId || option?.kind.startsWith('reject')) l.signals.add('refused');
+          this.add(l, { kind: 'permission', text: optionId ? `${title}: ${option?.name ?? optionId}` : `${title}: refused` });
           if (l.pending.size === 0 && l.busy) this.record(l.id, { status: 'running' });
+          const said: PermissionAnswer = { optionId, name: option?.name ?? null, kind: option?.kind ?? null, by, at: new Date().toISOString() };
+          for (const fn of this.answerListeners) fn(l.id, pid, said);
           resolve({ outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } });
         },
       });
       this.record(l.id, { status: 'waiting' });
       this.updated(l.id);
       const waiting = l.pending.get(pid)!;
-      for (const fn of this.waitListeners) fn(l.id, { id: waiting.id, title: waiting.title, detail: waiting.detail, options: waiting.options, guard: waiting.guard });
+      for (const fn of this.waitListeners) fn(l.id, { id: waiting.id, title: waiting.title, detail: waiting.detail, options: waiting.options, guard: waiting.guard, kind: waiting.kind });
     });
   }
 
@@ -387,7 +483,8 @@ export class Agents {
   private live = new Map<string, Live>();
   private listeners = new Set<(session: string) => void>();
   private turnListeners = new Set<(session: string, end: TurnEnd) => void>();
-  private waitListeners = new Set<(session: string, pending: PendingPermission) => void>();
+  private waitListeners = new Set<(session: string, pending: PendingPermission & { kind: string | null }) => void>();
+  private answerListeners = new Set<(session: string, request: string, answer: PermissionAnswer) => void>();
   private interruptListeners = new Set<(session: string) => void>();
 
   /** After every turn (and its reflection): what the agent said. */
@@ -403,9 +500,20 @@ export class Agents {
   }
 
   /** When a session starts waiting for the user on a permission. */
-  onWaiting(fn: (session: string, pending: PendingPermission) => void): () => void {
+  onWaiting(fn: (session: string, pending: PendingPermission & { kind: string | null }) => void): () => void {
     this.waitListeners.add(fn);
     return () => this.waitListeners.delete(fn);
+  }
+
+  /** When a permission stops waiting: answered by the user, or not at all (the run stopped or ended first). */
+  onAnswered(fn: (session: string, request: string, answer: PermissionAnswer) => void): () => void {
+    this.answerListeners.add(fn);
+    return () => this.answerListeners.delete(fn);
+  }
+
+  /** Every permission waiting on the user, in every live session, oldest first. */
+  waiting(): (PendingPermission & { session: string; kind: string | null; at: string })[] {
+    return [...this.live.values()].flatMap((l) => [...l.pending.values()].map(({ answer: _, ...p }) => ({ ...p, session: l.id }))).sort((a, b) => a.at.localeCompare(b.at));
   }
   private plans = new Map<string, { at: number; value: PlanUsage | { error: string } }>();
 
@@ -454,20 +562,51 @@ export class Agents {
       for (const p of this.d.profiles().filter((x) => x.kind === spec.keyKind)) {
         out.push({ id: `${spec.agent}:key:${p.name}`, agent: spec.agent, label: `${spec.name} · API key (${p.name})`, vendor: spec.vendor, via: 'api-key', profile: p.name, available: !cannot, reason: cannot, notice: null });
       }
-      // an OpenRouter key runs on each engine that can be pointed at it: its models, that engine's tools
-      if (spec.gateway) {
-        for (const p of this.d.profiles().filter((x) => x.kind === 'openrouter')) {
-          out.push({ id: `${spec.agent}:key:${p.name}`, agent: spec.agent, label: `OpenRouter (${p.name}) · ${spec.name} engine`, vendor: 'openrouter', via: 'api-key', profile: p.name, available: !cannot, reason: cannot, notice: null });
-        }
-      }
+    }
+    // an OpenRouter key is one option, any of its models: each run picks the engine for its model (`harness`)
+    for (const p of this.d.profiles().filter((x) => x.kind === 'openrouter')) {
+      out.push({ id: `openrouter:${p.name}`, agent: this.harness(p.model ?? ''), label: `OpenRouter (${p.name})`, vendor: 'openrouter', via: 'api-key', profile: p.name, available: true, reason: null, notice: null });
     }
     return out;
   }
 
+  /**
+   * The engine an OpenRouter model runs on: Claude Code for Anthropic's models
+   * (OpenRouter speaks their API to it), Codex for the others when its adapter
+   * is installed (it speaks OpenAI's Responses API, which OpenRouter speaks for
+   * every model), else Claude Code, which ships with Drydock.
+   */
+  private harness(model: string): AgentKind {
+    if (model.startsWith('anthropic/')) return 'claude';
+    const codex = this.d.env.DRYDOCK_ACP_AGENT ? null : specOf('codex').launch(this.d.clis().find((c) => c.id === 'codex'), searchDirs(this.d.env));
+    return typeof codex === 'string' ? 'claude' : 'codex';
+  }
+
+  /** An option by id. Before 4 Dec 2026 an OpenRouter key was an option per engine (claude:key:<name>, codex:key:<name>): those ids name its one option now. */
+  option(id: string): AgentOption | undefined {
+    const all = this.options();
+    const old = /^(?:claude|codex):key:(.+)$/.exec(id);
+    return all.find((o) => o.id === id) ?? (old ? all.find((o) => o.id === `openrouter:${old[1]}`) : undefined);
+  }
+
   /** The default if it can run, else the first option that can. */
   defaultOption(): AgentOption | null {
-    const all = this.options().filter((o) => o.available);
-    return all.find((o) => o.id === this.d.getDefault()) ?? all[0] ?? null;
+    const def = this.d.getDefault();
+    const chosen = def ? this.option(def) : undefined;
+    return chosen?.available ? chosen : (this.options().find((o) => o.available) ?? null);
+  }
+
+  /** Every option's model for each level; null where none is chosen. */
+  levels(): Record<string, LevelTable> {
+    const saved = this.d.levels();
+    return Object.fromEntries(this.options().map((o) => [o.id, { high: saved[o.id]?.high ?? null, moderate: saved[o.id]?.moderate ?? null, light: saved[o.id]?.light ?? null }]));
+  }
+
+  setLevels(optionId: string, table: LevelTable): LevelTable {
+    const o = this.option(optionId);
+    if (!o) throw new AgentError(`no agent option ${optionId}`, 'not-found');
+    this.d.setLevels({ ...this.d.levels(), [o.id]: table });
+    return table;
   }
 
   /** The agents' own home: their sign-ins and caches, apart from the user's. Made on first use, with the user's git name so their commits are signed the same. */
@@ -611,7 +750,7 @@ export class Agents {
 
   /** An option's model, and its plan usage when the agent reports it. The default option when none is named. */
   async usage(option: string | undefined, fresh: boolean): Promise<AgentUsage> {
-    const o = option ? this.options().find((x) => x.id === option) : this.defaultOption();
+    const o = option ? this.option(option) : this.defaultOption();
     if (option && !o) throw new AgentError(`no agent option ${option}`, 'not-found');
     if (!o) return { option: null, label: null, via: null, model: null, modelFrom: null, plan: null, windows: [], checkedAt: null, notice: null, note: 'No agent can run yet.' };
     const last = this.d.store.index.list('sessions', 1000, 0).find((s) => s.props.option === o.id && typeof s.props.model === 'string');
@@ -693,17 +832,23 @@ export class Agents {
   ): Promise<{ session: string; option: string }> {
     const tools = opts.tools ?? true;
     if (!owner && !automatedAllowed) throw new AgentError('automated runs need two separate providers (Settings › Providers and secrets); with one, Drydock is interactive only', 'forbidden');
-    const profile = input.profile ? this.d.profile(input.profile, opts.props?.fresh === true) : null;
+    let profile = input.profile ? this.d.profile(input.profile, opts.props?.fresh === true, typeof opts.props?.scope === 'string' ? opts.props.scope : undefined) : null;
     if (input.profile && !profile) throw new AgentError(`no agent ${input.profile}`, 'not-found');
     const options = this.options();
     const pick = input.option ?? profile?.engine ?? undefined;
-    const wanted = pick ? options.find((o) => o.id === pick) : this.defaultOption();
+    const wanted = pick ? this.option(pick) : this.defaultOption();
     if (!wanted) throw new AgentError(pick ? `no agent option ${pick}` : 'no agent can run: sign in to Claude Code, Codex or Gemini CLI, or add an API key in Settings › Providers and secrets', 'not-found');
     if (!wanted.available) throw new AgentError(`${wanted.label} cannot run: ${wanted.reason}`);
     const candidates = options.filter((o) => o.available).map((o) => ({ id: o.id, provider: o.vendor }));
     const sel = await this.d.bus.filter('agent.select', { task: { kind: 'prompt', text: input.prompt, meta: {} }, candidates, chosen: wanted.id });
     if ('veto' in sel) throw new AgentError(sel.veto.message, 'vetoed');
-    const option = options.find((o) => o.id === sel.value.chosen && o.available) ?? wanted;
+    let option = options.find((o) => o.id === sel.value.chosen && o.available) ?? wanted;
+    // an agent's own model, else its option's model for its level; a run with no agent (a package's ask, a review), its option's model for moderate
+    const model = profile ? (profile.model ?? this.d.levels()[option.id]?.[profile.level] ?? null) : (this.d.levels()[option.id]?.moderate ?? null);
+    if (profile) profile = { ...profile, model };
+    // OpenRouter: the engine for the model it runs on
+    const routedModel = this.gatewayOf(option) ? model || this.gatewayOf(option)!.model : null;
+    if (routedModel) option = { ...option, agent: this.harness(routedModel) };
 
     const id = newId();
     let cwd = input.cwd ?? profile?.folder ?? this.d.store.lib.root;
@@ -721,7 +866,7 @@ export class Agents {
     const scope = typeof opts.props?.scope === 'string' ? opts.props.scope : 'home';
     let box: ReturnType<Agents['box']>;
     try {
-      box = this.box(id, option, cwd, scope, this.launchFor(option, profile?.model));
+      box = this.box(id, option, cwd, scope, this.launchFor(option, model));
     } catch (e) {
       if (branch) attempt(input.cwd ?? cwd, ['worktree', 'remove', '--force', cwd]);
       throw e;
@@ -779,12 +924,13 @@ export class Agents {
         _meta: { claudeCode: { options: { settings: { permissions: { deny: keyReadRules() } } } } },
       });
       l.acpSession = created.sessionId;
-      const model = modelName(created.configOptions);
-      if (model) this.record(id, { model });
+      const engineModel = modelName(created.configOptions);
+      if (engineModel) this.record(id, { model: engineModel });
       // after the engine's own model: the agent's choice replaces it on the record
       // (an OpenRouter option's model was set when it started: the engine's own list does not have it)
       const routed = launch.env.DRYDOCK_MODEL;
       if (profile) await this.applyProfile(l, routed ? { ...profile, model: null } : profile, created);
+      else if (model && !routed) await this.chooseModel(l, model, created);
       if (routed) this.record(id, { model: routed });
     } catch (e) {
       this.end(l, 'failed', `the agent did not start: ${(e as Error).message}${stderr ? ` (${stderr.trim().split('\n').slice(-2).join(' ')})` : ''}`);
@@ -799,15 +945,19 @@ export class Agents {
     // the mode first: an engine may pick its own model for a mode (Claude Code does for plan), and the agent's choice must win
     const mode = created.modes?.availableModes.find((m) => MODES[profile.autonomy].includes(m.id));
     if (mode && mode.id !== created.modes!.currentModeId) await l.conn.agent.request(methods.agent.session.setMode, { sessionId: l.acpSession, modeId: mode.id }).catch(() => {});
+    if (profile.model) await this.chooseModel(l, profile.model, created);
+  }
+
+  /** A session's model, through the engine's own option when it offers that model; the record says what it runs on. */
+  private async chooseModel(l: Live, want: string, created: { configOptions?: { id: string; category?: string | null; type: string; currentValue?: unknown; options?: unknown }[] | null }): Promise<void> {
     const modelOpt = created.configOptions?.find((o) => o.category === 'model' && o.type === 'select');
-    if (profile.model && modelOpt) {
-      const offered = ((modelOpt.options ?? []) as { value?: string; options?: { value: string }[] }[]).flatMap((x) => x.options ?? [x]).some((x) => x.value === profile.model);
-      if (offered) {
-        const res = await l.conn.agent.request(methods.agent.session.setConfigOption, { sessionId: l.acpSession, configId: modelOpt.id, value: profile.model } as never).catch((e: Error) => (this.add(l, { kind: 'error', text: `could not choose the model ${profile.model}: ${e.message}` }), null));
-        const model = res ? modelName((res as { configOptions?: Parameters<typeof modelName>[0] }).configOptions) : null;
-        if (model) this.record(l.id, { model });
-      } else this.add(l, { kind: 'status', text: `${l.option.label} does not offer the model ${profile.model}; it uses its default.` });
-    }
+    if (!modelOpt) return;
+    const offered = ((modelOpt.options ?? []) as { value?: string; options?: { value: string }[] }[]).flatMap((x) => x.options ?? [x]).some((x) => x.value === want);
+    if (offered) {
+      const res = await l.conn.agent.request(methods.agent.session.setConfigOption, { sessionId: l.acpSession, configId: modelOpt.id, value: want } as never).catch((e: Error) => (this.add(l, { kind: 'error', text: `could not choose the model ${want}: ${e.message}` }), null));
+      const model = res ? modelName((res as { configOptions?: Parameters<typeof modelName>[0] }).configOptions) : null;
+      if (model) this.record(l.id, { model });
+    } else this.add(l, { kind: 'status', text: `${l.option.label} does not offer the model ${want}; it uses its default.` });
   }
 
   private onUpdate_(l: Live, u: SessionUpdate): void {
@@ -941,7 +1091,8 @@ export class Agents {
       const err = entries.find((e) => e.kind === 'error');
       const text = entries.slice(from + 1).filter((e) => e.kind === 'text').map((e) => e.text).join('');
       if (!text && err) throw new AgentError(err.text ?? 'the agent failed');
-      return { text, option: this.options().find((o) => o.id === used)! };
+      if (text.length < 1000 && ENGINE_ERROR.test(text)) throw new AgentError(`${this.option(used)?.label ?? used} could not run: ${text.trim()}`);
+      return { text, option: this.option(used)! };
     } finally {
       this.turnEnded.delete(session);
       if (this.live.has(session)) this.end(this.live.get(session)!, 'closed');
@@ -952,7 +1103,7 @@ export class Agents {
 
   /** The models an engine offers: its adapter is started and asked for a session's options; no prompt is sent. Cached for a day. */
   async models(optionId: string | null): Promise<{ models: { value: string; name: string }[]; current: string | null }> {
-    const option = optionId ? this.options().find((o) => o.id === optionId) : this.defaultOption();
+    const option = optionId ? this.option(optionId) : this.defaultOption();
     if (!option) throw new AgentError(optionId ? `no agent option ${optionId}` : 'no agent can run', 'not-found');
     if (!option.available) throw new AgentError(`${option.label} cannot run: ${option.reason}`);
     const hit = this.modelCache.get(option.id);
@@ -988,6 +1139,8 @@ export class Agents {
       const models = flat.filter((x) => x.value).map((x) => ({ value: x.value!, name: x.name?.startsWith('Default') && x.description ? `Default (${x.description.split(' · ')[0]})` : (x.name ?? x.value!) }));
       const out = { at: Date.now(), models, current: typeof opt?.currentValue === 'string' ? opt.currentValue : null };
       this.modelCache.set(option.id, out);
+      // the first time its list is known, its level table is filled in where the family is plain
+      if (!this.d.levels()[option.id]) this.d.setLevels({ ...this.d.levels(), [option.id]: suggestLevels(models) });
       return out;
     } catch (e) {
       throw new AgentError(`${option.label} did not list its models: ${(e as Error).message}`);
@@ -1020,13 +1173,13 @@ export class Agents {
     const p = l.pending.get(request);
     if (!p) throw new AgentError('that permission was already answered', 'not-found');
     if (optionId !== null && !p.options.some((o) => o.optionId === optionId)) throw new AgentError(`no option ${optionId}`);
-    p.answer(optionId);
+    p.answer(optionId, 'you');
   }
 
   cancel(id: string, caller: Caller, owner: boolean): void {
     const l = this.get(id, caller, owner);
     l.signals.add('stopped');
-    for (const p of [...l.pending.values()]) p.answer(null);
+    for (const p of [...l.pending.values()]) p.answer(null, 'stopped');
     void l.conn.agent.notify(methods.agent.session.cancel, { sessionId: l.acpSession });
   }
 
@@ -1042,7 +1195,7 @@ export class Agents {
 
   private end(l: Live, status: 'closed' | 'failed', error?: string, interrupted = false): void {
     this.live.delete(l.id);
-    for (const p of [...l.pending.values()]) p.answer(null);
+    for (const p of [...l.pending.values()]) p.answer(null, 'stopped');
     if (error) l.entries.push({ at: new Date().toISOString(), kind: 'error', text: error });
     l.entries.push({ at: new Date().toISOString(), kind: 'status', text: status === 'closed' ? 'Session closed.' : 'Session failed.' });
     this.flush(l);
@@ -1065,7 +1218,7 @@ export class Agents {
       if (!this.d.store.index.get('sessions', id)) throw new AgentError(`no session ${id}`, 'not-found');
       entries = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((x) => JSON.parse(x)) : [];
     }
-    return { entries: entries.slice(after), next: entries.length, pending: l ? [...l.pending.values()].map(({ answer: _, ...p }) => p) : [] };
+    return { entries: entries.slice(after), next: entries.length, pending: l ? [...l.pending.values()].map(({ answer: _, kind: _k, at: _a, ...p }) => p) : [] };
   }
 
   /** Whether a run that was cut off can be run again from its first prompt. */

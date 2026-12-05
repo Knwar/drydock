@@ -17,7 +17,7 @@ export const ProviderProfile = z.object({
   baseUrl: z.string().url().nullable(),
   /** the key's last 4 characters, to tell keys apart; null when it has none */
   keyHint: z.string().nullable(),
-  /** 'openrouter' only: the model its agents run on unless an agent names its own, e.g. anthropic/claude-sonnet-4.5 */
+  /** 'openrouter' only: the model its agents run on unless an agent, or its level's table, names another, e.g. anthropic/claude-sonnet-4.5 */
   model: z.string().nullable().optional(),
   createdAt: z.string(),
 });

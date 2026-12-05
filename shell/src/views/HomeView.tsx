@@ -1,23 +1,28 @@
-// Home: the user talks to the main agent (or any agent) in one feed. Answers,
-// delegated tasks and what agents wait on arrive as posts: messages, one-line
-// updates and cards. A card opens in a sheet over the feed (the sidebar steps
-// aside). The feed has two sides: Chat (the user, the main agent, and any
-// agent's full answer) and Activity (what workspaces' agents report, change and
-// learn). The Pulse sidebar is the one list of what needs the user, from Home
-// and from every workspace, then who is working and what is next.
+// Home: every project as one line (what happened, your desk, what comes next),
+// so what waits on the user is seen across all of them at once and decided in
+// place, under its line (lib/home.ts decides what a line says). The main agent
+// is a message box at the foot; its conversation (Chat) and what agents report
+// (Activity) open in a dock beside the lines. A card opened from a link opens
+// in a sheet there instead.
 import { looksLikeKey } from '../lib/keys';
-import { ArrowUp, FileText, Paperclip, X } from 'lucide-react';
-import type { AgentUsage, Entity, PendingPermission, Post, Question, QuestionAnswer } from '@drydock/sdk';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { ArrowUp, ChevronDown, ChevronRight, FileText, Paperclip, X } from 'lucide-react';
+import type { AgentUsage, Entity, Post, Question, QuestionAnswer, StatusItem } from '@drydock/sdk';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { View } from '../components/Catalog';
 import { Markdown } from '../components/Markdown';
-import { api, message, onAgentUpdate, useQuery } from '../lib/api';
+import { api, message, useQuery } from '../lib/api';
 import { useFeed } from '../lib/feed';
+import { finishedToday, gateOf, lineOf, ordered, short, summary, trail, waitOf, waitWidth, type Line, type LineIn } from '../lib/home';
+import { stepOf } from '../lib/overview';
+import { fullOf, isPermission, recordOf, type ApprovalData } from '../lib/permissions';
+import { PermissionPointer, usePermissions } from '../components/PermissionTray';
+import { routeOf } from '../lib/when';
 import { LiveReplies, useLiveRuns } from '../components/LiveReply';
 import { go, href } from '../lib/router';
 import { useUi } from '../lib/ui';
 import { SessionView } from './AgentsView';
 import { ReviewSheet } from './ReviewSheet';
+import { Detail, keyOf } from './WorkspaceOverview';
 import { BriefCard, TeamCard, VerticalCard, WorkspaceCard, WorkspaceProposalCard } from './WorkspacesView';
 
 const when = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -55,39 +60,34 @@ function TaskCard({ post, open }: { post: Post; open: () => void }) {
   );
 }
 
-function ApprovalCard({ post }: { post: Post }) {
-  const session = post.follows?.slice(9) ?? '';
-  const data = (post.card?.data ?? {}) as { request: string; title: string; detail?: string | null; options: PendingPermission['options']; guard?: string };
-  // Drydock's own tools read as what they do: "delegate", not "mcp__drydock__delegate"
-  const tool = /^(mcp__drydock__|mcp\.drydock\.)(.+)$/.exec(data.title);
-  const what = tool ? (tool[2] === 'delegate' ? 'hand work to another agent' : `use Drydock’s ${tool[2].replace(/_/g, ' ')}`) : 'go on';
-  const [pending, setPending] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const load = () => api.call('agents.transcript', { session, after: 0 }).then((t) => setPending(t.pending.some((p) => p.id === data.request)), () => setPending(false));
-    load();
-    return onAgentUpdate((s) => s === session && load());
-  }, [session, data.request]);
+/** A permission an agent asked for, as the chat keeps it: one line (asked, allowed, refused, or the run ended first), opening to the whole command. It is answered in the permission tray, never here. */
+function PermissionRecord({ post }: { post: Post }) {
+  const data = (post.card?.data ?? {}) as ApprovalData;
+  const { list } = usePermissions();
+  const [open, setOpen] = useState(false);
+  const r = recordOf(data, post.authorName, list.some((p) => p.id === data.request));
+  // while it waits it is answered in the tray; chat only keeps what was decided
+  if (r.state === 'waiting') return null;
   return (
-    <article className={`card hm-card${pending ? ' hm-wait' : ''}`} aria-label="Permission">
-      <div className="row"><span className={`pill ${pending ? 'a' : ''}`}>{pending ? 'Needs you' : 'Answered'}</span><b>{post.authorName}</b><span>asks to {what}</span></div>
-      <div className="mono hm-cmd" style={{ whiteSpace: 'pre-wrap' }}>{data.detail ?? data.title}</div>
-      {data.guard && <div className="guard-note"><b>Command guard:</b> {data.guard}. It always asks for this, even in auto mode.</div>}
-      {pending && (
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
-          {[...data.options].reverse().map((o) => (
-            <button key={o.optionId} className={`btn ${o.kind === 'allow_once' ? 'primary' : ''}`} onClick={() => api.call('agents.permit', { session, request: data.request, optionId: o.optionId }).catch((e) => setError(message(e)))}>{o.name}</button>
-          ))}
+    <div className={`hm-line pt-rec ${r.state}`}>
+      <button className="pt-rec-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+        <span>{r.text}</span>
+        <span className="muted">· {when(r.at ?? post.at)}</span>
+      </button>
+      {open && (
+        <div className="pt-rec-full">
+          <div className="mono hm-cmd" style={{ whiteSpace: 'pre-wrap' }}>{fullOf(data)}</div>
+          {data.guard && <div className="guard-note"><b>Command guard:</b> {data.guard}.</div>}
         </div>
       )}
-      {error && <div className="error">{error}</div>}
-    </article>
+    </div>
   );
 }
 
 /** An agent's questions (ask_user): a button per answer and room for your own words, sent back to it as your reply. One question with one answer to pick goes in a click. */
 function QuestionCard({ post }: { post: Post }) {
-  const data = (post.card?.data ?? {}) as { questions?: Question[]; status?: string; answers?: QuestionAnswer[] };
+  const data = (post.card?.data ?? {}) as { questions?: Question[]; status?: string; answers?: QuestionAnswer[]; via?: { name: string }[] };
   const qs = data.questions ?? [];
   const open = data.status === 'open';
   const [answers, setAnswers] = useState<QuestionAnswer[]>(() => qs.map(() => ({ picked: [], text: '' })));
@@ -109,7 +109,7 @@ function QuestionCard({ post }: { post: Post }) {
   const any = answers.some((a) => a.picked.length || a.text.trim());
   return (
     <article className={`card hm-card${open ? ' hm-wait' : ''}`} aria-label={`${post.authorName} asks`}>
-      <div className="row"><span className={`pill ${open ? 'a' : 'g'}`}>{open ? (qs.length === 1 ? 'Question' : `${qs.length} questions`) : 'Answered'}</span><b>{post.authorName}</b><span className="muted" style={{ fontSize: 13 }}>asks you</span></div>
+      <div className="row"><span className={`pill ${open ? 'a' : 'g'}`}>{open ? (qs.length === 1 ? 'Question' : `${qs.length} questions`) : 'Answered'}</span><b>{post.authorName}</b><span className="muted" style={{ fontSize: 13 }}>asks you{data.via?.length ? ` (passed up by ${data.via.map((v) => v.name).join(', ')})` : ''}</span></div>
       <div className="qc">
         {qs.map((q, i) => (
           <fieldset key={i} className="qc-q" disabled={!open || busy}>
@@ -334,7 +334,7 @@ export function PostView({ post, open, working }: { post: Post; open: () => void
   const c = post.card!;
   if (c.package) return <PackageCard post={post} open={open} />;
   if (c.kind === 'task') return <TaskCard post={post} open={open} />;
-  if (c.kind === 'approval') return <ApprovalCard post={post} />;
+  if (c.kind === 'approval') return <PermissionRecord post={post} />;
   if (c.kind === 'question') return <QuestionCard post={post} />;
   if (c.kind === 'text') return <TextCard post={post} />;
   if (c.kind === 'learning') return <LearningCard post={post} />;
@@ -392,7 +392,7 @@ export function Sheet({ post, close }: { post: Post; close: () => void }) {
 
 /** The message box: to the main agent on Home; in a workspace, to its PM (its team listed first). */
 /** The message box: on Home (the main agent), in a workspace (its PM), or in another scope's conversation (`scope`: its `lead` answers by default). */
-export function Composer({ workspace, pm, team = [], scope, lead }: { workspace?: string; pm?: string | null; team?: string[]; scope?: string; lead?: string | null } = {}) {
+export function Composer({ workspace, pm, team = [], scope, lead, onSent }: { workspace?: string; pm?: string | null; team?: string[]; scope?: string; lead?: string | null; onSent?: () => void } = {}) {
   const profiles = useQuery(() => api.call('entities.list', { collection: 'agent_profiles', limit: 200 }), [], ['agent_profiles']);
   const [picked, setTo] = useState<string | null>(null);
   const to = picked ?? (scope ? (lead ?? '') : workspace ? (pm ?? '') : 'main');
@@ -436,6 +436,7 @@ export function Composer({ workspace, pm, team = [], scope, lead }: { workspace?
       else await api.call('home.send', { text: text.trim(), to, attachments: files.map((f) => f.path) });
       setText('');
       setFiles([]);
+      onSent?.();
     } catch (e) {
       setError(message(e));
     } finally {
@@ -447,7 +448,7 @@ export function Composer({ workspace, pm, team = [], scope, lead }: { workspace?
   return (
     <form className="hm-composer" aria-label="Message" onSubmit={(e) => (e.preventDefault(), send())}>
       <label htmlFor="hm-text" className="sr-only">Message</label>
-      <textarea id="hm-text" rows={2} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())} placeholder={scope && to === lead ? `Talk it through with ${agent?.props.name ?? 'the agent'}…` : to === 'main' ? 'Ask anything, or hand Drydock a task…' : workspace && to === pm ? `Talk to ${agent?.props.name ?? 'the PM'}: what you want, decisions, questions…` : `Message ${agent?.props.name ?? 'the agent'}…`} />
+      <textarea id="hm-text" rows={2} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())} placeholder={scope && to === lead ? `Talk it through with ${agent?.props.name ?? 'the agent'}…` : to === 'main' ? 'Ask anything, or hand Drydock a task…' : workspace && to === pm ? `Tell ${agent?.props.name ?? 'the PM'} what you want, in your own words…` : `Message ${agent?.props.name ?? 'the agent'}…`} />
       {files.length > 0 && (
         <div className="hm-files">
           {files.map((f) => (
@@ -514,90 +515,13 @@ export function ScopeChat({ scope }: { scope: string }) {
   );
 }
 
-// ── what needs you, and who is working ──
-
-const PHASES: Record<string, string> = { kickoff: 'Kickoff', discovery: 'Discovery', active: 'Under way' };
-const ago = (iso: string | null | undefined) => {
-  if (!iso) return '';
-  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
-  return m < 1 ? 'just now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
-};
-
-interface Need {
-  key: string;
-  kind: 'review' | 'permission' | 'workspace' | 'question';
-  text: string;
-  /** the workspace it is in, by name */
-  where?: string;
-  href: string;
-  since?: string;
-}
-
-/**
- * Everything that waits on the user, from one place, so the page's count and
- * its list always agree: changes to review, permissions agents ask for, what
- * each workspace waits on (a Brief, a spec's verdict, a proposed team), and
- * what agents want to remember.
- */
-function useHome() {
-  const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 200 }), [], ['sessions']);
-  const proposals = useQuery(() => api.call('entities.query', { collection: 'agent_proposals', where: { status: 'proposed' }, limit: 200 }), [], ['agent_proposals']);
-  const workspaces = useQuery(() => api.call('entities.query', { collection: 'workspaces', where: { status: 'active' }, limit: 100 }), [], ['workspaces']);
-  const ids = (workspaces.data ?? []).map((w) => w.id).join(',');
-  // each workspace's live panel: who works there, and what waits on whom
-  const activity = useQuery(
-    async () => Object.fromEntries(await Promise.all((workspaces.data ?? []).map(async (w) => [w.id, await api.call('workspaces.activity', { id: w.id }).catch(() => null)] as const))),
-    [ids],
-    ['sessions', 'posts', 'changesets', 'workspaces'],
-  );
-  const ready = useQuery(() => api.call('entities.query', { collection: 'changesets', where: { status: 'ready' }, limit: 200 }), [], ['changesets']);
-  const feed = useQuery(() => api.call('home.feed', { scope: 'home', limit: 200 }), [], ['posts']);
-  const readyIds = new Set((ready.data ?? []).map((c) => c.id));
-  const all = sessions.data ?? [];
-  const working = all.filter((s) => s.props.status === 'running' || s.props.status === 'starting');
-
-  const needs: Need[] = [];
-  for (const p of feed.data ?? []) {
-    if (p.card?.kind === 'review' && (p.card.data as { ids: string[] }).ids.every((id) => readyIds.has(id))) needs.push({ key: p.id, kind: 'review', text: (p.card.data as { title: string }).title, href: href('home', p.id), since: p.at });
-  }
-  for (const p of feed.data ?? []) {
-    const q = p.card?.kind === 'question' ? (p.card.data as { status?: string; questions?: Question[] }) : null;
-    if (q?.status === 'open') needs.push({ key: p.id, kind: 'question', text: `${p.authorName} asks you: ${q.questions?.[0]?.question ?? 'a question'}`, href: href('home', p.id), since: p.at });
-  }
-  for (const s of all.filter((x) => x.props.status === 'waiting')) needs.push({ key: s.id, kind: 'permission', text: `${String(s.props.label).split(' · ')[0]}: ${String(s.props.title)}`, href: href('agents', s.id), since: String(s.props.startedAt ?? '') });
-  const strip = (workspaces.data ?? []).map((w) => {
-    const a = activity.data?.[w.id];
-    const mine = (a?.items ?? []).filter((i) => i.waiting === 'you');
-    for (const i of mine) needs.push({ key: `${w.id}:${i.href ?? i.text}`, kind: 'workspace', text: i.text, where: String(w.props.name), href: i.href ? href('workspaces', w.id, 'overview', i.href) : href('workspaces', w.id), since: i.since });
-    return { id: w.id, name: String(w.props.name), phase: String(w.props.phase ?? 'kickoff'), working: a?.working.filter((r) => r.status !== 'waiting').length ?? 0, needs: mine.length };
-  });
-  return { needs, learnings: proposals.data ?? [], working, strip, count: needs.length + (proposals.data?.length ?? 0) };
-}
-
-/** The workspaces at a glance: its phase, who is at work, and whether it waits on you. */
-function WorkspaceStrip({ strip }: { strip: ReturnType<typeof useHome>['strip'] }) {
-  if (!strip.length) return null;
-  return (
-    <nav className="hm-strip" aria-label="Workspaces">
-      {strip.map((w) => (
-        <a key={w.id} className={`hm-chip${w.needs ? ' needs' : ''}`} href={href('workspaces', w.id)}>
-          <b>{w.name}</b>
-          <span className="muted">{PHASES[w.phase] ?? w.phase}</span>
-          {w.working > 0 && <span className="hm-chip-work"><span className="dot-live" aria-hidden />{w.working} working</span>}
-          {w.needs > 0 && <span className="pill a">{w.needs} need{w.needs === 1 ? 's' : ''} you</span>}
-        </a>
-      ))}
-    </nav>
-  );
-}
+// ── the lines: every project, and what waits at your desk ──
 
 /** What agents want to remember, decided here: one by one, or all of one agent's at once. */
 function Learnings({ list }: { list: Entity[] }) {
-  const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const profiles = useQuery(() => api.call('entities.list', { collection: 'agent_profiles', limit: 200 }), [], ['agent_profiles']);
-  if (!list.length) return null;
   const nameOf = (id: unknown) => String(profiles.data?.find((p) => p.id === id)?.props.name ?? 'An agent');
   const decide = (ids: string[], approve: boolean) => {
     setBusy(true);
@@ -609,90 +533,243 @@ function Learnings({ list }: { list: Entity[] }) {
   const byAgent = new Map<string, Entity[]>();
   for (const p of list) byAgent.set(String(p.props.profile), [...(byAgent.get(String(p.props.profile)) ?? []), p]);
   return (
-    <>
-      <button className="hm-rail-item hm-rail-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="pill">learning</span>
-        <span style={{ flex: 1 }}>{list.length} memor{list.length === 1 ? 'y' : 'ies'} to approve</span>
-        <span className="muted">{open ? 'Hide' : 'Show'}</span>
-      </button>
-      {open && (
-        <div className="hm-learn">
-          {[...byAgent].map(([agent, items]) => (
-            <section key={agent}>
-              <div className="row hm-learn-h">
-                <b>{nameOf(agent)}</b>
+    <div className="hm-learn">
+      {[...byAgent].map(([agent, items]) => (
+        <section key={agent}>
+          <div className="row hm-learn-h">
+            <b>{nameOf(agent)}</b>
+            <span className="spacer" />
+            {items.some((p) => p.props.risk && p.props.risk !== 'none') ? null : <button className="btn quiet" disabled={busy} onClick={() => void decide(items.map((p) => p.id), true)}>Keep all {items.length}</button>}
+          </div>
+          {items.map((p) => (
+            <div key={p.id} className="hm-learn-item">
+              <div>“{String(p.props.text)}”</div>
+              {p.props.why ? <div className="muted">Why: {String(p.props.why)}</div> : null}
+              <div className="row">
+                {p.props.risk && p.props.risk !== 'none' ? <span className={`pill ${p.props.risk === 'low' ? '' : 'r'}`} title={(p.props.findings as string[] | undefined)?.join('; ')}>{String(p.props.risk)} risk</span> : null}
                 <span className="spacer" />
-                {items.some((p) => p.props.risk && p.props.risk !== 'none') ? null : <button className="btn quiet" disabled={busy} onClick={() => void decide(items.map((p) => p.id), true)}>Keep all {items.length}</button>}
+                <button className="btn quiet" disabled={busy} onClick={() => void decide([p.id], false)}>Turn down</button>
+                <button className="btn" disabled={busy} onClick={() => void decide([p.id], true)}>Keep</button>
               </div>
-              {items.map((p) => (
-                <div key={p.id} className="hm-learn-item">
-                  <div>“{String(p.props.text)}”</div>
-                  {p.props.why ? <div className="muted">Why: {String(p.props.why)}</div> : null}
-                  <div className="row">
-                    {p.props.risk && p.props.risk !== 'none' ? <span className={`pill ${p.props.risk === 'low' ? '' : 'r'}`} title={(p.props.findings as string[] | undefined)?.join('; ')}>{String(p.props.risk)} risk</span> : null}
-                    <span className="spacer" />
-                    <button className="btn quiet" disabled={busy} onClick={() => void decide([p.id], false)}>Turn down</button>
-                    <button className="btn" disabled={busy} onClick={() => void decide([p.id], true)}>Keep</button>
-                  </div>
-                </div>
-              ))}
-            </section>
+            </div>
           ))}
-          <a className="muted" href={href('settings', 'agents')}>Edit them in Settings › Agents</a>
-          {error && <div className="error">{error}</div>}
-        </div>
-      )}
-    </>
+        </section>
+      ))}
+      {error && <div className="error">{error}</div>}
+    </div>
   );
 }
 
-const NEED_LABEL = { review: 'review', permission: 'permission', workspace: '', question: 'question' } as const;
+const none = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[]);
+const LEARNINGS = 'learnings';
 
-function Pulse({ home }: { home: ReturnType<typeof useHome> }) {
-  const queued = useQuery(() => api.call('entities.query', { collection: 'cards', where: { lane: 'queued' }, limit: 6 }).catch(() => [] as Entity[]), [], ['cards']);
-  const nameOf = (id: unknown) => home.strip.find((w) => w.id === id)?.name;
+/**
+ * Everything Home's lines are drawn from: each project's live panel
+ * (workspaces.activity: who works, what waits on whom, runs just ended), its
+ * state (the PM, the starter list) and the last posts of its chat; cards
+ * queued; and what waits on the user outside any project (the main agent's
+ * questions, permissions, reviews, memories to approve).
+ */
+function useLines() {
+  const workspaces = useQuery(() => api.call('entities.query', { collection: 'workspaces', where: { status: 'active' }, limit: 100 }), [], ['workspaces']);
+  const list = workspaces.data ?? [];
+  const per = useQuery(
+    async () =>
+      Object.fromEntries(
+        await Promise.all(
+          list.map(async (w) => {
+            const [activity, state, posts] = await Promise.all([
+              api.call('workspaces.activity', { id: w.id }).catch(() => null),
+              api.call('workspaces.state', { id: w.id }).catch(() => null),
+              none(api.call('home.feed', { scope: `workspaces/${w.id}`, limit: 4 })),
+            ]);
+            return [w.id, { activity, state, posts }] as const;
+          }),
+        ),
+      ),
+    [list.map((w) => w.id).join(',')],
+    ['sessions', 'posts', 'changesets', 'workspaces', 'cards', 'specs', 'phases', 'plans', 'assignments', 'agent_profiles'],
+  );
+  const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 200 }), [], ['sessions']);
+  const proposals = useQuery(() => api.call('entities.query', { collection: 'agent_proposals', where: { status: 'proposed' }, limit: 200 }), [], ['agent_proposals']);
+  const ready = useQuery(() => api.call('entities.query', { collection: 'changesets', where: { status: 'ready' }, limit: 200 }), [], ['changesets']);
+  const finished = useQuery(() => none(api.call('entities.query', { collection: 'cards', where: { lane: 'done' }, limit: 200 })), [], ['cards']);
+  const queued = useQuery(() => none(api.call('entities.query', { collection: 'cards', where: { lane: 'queued' }, limit: 200 })), [], ['cards']);
+  const feed = useQuery(() => api.call('home.feed', { scope: 'home', limit: 200 }), [], ['posts']);
+  const profiles = useQuery(() => api.call('entities.list', { collection: 'agent_profiles', limit: 200 }), [], ['agent_profiles']);
+  const main = String(profiles.data?.find((p) => p.props.main)?.props.name ?? 'Drydock');
+  const now = Date.now();
+  const all = sessions.data ?? [];
+  const runOf = (s: Entity) => ({ agent: String(s.props.label ?? 'An agent').split(' · ')[0], title: String(s.props.title ?? ''), where: 'Chat', status: String(s.props.status), started: s.props.startedAt ? String(s.props.startedAt) : null, ended: s.props.endedAt ? String(s.props.endedAt) : null });
+
+  const lines: LineIn[] = list.map((w) => {
+    const p = per.data?.[w.id];
+    return {
+      id: w.id,
+      name: String(w.props.name),
+      pm: p?.state?.pm?.name ?? 'the PM',
+      ws: w.id,
+      items: p?.activity?.items ?? [],
+      working: p?.activity?.working ?? [],
+      recent: p?.activity?.recent ?? [],
+      posts: p?.posts ?? [],
+      starter: p?.state?.starter ?? null,
+      queued: (queued.data ?? []).filter((c) => c.props.workspace === w.id).map((c) => String(c.props.title)),
+    };
+  });
+
+  // what waits on the user outside any project: a run asking that no project lists, the main agent's questions, reviews of changes in no project, memories
+  const inProjects = new Set(Object.values(per.data ?? {}).flatMap((p) => p.activity?.working.map((r) => r.session) ?? []));
+  const readyIds = new Set((ready.data ?? []).filter((c) => !c.props.workspace).map((c) => c.id));
+  const mine: StatusItem[] = [];
+  for (const p of feed.data ?? []) {
+    const q = p.card?.kind === 'question' ? (p.card.data as { status?: string; questions?: Question[] }) : null;
+    if (q?.status === 'open') mine.push({ text: `${p.authorName} asks you: ${q.questions?.[0]?.question ?? 'a question'}${(q.questions?.length ?? 0) > 1 ? ` (and ${q.questions!.length - 1} more)` : ''}`, waiting: 'you', href: `home/${p.id}`, since: p.at, source: 'core' });
+    const r = p.card?.kind === 'review' ? (p.card.data as { ids: string[]; title: string }) : null;
+    if (r && r.ids.length && r.ids.every((id) => readyIds.has(id))) mine.push({ text: `Changes on “${r.title}” are ready for your review`, waiting: 'you', href: `pr/${r.ids.join(',')}`, since: p.at, source: 'core' });
+  }
+  for (const s of all.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(s.props.label).split(' · ')[0]} asks your permission: ${String(s.props.title)}`, waiting: 'you', href: `agents/${s.id}`, since: new Date(s.updatedAt).toISOString(), source: 'core' });
+  const learn = proposals.data ?? [];
+  if (learn.length) mine.push({ text: `Agents want to remember ${learn.length} thing${learn.length === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
+  const home: LineIn = {
+    id: 'home',
+    name: main,
+    pm: main,
+    ws: '',
+    items: mine,
+    working: all.filter((s) => s.props.scope === 'home' && ['starting', 'running', 'waiting'].includes(String(s.props.status))).map(runOf),
+    recent: [],
+    posts: (feed.data ?? []).slice(-4),
+    starter: null,
+    queued: [],
+  };
+  const done = finishedToday(finished.data ?? [], now);
+  const shown = ordered([...(mine.length ? [lineOf(home, now)] : []), ...lines.map((l) => lineOf(l, now))]);
+  return {
+    main,
+    loaded: !!workspaces.data && !!per.data && !!feed.data && !!sessions.data,
+    lines: shown,
+    projects: new Set(list.map((w) => w.id)),
+    workspaces: list,
+    pms: Object.fromEntries(list.map((w) => [w.id, per.data?.[w.id]?.state?.pm ?? null])),
+    posts: feed.data ?? [],
+    learnings: learn,
+    done,
+    now,
+  };
+}
+
+/** Where a decision is made, opened under its line: the real thing, with its buttons (a review, a spec, the Brief, the card that asks, the memories); a permission opens the permission tray on it. */
+function Decision({ item, ws, pm, posts, learnings }: { item: StatusItem; ws: Entity | null; pm: { id: string; name: string } | null; posts: Post[]; learnings: Entity[] }) {
+  const to = (item.href ?? '').split('/');
+  if (ws) return <Detail item={item} ws={ws} pm={pm} />;
+  if (item.href === LEARNINGS) return <Learnings list={learnings} />;
+  if (to[0] === 'home') {
+    const post = posts.find((p) => p.id === to[1]);
+    return post ? <div className="ov-post"><PostView post={post} open={() => go('home', post.id)} working={false} /></div> : null;
+  }
+  if (to[0] === 'pr' && to[1]) return <ReviewSheet key={to[1]} ids={to[1].split(',')} title={item.text} />;
+  // a permission is answered in the tray, which this opens on it
+  if (isPermission(item)) return <PermissionPointer item={item} />;
+  if (to[0] === 'agents' && to[1]) return <SessionView key={to[1]} id={to[1]} />;
+  return null;
+}
+
+/** A line opened at the desk: what is asked, why, the decision itself, and the others waiting on the same line. */
+function Opened({ l, item, pick, d }: { l: Line; item: StatusItem; pick: (key: string) => void; d: ReturnType<typeof useLines> }) {
+  const ws = d.workspaces.find((w) => w.id === l.id) ?? null;
+  const pm = ws ? d.pms[ws.id] : null;
+  const s = item.href === LEARNINGS ? { title: 'Keep or turn down what agents want to remember', why: 'Agents keep only what you approve. Each is shown with why the agent wants it.' } : stepOf(item, ws?.id ?? '', pm?.name ?? 'the PM');
+  const waited = waitOf(item, d.now);
+  const open = ws ? href('workspaces', ws.id, 'overview', keyOf(item)) : item.href === LEARNINGS ? href('settings', 'agents') : item.href ? routeOf(item.href) : null;
   return (
-    <aside className="hm-rail" aria-label="Pulse">
-      <section>
-        <div className="row hm-rail-h"><b>Needs you</b><span className={`pill ${home.count ? 'a' : ''}`}>{home.count}</span></div>
-        <div className="card hm-rail-card">
-          {home.needs.map((n) => (
-            <a key={n.key} className="hm-rail-item" href={n.href}>
-              <span className="pill a">{n.where ?? NEED_LABEL[n.kind]}</span>
-              <span style={{ flex: 1 }}>{n.text}</span>
-              {n.since && <span className="muted hm-rail-when">{ago(n.since)}</span>}
-            </a>
-          ))}
-          <Learnings list={home.learnings} />
-          {!home.count && <div className="muted">Nothing. You are up to date.</div>}
+    <section className="hl-open" aria-label={`${l.name}: ${s.title}`}>
+      <div className="hl-open-head">
+        <div className="ov-label you">{l.name}{item.agent ? ` · ${item.agent}` : ''}{waited ? ` · waiting ${waited}` : ''}</div>
+        <h3 className="hl-open-title">{s.title}</h3>
+        <p className="ov-next-why">{s.why}</p>
+        <div className="ov-acts">
+          {l.desk.length > 1 && (
+            <div className="hl-also" role="group" aria-label="Also waiting here">
+              <span className="muted">Also waiting:</span>
+              {l.desk.filter((x) => keyOf(x) !== keyOf(item)).map((x) => <button key={keyOf(x)} className="btn quiet" onClick={() => pick(keyOf(x))}>{gateOf(x, ws?.id ?? '', pm?.name ?? 'the PM')}</button>)}
+            </div>
+          )}
+          {open && <a className="ov-ask" href={open}>Open in {ws ? l.name : 'its own page'}</a>}
         </div>
-      </section>
-      <section>
-        <div className="row hm-rail-h"><b>Working</b><span className="muted">{home.working.length}</span></div>
-        <div className="card hm-rail-card">
-          {home.working.map((s) => (
-            <a key={s.id} className="hm-rail-item" href={href('agents', s.id)}>
-              <span className="pill">{String(s.props.label).split(' · ')[0]}</span>
-              <span style={{ flex: 1 }}>{String(s.props.title)}</span>
-              <span className="muted hm-rail-when">{ago(String(s.props.startedAt ?? ''))}</span>
-            </a>
+      </div>
+      <div className="hl-detail">
+        <Decision key={keyOf(item)} item={item} ws={ws} pm={pm} posts={d.posts} learnings={d.learnings} />
+      </div>
+    </section>
+  );
+}
+
+/** One project as a line: its name and how it stands, what happened, your desk, what comes next; on a narrow page, the same as a strip. */
+function LineRow({ l, open, toggle, children }: { l: Line; open: boolean; toggle: () => void; children: ReactNode }) {
+  const stopped = l.state === 'stopped';
+  const more = l.desk.length - 1;
+  const name = l.id === 'home' ? <span>{l.name}</span> : <a href={href('workspaces', l.id)}>{l.name}</a>;
+  const status = <span className={`hl-status${l.busy ? ' live' : ''}`}>{l.status}</span>;
+  const wait = l.waited ? `Waiting ${l.waited}` : 'Waiting on you';
+  const live = l.next.find((x) => x.live);
+  return (
+    <section className={`hl-line ${l.state}${open ? ' open' : ''}`} aria-label={l.name}>
+      <div className="hl-lane">
+        <div className="hl-name"><h2>{name}</h2>{status}</div>
+        <div className="hl-cell hl-past">
+          <span className="hl-rail" aria-hidden />
+          {l.happened.map((c, i) => (
+            <span key={i} className={`hl-chip${c.you ? ' you' : ''}`} title={`${c.who}: ${c.what}, ${c.when}`}><span className="hl-chip-top"><b>{c.who}</b><span className="hl-when">{c.when}</span></span><span className="hl-chip-what">{c.what}</span></span>
           ))}
-          {!home.working.length && <div className="muted">Nobody right now.</div>}
+          {!l.happened.length && <span className="hl-none">Nothing yet</span>}
+          {stopped && <span className="hl-wait" style={{ flexBasis: waitWidth(l.waitedMs) }}>{wait}</span>}
         </div>
-      </section>
-      {(queued.data?.length ?? 0) > 0 && (
-        <section>
-          <div className="row hm-rail-h"><b>Up next</b></div>
-          <div className="card hm-rail-card">
-            {queued.data!.map((c) => {
-              const ws = typeof c.props.workspace === 'string' ? c.props.workspace : null;
-              const row = <><span className="pill">{(ws && nameOf(ws)) ?? 'queued'}</span><span style={{ flex: 1 }}>{String(c.props.title)}</span></>;
-              return ws ? <a key={c.id} className="hm-rail-item" href={href('workspaces', ws)}>{row}</a> : <div key={c.id} className="hm-rail-item">{row}</div>;
-            })}
+        <div className="hl-cell hl-desk">
+          {stopped ? (
+            <button className="hl-gate" aria-expanded={open} onClick={toggle}>
+              <span>{l.gate}</span>
+              {more > 0 && <span className="hl-more"><span aria-hidden>+{more}</span><span className="sr-only">and {more} more</span></span>}
+            </button>
+          ) : (
+            <>
+              <span className="hl-rail" aria-hidden />
+              <span className="hl-clear">Nothing needed</span>
+            </>
+          )}
+        </div>
+        <div className="hl-cell hl-next">
+          <span className="hl-rail dashed" aria-hidden />
+          {l.next.map((n, i) => <span key={i} className={`hl-chip ${n.live ? 'live' : 'ghost'}`} title={n.text}>{n.live && <><span className="dot-live" aria-hidden /><span className="sr-only">Working now: </span></>}<span className="hl-chip-what">{n.text}</span></span>)}
+        </div>
+      </div>
+
+      <div className="hl-strip">
+        <div className="hl-strip-head"><h2>{name}</h2>{status}</div>
+        <div className="hl-strip-grid">
+          <span className="hl-r" aria-hidden />
+          <div className="hl-trail">{l.happened.length ? trail(l.happened.slice(-2)) : 'Nothing has happened yet.'}</div>
+          <span className={`hl-r${stopped ? ' hatch' : ''}`} aria-hidden />
+          <div>
+            {stopped ? (
+              <button className="hl-gate" aria-expanded={open} onClick={toggle}>
+                <span>{l.gate}{more > 0 ? ` +${more}` : ''}</span>
+                <span className="hl-when">{l.waitedMs !== null ? `waiting ${short(l.waitedMs)}` : 'waiting'}</span>
+              </button>
+            ) : (
+              <div className="hl-clear-box">{live ? <><span className="dot-live" aria-hidden /><span className="sr-only">Working now: </span>{live.text}</> : 'Nothing needed'}</div>
+            )}
           </div>
-        </section>
-      )}
-    </aside>
+          {l.next.filter((x) => x !== live).length > 0 && (
+            <>
+              <span className="hl-r dashed" aria-hidden />
+              <div className="hl-then">Then: {l.next.filter((x) => x !== live).map((x) => x.text).join('; ')}</div>
+            </>
+          )}
+        </div>
+      </div>
+      {children}
+    </section>
   );
 }
 
@@ -719,23 +796,16 @@ function folded(posts: Post[]): { post: Post; earlier: number }[] {
   return out;
 }
 
-export function HomeView({ open }: { open?: string }) {
+/** The main agent beside the lines: the conversation (Chat) and what agents reported (Activity), live, with the message box. */
+function HomeDock({ name, show, setShow, close }: { name: string; show: 'chat' | 'activity'; setShow: (s: 'chat' | 'activity') => void; close: () => void }) {
   const feed = useFeed('home');
-  const home = useHome();
   const sessions = useQuery(() => api.call('entities.list', { collection: 'sessions', limit: 100 }), [], ['sessions']);
   const live = useLiveRuns('home');
-  const [show, setShow] = useState<'chat' | 'activity'>('chat');
   const all = feed.posts ?? [];
   const chat = all.filter(isChat);
   const activity = all.filter((p) => !isChat(p));
   const posts = show === 'chat' ? chat : activity;
-  const sheet = open ? all.find((p) => p.id === open) : undefined;
-  // a post opened from a link, older than what is loaded: load back to it
-  const reached = useRef<string | null>(null);
-  useEffect(() => {
-    if (open && feed.posts && !sheet && reached.current !== open) (reached.current = open), feed.reach(open);
-  }, [open, feed.posts, sheet, feed.reach]);
-  // activity not looked at yet: what arrived since the Activity tab was last open (kept in this browser)
+  // activity not looked at yet: what arrived since the Activity side was last open (kept in this browser)
   const [seen, setSeen] = useState(() => localStorage.getItem('drydock.home.activitySeen') ?? '');
   const latest = activity.at(-1)?.at ?? '';
   useEffect(() => {
@@ -745,41 +815,111 @@ export function HomeView({ open }: { open?: string }) {
   const busy = new Set((sessions.data ?? []).filter((s) => ['starting', 'running', 'waiting'].includes(String(s.props.status))).map((s) => s.id));
   const answered = new Set(all.filter((p) => p.author !== 'user' && p.kind === 'text' && p.session).map((p) => p.session));
   const rows = show === 'chat' ? posts.map((post) => ({ post, earlier: 0 })) : folded(posts);
+  return (
+    <aside className="ov-dock hl-dock" aria-label={`Chat with ${name}`}>
+      <div className="ov-dock-head">
+        <b>{name}</b>
+        <span className="muted">{live.runs.length ? 'writing…' : 'your main agent'}</span>
+        <div className="feed-filter" role="group" aria-label="Show">
+          <button aria-pressed={show === 'chat'} onClick={() => setShow('chat')}>Chat</button>
+          <button aria-pressed={show === 'activity'} onClick={() => setShow('activity')}>Activity{show !== 'activity' && unseen > 0 ? <span className="hm-unseen">{unseen}</span> : null}</button>
+        </div>
+        <button className="btn quiet" aria-label="Close the chat" onClick={close}>✕</button>
+      </div>
+      <section ref={feed.box} className="hm-feed ov-dock-feed" aria-label={show === 'chat' ? 'Conversation' : 'Activity'} aria-live="polite">
+        {feed.error && <div className="error">{feed.error}</div>}
+        <Older feed={feed} />
+        {feed.posts && posts.length === 0 && (
+          <div className="muted hm-empty">{show === 'chat' ? `Ask ${name} anything, or hand it a task. It knows your projects and agents, gives work to the right agent, and tells you what changed and what needs you.` : 'Nothing yet. What your projects’ agents report, change and learn shows here.'}</div>
+        )}
+        {rows.map(({ post: p, earlier }, i) => (
+          <Fragment key={p.id}>
+            {(i === 0 || dayOf(rows[i - 1].post.at) !== dayOf(p.at)) && <div className="hm-day" role="separator">{dayLabel(p.at)}</div>}
+            <PostView post={p} open={() => go('home', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session) && !live.runs.some((r) => r.id === p.session)} />
+            {earlier > 0 && <div className="muted hm-earlier">and {earlier} earlier update{earlier === 1 ? '' : 's'} from {p.authorName}</div>}
+          </Fragment>
+        ))}
+        {show === 'chat' && <LiveReplies live={live} posts={all} />}
+      </section>
+      <Composer />
+    </aside>
+  );
+}
+
+export function HomeView({ open }: { open?: string }) {
+  const d = useLines();
+  const feed = useQuery(() => (open ? api.call('home.feed', { scope: 'home', from: open, limit: 1 }) : Promise.resolve([] as Post[])), [open], ['posts']);
+  const sheet = open ? feed.data?.find((p) => p.id === open) : undefined;
+  const [dock, setDock] = useState<'chat' | 'activity' | null>(null);
+  // the line open at the desk: none until the user picks one, so every line shows first
+  const [picked, setPicked] = useState<string | null>(null);
+  const [item, setItem] = useState<Record<string, string>>({});
+  const stopped = d.lines.filter((l) => l.state === 'stopped');
+  const at = picked ? stopped.find((l) => l.id === picked) : undefined;
+  const sum = summary(d.lines, d.projects);
+  const main = d.main;
 
   return (
-    <div className="hm">
-      <div className="hm-main">
-        <header className="hm-head">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <div>
-              <span style={{ fontSize: 20, fontWeight: 600 }}>{greeting()}</span>
-              <span className="muted" style={{ marginLeft: 10 }}>{home.working.length} agent{home.working.length === 1 ? '' : 's'} working · {home.count ? `${home.count} waiting on you` : 'nothing waiting on you'}</span>
-            </div>
-            <div className="feed-filter" role="group" aria-label="Show">
-              <button aria-pressed={show === 'chat'} onClick={() => setShow('chat')}>Chat</button>
-              <button aria-pressed={show === 'activity'} onClick={() => setShow('activity')}>Activity{show !== 'activity' && unseen > 0 ? <span className="hm-unseen">{unseen}</span> : null}</button>
-            </div>
+    <div className="hl">
+      <div className="hl-main">
+        <header className="hl-head">
+          <div className="hl-greet">
+            <span style={{ fontSize: 20, fontWeight: 600 }}>{greeting()}</span>
+            <span className="muted" aria-live="polite"><span className={sum.desk.startsWith('Nothing') ? '' : 'hl-you'}>{sum.desk}</span> · {sum.work}</span>
           </div>
-          <WorkspaceStrip strip={home.strip} />
+          <h1 className="hl-title">Work runs until it reaches you.</h1>
+          <p className="hl-lede">Each project is a line. Agents carry it forward, and it stops at your desk only when you must decide.</p>
         </header>
-        <section ref={feed.box} className="hm-feed" aria-label={show === 'chat' ? 'Conversation' : 'Activity'} aria-live="polite">
-          {feed.error && <div className="error">{feed.error}</div>}
-          <Older feed={feed} />
-          {feed.posts && posts.length === 0 && (
-            <div className="muted hm-empty">{show === 'chat' ? 'Ask Drydock anything, or hand it a task. It knows your workspaces and agents, gives work to the right agent, and tells you what changed and what needs you.' : 'Nothing yet. What your workspaces’ agents report, change and learn shows here.'}</div>
-          )}
-          {rows.map(({ post: p, earlier }, i) => (
-            <Fragment key={p.id}>
-              {(i === 0 || dayOf(rows[i - 1].post.at) !== dayOf(p.at)) && <div className="hm-day" role="separator">{dayLabel(p.at)}</div>}
-              <PostView post={p} open={() => go('home', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session) && !live.runs.some((r) => r.id === p.session)} />
-              {earlier > 0 && <div className="muted hm-earlier">and {earlier} earlier update{earlier === 1 ? '' : 's'} from {p.authorName}</div>}
-            </Fragment>
-          ))}
-          {show === 'chat' && <LiveReplies live={live} posts={all} />}
-        </section>
-        <Composer />
+
+        {!d.loaded ? (
+          <>
+            <div className="ov-skel" aria-hidden />
+            <div className="ov-skel big" aria-hidden />
+          </>
+        ) : d.workspaces.length === 0 && d.lines.length === 0 ? (
+          <section className="card hl-first">
+            <h2>Start your first project</h2>
+            <p className="ov-next-why">A project is a folder of work with its own PM. Tell the PM what you want; agents carry the work, and it comes to you here when you must decide.</p>
+            <div className="ov-acts"><a className="btn primary" href={href('workspaces', 'new')}>New project</a></div>
+          </section>
+        ) : (
+          <div className="hl-board">
+            <div className="hl-lane hl-cap" aria-hidden>
+              <div />
+              <div className="hl-cap-cell"><span className="ov-label">What happened</span></div>
+              <div className="hl-desk hl-desk-top"><span className="ov-label you">Your desk</span></div>
+              <div className="hl-cap-cell hl-cap-next"><span className="ov-label">What comes next</span></div>
+            </div>
+            {d.lines.map((l) => {
+              const on = at?.id === l.id;
+              const shown = on ? (l.desk.find((x) => keyOf(x) === item[l.id]) ?? l.desk[0]) : undefined;
+              return (
+                <LineRow key={l.id} l={l} open={on} toggle={() => setPicked(on ? null : l.id)}>
+                  {shown && <Opened l={l} item={shown} pick={(k) => setItem({ ...item, [l.id]: k })} d={d} />}
+                </LineRow>
+              );
+            })}
+            <div className="hl-lane hl-cap" aria-hidden><div /><div /><div className="hl-desk hl-desk-bottom" /><div /></div>
+          </div>
+        )}
+
+        {d.loaded && d.lines.length > 0 && (
+          <div className="hl-legend">
+            <span><span className="hl-chip hl-key" aria-hidden />Done by an agent</span>
+            <span><span className="hl-wait hl-key" aria-hidden />Stopped, waiting on you</span>
+            <span><span className="dot-live" aria-hidden />Working right now</span>
+            <button className="ov-ask hl-done" onClick={() => setDock('activity')}>Cards done today: {d.done}</button>
+            {!dock && <button className="ov-ask" onClick={() => setDock('chat')}>Your conversation with {main}</button>}
+          </div>
+        )}
+
+        {!dock && !sheet && (
+          <div className="hl-ask">
+            <Composer onSent={() => setDock('chat')} />
+          </div>
+        )}
       </div>
-      {sheet ? <Sheet post={sheet} close={() => go('')} /> : <Pulse home={home} />}
+      {sheet ? <Sheet post={sheet} close={() => go('')} /> : dock ? <HomeDock name={main} show={dock} setShow={setDock} close={() => setDock(null)} /> : null}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 // The skills module's core, over the socket: finding skills in each agent's
 // folders with where they came from, the spec and danger checks, approval and
 // change watch, turning skills off and on, installing after a check, the AI
-// review, and who may do any of it.
+// review, quality and improving a skill, and who may do any of it.
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -78,6 +78,22 @@ describe('finding skills', () => {
   });
 });
 
+describe('quality', () => {
+  it('every record has a score, findings and a needs-work mark, kept apart from risk and approval', async () => {
+    const thin = await byName('formatter');
+    assert.equal(thin.props.needsWork, true, 'a one-line skill needs work');
+    assert.ok(Number(thin.props.quality) < 75);
+    assert.match((thin.props.qualityFindings as string[]).join(' '), /no clear steps/);
+    assert.deepEqual([thin.props.risk, thin.props.review], ['none', 'new'], 'quality is not risk');
+    assert.equal((await d.client.call('skills.load', { name: 'formatter' })).text, 'Run prettier.', 'a skill needing work is still served');
+    const own = await byName('drydock-package');
+    assert.equal(own.props.needsWork, false);
+    assert.ok(Number(own.props.quality) >= 75);
+    // the tab's "Needs work" filter and total
+    assert.ok((await skills()).filter((s) => s.props.needsWork).length >= 1);
+  });
+});
+
 describe('approval and change watch', () => {
   it('a skill is new until approved, and flagged when its files change after', async () => {
     const f = await byName('formatter');
@@ -135,6 +151,27 @@ describe('the AI review', () => {
     assert.equal(((await byName('evil')).props.aiReview as { verdict: string }).verdict, 'dangerous');
     const session = (await d.client.call('entities.list', { collection: 'sessions' })).find((s) => s.props.title === 'Skill review: evil')!;
     assert.equal(session.props.status, 'closed');
+  });
+});
+
+describe('improving a skill', () => {
+  it('an agent without tools writes a new skill from the files and findings; it is staged and checked, and installed only when asked', async () => {
+    const orig = await byName('formatter');
+    const st = await d.client.call('skills.improve', { id: orig.id });
+    assert.equal(st.skills.length, 1);
+    const s = st.skills[0];
+    assert.deepEqual([s.name, s.spec, s.risk, s.quality.needsWork], ['formatter-better', 'pass', 'none', false]);
+    assert.ok(s.quality.score > Number(orig.props.quality), `${s.quality.score} against ${orig.props.quality}`);
+    assert.match(st.source, /an improved version of formatter written by Claude Code/);
+    assert.equal((await byName('formatter')).props.hash, orig.props.hash, 'the original is not changed');
+    assert.equal(await byName('formatter-better'), undefined, 'nothing is installed yet');
+    const session = (await d.client.call('entities.list', { collection: 'sessions' })).find((x) => x.props.title === 'Skill improvement: formatter')!;
+    assert.equal(session.props.status, 'closed');
+    const { installed } = await d.client.call('skills.install', { stage: st.stage, dirs: [s.dir], target: 'claude' });
+    assert.deepEqual(installed, [join(H, '.claude', 'skills', 'formatter-better')]);
+    const text = (await d.client.call('skills.file', { id: (await byName('formatter-better')).id, path: 'SKILL.md' })).text!;
+    assert.match(text, /mcp: none/, 'no Drydock tools during the run');
+    assert.deepEqual([(await byName('formatter-better')).props.review, (await byName('formatter')).props.name], ['approved', 'formatter']);
   });
 });
 

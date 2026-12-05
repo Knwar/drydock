@@ -1,0 +1,50 @@
+{
+  "access": "granted",
+  "description": "The user: every standing approval packages hold, in words.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "pkg": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "match": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "label": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "pkg",
+        "tool",
+        "match",
+        "label",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

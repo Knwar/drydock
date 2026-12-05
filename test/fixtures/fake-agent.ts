@@ -67,9 +67,17 @@ agent({ name: 'fake' })
       await say(`Reflected: ${r.error ?? r.status}`);
       return { stopReason: 'end_turn' };
     }
-    // Tech spec's fresh reading: the spec alone, said back; a spec saying READER-FAILS gets no answer
+    // Tech spec's fresh reading: the spec alone, said back; a spec saying READER-FAILS gets no answer, READER-REFUSED the engine's own error, as Codex sends it
     if (prompt.includes('BEGIN SPEC')) {
-      if (!prompt.includes('READER-FAILS')) await say(JSON.stringify({ paraphrase: `A fresh reading: a booking site. mcp=${mcp ? 'drydock' : 'none'}`, guesses: ['how a booking is stored'] }));
+      if (prompt.includes('READER-REFUSED')) await say("The 'gpt-9-test' model is not supported when using Codex with a ChatGPT account.\n\n");
+      else if (!prompt.includes('READER-FAILS')) await say(JSON.stringify({ paraphrase: `A fresh reading: a booking site. mcp=${mcp ? 'drydock' : 'none'}`, guesses: ['how a booking is stored'] }));
+      return { stopReason: 'end_turn' };
+    }
+    // improving a skill: a thorough new one named <original>-better, in the file form asked, saying whether it had tools
+    if (prompt.includes('BEGIN ORIGINAL SKILL')) {
+      const name = `${/BEGIN ORIGINAL SKILL \((.+)\)/.exec(prompt)![1]}-better`;
+      const md = `---\nname: ${name}\ndescription: Formats TypeScript and Markdown files with prettier and reports what changed. Use when the user asks to format code, fix formatting, or tidy a diff before a commit.\nmetadata:\n  mcp: ${mcp ? 'drydock' : 'none'}\n---\n# Formatting with prettier\n\n## Steps\n\n1. Find the config: \`.prettierrc\` or the \`prettier\` key in \`package.json\`.\n2. Run \`npx prettier --write <files>\` on the files the user named, or \`npx prettier --write .\` for all.\n3. Run \`git diff --stat\` and report which files changed.\n\n## Example\n\n\`\`\`sh\nnpx prettier --write src/app.ts README.md\n\`\`\`\n\n## Checking the work\n\nRun \`npx prettier --check .\`: it must exit 0. Done when it passes and the diff holds only formatting. See [examples](references/examples.md) for more on how the output should look, and what to do when the formatter cannot parse a file or the project has no config at all yet.\n`;
+      await say(`Here it is.\n===== NEW FILE: SKILL.md =====\n${md}===== END FILE =====\n===== NEW FILE: references/examples.md =====\nBefore: \`const a={b:1}\`\nAfter: \`const a = { b: 1 };\`\n===== END FILE =====\n`);
       return { stopReason: 'end_turn' };
     }
     // a skill review: answer in the form asked, saying whether it had tools
@@ -196,10 +204,28 @@ agent({ name: 'fake' })
     }
     // woken to act on reports: roll the first one up
     const woken = /^You are the (lead|senior|reviewer|worker) of ([^.]+)\. Since you last looked:/.exec(prompt);
-    if (woken && !/(delegate-card:|report:|touch-|make-note|run-command:)/.test(prompt)) {
+    if (woken && !/(delegate-card:|report:|touch-|make-note|run-command:|use-tool:|edit-file:)/.test(prompt)) {
       const first = /reports: ([^(\n]+)/.exec(prompt)?.[1]?.trim() ?? /The user says in [^:]+: (.+)/.exec(prompt)?.[1] ?? 'nothing';
       const r = await drydock('scopes.report', { headline: `Rolled up: ${first}`, summary: `As ${woken[1]} of ${woken[2]}.` });
       await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);
+      return { stopReason: 'end_turn' };
+    }
+    // woken with a question from an agent below ("<name>, <role> on <scope>, asks you"): its plan, [Name=act;…], says what this agent
+    // does: answer, up (pass it up with the same questions: the default), silent (end without a word) or fail (the run fails)
+    if (/^.+?, \w+ on .+?, asks you/.test(prompt)) {
+      const me = String((await drydock('profiles.me', {})).profile?.name ?? '');
+      const plan = /\[([^\]]*)\]/.exec(prompt)?.[1] ?? '';
+      const act = plan.split(';').map((x) => x.split('=')).find(([who]) => who && me.includes(who))?.[1] ?? 'up';
+      if (act === 'silent') return { stopReason: 'end_turn' };
+      if (act === 'fail') throw new Error('the model is unavailable');
+      if (act === 'answer') {
+        const r = await drydock('home.reply', { text: `Postgres, says ${me}` });
+        await say(`Answered: ${r.error ?? r.post}`);
+      } else {
+        const questions = [...prompt.matchAll(/^\d+\. (.+?)(?: \((one|one or more) of: (.+)\))?$/gm)].map((m) => ({ question: m[1], options: m[3] ? m[3].split(' / ') : [], multiple: m[2] === 'one or more' }));
+        const r = await drydock('home.ask', { questions });
+        await say(`Passed up: ${r.error ?? r.post}`);
+      }
       return { stopReason: 'end_turn' };
     }
     // Tech spec: spec-start:<note|full>, spec-text:<good|thin>, spec-decide, spec-submit, spec-confirm (submit, checked), spec-review:<approve|changes|changes-long|nits>,
@@ -237,7 +263,7 @@ agent({ name: 'fake' })
       }
     }
     // a workspace's PM: the Brief, the team, verticals (words_with_underscores become spaces)
-    if (said.includes('The user says:') && /(brief:|submit-brief|propose-team|propose-vertical:|propose-workspace:|vertical-team:|lead-member|plan-it|plan-too-big|plan-thin|plan-revise|split:|approve-own-plan)/.test(said)) {
+    if (said.includes('The user says:') && /(brief:|submit-brief|propose-team|propose-member:|propose-vertical:|propose-workspace:|vertical-team:|lead-member|plan-it|plan-too-big|plan-thin|plan-revise|split:|approve-own-plan)/.test(said)) {
       const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
       const card = (title: string, size: string, vertical?: string) => ({ title, size, what: `Build ${title.toLowerCase()}, so that the garage can take bookings online.`, where: 'src/', verify: 'npm test', criteria: ['tests pass'], done: 'it works', ...(vertical ? { vertical } : {}) });
       if (said.includes('plan-it') || said.includes('plan-too-big')) {
@@ -273,6 +299,11 @@ agent({ name: 'fake' })
         const plans = await drydock('entities.query', { collection: 'plans', where: { status: 'proposed' } });
         const r = await tool('plan.approve', { plan: plans[0]?.id ?? 'none' });
         await say(`\nApproved my own plan: ${r.error ?? 'yes'}`);
+      }
+      const pmem = /propose-member:(\S+):(\w+)/.exec(said);
+      if (pmem) {
+        const r = await drydock('pm.proposeMembers', { members: [{ name: pmem[1].replace(/_/g, ' '), role: pmem[2], soul: 'Does the job well.' }] });
+        await say(`\nProposed a member: ${r.error ?? 'asked'}`);
       }
       if (said.includes('lead-member')) {
         const r = await drydock('pm.proposeMembers', { members: [{ name: 'Boss', role: 'lead', soul: 'Leads.' }] });
@@ -361,6 +392,12 @@ agent({ name: 'fake' })
       const r = await drydock('home.ask', { questions: [{ question: 'Which database?', options: ['Postgres', 'SQLite'] }, { question: 'Who signs off?', options: ['Me', 'The client'], multiple: true }] });
       await say(`\nAsked: ${r.error ?? r.post}`);
     }
+    // ask-up:<plan>: the same two questions, the first carrying a plan for those it reaches (see above)
+    if (prompt.includes('The user says:') && said.includes('ask-up:')) {
+      const plan = said.slice(said.lastIndexOf('ask-up:') + 7).split(/\s/)[0];
+      const r = await drydock('home.ask', { questions: [{ question: `Which database? [${plan}]`, options: ['Postgres', 'SQLite'] }, { question: 'Who signs off?', options: ['Me', 'The client'], multiple: true }] });
+      await say(`\nAsked up: ${r.error ?? r.post}`);
+    }
     if (said.includes('remember:')) {
       const r = await drydock('profiles.propose', { kind: 'memory', text: prompt.slice(prompt.lastIndexOf('remember:') + 9).trim() });
       await say(`\nRemembered: ${r.error ?? r.status}`);
@@ -383,6 +420,35 @@ agent({ name: 'fake' })
     // say-env: <NAME>: whether the agent's environment has it (keys' variables must not be there)
     const envName = /say-env: ([A-Za-z_]+)/.exec(said)?.[1];
     if (envName) await say(`\nEnv ${envName}: ${process.env[envName] === undefined ? 'unset' : 'set'}`);
+    // told: <words_with_underscores>: whether its instructions say them
+    const told = /told: (\S+)/.exec(said)?.[1];
+    if (told) await say(`\nTold ${told}: ${[system ?? '', ...texts.slice(0, -1)].some((t) => t.includes(told.replace(/_/g, ' '))) ? 'yes' : 'no'}`);
+    // use-tool: <title> [<JSON args>]: ask to use a tool (as Claude Code names Drydock's: mcp__drydock__ask_user)
+    const useTool = /use-tool: (\S+)(?: (\{.*\}))?/.exec(said);
+    if (useTool) {
+      const r = await client.request(methods.client.session.requestPermission, {
+        sessionId: params.sessionId,
+        toolCall: { toolCallId: 't3', title: useTool[1], kind: 'other', ...(useTool[2] ? { rawInput: JSON.parse(useTool[2]) } : {}) },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }],
+      });
+      await say(`\nTool: ${r.outcome.outcome === 'selected' ? r.outcome.optionId : 'cancelled'}`);
+    }
+    // call-tool: <package tool> <JSON args>: call it through Drydock's API with the session's own token
+    const callTool = /call-tool: (\S+) (\{.*\})/.exec(said);
+    if (callTool) {
+      const r = await drydock('tools.call', { tool: callTool[1], args: JSON.parse(callTool[2]) });
+      await say(`\nCalled: ${r.error ?? JSON.stringify(r.result)}`);
+    }
+    // edit-file: <path>: ask to edit a file, as Claude Code does
+    const editFile = /edit-file: (\S+)/.exec(said)?.[1];
+    if (editFile) {
+      const r = await client.request(methods.client.session.requestPermission, {
+        sessionId: params.sessionId,
+        toolCall: { toolCallId: 't4', title: `Edit ${editFile}`, kind: 'edit', rawInput: { file_path: editFile, old_string: 'a', new_string: 'b' } },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }],
+      });
+      await say(`\nEdit: ${r.outcome.outcome === 'selected' ? r.outcome.optionId : 'cancelled'}`);
+    }
     // run-command: <a shell command, to the end of the line>: ask to run it, as Claude Code does
     const command = /run-command: (.+)/.exec(said)?.[1];
     if (command) {

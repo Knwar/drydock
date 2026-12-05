@@ -165,12 +165,28 @@ describe('the review', () => {
     await idle();
   });
 
-  it('its author answers each open finding; a spec edited after its reading is read again, and goes on unread when no reader answers', async () => {
+  it('its author answers each open finding; a spec edited after its reading is read again, stops for the user when no reader can run, and goes on unread when one answers nothing', async () => {
     await assert.rejects(tool('submit', { spec, summary: 'A booking site on Postgres.' }), /answer each open finding first, with answers \(fixed, or contested with why\): F1 \(blocker\) Say how double bookings/);
     const text = String((await specRec()).props.text).replace('## Design\nAbout design.', '## Design\nAbout design. A unique slot per bay and hour prevents double bookings. READER-FAILS');
     await tool('write', { spec, text });
     await assert.rejects(tool('submit', { spec, summary: 'x', answers: [{ id: 'F1', outcome: 'contested' }] }), /say why you contest F1/);
+    // a reader that cannot run at all (its provider refuses the model, said as text the way Codex says it): the spec stops for the user, once, with the provider's words
+    await tool('write', { spec, text: text.replace('READER-FAILS', 'READER-REFUSED') });
     assert.equal((await tool('submit', { spec, summary: 'A booking site on Postgres.', answers: [{ id: 'F1', outcome: 'fixed', why: 'Design says how.' }] })).status, 'checking');
+    await until(async () => ((await specRec()).props.status === 'reader_failed' ? true : null), 30_000, 'stopped for the user');
+    assert.match((await tool('read', { spec })).reading.failed, /could not run: The 'gpt-9-test' model is not supported when using Codex with a ChatGPT account\./);
+    const stopped = await until(async () => (await feed()).find((p) => /^A fresh reader could not read the tech spec "Garage bookings": .*gpt-9-test.* It waits for you/.test(p.text ?? '')) ?? null, 10_000, 'said once');
+    assert.ok(!(await feed()).some((p) => p.at > stopped.at && p.author.startsWith('agent:')), 'nobody is woken to hand it on');
+    const item = (await d.client.call('workspaces.activity', { id: ws })).items.find((i) => i.source === 'techspec')!;
+    assert.deepEqual([item.waiting, item.stalled], ['you', false], 'it waits on the user, so nothing nudges it on a timer');
+    assert.match(item.text, /gpt-9-test/);
+    const sessions = async () => ((await d.client.call('entities.list', { collection: 'sessions', limit: 500 })) as Entity[]).length;
+    const runs = await sessions();
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(await sessions(), runs, 'and no run starts');
+    // once the reader is fixed, its author submits it again
+    await tool('write', { spec, text });
+    assert.equal((await tool('submit', { spec, summary: 'A booking site on Postgres.' })).status, 'checking');
     await until(async () => ((await specRec()).props.status === 'in_review' ? true : null), 30_000, 'on to the reviewer, unread');
     assert.match((await tool('read', { spec })).reading.failed, /the reader answered nothing/);
     await until(async () => (await feed()).find((p) => /submitted the tech spec "Garage bookings" for review \(not read by a fresh reader first\)/.test(p.summary ?? '')) ?? null, 10_000, 'the unread card');
@@ -216,8 +232,11 @@ describe('the review', () => {
 
 describe('approved', () => {
   it('the user approves it; the PM plans from it, once', async () => {
+    const starter = async () => (await d.client.call('workspaces.state', { id: ws })).starter;
+    assert.equal((await starter())?.spec, false, 'the starter list waits for the first spec');
     await tool('approve', { spec });
     assert.equal((await specRec()).props.status, 'approved');
+    assert.deepEqual([(await starter())?.spec, (await starter())?.card], [true, false]);
     await idle();
     await pm('plan-it');
     const planned = await answered(/Planned: \{"plan"/);
@@ -283,5 +302,15 @@ describe('turned off for a workspace', () => {
     await idle();
     const plans = (await d.client.call('entities.query', { collection: 'plans', where: { workspace: ws } })) as Entity[];
     assert.equal(plans.length, 2);
+  });
+});
+
+describe('the starter list', () => {
+  it('retires once the workspace’s first card is done', async () => {
+    assert.ok((await d.client.call('workspaces.state', { id: ws })).starter);
+    const [card] = (await d.client.call('entities.query', { collection: 'cards', where: { workspace: ws } })) as Entity[];
+    await d.client.call('entities.save', { collection: 'cards', id: card.id, props: { ...card.props, lane: 'done' }, ifHash: card.hash });
+    assert.equal((await d.client.call('workspaces.state', { id: ws })).starter, null);
+    await idle();
   });
 });

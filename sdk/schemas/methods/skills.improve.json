@@ -1,0 +1,179 @@
+{
+  "access": "owner",
+  "description": "Ask an agent (the default, or the option named) to write a new, better version of the skill from its files and its quality findings. Runs without tools; the skill’s content is passed as data. The original is not changed: the new skill is staged and checked like any other, for skills.install or skills.discard.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "option": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "stage": {
+        "type": "string"
+      },
+      "source": {
+        "type": "string"
+      },
+      "skills": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "dir": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "spec": {
+              "type": "string",
+              "enum": [
+                "pass",
+                "warn",
+                "fail"
+              ]
+            },
+            "specIssues": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "risk": {
+              "type": "string"
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "engine": {
+                    "type": "string",
+                    "enum": [
+                      "drydock",
+                      "cisco"
+                    ]
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "type": "string",
+                    "enum": [
+                      "info",
+                      "low",
+                      "medium",
+                      "high",
+                      "critical"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "line": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "excerpt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "engine",
+                  "rule",
+                  "severity",
+                  "message",
+                  "file",
+                  "line",
+                  "excerpt"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "quality": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "needsWork": {
+                  "type": "boolean"
+                },
+                "findings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "score",
+                "needsWork",
+                "findings"
+              ],
+              "additionalProperties": false
+            },
+            "hash": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "dir",
+            "name",
+            "description",
+            "spec",
+            "specIssues",
+            "risk",
+            "findings",
+            "quality",
+            "hash"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "stage",
+      "source",
+      "skills"
+    ],
+    "additionalProperties": false
+  }
+}

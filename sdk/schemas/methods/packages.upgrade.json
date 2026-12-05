@@ -172,6 +172,31 @@
                 "additionalProperties": false
               }
             },
+            "quality": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "needsWork": {
+                  "type": "boolean"
+                },
+                "findings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "score",
+                "needsWork",
+                "findings"
+              ],
+              "additionalProperties": false
+            },
             "hash": {
               "type": "string"
             },
@@ -191,6 +216,7 @@
             "specIssues",
             "risk",
             "findings",
+            "quality",
             "hash",
             "blocked"
           ],

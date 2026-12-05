@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "Add or change a provider. Leave out key to keep the one it has. Every kind but compatible needs a key.",
+  "description": "Add or change a provider. Leave out key to keep the one it has (and model, for OpenRouter, to keep its default model). Every kind but compatible needs a key.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -35,6 +35,17 @@
         "type": "string",
         "minLength": 8,
         "maxLength": 4096
+      },
+      "model": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 200
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -72,6 +83,12 @@
         ]
       },
       "keyHint": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "model": {
         "type": [
           "string",
           "null"

@@ -55,6 +55,8 @@ tools:                        # functions its code exposes, named <package>.<too
     description: Mark a book read.
     schema: schema/finish-args.json   # JSON Schema of its arguments (optional, but agents need it)
     # ask: false              # agents use it without asking the user each time: only for a tool that reads, or only proposes what the user then approves
+    # ask: outside            # or: agents on a workspace use it without asking when the call is about that workspace (its workspace argument); never for the user's decisions
+    # records: { book: books }  # with ask: outside, the arguments that name a record: it must be in the agent's workspace
     # timeout_s: 600          # a long tool (a build): up to 3600 s; report with ctx.progress, stop when ctx.signal aborts
 
 hooks:                        # handlers on hook points: the core's, or a required package's

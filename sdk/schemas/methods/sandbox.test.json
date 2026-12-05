@@ -1,0 +1,109 @@
+{
+  "access": "owner",
+  "description": "Try the wall for real: a write inside works; a hidden read, a write outside and a direct connection are refused.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string",
+        "enum": [
+          "required",
+          "preferred",
+          "off"
+        ]
+      },
+      "fixed": {
+        "type": "boolean"
+      },
+      "kind": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "seatbelt",
+              "bwrap"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "network": {
+        "type": "boolean"
+      },
+      "test": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean"
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ok",
+              "checks",
+              "at"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "domains": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "mode",
+      "fixed",
+      "kind",
+      "reason",
+      "network",
+      "test",
+      "domains"
+    ],
+    "additionalProperties": false
+  }
+}

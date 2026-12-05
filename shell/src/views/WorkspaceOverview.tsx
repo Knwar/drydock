@@ -1,17 +1,21 @@
-// A workspace's overview, the one place for what needs you: where the work is
-// (Brief → Tech spec → Plan → Build → Review → Ship, each opening the page that
-// shows it), what needs you (an item opens here, beside the list, where it is
-// acted on: its changes, its spec, the Brief, the run that asks, the card that
-// asks), who is at work and what changed today (or, when all is quiet, where
-// things stand and the last week in a line), the team, packages' summaries
-// (workspace.widgets), and the PM docked beside it.
-import type { ActivityRun, Entity, Post, StatusItem } from '@drydock/sdk';
-import { useState } from 'react';
+// A workspace's overview, the one place for what needs you. It leads with where
+// things stand (a health mark and the PM's last report) and the one next step;
+// then, while the project is new, the steps that get it going; the other things
+// that wait on you, grouped by what you do with them (an item opens here, beside
+// the list, where it is acted on: its changes, its spec, the Brief, the card
+// that asks; a permission opens the permission tray on it); who is at work; and a line each for what changed
+// today, the team and packages' summaries (workspace.widgets). The PM is docked
+// beside it.
+import type { ActivityRun, Entity, Post, ScopeInfo, StatusItem, WorkspaceActivity, WorkspaceState } from '@drydock/sdk';
+import { useState, type ReactNode } from 'react';
 import { View } from '../components/Catalog';
 import { LiveReplies, useLiveRuns } from '../components/LiveReply';
 import { api, message, useQuery } from '../lib/api';
 import { useFeed } from '../lib/feed';
-import { href } from '../lib/router';
+import { grouped, healthOf, isBrief, ranked, starterSteps, stepOf } from '../lib/overview';
+import { isPermission } from '../lib/permissions';
+import { PermissionPointer } from '../components/PermissionTray';
+import { go, href } from '../lib/router';
 import { inSlot, useUi } from '../lib/ui';
 import { SessionView } from './AgentsView';
 import { Composer, Older, PostView } from './HomeView';
@@ -20,81 +24,102 @@ import { ReviewSheet } from './ReviewSheet';
 import { BriefView } from './WorkspacesView';
 import { ago } from '../lib/when';
 
-type Tone = 'done' | 'now' | 'you' | 'later';
-interface Step { label: string; note: string; tone: Tone; to: string; fill?: number }
-
 const none = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[]);
 const DAY = 86_400_000;
 
 /** What an item is keyed by in the address (#/workspaces/<id>/overview/<key>). */
-const keyOf = (i: StatusItem) => i.href ?? i.text;
+export const keyOf = (i: StatusItem) => i.href ?? i.text;
+
+/** Put the cursor in the PM's message box beside the page, closing an item open there first. */
+function talk(ws: string) {
+  const box = () => document.querySelector<HTMLTextAreaElement>('.ov-dock textarea');
+  if (box()) return box()!.focus();
+  go('workspaces', ws);
+  setTimeout(() => box()?.focus(), 100);
+}
 
 export function WorkspaceOverview({ ws, pick }: { ws: Entity; pick?: string }) {
   const id = ws.id;
   const ui = useUi();
   const watch = ['sessions', 'posts', 'workspaces', 'cards', 'changesets', 'specs', 'phases', 'plans', 'assignments'];
   const activity = useQuery(() => api.call('workspaces.activity', { id }), [id], watch);
-  const state = useQuery(() => api.call('workspaces.state', { id }), [id], ['workspaces', 'agent_profiles']);
-  const specs = useQuery(() => none(api.call('entities.query', { collection: 'specs', where: { workspace: id }, limit: 200 })), [id], ['specs']);
-  const phases = useQuery(() => none(api.call('entities.query', { collection: 'phases', where: { workspace: id }, limit: 200 })), [id], ['phases']);
+  const state = useQuery(() => api.call('workspaces.state', { id }), [id], ['workspaces', 'agent_profiles', 'assignments', 'cards', 'specs']);
+  const team = useQuery(() => api.call('scopes.get', { scope: `workspaces/${id}` }), [id], ['assignments', 'agent_profiles']);
   const cards = useQuery(() => none(api.call('entities.query', { collection: 'cards', where: { workspace: id }, limit: 1000 })), [id], ['cards']);
   const sets = useQuery(() => none(api.call('entities.query', { collection: 'changesets', where: { workspace: `workspaces/${id}` }, limit: 500 })), [id], ['changesets']);
   const posts = useQuery(() => none(api.call('home.feed', { scope: `workspaces/${id}`, limit: 200 })), [id], ['posts']);
   const [error, setError] = useState<string | null>(null);
-  const tabs = new Set(inSlot(ui.data, 'workspace.tabs').map((p) => `${p.package}.${p.id}`));
-  const tab = (key: string) => (tabs.has(key) ? href('workspaces', id, key) : undefined);
-
   const a = activity.data;
-  const you = a?.items.filter((i) => i.waiting === 'you') ?? [];
+  const st = state.data;
+  const you = ranked(a?.items.filter((i) => i.waiting === 'you') ?? [], id);
   const widgets = inSlot(ui.data, 'workspace.widgets');
-  const steps = lifecycle(ws, state.data?.brief ?? '', specs.data ?? [], phases.data ?? [], cards.data ?? [], you, id, tab);
   // the item open beside the list: the one picked, or what its address names when it no longer waits (a review just approved)
   const open = pick ? (you.find((i) => keyOf(i) === pick) ?? (pick.includes('/') ? { text: '', waiting: 'you' as const, href: pick, source: 'core' } : undefined)) : undefined;
-  const quiet = a && a.working.length === 0 && a.recent.length === 0;
+  const pm = st?.pm?.name ?? 'the PM';
+  // nothing is said until what it is said from has loaded, so no wrong statement flashes
+  const ready = a && st && team.data && posts.data;
+  const since = Date.now() - DAY;
+  const n = (k: number, one: string, many: string) => (k ? `${k} ${k === 1 ? one : many}` : '');
+  const today = [
+    n((cards.data ?? []).filter((c) => c.props.lane === 'done' && Date.parse(String(c.props.laneSince ?? '')) > since).length, 'card done', 'cards done'),
+    n((sets.data ?? []).filter((c) => c.props.status === 'applied' && Date.parse(String(c.props.appliedAt ?? '')) > since).length, 'change landed', 'changes landed'),
+    n(a?.recent.length ?? 0, 'run ended', 'runs ended'),
+  ].filter(Boolean);
 
   return (
     <div className={`ov${open ? ' has-pick' : ''}`}>
       <div className="ov-main">
-        <section className="card ov-steps" aria-label="Where the work is">
-          {steps.map((s) => (
-            <a key={s.label} className="ov-step" href={s.to}>
-              <span className={`ov-bar ${s.tone}`}>{s.fill !== undefined && <span style={{ width: `${Math.round(s.fill * 100)}%` }} />}</span>
-              <b>{s.label}</b>
-              <span className={`ov-note ${s.tone}`}>{s.note}</span>
-            </a>
-          ))}
-        </section>
-
-        <section className="card ov-list" aria-labelledby="ov-you">
-          <div className="ov-head"><h2 id="ov-you">Needs you</h2>{you.length > 0 && <span className="pill a">{you.length}</span>}</div>
-          {a && you.length === 0 && <div className="muted ov-empty">Nothing waits on you. The PM and the team carry on.</div>}
-          {you.map((i) => <NeedsYou key={keyOf(i)} item={i} ws={id} on={!!open && keyOf(open) === keyOf(i)} onError={setError} />)}
-          {error && <div className="error">{error}</div>}
-        </section>
-
-        {quiet ? (
-          <Standing a={a} you={you} posts={posts.data ?? []} cards={cards.data ?? []} sets={sets.data ?? []} />
+        {ready ? (
+          <>
+            <Standing ws={id} phase={st.phase} a={a} you={you} pm={pm} team={team.data!} posts={posts.data!} />
+            <NextStep ws={id} next={you[0]} pm={pm} working={a.working.length > 0} on={!!open && !!you[0] && keyOf(open) === keyOf(you[0])} onError={setError} />
+          </>
         ) : (
-          <div className="ov-two">
-            <section className="card ov-list" aria-labelledby="ov-work">
-              <div className="ov-head"><h2 id="ov-work">Working now</h2>{(a?.working.length ?? 0) > 0 && <span className="pill g"><span className="dot-live" aria-hidden /> {a!.working.length}</span>}</div>
-              {a && a.working.length === 0 && <div className="muted ov-empty">Nobody is at work right now.</div>}
-              {a?.working.map((r) => <Run key={r.session} r={r} />)}
-            </section>
-            <section className="card ov-list" aria-labelledby="ov-recent">
-              <div className="ov-head"><h2 id="ov-recent">What changed today</h2></div>
-              {a && a.recent.length === 0 && <div className="muted ov-empty">No runs ended in the last day.</div>}
-              {a?.recent.map((r) => (
+          <>
+            <div className="ov-skel" aria-hidden />
+            <div className="ov-skel big" aria-hidden />
+          </>
+        )}
+        {error && <div className="error">{error}</div>}
+
+        {st?.starter && <Starter s={st.starter} />}
+
+        {ready && you.length > 1 && (
+          <section className="card ov-list" aria-labelledby="ov-you">
+            <div className="ov-head"><h2 id="ov-you">Also waiting on you</h2><span className="pill a">{you.length - 1}</span></div>
+            {grouped(you.slice(1)).map(([verb, list]) => (
+              <div key={verb}>
+                <div className="ov-verb">{verb}</div>
+                {list.map((i) => <NeedsYou key={keyOf(i)} item={i} ws={id} on={!!open && keyOf(open) === keyOf(i)} onError={setError} />)}
+              </div>
+            ))}
+          </section>
+        )}
+
+        {a && a.working.length > 0 && (
+          <section className="card ov-list" aria-labelledby="ov-work">
+            <div className="ov-head"><h2 id="ov-work">Working now</h2><span className="pill g"><span className="dot-live" aria-hidden /> {a.working.length}</span></div>
+            {a.working.map((r) => <Run key={r.session} r={r} />)}
+          </section>
+        )}
+
+        {a && (
+          <section className="card ov-list" aria-label="More about the project">
+            {a.working.length === 0 && <div className="ov-fold"><b>Working now</b><span className="muted">Nobody right now.</span></div>}
+            <Fold title="Changed today" line={today.length ? today.join(' · ') : 'Nothing yet today.'}>
+              {a.recent.length === 0 && <div className="muted ov-empty">No runs ended in the last day.</div>}
+              {a.recent.map((r) => (
                 <a key={r.session} className="ov-row" href={href('agents', r.session)}>
                   <span className={`ov-mark ${r.status === 'failed' ? 'bad' : 'ok'}`} aria-hidden>{r.status === 'failed' ? '✕' : '✓'}</span>
                   <span className="ov-text"><span><b>{r.agent}</b> · {r.where === 'Chat' ? r.title : r.where}</span><span className="muted ov-sub">{r.error ? `${r.error} · ` : ''}{r.ended ? `${ago(r.ended)} ago` : ''}</span></span>
                 </a>
               ))}
-            </section>
-          </div>
+            </Fold>
+            <Fold title="Team" line={team.data ? (team.data.assignments.map((x) => x.name).join(' · ') || 'Nobody yet.') : ''}>
+              <TeamPanel ws={ws} posts={posts.data ?? []} />
+            </Fold>
+          </section>
         )}
-
-        <TeamPanel ws={ws} posts={posts.data ?? []} />
 
         {widgets.length > 0 && (
           <div className="ov-two">
@@ -113,66 +138,129 @@ export function WorkspaceOverview({ ws, pick }: { ws: Entity; pick?: string }) {
             <b>{open.text || 'Opened from Needs you'}</b>
             <a className="btn quiet" href={href('workspaces', id)} aria-label="Close">✕</a>
           </div>
-          <Detail item={open} ws={ws} pm={state.data?.pm ?? null} />
+          <Detail item={open} ws={ws} pm={st?.pm ?? null} />
         </section>
       ) : (
-        <PmDock ws={ws} pm={state.data?.pm ?? null} />
+        <PmDock ws={ws} pm={st?.pm ?? null} />
       )}
     </div>
   );
 }
 
-/** Brief → Tech spec → Plan → Build → Review → Ship, from what is in the workspace; each opens the page that shows it. */
-function lifecycle(ws: Entity, brief: string, specs: Entity[], phases: Entity[], cards: Entity[], you: StatusItem[], id: string, tab: (k: string) => string | undefined): Step[] {
-  const active = ws.props.phase === 'active';
-  const live = specs.filter((s) => s.props.status !== 'dropped');
-  const toApprove = live.filter((s) => s.props.status === 'awaiting_user').length;
-  const approved = live.filter((s) => s.props.status === 'approved').length;
-  const done = cards.filter((c) => c.props.lane === 'done').length;
-  const review = cards.filter((c) => c.props.lane === 'in_review').length;
-  const forYou = you.filter((i) => i.href?.startsWith('pr/')).length;
-  const shipped = phases.filter((p) => p.props.status === 'done').length;
-  const board = tab('board.board');
-  const roadmap = tab('plan.plan');
-  return [
-    { label: 'Brief', note: active ? 'Approved' : brief.trim() ? 'To approve' : 'Being written', tone: active ? 'done' : brief.trim() ? 'you' : 'now', to: href('workspaces', id, 'docs', 'brief') },
-    { label: 'Tech spec', note: toApprove ? `${toApprove} to approve` : live.length ? `${approved} of ${live.length} approved` : 'None yet', tone: toApprove ? 'you' : live.length && approved === live.length ? 'done' : live.length ? 'now' : 'later', to: href('workspaces', id, 'docs') },
-    { label: 'Plan', note: phases.length ? `${phases.length} phase${phases.length === 1 ? '' : 's'}` : 'Not yet', tone: phases.length ? 'done' : active ? 'now' : 'later', to: roadmap ?? board ?? href('workspaces', id, 'docs') },
-    { label: 'Build', note: cards.length ? `${done} of ${cards.length} cards` : 'No cards yet', tone: cards.length ? (done === cards.length ? 'done' : 'now') : 'later', to: board ?? href('workspaces', id, 'code'), fill: cards.length ? done / cards.length : undefined },
-    { label: 'Review', note: forYou ? `${forYou} for you` : review ? `${review} with the reviewer` : 'Nothing waiting', tone: forYou ? 'you' : review ? 'now' : 'later', to: href('workspaces', id, 'code') },
-    { label: 'Ship', note: phases.length ? `${shipped} of ${phases.length} phases done` : 'After the plan', tone: phases.length && shipped === phases.length ? 'done' : 'later', to: roadmap ?? href('workspaces', id, 'code', 'history'), fill: phases.length ? shipped / phases.length : undefined },
-  ];
+/** A line that opens to more, below it. */
+function Fold({ title, line, children }: { title: string; line: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button className="ov-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <b>{title}</b>
+        <span className="muted">{line}</span>
+        <span className="muted ov-fold-act">{open ? 'Close' : 'Open'}</span>
+      </button>
+      {open && <div className="ov-fold-body">{children}</div>}
+    </>
+  );
 }
 
-export type Kind = 'Review' | 'Permission' | 'Approve' | 'Answer' | 'Decide' | 'Stuck';
-/** What an item asks of you, from what it links to and says. */
-export const kindOf = (item: StatusItem): Kind => (item.href?.startsWith('pr/') ? 'Review' : /permission/i.test(item.text) ? 'Permission' : /stuck on the Board/.test(item.text) ? 'Stuck' : /approv/i.test(item.text) ? 'Approve' : /ask(s|ed) you|answer/i.test(item.text) ? 'Answer' : 'Decide');
-export const TONE: Record<Kind, string> = { Review: 'v', Approve: 'b', Permission: 'a', Answer: 'a', Decide: 'a', Stuck: 'r' };
-/** What a workspace that has stalled waits on, in words. */
-const WAITS: Record<Kind, string> = { Review: 'your review', Approve: 'your approval', Permission: 'your permission', Answer: 'your answer', Decide: 'your decision', Stuck: 'you: cards are stuck on the Board' };
+/** Up to three sentences of a report, without Markdown. */
+const short = (s: string) => {
+  const flat = s.replace(/[#*_`>]/g, '').replace(/\s+/g, ' ').trim();
+  const three = (flat.match(/[^.!?]+[.!?]+(\s|$)/g) ?? [flat]).slice(0, 3).join('').trim();
+  return three.length > 360 ? `${three.slice(0, 359)}…` : three;
+};
+
+/** Where things stand: a health mark, and the PM's last report on the workspace (or, before it reports, what the phase means), with who said it and when. */
+function Standing({ ws, phase, a, you, pm, team, posts }: { ws: string; phase: WorkspaceState['phase']; a: WorkspaceActivity; you: StatusItem[]; pm: string; team: ScopeInfo; posts: Post[] }) {
+  const h = healthOf({ phase, you, ws, working: a.working.length, recent: a.recent.length, lastAt: posts.at(-1)?.at ?? null, now: Date.now() });
+  const lead = team.assignments.find((x) => x.role === 'lead');
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  let words: string;
+  let by = 'Drydock';
+  if (lead?.headline) {
+    const more = lead.summary ? short(lead.summary) : '';
+    words = more && !more.startsWith(lead.headline.replace(/[.!?]+$/, '')) ? `${lead.headline.replace(/([^.!?])$/, '$1.')} ${more}` : lead.headline;
+    by = `${lead.name}${lead.reportedAt ? ` · ${ago(lead.reportedAt)} ago` : ''}`;
+  } else if (you.some((i) => isBrief(i, ws))) words = `${pm} has written the Brief, what the project is and what comes next, and waits for you to approve it. Nothing is planned or built before you do.`;
+  else if (phase === 'kickoff') words = `${pm} is finding out what you want, to write the Brief: what the project is and what comes next.`;
+  else if (phase === 'discovery') words = `${pm} is reading the project’s folder to write the Brief: what it is, how it is built, and what comes next.`;
+  else words = `The Brief is approved. ${you.length ? `${n(you.length, 'thing waits', 'things wait')} on you.` : a.working.length ? `${n(a.working.length, 'agent is', 'agents are')} at work.` : 'Nothing is under way right now.'}`;
+  return (
+    <section className="ov-stand" aria-labelledby="ov-stand">
+      <div className="ov-stand-head">
+        <h2 id="ov-stand" className="ov-label">Where things stand</h2>
+        <span className={`pill ${h.tone}`}>{h.label}</span>
+        <span className="muted ov-by">{by}</span>
+      </div>
+      <p className="ov-stand-text">{words}</p>
+    </section>
+  );
+}
+
+/** The one thing to do next: what waits on you most, or, when nothing does, watching the team or telling the PM what comes next. */
+function NextStep({ ws, next, pm, working, on, onError }: { ws: string; next?: StatusItem; pm: string; working: boolean; on: boolean; onError: (e: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const s = next && stepOf(next, ws, pm);
+  return (
+    <section className={`card ov-next${s ? ' hm-wait' : ''}`} aria-labelledby="ov-next">
+      <h2 id="ov-next" className={`ov-label${s ? ' you' : ''}`}>Your next step</h2>
+      <div className="ov-next-title">{s ? s.title : working ? 'Nothing needs you right now' : `Tell ${pm} what to build next`}</div>
+      <p className="ov-next-why">{s ? s.why : working ? 'The team is working. When something needs you, a change to review or a question only you can answer, it shows here.' : `Nothing is under way and nothing waits on you. Say what you want next, in your own words, and ${pm} plans it.`}</p>
+      <div className="ov-acts">
+        {s && next.href && <a className="btn primary" aria-current={on ? 'true' : undefined} href={href('workspaces', ws, 'overview', keyOf(next))}>{s.button}</a>}
+        {s && isBrief(next, ws) && (
+          <button className="btn" disabled={busy} onClick={() => (setBusy(true), api.call('workspaces.approveBrief', { id: ws }).catch((e) => onError(message(e))).finally(() => setBusy(false)))}>Approve</button>
+        )}
+        {s && <button className="ov-ask" onClick={() => talk(ws)}>Ask {pm} about it</button>}
+        {!s && working && <a className="btn" href={href('workspaces', ws, 'chat')}>Watch the team work</a>}
+        {!s && <button className={`btn${working ? '' : ' primary'}`} onClick={() => talk(ws)}>Tell {pm} what to build next</button>}
+      </div>
+    </section>
+  );
+}
+
+/** The steps that get a new project going, ticked from what is so; gone once the first card is done. */
+function Starter({ s }: { s: NonNullable<WorkspaceState['starter']> }) {
+  const steps = starterSteps(s);
+  return (
+    <section className="card ov-list" aria-labelledby="ov-start">
+      <div className="ov-head">
+        <h2 id="ov-start">Getting this project going</h2>
+        <span className="muted ov-sub">{steps.filter((x) => x.done).length} of {steps.length} · this list goes away once {s.card === null ? 'every step is done' : 'the first card is done'}</span>
+      </div>
+      <ol className="ov-steps">
+        {steps.map((x) => (
+          <li key={x.label} className={`ov-row${x.current ? ' on' : ''}`} aria-current={x.current ? 'step' : undefined}>
+            <span className={`ov-mark${x.done ? ' ok' : ''}`} aria-label={x.done ? 'Done' : x.current ? 'Now' : 'Not yet'}>{x.done ? '✓' : x.current ? '●' : '○'}</span>
+            <span className="ov-text"><span>{x.label}{x.current && <> <span className="pill a">now</span></>}</span><span className="muted ov-sub">{x.what}</span></span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
 
 /** One thing that waits on you: opened here, beside the list. */
 function NeedsYou({ item, ws, on, onError }: { item: StatusItem; ws: string; on: boolean; onError: (e: string) => void }) {
   const [busy, setBusy] = useState(false);
-  const kind = kindOf(item);
-  const brief = item.href === `workspaces/${ws}/brief`;
+  const brief = isBrief(item, ws);
   return (
     <div className={`ov-row${on ? ' on' : ''}`}>
-      <span className={`pill ${TONE[kind]}`}>{kind}</span>
       <span className="ov-text">{item.text}{item.since && <span className="muted ov-sub">{item.agent ? `${item.agent} · ` : ''}{ago(item.since)} ago</span>}</span>
       {brief && (
         <button className="btn primary" disabled={busy} onClick={() => (setBusy(true), api.call('workspaces.approveBrief', { id: ws }).catch((e) => onError(message(e))).finally(() => setBusy(false)))}>Approve the Brief</button>
       )}
-      {item.href && <a className={`btn${brief ? '' : ' primary'}`} aria-current={on ? 'true' : undefined} href={href('workspaces', ws, 'overview', keyOf(item))}>{kind === 'Review' ? 'Review' : kind === 'Answer' ? 'Answer' : 'Open'}</a>}
+      {item.href && <a className={`btn${brief ? '' : ' primary'}`} aria-current={on ? 'true' : undefined} href={href('workspaces', ws, 'overview', keyOf(item))}>{stepOf(item, ws, '').button}</a>}
     </div>
   );
 }
 
-/** Where an item is acted on, shown beside the list: its changes, its spec, the Brief, the run that asks, or the card in the conversation. */
-function Detail({ item, ws, pm }: { item: StatusItem; ws: Entity; pm: { id: string; name: string } | null }) {
+/** Where an item is acted on, shown beside the list: its changes, its spec, the Brief, the card in the conversation; a permission opens the tray on it. */
+export function Detail({ item, ws, pm }: { item: StatusItem; ws: Entity; pm: { id: string; name: string } | null }) {
   const to = (item.href ?? '').split('/');
   if (to[0] === 'pr' && to[1]) return <ReviewSheet key={to[1]} ids={to[1].split(',')} title={item.text} />;
   if (to[0] === 'p' && to[1] && to[2]) return <PackagePage key={item.href} pkg={to[1]} id={to[2]} params={to.slice(3)} />;
+  // a permission is answered in the tray, which this opens on it
+  if (isPermission(item)) return <PermissionPointer key={item.href} item={item} />;
   if (to[0] === 'agents' && to[1]) return <SessionView key={to[1]} id={to[1]} />;
   if (to[0] === 'workspaces' && to[2] === 'brief') return <div className="ib-pad"><BriefView id={ws.id} /></div>;
   if (to[0] === 'workspaces' && to[2] === 'chat') return <>{to[3] && <PostDetail key={to[3]} ws={ws.id} id={to[3]} />}<PmDock ws={ws} pm={pm} /></>;
@@ -191,30 +279,6 @@ function PostDetail({ ws, id }: { ws: string; id: string }) {
   return <div className="ib-pad ov-post"><PostView post={post} open={() => {}} working={false} /></div>;
 }
 
-/** When nobody works and nothing ran today: where things stand in a line, and the last week in another. */
-function Standing({ a, you, posts, cards, sets }: { a: { items: StatusItem[] }; you: StatusItem[]; posts: Post[]; cards: Entity[]; sets: Entity[] }) {
-  const now = Date.now();
-  const last = posts.at(-1);
-  const days = last ? Math.floor((now - Date.parse(last.at)) / DAY) : null;
-  const agent = a.items.find((i) => i.waiting === 'agent');
-  const why = you.length ? `waiting on ${WAITS[kindOf(you[0])]}${you.length > 1 ? ` (and ${you.length - 1} more thing${you.length > 2 ? 's' : ''})` : ''}` : agent ? `waiting on ${agent.agent ?? 'an agent'}: ${agent.text}` : 'nothing under way';
-  const head = days === null ? 'Nothing has happened here yet' : days === 0 ? 'Quiet today' : `${you.length ? 'Stalled' : 'Quiet'} ${days} day${days === 1 ? '' : 's'}`;
-  const week = now - 7 * DAY;
-  const n = (k: number, one: string, many = `${one}s`) => (k ? `${k} ${k === 1 ? one : many}` : '');
-  const done = cards.filter((c) => c.props.lane === 'done' && Date.parse(String(c.props.laneSince ?? '')) > week).length;
-  const landed = sets.filter((c) => c.props.status === 'applied' && Date.parse(String(c.props.appliedAt ?? '')) > week).length;
-  const said = posts.filter((p) => p.kind === 'text' && Date.parse(p.at) > week).length;
-  const parts = [n(done, 'card done', 'cards done'), n(landed, 'change landed', 'changes landed'), n(said, 'message in Chat', 'messages in Chat')].filter(Boolean);
-  const words = last ? (last.text ?? last.summary ?? '').replace(/[#*_`>]/g, '').replace(/\s+/g, ' ').trim() : '';
-  return (
-    <section className="card ov-status" aria-label="Where things stand">
-      <div className={`ov-status-line${you.length ? ' you' : ''}`}><b>{head}</b>: {why}</div>
-      <div className="muted ov-sub">{parts.length ? `Last 7 days: ${parts.join(', ')}.` : 'Nothing happened in the last 7 days.'}</div>
-      {last && words && <div className="muted ov-sub ov-last">Last word, {ago(last.at)} ago: <b>{last.authorName}</b> · {words.length > 160 ? `${words.slice(0, 159)}…` : words}</div>}
-    </section>
-  );
-}
-
 function Run({ r }: { r: ActivityRun }) {
   const asks = r.status === 'waiting';
   return (
@@ -225,7 +289,7 @@ function Run({ r }: { r: ActivityRun }) {
   );
 }
 
-/** The workspace's team: who is on it and whom each reports to, the verticals' own teams, members proposed, and the verticals. */
+/** The workspace's team, opened from its line: who is on it and whom each reports to, the verticals' own teams, members proposed, and the verticals. */
 function TeamPanel({ ws, posts }: { ws: Entity; posts: Post[] }) {
   const state = useQuery(() => api.call('workspaces.state', { id: ws.id }), [ws.id, String(ws.props.phase)], ['workspaces', 'agent_profiles']).data;
   const team = useQuery(() => api.call('scopes.get', { scope: `workspaces/${ws.id}` }), [ws.id], ['assignments', 'agent_profiles']).data;
@@ -235,8 +299,7 @@ function TeamPanel({ ws, posts }: { ws: Entity; posts: Post[] }) {
   const verticals = state?.verticals ?? [];
   const setV = (list: string[]) => api.call('workspaces.setVerticals', { id: ws.id, verticals: list }).then(() => setError(null), (e) => setError(message(e)));
   return (
-    <section className="card ov-list" aria-labelledby="ov-team">
-      <div className="ov-head"><h2 id="ov-team">Team</h2><span className="muted">{team?.assignments.length ?? ''}</span></div>
+    <div>
       {team?.assignments.length === 0 && <div className="muted ov-empty">Nobody yet.</div>}
       {team?.assignments.map((a) => (
         <div key={a.id} className="ov-row">
@@ -261,7 +324,7 @@ function TeamPanel({ ws, posts }: { ws: Entity; posts: Post[] }) {
         </form>
       </div>
       {error && <div className="error">{error}</div>}
-    </section>
+    </div>
   );
 }
 

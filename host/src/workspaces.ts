@@ -512,7 +512,8 @@ export class Workspaces {
 
   /**
    * Forget an archived workspace: its record, its PM and the team's
-   * assignments go from Drydock; its folder stays on disk as it is (with its
+   * assignments go from Drydock (the team's agents stay: they are shared
+   * with other workspaces); its folder stays on disk as it is (with its
    * .drydock/ records, unless it was Drydock that made the folder and it holds
    * nothing else). Agents never do this: it is the user's.
    */

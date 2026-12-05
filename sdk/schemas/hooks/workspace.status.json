@@ -1,0 +1,62 @@
+{
+  "kind": "filter",
+  "since": "0.1.0",
+  "description": "What is under way in a workspace, for its live panel. Add items of your own (a spec with its architect, a plan waiting for approval): what it is, who it waits on, where to open it.",
+  "payload": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {
+        "type": "string"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            },
+            "waiting": {
+              "type": "string",
+              "enum": [
+                "you",
+                "agent"
+              ]
+            },
+            "agent": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "href": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "scope": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "since": {
+              "type": "string"
+            },
+            "source": {
+              "default": "core",
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "required": [
+            "text",
+            "waiting"
+          ]
+        }
+      }
+    },
+    "required": [
+      "workspace",
+      "items"
+    ]
+  }
+}

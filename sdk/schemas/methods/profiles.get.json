@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "An agent with its soul, memory, learnings, and what its instructions cost in every session.",
+  "description": "An agent with its soul, memory, learnings, and what its instructions cost in every session; the workspaces it works on, with its roles and what it remembers about each.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -201,6 +201,52 @@
           "text"
         ],
         "additionalProperties": false
+      },
+      "workspaces": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "memory": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "text",
+                  "pinned"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "roles",
+            "memory"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "required": [
@@ -208,7 +254,8 @@
       "soul",
       "memory",
       "learnings",
-      "context"
+      "context",
+      "workspaces"
     ],
     "additionalProperties": false
   }

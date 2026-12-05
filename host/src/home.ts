@@ -6,7 +6,7 @@
 // in the feed. Agents post only in their own scope (the main agent: home).
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
-import { POSTS_SCHEMA, type Caller, type Catalog, type Entity, type Post, type PostCard, type Question, type QuestionAnswer } from '@drydock/sdk';
+import { POSTS_SCHEMA, type Caller, type Catalog, type Entity, type Post, type PostCard, type Question, type QuestionAnswer, type Role, type WaitingPermission } from '@drydock/sdk';
 import type { Agents } from './agents.js';
 import { newId } from './files.js';
 import type { Packages } from './packages.js';
@@ -39,6 +39,19 @@ const ago = (iso: unknown) => {
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
 };
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const saidOf = (a: QuestionAnswer) => [a.picked.join(', '), a.text.trim()].filter(Boolean).join('. ') || '(skipped)';
+const listOf = (qs: Question[]) => qs.map((q, i) => `${i + 1}. ${q.question}${q.options.length ? ` (${q.multiple ? 'one or more of' : 'one of'}: ${q.options.join(' / ')})` : ''}`).join('\n');
+
+/** A question on its way up the hierarchy: who first asked it, where, and what; who has had it since. */
+interface Asked {
+  session: string;
+  scope: string;
+  profile: string;
+  questions: Question[];
+  via: { profile: string; scope: string; name: string }[];
+}
+/** One asked a question has this long to answer it or pass it up. */
+const QUESTION_MS = 15 * 60_000;
 
 export class Home {
   constructor(private d: HomeDeps) {
@@ -56,7 +69,25 @@ export class Home {
       const ws = this.workspaceOf(scope);
       const where = ws ?? (s.props.origin === 'home' ? scope : 'home');
       const on = ws && scope !== ws ? ` (on ${this.d.scopes().title(scope)})` : '';
-      this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)}${on} asks: ${pending.title}${pending.guard ? ` (command guard: ${pending.guard})` : ''}`, card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options, ...(pending.guard ? { guard: pending.guard } : {}) } }, follows: `sessions/${session}`, session });
+      this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)}${on} asks: ${pending.title}${pending.guard ? ` (command guard: ${pending.guard})` : ''}`, card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options, kind: pending.kind, ...(pending.guard ? { guard: pending.guard } : {}) } }, follows: `sessions/${session}`, session });
+    });
+    // once it stops waiting, its card keeps how: the user's answer, or that the run ended first (the chat shows it as a line)
+    d.agents.onAnswered((session, request, answer) => {
+      const post = this.d.store.index.query('posts', { session }, 500).find((p) => (p.props.card as PostCard | undefined)?.kind === 'approval' && ((p.props.card as PostCard).data as { request?: string }).request === request);
+      if (!post) return;
+      const card = post.props.card as PostCard & { data: Record<string, unknown> };
+      this.d.store.write('posts', post.id, { ...post.props, card: { ...card, data: { ...card.data, status: 'answered', answer } } }, null, { kind: 'daemon' });
+    });
+  }
+
+  /** Every permission waiting on the user, oldest first: who asks, in which workspace and on what there. */
+  waiting(): WaitingPermission[] {
+    return this.d.agents.waiting().map((p) => {
+      const s = this.d.store.index.get('sessions', p.session);
+      const scope = typeof s?.props.scope === 'string' ? s.props.scope : 'home';
+      const ws = this.workspaceOf(scope);
+      const w = ws ? this.d.store.index.get('workspaces', ws.slice('workspaces/'.length)) : null;
+      return { ...p, agent: s ? this.nameOf(s) : 'An agent', workspace: w?.id ?? null, project: w ? String(w.props.name) : null, on: ws && scope !== ws ? this.d.scopes().title(scope) : null };
     });
   }
 
@@ -65,6 +96,7 @@ export class Home {
     if (!s || s.props.told) return;
     this.d.store.write('sessions', s.id, { ...s.props, told: true }, null, { kind: 'daemon' });
     if (s.props.origin === 'agents') return; // the Agents page shows its own sessions
+    if (s.props.asked) setImmediate(() => this.unanswered(s.id, 'was cut off'));
     const scope = typeof s.props.scope === 'string' ? s.props.scope : 'home';
     const name = this.nameOf(s);
     this.post(scope, { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `${name} stopped before finishing “${s.props.title}”: ${s.props.error ?? 'the run was cut off'}`, card: { package: null, kind: 'stopped', data: { session: s.id, agent: name, title: String(s.props.title), error: String(s.props.error ?? '') } }, session: s.id });
@@ -197,7 +229,9 @@ When the user floats a new idea, capture it on an idea board if a package offers
     } else if (s.props.origin === 'delegate' || s.props.origin === 'wake') {
       // on a workspace or a card, what it said is part of that scope's thread; on Home, its task card shows the result
       const scope = String(s.props.scope ?? 'home');
-      if (scope !== 'home' && end.text) this.post(scope, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'text', text: end.text, session });
+      // woken with a question, what it ends with is not the answer; having neither answered nor passed it up, it goes on up
+      if (s.props.asked) this.unanswered(session, end.ok ? 'did not answer' : 'failed');
+      else if (scope !== 'home' && end.text) this.post(scope, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'text', text: end.text, session });
       setImmediate(() => this.d.agents.closeQuietly(session));
     }
   }
@@ -228,17 +262,118 @@ When the user floats a new idea, capture it on an idea board if a package offers
   }
 
   /**
-   * An agent asks the user something only they can decide: a question card with
-   * a button per answer and room for their own words. It goes where approvals
-   * go (the chat of the workspace the agent works in, else its own scope); the
-   * scope it asked from is kept, so the answer reaches it there.
+   * An agent asks whoever is above it on its scope (ask_user). An agent above is
+   * woken with the question, to answer it (`reply`) or pass it up (ask_user
+   * again); one that cannot run, or ends its turn having done neither, passes it
+   * up by itself. With nobody above but the user (the PM, the main agent, an
+   * agent with no place on its scope) it is a question card with a button per
+   * answer, where approvals go (the chat of the workspace the asker works in,
+   * else its own scope). The first asker's scope is kept, so the answer reaches
+   * it there. The exchange is posted there as it goes.
    */
   ask(caller: Caller, questions: Question[], summary?: string): string {
     const s = this.sessionOf(caller);
-    const scope = String(s.props.scope ?? 'home');
-    const where = this.workspaceOf(scope) ?? scope;
+    const me = { profile: String(s.props.profile), scope: String(s.props.scope ?? 'home'), name: this.nameOf(s) };
+    const asked = s.props.asked as Asked | undefined;
+    if (!asked) return this.up({ session: s.id, scope: me.scope, profile: me.profile, questions, via: [] }, me, null, summary);
+    // woken with a question from below: it passes that one up, in its own words
+    if (s.props.settled) throw new HomeError('you have answered or passed up that question already');
+    this.settle(s.id);
+    return this.up({ ...asked, questions, via: [...asked.via, me] }, me, { author: `agent:${me.profile}`, name: me.name, text: `Passes ${this.profileName(asked.profile)}’s question up to` }, summary);
+  }
+
+  /** Whom an agent asks on a scope: whom it reports to there; null when that is the user (it leads the workspace, works on Home, or has no place on the scope). */
+  private above(profile: string, scope: string): { profile: string; scope: string } | null {
+    if (scope === 'home') return null;
+    const scopes = this.d.scopes();
+    const a = scopes.assignmentsOf(scope).find((x) => x.props.profile === profile);
+    const to = a ? scopes.reportsTo(scope, a.props.role as Role) : null;
+    return to && to.profile !== MAIN ? to : null;
+  }
+
+  private profileName(id: string): string {
+    return String(this.d.store.index.get('agent_profiles', id)?.props.name ?? 'An agent');
+  }
+
+  /** A question goes to whoever is above `from`, or to the user on a card. `by` says who moved it on (none: its asker, asking). */
+  private up(q: Asked, from: { profile: string; scope: string }, by: { author: string; name: string; text: string } | null, summary?: string): string {
+    const scopes = this.d.scopes();
+    const where = this.workspaceOf(q.scope) ?? q.scope;
+    const asker = this.profileName(q.profile);
+    const to = this.above(from.profile, from.scope);
+    if (!to) {
+      if (by) this.post(where, { author: by.author, authorName: by.name, kind: 'line', text: `${by.text} you.` });
+      const passed = q.via.length ? ` (passed up by ${q.via.map((v) => v.name).join(', ')})` : '';
+      return this.post(where, { author: `agent:${q.profile}`, authorName: asker, kind: 'card', summary: summary?.trim() || `${asker} asks${passed}: ${q.questions.map((x) => x.question).join(' · ')}`, card: { package: null, kind: 'question', data: { scope: q.scope, profile: q.profile, questions: q.questions, status: 'open', ...(q.via.length ? { via: q.via } : {}) } }, session: q.session });
+    }
+    const name = this.profileName(to.profile);
+    const head = by ?? { author: `agent:${q.profile}`, name: asker, text: 'Asks' };
+    const post = this.post(where, { author: head.author, authorName: head.name, kind: 'text', text: `${head.text} ${name}:\n${listOf(q.questions)}`, session: q.session });
+    const role = scopes.assignmentsOf(q.scope).find((a) => a.props.profile === q.profile)?.props.role ?? 'worker';
+    const prompt = `${asker}, ${role} on ${scopes.title(q.scope)}, asks you${q.via.length ? ` (passed up by ${q.via.map((v) => v.name).join(', ')})` : ''}:
+${listOf(q.questions)}
+
+Answer it if you can, from the Brief (\`read_brief\`), the specs, what is already decided and what you know: call \`answer\` with your answer to each question. It goes back to ${asker}, who carries on. If only someone above you can settle it, pass it up with \`ask_user\` (the same questions, with what you know added); the answer then reaches ${asker}. Do one or the other in this run.`;
+    scopes.run(to.scope, to.profile, prompt, 'wake', { kind: 'daemon' }, `${asker} asks: ${cut(q.questions[0].question, 60)}`, { asked: q }).then(
+      (session) => {
+        // one that neither answers nor passes it up in time is stopped, and the question goes on up
+        setTimeout(() => {
+          this.unanswered(session, 'took too long');
+          try {
+            this.d.agents.cancel(session, { kind: 'daemon' }, true);
+          } catch {
+            // ended already
+          }
+        }, QUESTION_MS).unref?.();
+      },
+      (e) => this.up(q, to, { author: 'daemon', name: 'Drydock', text: `${name} cannot be run now (${(e as Error).message}), so ${asker}’s question goes to` }),
+    );
+    return post;
+  }
+
+  private settle(session: string): void {
+    const s = this.d.store.index.get('sessions', session)!;
+    this.d.store.write('sessions', session, { ...s.props, settled: true }, null, { kind: 'daemon' });
+  }
+
+  /** One woken with a question ended its turn, failed, was cut off or ran out of time, having neither answered nor passed it up: it goes on up. */
+  private unanswered(session: string, why: string): void {
+    const s = this.d.store.index.get('sessions', session);
+    const q = s?.props.asked as Asked | undefined;
+    if (!s || !q || s.props.settled) return;
+    this.settle(session);
+    const me = { profile: String(s.props.profile), scope: String(s.props.scope), name: this.nameOf(s) };
+    this.up({ ...q, via: [...q.via, me] }, me, { author: 'daemon', name: 'Drydock', text: `${me.name} ${why}, so ${this.profileName(q.profile)}’s question goes to` });
+  }
+
+  /** Those who passed a question up are told what was decided, in their own scopes. */
+  private tell(q: Asked, text: string, skip: string | null): void {
+    for (const scope of new Set(q.via.map((v) => v.scope))) if (scope !== skip) this.post(scope, { author: 'daemon', authorName: 'Drydock', kind: 'line', text });
+  }
+
+  /** The agent woken with a question answers it: the answer is posted, the first asker runs on with it, and those in between are told. */
+  reply(caller: Caller, text: string): string {
+    const s = this.sessionOf(caller);
+    const q = s.props.asked as Asked | undefined;
+    if (!q) throw new HomeError('no agent asked you a question in this run: answer the user in words', 'forbidden');
+    if (s.props.settled) throw new HomeError('you have answered or passed up that question already');
+    this.settle(s.id);
+    const scopes = this.d.scopes();
     const name = this.nameOf(s);
-    return this.post(where, { author: `agent:${s.props.profile}`, authorName: name, kind: 'card', summary: summary?.trim() || `${name} asks: ${questions.map((q) => q.question).join(' · ')}`, card: { package: null, kind: 'question', data: { scope, profile: String(s.props.profile), questions, status: 'open' } }, session: s.id });
+    const asker = this.profileName(q.profile);
+    const where = this.workspaceOf(q.scope) ?? q.scope;
+    const post = this.post(where, { author: `agent:${s.props.profile}`, authorName: name, kind: 'text', text: `Answers ${asker}:\n${text}`, session: s.id });
+    this.tell(q, `${name} answered ${asker}’s question: ${cut(text.replace(/\s+/g, ' '), 300)}`, where);
+    const was = this.d.store.index.get('sessions', q.session)?.props.title;
+    const prompt = `${name} answers the question you asked on ${scopes.title(q.scope)}${was ? ` while on “${was}”` : ''}:
+${listOf(q.questions)}
+
+${name}’s answer:
+${text}
+
+Carry on with your work there from here.`;
+    scopes.run(q.scope, q.profile, prompt, 'wake', { kind: 'daemon' }, `${asker} hears back from ${name}`).catch((e) => this.post(where, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${asker} cannot be run on with the answer now: ${(e as Error).message}` }));
+    return post;
   }
 
   /** The user's answers to a question card, checked, as the message the agent gets; and where and to whom it goes. */
@@ -255,16 +390,17 @@ When the user floats a new idea, capture it on an idea board if a package offers
       if (a.picked.length > 1 && !qs[i].multiple) throw new HomeError(`pick one answer to “${qs[i].question}”`);
     });
     if (answers.every((a) => !a.picked.length && !a.text.trim())) throw new HomeError('answer at least one question');
-    const said = (a: QuestionAnswer) => [a.picked.join(', '), a.text.trim()].filter(Boolean).join('. ') || '(skipped)';
-    const text = qs.length === 1 ? `${qs[0].question}\n${said(answers[0])}` : `My answers:\n${qs.map((q, i) => `${i + 1}. ${q.question}\n   ${said(answers[i])}`).join('\n')}`;
+    const text = qs.length === 1 ? `${qs[0].question}\n${saidOf(answers[0])}` : `My answers:\n${qs.map((q, i) => `${i + 1}. ${q.question}\n   ${saidOf(answers[i])}`).join('\n')}`;
     return { scope: card.data.scope, profile: card.data.profile, text };
   }
 
-  /** A question card answered: it shows the answers and takes no more. */
+  /** A question card answered: it shows the answers and takes no more; those who passed it up are told. */
   answered(postId: string, answers: QuestionAnswer[], reply: string): void {
     const post = this.d.store.index.get('posts', postId)!;
-    const card = post.props.card as { data: object };
+    const card = post.props.card as { data: { scope: string; profile: string; questions: Question[]; via?: Asked['via'] } };
     this.d.store.write('posts', post.id, { ...post.props, card: { ...card, data: { ...card.data, status: 'answered', answers, reply } } }, null, { kind: 'daemon' });
+    const d = card.data;
+    if (d.via) this.tell({ session: '', ...d, via: d.via }, `The user answered ${this.profileName(d.profile)}’s question: ${cut(d.questions.map((q, i) => `${q.question} ${saidOf(answers[i])}`).join(' · '), 300)}`, null);
   }
 
   /** A package posts in a thread (capability post): text, or a card of its own kinds; `wake` tells whoever leads there. */

@@ -50,11 +50,13 @@
             "skill": {
               "type": "string"
             },
-            "engine": {
-              "type": "string"
-            },
-            "model": {
-              "type": "string"
+            "level": {
+              "type": "string",
+              "enum": [
+                "high",
+                "moderate",
+                "light"
+              ]
             }
           },
           "required": [

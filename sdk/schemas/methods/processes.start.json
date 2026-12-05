@@ -1,0 +1,113 @@
+{
+  "access": "granted",
+  "description": "For a package with the processes capability: run a command (argv, no shell) in a workspace’s folder or a folder inside it (with no workspace, in an empty folder of its own), after the command guard: what it refuses never runs; what it would ask about runs only inside a tool call the user made. `call`: the tool call it belongs to (it stops when the call ends, unless `keep`). The environment is a minimal one plus `env`.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "workspace": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "command": {
+        "minItems": 1,
+        "maxItems": 200,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000
+        }
+      },
+      "cwd": {
+        "default": ".",
+        "type": "string",
+        "maxLength": 1000
+      },
+      "env": {
+        "default": {},
+        "type": "object",
+        "propertyNames": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "additionalProperties": {
+          "type": "string",
+          "maxLength": 100000
+        }
+      },
+      "stdin": {
+        "type": "string",
+        "maxLength": 10000000
+      },
+      "stdinFile": {
+        "type": "string",
+        "maxLength": 1000
+      },
+      "redact": {
+        "maxItems": 500,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$"
+        }
+      },
+      "call": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$"
+      },
+      "keep": {
+        "default": false,
+        "type": "boolean"
+      },
+      "remote": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "port": {
+            "default": 22,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "user": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "knownHost": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$"
+          }
+        },
+        "required": [
+          "host",
+          "user",
+          "knownHost"
+        ]
+      }
+    },
+    "required": [
+      "command"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  }
+}

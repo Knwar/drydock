@@ -6,10 +6,10 @@
 // agent.
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { Post } from '@drydock/sdk';
+import type { Entity, Post } from '@drydock/sdk';
 import { Sandbox, until, type Proc } from './helpers.js';
 
 const box = new Sandbox();
@@ -43,6 +43,7 @@ describe('Kickoff', () => {
     assert.equal(w.props.phase, 'kickoff');
     const state = await d.client.call('workspaces.state', { id: ws });
     assert.equal(state.pm?.name, 'Punjab Garage PM');
+    assert.deepEqual(state.starter, { brief: false, team: false, spec: null, card: null }, 'the starter list, with Tech spec and Board off');
     const team = await d.client.call('scopes.get', { scope: `workspaces/${ws}` });
     assert.deepEqual(team.assignments.map((a) => [a.name, a.role, a.reportsTo]), [['Punjab Garage PM', 'lead', 'Drydock (Home)']]);
     const opening = await answered(ws, /Phase: Kickoff/);
@@ -74,6 +75,7 @@ describe('Kickoff', () => {
     await idle();
     const state = await d.client.call('workspaces.approveBrief', { id: ws });
     assert.equal(state.phase, 'active');
+    assert.deepEqual(state.starter, { brief: true, team: false, spec: null, card: null });
     assert.ok((await feed(ws)).some((p) => p.kind === 'line' && p.text === 'Approved the Brief'));
     await answered(ws, /The user approved the Brief/);
     await idle();
@@ -94,6 +96,8 @@ describe('the team', () => {
       ['Ben', 'worker', 'Ana', 'proposed'],
       ['Dee', 'worker', 'Ana', 'proposed'],
     ]);
+    // each with a level from its role: a reviewer or a senior high, a worker moderate
+    assert.deepEqual((members as { level?: string }[]).map((m) => m.level), ['high', 'high', 'moderate', 'moderate']);
     await idle();
   });
 
@@ -111,8 +115,10 @@ describe('the team', () => {
       ['Cy', 'reviewer', 'Punjab Garage PM'],
       ['Punjab Garage PM', 'lead', 'Drydock (Home)'],
     ]);
-    assert.ok((await d.client.call('entities.list', { collection: 'agent_profiles', limit: 100 })).some((p) => p.props.name === 'Ana'), 'Ana is an agent now');
+    const agents = await d.client.call('entities.list', { collection: 'agent_profiles', limit: 100 });
+    assert.deepEqual(['Ana', 'Ben', 'Punjab Garage PM'].map((n) => agents.find((p) => p.props.name === n)?.props.level), ['high', 'moderate', 'moderate'], 'Ana is an agent now, at its level');
     assert.ok((await feed(ws)).some((p) => p.kind === 'line' && p.text === 'Added to the team: Ana (senior)'));
+    assert.equal((await d.client.call('workspaces.state', { id: ws })).starter, null, 'with Board off, the starter list retires once every step is done');
   });
 });
 
@@ -142,6 +148,12 @@ describe('questions on a card', () => {
     await assert.rejects(d.client.call('home.answer', { post: c.id, answers: [{ picked: ['SQLite'] }, {}] }), /answered already/);
     await idle();
     assert.ok(!(await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.href === `workspaces/${ws}/chat/${c.id}`));
+  });
+
+  it('asking the user never needs their permission', async () => {
+    await d.client.call('workspaces.send', { id: ws, text: 'use-tool: mcp__drydock__ask_user' });
+    await answered(ws, /Tool: allow/);
+    await idle();
   });
 
   it('a question answered in words instead no longer waits', async () => {
@@ -224,6 +236,58 @@ describe('a vertical’s own team', () => {
   });
 });
 
+describe('agents shared across workspaces', () => {
+  let bakery: string;
+  let architect: string;
+  const profiles = async () => (await d.client.call('entities.list', { collection: 'agent_profiles', limit: 500 })) as Entity[];
+
+  it('a member is named for its role, without the workspace’s name', async () => {
+    bakery = (await d.client.call('workspaces.create', { name: 'Bakery', folder: { mode: 'new', path: join(box.dir, 'bakery') } })).id;
+    await idle();
+    await d.client.call('workspaces.send', { id: bakery, text: 'propose-member:Bakery_architect:senior' });
+    const c = await card(bakery, 'team');
+    assert.deepEqual((c.card!.data as { members: { name: string }[] }).members.map((m) => m.name), ['Architect']);
+    await idle();
+    architect = (await d.client.call('workspaces.decideMember', { post: c.id, add: true })).members[0].agent!;
+    assert.deepEqual([(await profiles()).find((p) => p.id === architect)?.props.name, (await profiles()).find((p) => p.id === architect)?.props.level], ['Architect', 'high']);
+  });
+
+  it('the agent of a role is reused by another workspace, not made again', async () => {
+    const before = (await profiles()).length;
+    await d.client.call('workspaces.send', { id: ws, text: 'propose-member:Punjab_Garage_Architect:senior' });
+    const c = await until(async () => (await feed(ws)).find((p) => p.card?.kind === 'team' && (p.card.data as { members: { name: string }[] }).members[0].name === 'Architect') ?? null, 30_000, 'the architect card');
+    await idle();
+    assert.equal((await d.client.call('workspaces.decideMember', { post: c.id, add: true })).members[0].agent, architect);
+    // the fake PM proposes the same names (Cy, Ana, Ben, Dee) again: those it has are reused, Dee (turned down before) is made
+    await d.client.call('workspaces.send', { id: bakery, text: 'propose-team' });
+    const t = await until(async () => (await feed(bakery)).find((p) => p.card?.kind === 'team' && (p.card.data as { members: unknown[] }).members.length === 4) ?? null, 30_000, 'the bakery team card');
+    await idle();
+    await d.client.call('workspaces.decideMember', { post: t.id, add: true });
+    const all = await profiles();
+    assert.equal(all.length, before + 1, 'only Dee is new');
+    assert.ok(!all.some((p) => /\d$/.test(String(p.props.name))), 'no "Ana 2"');
+    const ana = all.find((p) => p.props.name === 'Ana')!.id;
+    for (const w of [ws, bakery]) {
+      const team = await d.client.call('scopes.get', { scope: `workspaces/${w}` });
+      assert.ok(team.assignments.some((a) => a.name === 'Architect' && a.role === 'senior'));
+      assert.ok(team.assignments.some((a) => a.profile === ana));
+    }
+    const page = await d.client.call('profiles.get', { id: architect });
+    assert.deepEqual(page.workspaces.map((w) => w.name).sort(), ['Bakery', 'Punjab Garage']);
+  });
+
+  it('removing one workspace keeps the agents it shares; its PM goes', async () => {
+    const pm = (await d.client.call('workspaces.state', { id: bakery })).pm!.id;
+    await d.client.call('workspaces.archive', { id: bakery });
+    await d.client.call('workspaces.remove', { id: bakery });
+    const all = await profiles();
+    assert.ok(all.some((p) => p.id === architect), 'the shared architect stays');
+    assert.ok(!all.some((p) => p.id === pm), 'the Bakery PM goes');
+    assert.ok((await d.client.call('scopes.get', { scope: `workspaces/${ws}` })).assignments.some((a) => a.profile === architect));
+    assert.deepEqual((await d.client.call('profiles.get', { id: architect })).workspaces.map((w) => w.name), ['Punjab Garage']);
+  });
+});
+
 describe('workspaces the main agent proposes', () => {
   it('a PM proposes verticals, never workspaces', async () => {
     await d.client.call('workspaces.send', { id: ws, text: 'propose-workspace:Parts_shop' });
@@ -256,5 +320,123 @@ describe('workspaces the main agent proposes', () => {
     await d.client.call('workspaces.declineProposed', { post: c.id });
     const after = ((await d.client.call('home.feed', { scope: 'home' })) as Post[]).find((p) => p.id === c.id)!;
     assert.equal((after.card!.data as { status: string }).status, 'declined');
+  });
+});
+
+describe('agents of one role made one (each workspace had its own before)', () => {
+  let alpha: string;
+  let beta: string;
+  let alphaDev: string;
+  let betaDev: string;
+  let alphaRev: string;
+  let gamma: string;
+  let session: string;
+  const note = async (id: string) => (await d.client.call('entities.get', { collection: 'notes', id }))?.body ?? null;
+  const write = (id: string, body: string) => d.client.call('entities.save', { collection: 'notes', id, props: {}, body });
+  const profiles = async () => (await d.client.call('entities.list', { collection: 'agent_profiles', limit: 500 })) as Entity[];
+  const merges = (id: string) => {
+    const dir = join(box.library, '.drydock', 'agents', id, 'merges');
+    return existsSync(dir) ? readdirSync(dir).length : 0;
+  };
+
+  it('on start, agents of one role on different workspaces become one, named for the role', async () => {
+    alpha = (await d.client.call('workspaces.create', { name: 'Alpha', pm: false })).id;
+    beta = (await d.client.call('workspaces.create', { name: 'Beta', pm: false })).id;
+    alphaDev = (await d.client.call('profiles.save', { name: 'Alpha developer', soul: 'Builds Alpha.' })).id;
+    betaDev = (await d.client.call('profiles.save', { name: 'Beta Developer', soul: 'Builds Beta, a Vue app.' })).id;
+    alphaRev = (await d.client.call('profiles.save', { name: 'Alpha Reviewer', soul: 'Reviews Alpha.' })).id;
+    gamma = (await d.client.call('profiles.save', { name: 'Gamma tester', soul: 'Made by hand, on no team.' })).id;
+    await d.client.call('scopes.assign', { scope: `workspaces/${alpha}`, profile: alphaDev, role: 'worker' });
+    await d.client.call('scopes.assign', { scope: `workspaces/${beta}`, profile: betaDev, role: 'senior' });
+    await d.client.call('scopes.assign', { scope: `workspaces/${alpha}`, profile: alphaRev, role: 'reviewer' });
+    await write('Agents/Alpha developer/Learnings', '# Learnings\n\n- When tests fail, read the error first.\n- Keep commits small. #pinned\n');
+    await write('Agents/Beta Developer/Learnings', '# Learnings\n\n- When tests fail, read the error first.\n- Run the linter before submitting.\n');
+    await write('Agents/Alpha developer/Memory', '# Memory\n\n- Alpha is a Rails app.\n');
+    await write('Agents/Beta Developer/Memory', '# Memory\n\n- Beta is a Vue app.\n');
+    session = (await d.client.call('agents.run', { prompt: 'remember: Deploys happen on Fridays', profile: betaDev })).session;
+    await until(async () => ((await d.client.call('entities.query', { collection: 'agent_proposals', where: { profile: betaDev } })).length ? true : null), 30_000, 'the proposal');
+    await d.client.call('agents.close', { session });
+    await idle();
+
+    await d.stop();
+    d = await box.start();
+
+    const all = await profiles();
+    assert.equal(all.find((p) => p.id === alphaDev)?.props.name, 'Developer', 'the oldest is kept, named for the role');
+    assert.ok(!all.some((p) => p.id === betaDev), 'the other goes');
+    assert.equal(all.find((p) => p.id === alphaRev)?.props.name, 'Reviewer', 'one of a role alone is named for it too');
+    assert.equal(all.find((p) => p.id === gamma)?.props.name, 'Gamma tester', 'one the user made, on no team, is not touched');
+    for (const w of [alpha, beta]) assert.ok((await d.client.call('scopes.get', { scope: `workspaces/${w}` })).assignments.some((a) => a.profile === alphaDev && a.name === 'Developer'));
+    assert.equal(await note('Agents/Alpha developer/Learnings'), '# Learnings\n\n- When tests fail, read the error first.\n- Keep commits small. #pinned\n- Run the linter before submitting.\n', 'learnings combined, duplicates dropped');
+    const page = await d.client.call('profiles.get', { id: alphaDev });
+    assert.equal(page.soul, 'Builds Alpha.');
+    assert.deepEqual(page.memory, [], 'what each knew of its workspace is no longer shared');
+    assert.deepEqual(page.workspaces.map((w) => [w.name, w.roles, w.memory.map((m) => m.text)]).sort(), [['Alpha', ['worker'], ['Alpha is a Rails app.']], ['Beta', ['senior'], ['Beta is a Vue app.']]]);
+    assert.match((await note('Agents/Beta Developer/SOUL'))!, /a Vue app/, 'the other’s notes stay in the vault');
+    assert.equal(merges(alphaDev), 1, 'what each was is kept');
+    // its sessions and what it proposed are the shared agent's
+    assert.equal((await d.client.call('entities.get', { collection: 'sessions', id: session }))!.props.profile, alphaDev);
+    const [pr] = await d.client.call('entities.query', { collection: 'agent_proposals', where: { profile: alphaDev, status: 'proposed' } });
+    await d.client.call('profiles.decide', { proposal: pr.id, approve: true });
+    assert.deepEqual((await d.client.call('profiles.get', { id: alphaDev })).memory.map((m) => m.text), ['Deploys happen on Fridays']);
+  });
+
+  it('runs again on the next start, and finds nothing to do', async () => {
+    const before = (await profiles()).map((p) => `${p.id} ${p.props.name}`).sort();
+    const learnings = await note('Agents/Alpha developer/Learnings');
+    await d.stop();
+    d = await box.start();
+    assert.deepEqual((await profiles()).map((p) => `${p.id} ${p.props.name}`).sort(), before);
+    assert.equal(await note('Agents/Alpha developer/Learnings'), learnings);
+    assert.equal(merges(alphaDev), 1);
+    assert.deepEqual((await d.client.call('profiles.get', { id: alphaDev })).workspaces.map((w) => w.memory.length), [1, 1]);
+  });
+});
+
+describe('agents get a level (before 4 Dec 2026 they had none)', () => {
+  const profiles = async () => (await d.client.call('entities.list', { collection: 'agent_profiles', limit: 500 })) as Entity[];
+  const named = async (name: string) => (await profiles()).find((p) => p.props.name === name)!;
+  // a record's file: in the library, or (a workspace's) under its folder's .drydock/
+  const fileOf = (e: Entity) => {
+    if (!e.path.startsWith('@')) return join(box.library, e.path);
+    const dir = join(box.dir, 'garage', '.drydock');
+    return join(dir, readdirSync(dir, { recursive: true }).map(String).find((f) => f.endsWith(`${e.id}.json`))!);
+  };
+  const edit = (e: Entity, fn: (props: Record<string, any>) => void) => {
+    const file = fileOf(e);
+    const props = JSON.parse(readFileSync(file, 'utf8'));
+    fn(props);
+    writeFileSync(file, JSON.stringify(props, null, 2) + '\n');
+  };
+
+  it('on start: by role; one the PM made runs by level, one the user set keeps its engine and model', async () => {
+    await idle();
+    const [ben, ana, pm] = [await named('Ben'), await named('Ana'), await named('Punjab Garage PM')];
+    const hand = await d.client.call('profiles.save', { name: 'Hand picked', soul: 'Set up by the user.', engine: 'claude:cli', model: 'fast' });
+    const post = (await feed(ws)).find((p) => p.card?.kind === 'team' && (p.card.data as { members: { name: string }[] }).members.some((m) => m.name === 'Ben'))!;
+    const postEntity = (await d.client.call('entities.get', { collection: 'posts', id: post.id }))!;
+    await d.stop();
+    // as an agent was before levels: the PM proposed Ben's engine and model; the user changed Ana's after
+    edit(postEntity, (p) => Object.assign(p.card.data.members.find((m: { name: string }) => m.name === 'Ben'), { engine: 'claude:cli', model: 'fast' }));
+    edit(ben, (p) => (delete p.level, Object.assign(p, { engine: 'claude:cli', model: 'fast' })));
+    edit(ana, (p) => (delete p.level, Object.assign(p, { engine: 'claude:cli', model: 'fast' })));
+    for (const e of [pm, hand]) edit(e, (p) => delete p.level);
+    d = await box.start();
+    const after = await profiles();
+    const of = (id: string) => after.find((p) => p.id === id)!.props;
+    assert.deepEqual([of(ben.id).level, of(ben.id).engine, of(ben.id).model], ['moderate', undefined, undefined], 'the PM’s choice gives way to its level');
+    assert.deepEqual([of(ana.id).level, of(ana.id).engine, of(ana.id).model], ['high', 'claude:cli', 'fast'], 'the user’s choice is its override');
+    assert.deepEqual([of(hand.id).level, of(hand.id).engine, of(hand.id).model], ['moderate', 'claude:cli', 'fast']);
+    assert.equal(of(pm.id).level, 'moderate');
+  });
+
+  it('runs again on the next start, and finds nothing to do', async () => {
+    const ben = await named('Ben');
+    // the user names Ben's engine and model again: they are theirs now
+    await d.client.call('profiles.save', { id: ben.id, name: 'Ben', soul: 'Writes the forms and their tests.', engine: 'claude:cli', model: 'fast' });
+    const before = (await profiles()).map((p) => JSON.stringify([p.id, p.props])).sort();
+    await d.stop();
+    d = await box.start();
+    assert.deepEqual((await profiles()).map((p) => JSON.stringify([p.id, p.props])).sort(), before);
   });
 });

@@ -1,0 +1,62 @@
+{
+  "access": "granted",
+  "description": "For an agent session: ask whoever is above it on its scope one or more questions, each with the answers to pick from. An agent above is woken to answer them (`home.reply`) or pass them up; with nobody above but the user (a PM, the main agent), they are a card for the user, who can always add their own words. The exchange is posted in the workspace’s chat (else the session’s scope); the answer comes back to the first asker on its scope. Called by an agent woken with a question, it passes that question up.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "questions": {
+        "minItems": 1,
+        "maxItems": 6,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "question": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "options": {
+              "default": [],
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "multiple": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "question"
+          ]
+        }
+      },
+      "summary": {
+        "type": "string",
+        "maxLength": 500
+      }
+    },
+    "required": [
+      "questions"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "access": "owner",
+  "description": "Has a sign-in that needs no code pasted (Codex) finished?",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "agent": {
+        "type": "string",
+        "enum": [
+          "claude",
+          "codex"
+        ]
+      }
+    },
+    "required": [
+      "agent"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "signedIn": {
+        "type": "boolean"
+      },
+      "message": {
+        "type": "string"
+      },
+      "waiting": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "signedIn",
+      "message",
+      "waiting"
+    ],
+    "additionalProperties": false
+  }
+}

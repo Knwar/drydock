@@ -1,0 +1,167 @@
+{
+  "access": "granted",
+  "description": "For a package: an HTTP request the daemon makes for it, filling in its keys ({{secret:<name>}} in headers or body, or auth: aws4 signing, a google service account) without the package reading them, only to the domains its manifest lists (capabilities.domains), over https (http only to this machine). Every key used shows as •••• in the answer.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "method": {
+        "default": "GET",
+        "type": "string",
+        "pattern": "^[A-Z]+$"
+      },
+      "url": {
+        "type": "string",
+        "maxLength": 8000,
+        "format": "uri"
+      },
+      "headers": {
+        "default": {},
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "type": "string",
+          "maxLength": 100000
+        }
+      },
+      "body": {
+        "type": "string",
+        "maxLength": 20000000
+      },
+      "auth": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "aws4"
+              },
+              "accessKey": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$"
+              },
+              "secretKey": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$"
+              },
+              "sessionToken": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$"
+              },
+              "region": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "service": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              }
+            },
+            "required": [
+              "kind",
+              "accessKey",
+              "secretKey",
+              "region",
+              "service"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "google"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$"
+              },
+              "scopes": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "key",
+              "scopes"
+            ]
+          }
+        ]
+      },
+      "timeoutMs": {
+        "default": 60000,
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 600000
+      },
+      "redact": {
+        "maxItems": 500,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$"
+        }
+      },
+      "capture": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string",
+          "pattern": "^[a-z][a-zA-Z0-9]*$"
+        },
+        "additionalProperties": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    },
+    "required": [
+      "url"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "status": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "headers": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "body": {
+        "type": "string"
+      },
+      "captured": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "status",
+      "headers",
+      "body"
+    ],
+    "additionalProperties": false
+  }
+}

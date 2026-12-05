@@ -1,13 +1,14 @@
 // Beside a workspace's chat: a workbench that follows the work. Live shows
 // the run being followed (the newest at work, or the one you pick): its
-// steps, what it is writing, and what it asks you, answered here. Board,
-// Tech spec and Changes show those places without leaving the chat.
+// steps, what it is writing, and what it asks you (answered in the permission
+// tray). Board, Tech spec and Changes show those places without leaving the chat.
 import type { ActivityRun, Entity } from '@drydock/sdk';
 import { useState } from 'react';
 import { View } from '../components/Catalog';
 import { Markdown } from '../components/Markdown';
 import { stepText, turnOf, useTranscript } from '../components/LiveReply';
-import { api, message, useQuery } from '../lib/api';
+import { api, useQuery } from '../lib/api';
+import { usePermissions } from '../components/PermissionTray';
 import { href } from '../lib/router';
 import { inSlot, useUi } from '../lib/ui';
 import { ReviewSheet } from './ReviewSheet';
@@ -65,7 +66,7 @@ export function Workbench({ ws }: { ws: Entity }) {
 /** One run as it goes: its steps this turn, what it writes, and what it asks you. */
 function LiveRun({ r }: { r: ActivityRun }) {
   const { entries, pending } = useTranscript(r.session);
-  const [error, setError] = useState<string | null>(null);
+  const tray = usePermissions();
   const { turn } = turnOf(entries);
   const steps = turn.filter((e) => e.kind === 'tool');
   const text = [...turn].reverse().find((e) => e.kind === 'text')?.text?.trim() ?? '';
@@ -79,19 +80,14 @@ function LiveRun({ r }: { r: ActivityRun }) {
         </div>
         <a href={href('agents', r.session)}>Open the run</a>
       </div>
+      {/* answered in the permission tray */}
       {pending.map((p) => (
         <div key={p.id} className="wb-ask">
           <div className="wb-ask-h">{r.agent} asks to run</div>
           <div className="mono wb-cmd">{p.detail ?? p.title}</div>
-          {p.guard && <div className="guard-note"><b>Command guard:</b> {p.guard}.</div>}
-          <div className="row" style={{ gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-            {[...p.options].reverse().map((o) => (
-              <button key={o.optionId} className={`btn ${o.kind === 'allow_once' ? 'primary' : ''}`} onClick={() => api.call('agents.permit', { session: r.session, request: p.id, optionId: o.optionId }).then(() => setError(null), (e) => setError(message(e)))}>{o.name}</button>
-            ))}
-          </div>
+          <button className="btn" style={{ marginTop: 8 }} onClick={() => tray.show(p.id)}>Answer</button>
         </div>
       ))}
-      {error && <div className="error">{error}</div>}
       {(steps.length > 0 || !text) && <ol className="wb-steps">
         {steps.map((s, i) => {
           const st = String((s.data as { status?: string })?.status ?? '');

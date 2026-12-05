@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "The posts of a scope (home, or workspaces/<id>…), oldest first: the last `limit`. Needs read access to posts.",
+  "description": "The posts of a scope (home, or workspaces/<id>…), oldest first: the last `limit`; with `before` (a post id) the last `limit` before it, for loading older pages; with `from`, every post from that one on. Needs read access to posts.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -14,6 +14,12 @@
         "type": "integer",
         "exclusiveMinimum": 0,
         "maximum": 500
+      },
+      "before": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string"
       }
     }
   },

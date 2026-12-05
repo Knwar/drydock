@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { HOST_API_VERSION, LibraryFile } from '@drydock/sdk';
+import { HOST_API_VERSION, LibraryFile, type LevelTable } from '@drydock/sdk';
 import { commitAll, git, hasGit, isRepo } from './git.js';
 import { parse, stringify } from 'yaml';
 
@@ -14,6 +14,8 @@ export interface HomeConfig {
   port?: number;
   /** the agent option runs use unless told otherwise */
   defaultAgent?: string | null;
+  /** each agent option's model for each level (high, moderate, light) */
+  levels?: Record<string, LevelTable>;
   /** where new workspaces' folders are made (and repositories cloned), on this machine: chosen once, at onboarding */
   projects?: string;
   /** must agents run sandboxed? required (the default): a session that cannot be is refused; preferred: it runs and says so; off */

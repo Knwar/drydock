@@ -5,10 +5,13 @@
 //   Agents/<Name>/SOUL.md       who it is: follows it into every session
 //   Agents/<Name>/Memory.md     facts worth keeping, one per line
 //   Agents/<Name>/Learnings.md  lessons from its mistakes, one per line (#pinned ones survive compaction)
+//   Agents/<Name>/Workspaces/<workspace id>.md  facts about one workspace, told to it only there
+// An agent works on several workspaces, like an employee: its learnings follow it everywhere.
 // What an agent wants to remember or learn arrives as a proposal in
 // `agent_proposals`; the user approves it (or, when the profile allows,
 // it is approved at once unless the danger checks flag it).
 import { z } from 'zod';
+import { ModelLevel } from './agents.js';
 import type { CollectionSchema } from './entities.js';
 
 /** How much an agent may do without asking: read-only refuses changes; ask brings every permission to the user; edits accepts file edits by itself. */
@@ -23,10 +26,12 @@ export const ProfileInput = z.object({
   name: ProfileName,
   /** SOUL.md: who it is, in a few short paragraphs */
   soul: z.string().max(8000),
-  /** an agent option (claude:cli, codex:key:work…); null: the default agent */
+  /** an agent option (claude:cli, openrouter:or…) it always runs on; null: the default one (Default, by level) */
   engine: z.string().nullable().default(null),
-  /** a model the engine offers; null: the engine's default */
+  /** a model the engine offers, which it always runs on; null: the model the engine's level table gives for its level */
   model: z.string().nullable().default(null),
+  /** how strong a model it needs; left out: kept, or for a new agent from its role (its name) */
+  level: ModelLevel.optional(),
   autonomy: Autonomy.default('ask'),
   /** a skill record id; null: none */
   skill: z.string().nullable().default(null),
@@ -44,13 +49,14 @@ export const PROFILES_SCHEMA: CollectionSchema = {
   name: 'agent_profiles',
   title: 'Agents',
   owner: 'core',
-  version: 1,
+  version: 2,
   views: [],
   fields: {
     name: { type: 'text', required: true, multiple: false, description: 'Its name' },
     notes: { type: 'text', required: true, multiple: false, description: 'Its notes folder in the vault, e.g. Agents/Reviewer' },
-    engine: { type: 'text', required: false, multiple: false, description: 'The agent option it runs on; empty for the default' },
-    model: { type: 'text', required: false, multiple: false, description: 'The model; empty for the engine’s default' },
+    engine: { type: 'text', required: false, multiple: false, description: 'The agent option it always runs on; empty for the default' },
+    model: { type: 'text', required: false, multiple: false, description: 'The model it always runs on; empty for its level’s' },
+    level: { type: 'select', required: false, options: [...ModelLevel.options], multiple: false, description: 'How strong a model it needs: high, moderate or light' },
     autonomy: { type: 'select', required: true, options: [...Autonomy.options], multiple: false, description: 'How much it may do without asking' },
     skill: { type: 'text', required: false, multiple: false, description: 'Its skill (a skills record id)' },
     folder: { type: 'text', required: false, multiple: false, description: 'The folder it works in; empty for the library' },
@@ -65,7 +71,7 @@ export const PROPOSALS_SCHEMA: CollectionSchema = {
   name: 'agent_proposals',
   title: 'Agent memory proposals',
   owner: 'core',
-  version: 1,
+  version: 2,
   views: [],
   fields: {
     profile: { type: 'text', required: true, multiple: false, description: 'The agent (an agent_profiles id)' },
@@ -73,6 +79,7 @@ export const PROPOSALS_SCHEMA: CollectionSchema = {
     text: { type: 'text', required: true, multiple: false, description: 'What it wants to keep' },
     why: { type: 'text', required: false, multiple: false, description: 'What happened that taught it' },
     session: { type: 'text', required: false, multiple: false, description: 'The session it came from' },
+    workspace: { type: 'text', required: false, multiple: false, description: 'A fact kept on a workspace: the workspace it is about (told to the agent only there)' },
     status: { type: 'select', required: true, options: ['proposed', 'approved', 'rejected'], multiple: false, description: 'Waiting, kept, or turned down' },
     risk: { type: 'select', required: true, options: ['none', 'low', 'medium', 'high', 'critical'], multiple: false, description: 'What the danger checks found in it' },
     findings: { type: 'text', required: false, multiple: true, description: 'What the danger checks flagged' },

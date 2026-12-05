@@ -41,12 +41,22 @@ export const AiReview = z.object({
 });
 export type AiReview = z.infer<typeof AiReview>;
 
+/** How good a skill is at teaching an agent its job, by Drydock's rules (0-100); separate from risk. */
+export const SkillQuality = z.object({
+  score: z.number().int(),
+  /** under the threshold */
+  needsWork: z.boolean(),
+  /** what is weak and what would fix it, the costliest first */
+  findings: z.array(z.string()),
+});
+export type SkillQuality = z.infer<typeof SkillQuality>;
+
 /** The core's `skills` collection, written by the daemon only. Findings and the AI review are kept on the record as JSON. */
 export const SKILLS_SCHEMA: CollectionSchema = {
   name: 'skills',
   title: 'Agent skills',
   owner: 'core',
-  version: 2,
+  version: 3,
   views: [],
   fields: {
     name: { type: 'text', required: true, multiple: false, description: 'Its name' },
@@ -73,6 +83,9 @@ export const SKILLS_SCHEMA: CollectionSchema = {
     lines: { type: 'number', required: true, multiple: false, description: 'Lines in SKILL.md' },
     scripts: { type: 'boolean', required: true, multiple: false, description: 'It ships code (scripts, binaries)' },
     modifiedAt: { type: 'text', required: false, multiple: false, description: 'Newest file change' },
+    quality: { type: 'number', required: false, multiple: false, description: 'How good it is at teaching an agent its job, 0-100 (rules, not safety)' },
+    needsWork: { type: 'boolean', required: false, multiple: false, description: 'Its quality is under the threshold' },
+    qualityFindings: { type: 'text', required: false, multiple: true, description: 'What would make it better' },
   },
 };
 
@@ -85,6 +98,7 @@ export const StagedSkill = z.object({
   specIssues: z.array(z.string()),
   risk: z.string(),
   findings: z.array(SkillFinding),
+  quality: SkillQuality,
   hash: z.string(),
 });
 export type StagedSkill = z.infer<typeof StagedSkill>;

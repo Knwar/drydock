@@ -1,0 +1,53 @@
+{
+  "access": "granted",
+  "description": "For a package, in a tool call the user made: record a standing approval for one of its own tools with the arguments a later call must match (what the user turned on, e.g. auto-deploy). Such a call, made with `standing`, counts as the user’s.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "tool": {
+        "type": "string"
+      },
+      "match": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        }
+      },
+      "label": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "call": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$"
+      }
+    },
+    "required": [
+      "tool",
+      "match",
+      "label",
+      "call"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  }
+}

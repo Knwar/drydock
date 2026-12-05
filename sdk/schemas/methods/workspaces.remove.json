@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "Remove an archived workspace from Drydock: its record, its PM and its team go; its folder (and what is in it) stays on disk, so it can be opened again. Agents never remove workspaces.",
+  "description": "Remove an archived workspace from Drydock: its record, its PM and its places on teams go (the agents on its team stay: they are shared with other workspaces); its folder (and what is in it) stays on disk, so it can be opened again. Agents never remove workspaces.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",

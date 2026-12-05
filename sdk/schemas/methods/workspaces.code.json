@@ -140,6 +140,21 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "version": {
+                      "description": "submissions so far: 0 until the first",
+                      "type": "number"
+                    },
+                    "items": {
+                      "description": "what its latest version changes",
+                      "type": "number"
+                    },
+                    "worker": {
+                      "description": "the agent doing the work, by name",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [

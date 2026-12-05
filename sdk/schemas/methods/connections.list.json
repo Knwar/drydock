@@ -76,6 +76,10 @@
             "push": {
               "default": false,
               "type": "boolean"
+            },
+            "processes": {
+              "default": false,
+              "type": "boolean"
             }
           },
           "required": [
@@ -85,7 +89,8 @@
             "secrets",
             "post",
             "ask",
-            "push"
+            "push",
+            "processes"
           ],
           "additionalProperties": false
         },

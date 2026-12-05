@@ -380,7 +380,7 @@
                   "properties": {
                     "name": {
                       "type": "string",
-                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$"
                     },
                     "label": {
                       "type": "string",
@@ -609,6 +609,16 @@
           },
           "chat": {
             "type": "string"
+          },
+          "place": {
+            "type": "string",
+            "enum": [
+              "board",
+              "docs",
+              "code",
+              "main",
+              "top"
+            ]
           }
         },
         "required": [
@@ -635,7 +645,32 @@
           },
           "ask": {
             "default": true,
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "const": "outside"
+              }
+            ]
+          },
+          "records": {
+            "default": {},
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+            }
+          },
+          "timeout_s": {
+            "default": 30,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 3600
           }
         },
         "required": [
@@ -655,7 +690,9 @@
         "secrets": [],
         "post": false,
         "ask": false,
-        "push": false
+        "push": false,
+        "processes": false,
+        "domains": []
       },
       "type": "object",
       "properties": {
@@ -725,7 +762,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$"
           }
         },
         "post": {
@@ -739,6 +776,22 @@
         "push": {
           "default": false,
           "type": "boolean"
+        },
+        "processes": {
+          "default": false,
+          "type": "boolean"
+        },
+        "secretSpace": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        },
+        "domains": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(\\*\\.)?[a-z0-9.-]+$"
+          }
         }
       }
     },
@@ -791,6 +844,28 @@
               "onCommand"
             ]
           }
+        ]
+      }
+    },
+    "schedule": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*\\.[a-z][a-z0-9_]*$"
+          },
+          "every_s": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 86400
+          }
+        },
+        "required": [
+          "tool",
+          "every_s"
         ]
       }
     },

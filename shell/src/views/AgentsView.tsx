@@ -4,6 +4,7 @@ import type { Entity, PendingPermission, TranscriptEntry } from '@drydock/sdk';
 import { useEffect, useState } from 'react';
 import { api, message, onAgentUpdate, useQuery } from '../lib/api';
 import { go, href } from '../lib/router';
+import { usePermissions } from '../components/PermissionTray';
 
 const STATUS: Record<string, string> = { starting: 'a', running: 'a', waiting: 'r', ready: 'g', failed: 'r', closed: '' };
 export const StatusPill = ({ status }: { status: string }) => <span className={`pill ${STATUS[status] ?? ''}`}>{status === 'waiting' ? 'needs you' : status}</span>;
@@ -127,6 +128,7 @@ export function SessionView({ id }: { id: string }) {
   const [entries, setEntries] = useState<TranscriptEntry[]>([]);
   const [pending, setPending] = useState<PendingPermission[]>([]);
   const [prompt, setPrompt] = useState('');
+  const tray = usePermissions();
   const [error, setError] = useState<string | null>(null);
   // the skill its agent was given, to say whether this session used it
   const profileId = (rec.data as Entity | null | undefined)?.props.profile as string | undefined;
@@ -189,12 +191,11 @@ export function SessionView({ id }: { id: string }) {
       </div>
       <div className="stack">
         {entries.map((e, i) => <Entry key={i} e={e} />)}
+        {/* answered in the permission tray */}
         {pending.map((p) => (
-          <div key={p.id} className="warn">
-            <div style={{ marginBottom: 6 }}>The agent asks: <b>{p.title}</b></div>
-            <div className="row">
-              {p.options.map((o) => <button key={o.optionId} className={`btn ${o.kind.startsWith('allow') ? 'primary' : ''}`} onClick={() => act(() => api.call('agents.permit', { session: id, request: p.id, optionId: o.optionId }))}>{o.name}</button>)}
-            </div>
+          <div key={p.id} className="warn row">
+            <span style={{ flex: 1 }}>The agent asks: <b>{p.title}</b></span>
+            <button className="btn" onClick={() => tray.show(p.id)}>Answer</button>
           </div>
         ))}
         {status === 'running' && pending.length === 0 && <div className="muted">Working…</div>}

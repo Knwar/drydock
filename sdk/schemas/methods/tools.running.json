@@ -1,0 +1,30 @@
+{
+  "access": "granted",
+  "description": "Whether a tool call is still running (for a package: one of its own tools’ calls), e.g. to tell a deploy that was cut off by a restart from one under way.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "call": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$"
+      }
+    },
+    "required": [
+      "call"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "running": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "running"
+    ],
+    "additionalProperties": false
+  }
+}

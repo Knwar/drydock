@@ -106,6 +106,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     profiles: () => providers.list(),
     clis: () => clis.list().clis,
     getDefault: () => readConfig(env).defaultAgent ?? null,
+    levels: () => readConfig(env).levels ?? {},
+    setLevels: (levels) => void writeConfig({ levels }, env),
     home: drydockHome(env),
     env,
     sandbox: () => sandboxMode(env, readConfig(env).sandbox),
@@ -114,8 +116,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     url: () => `http://127.0.0.1:${port}`,
     kick,
     log,
-    profile: (id, fresh) => profiles.forRun(id, fresh),
+    profile: (id, fresh, scope) => profiles.forRun(id, fresh, scope),
     unaskedTools: () => packages.list().flatMap((p) => packages.active(p.name)?.manifest.tools.filter((t) => !t.ask).map((t) => t.name) ?? []),
+    insideTools: () => packages.list().flatMap((p) => packages.active(p.name)?.manifest.tools.filter((t) => t.ask === 'outside').map((t) => ({ name: t.name, records: t.records })) ?? []),
     // the workspace a run works in (its scope or one above it): its auto mode and the commands its guard lets through
     workspaceOf: (scope) => {
       let ref: string | undefined;
@@ -126,10 +129,23 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       }
       const w = ref ? store.index.get('workspaces', ref.slice('workspaces/'.length)) : null;
       const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
-      return w ? { id: w.id, auto: w.props.auto === true, allow: list(w.props.guardAllow), domains: list(w.props.sandboxDomains), folders: list(w.props.sandboxFolders) } : null;
+      return w ? { id: w.id, name: String(w.props.name ?? ''), folder: typeof w.props.folder === 'string' ? w.props.folder : null, auto: w.props.auto === true, allow: list(w.props.guardAllow), domains: list(w.props.sandboxDomains), folders: list(w.props.sandboxFolders) } : null;
     },
   });
-  const profiles: Profiles = new Profiles({ store, agents: () => agents, skills: () => skills, log, onProposed: (id) => home.proposed(id) });
+  const profiles: Profiles = new Profiles({
+    store,
+    agents: () => agents,
+    skills: () => skills,
+    log,
+    workspaceOf: (scope) => {
+      try {
+        return scopes.workspaceOf(scope);
+      } catch {
+        return null;
+      }
+    },
+    onProposed: (id) => home.proposed(id),
+  });
   const automated = () => policyOf(providers.list(), clis.list().clis).automated;
   const home: Home = new Home({ store, agents, profiles, packages, automated, log, scopes: () => scopes });
   const scopes: Scopes = new Scopes({ store, packages, agents, home: () => home, automated, env, log, changes: () => changes });
@@ -144,7 +160,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   });
   const manager = new PackageManager(lib, store, packages, bus, ext, kick, skills);
   let watcher: Watcher | null = null;
-  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, bus, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 10 * 60_000) });
+  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, packages, bus, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 10 * 60_000) });
   const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
   // the library backed up to the user's remote, daily when they ask
   const backup = new Backup(lib, log);
@@ -231,6 +247,18 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
 
   // before 5 Nov 2026: projects become workspaces
   await workspaces.migrateProjects().catch((e) => log('moving projects to workspaces failed', { error: String(e) }));
+  // before 4 Dec 2026: each workspace's own agents of one role become one shared agent
+  try {
+    pm.shareAgents();
+  } catch (e) {
+    log('sharing agents across workspaces failed', { error: String(e) });
+  }
+  // before 4 Dec 2026: agents get a level; those the PM made run by it
+  try {
+    pm.giveLevels();
+  } catch (e) {
+    log('giving agents their levels failed', { error: String(e) });
+  }
   // every workspace has its PM
   pm.ensureAll();
 

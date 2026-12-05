@@ -1,11 +1,12 @@
 // Model providers and secrets: the agent runs use, agent CLIs found signed in here, add an API key (it is stored encrypted, outside
 // the library, and never shown again), check that it works, and see whether
 // the two-provider rule allows automated runs.
-import type { CliAgent, ProviderKind, ProviderProfile, SandboxStatus } from '@drydock/sdk';
-import { useState } from 'react';
+import type { AgentOption, CliAgent, LevelTable, ModelLevel, ProviderKind, ProviderProfile, SandboxStatus } from '@drydock/sdk';
+import { useEffect, useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
 import { useUi } from '../lib/ui';
 import { UsageCards } from '../components/AgentWidget';
+import { ModelPicker } from '../components/ModelPicker';
 
 const KINDS: { kind: ProviderKind; label: string; hint: string }[] = [
   { kind: 'anthropic', label: 'Anthropic', hint: 'An API key from console.anthropic.com' },
@@ -66,24 +67,66 @@ function ProviderCard({ p, reload }: { p: ProviderProfile; reload: () => void })
   );
 }
 
-/** An OpenRouter key runs agents (on the Claude Code or Codex engine): the model they use unless an agent names its own. */
+/** An OpenRouter key runs agents on any of its models: the one they use when neither their level nor the agent names one. */
 function OpenRouterModel({ p, reload }: { p: ProviderProfile; reload: () => void }) {
-  const models = useQuery(() => api.call('profiles.models', { engine: `claude:key:${p.name}` }), [p.name]);
+  const models = useQuery(() => api.call('profiles.models', { engine: `openrouter:${p.name}` }), [p.name]);
   const { busy, error, run } = useAction();
   const set = (model: string) => run(() => api.call('providers.save', { name: p.name, kind: p.kind, baseUrl: null, model: model || null })).then(reload);
   return (
     <div className="stack" style={{ marginTop: 8, gap: 4 }}>
       <label className="row">
         <span>Default model</span>
-        <select className="input" style={{ flex: 1 }} value={p.model ?? ''} disabled={busy || !models.data} onChange={(e) => void set(e.target.value)} aria-label={`Default model of ${p.name}`}>
-          <option value="">{models.data ? 'Choose a model…' : models.error ? 'Could not list models' : 'Asking OpenRouter…'}</option>
-          {p.model && !models.data?.models.some((m) => m.value === p.model) && <option value={p.model}>{p.model}</option>}
-          {models.data?.models.map((m) => <option key={m.value} value={m.value}>{m.name}</option>)}
-        </select>
+        <span style={{ flex: 1, display: 'flex' }}><ModelPicker models={models.data?.models ?? null} value={p.model ?? ''} onPick={(m) => void set(m)} disabled={busy} label={`Default model of ${p.name}`} placeholder={models.data ? 'Type to search its models…' : models.error ? 'Could not list models' : 'Asking OpenRouter…'} /></span>
       </label>
-      <span className="muted">Agents can run on this key: pick “OpenRouter ({p.name})” as an agent's engine in Settings › Agents, on the Claude Code or the Codex engine. Models that cannot use tools are left out.</span>
+      <span className="muted">Agents can run on this key: it is “OpenRouter ({p.name})” below and in Settings › Agents. Drydock runs Anthropic’s models on Claude Code and the others on Codex when it is installed (else Claude Code). Models that cannot use tools are left out.</span>
       {(error || models.error) && <span className="error">{error ?? models.error}</span>}
     </div>
+  );
+}
+
+const LEVELS: [ModelLevel, string][] = [
+  ['high', 'High'],
+  ['moderate', 'Moderate'],
+  ['light', 'Light'],
+];
+
+/** One provider's models for each level, from its own list (filled in the first time Drydock lists them). */
+function LevelsRow({ o, table, isDefault, reload }: { o: AgentOption; table: LevelTable; isDefault: boolean; reload: () => void }) {
+  const models = useQuery(() => api.call('profiles.models', { engine: o.id }), [o.id]);
+  const { busy, error, run } = useAction();
+  // listing its models fills in its table the first time
+  useEffect(() => void (models.data && reload()), [models.data]);
+  const set = (level: ModelLevel, model: string) => run(() => api.call('agents.setLevels', { option: o.id, levels: { ...table, [level]: model || null } })).then(reload);
+  const fallback = o.vendor === 'openrouter' ? 'its default model' : 'its own default';
+  return (
+    <div className="card stack" style={{ gap: 6 }}>
+      <div className="row">
+        <b>{o.label}</b>
+        <span className="spacer" />
+        {isDefault ? <span className="pill g">Default for agents</span> : <button className="btn" disabled={busy} onClick={() => run(() => api.call('agents.setDefault', { option: o.id })).then(reload)}>Make it the default</button>}
+      </div>
+      {LEVELS.map(([level, name]) => (
+        <label key={level} className="row">
+          <span style={{ width: 90 }}>{name}</span>
+          <span style={{ flex: 1, display: 'flex' }}><ModelPicker models={models.data?.models ?? null} value={table[level] ?? ''} onPick={(m) => void set(level, m)} disabled={busy} label={`${name} model on ${o.label}`} placeholder={models.data ? `None chosen: ${fallback}` : models.error ? `Could not list models: ${fallback}` : 'Asking for its models…'} /></span>
+        </label>
+      ))}
+      {(error || models.error) && <span className="error">{error ?? models.error}</span>}
+    </div>
+  );
+}
+
+/** Model levels: which provider agents run on, and each provider's model for each level. */
+function LevelsSection() {
+  const opts = useQuery(() => api.call('agents.options'), [], ['*']);
+  const available = opts.data?.options.filter((o) => o.available) ?? [];
+  if (!available.length) return null;
+  return (
+    <>
+      <h2>Model levels</h2>
+      <p className="sub">Each agent has a level: how strong a model it needs (an architect or a reviewer high, a developer moderate). It runs on the default provider, on that provider’s model for its level, unless you name a provider and model in its own settings (Settings › Agents).</p>
+      <div className="stack">{available.map((o) => <LevelsRow key={o.id} o={o} table={opts.data!.levels[o.id] ?? { high: null, moderate: null, light: null }} isDefault={o.id === opts.data!.default} reload={opts.reload} />)}</div>
+    </>
   );
 }
 
@@ -186,9 +229,17 @@ function SandboxSection({ clis, reload }: { clis: CliAgent[]; reload: () => void
   if (!s) return null;
   const set = (mode: SandboxStatus['mode']) => run(() => api.call('sandbox.setMode', { mode })).then(status.reload);
   const failed = s.test?.checks.filter((c) => !c.ok) ?? [];
+  // signed in as the user, which the cards above show, is not signed in for agents: without saying so, "signed in" reads as "agents can run"
+  const blocked = s.mode === 'required' ? clis.filter((c) => (c.id === 'claude' || c.id === 'codex') && c.signedIn === true && c.forAgents?.signedIn !== true) : [];
   return (
     <>
       <h2>The sandbox</h2>
+      {blocked.length > 0 && (
+        <div className="error">
+          Agents on {blocked.map((c) => c.name).join(' and ')} cannot run yet. The sign-in shown above is yours; sandboxed agents cannot reach it and need one of their own.
+          Use “Sign in for agents” below, or change “When an agent cannot be sandboxed” to run them unsandboxed on your own sign-in.
+        </div>
+      )}
       <p className="sub">
         Agents run inside a sandbox of the operating system: they write only in their workspace, read nothing else of yours (your home folder, other workspaces, your keys and sign-ins), and
         {s.network ? ' reach only the domains their workspace allows.' : ' — on this system — can still reach any address on the network.'} It holds whatever a model decides to try, scripts included.
@@ -316,6 +367,7 @@ export function ProvidersView() {
       {list.error && <div className="error">Could not load providers: {list.error}</div>}
       <p className="sub" style={{ marginTop: 6 }}>Coding agents you are signed in to on this machine are picked up by themselves, subscriptions included: no key needed. Drydock asks each one whether it is signed in and uses that sign-in only by running the agent itself; it never reads or copies its login. API keys are the other way in.</p>
       <UsageCards />
+      <LevelsSection />
       <SandboxSection clis={list.data?.clis ?? []} reload={list.reload} />
       {clis.length > 0 && (
         <>

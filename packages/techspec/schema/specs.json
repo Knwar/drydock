@@ -29,6 +29,7 @@
         "draft",
         "checking",
         "checked",
+        "reader_failed",
         "in_review",
         "changes",
         "awaiting_user",
@@ -36,7 +37,7 @@
         "dropped"
       ],
       "required": true,
-      "description": "Being written, with a fresh reader, back with its author after the reading, with the reviewer, sent back for changes, waiting for the user, approved, or dropped"
+      "description": "Being written, with a fresh reader, back with its author after the reading, waiting for the user because its fresh reader could not run, with the reviewer, sent back for changes, waiting for the user, approved, or dropped"
     },
     "text": {
       "type": "text",

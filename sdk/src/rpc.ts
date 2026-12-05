@@ -5,7 +5,7 @@ import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from 
 import { HookKind } from './hooks.js';
 import { Grant } from './grants.js';
 import { Contribution, ViewSpec } from './manifest.js';
-import { AgentOption, AgentUsage, PendingPermission, SandboxStatus, TranscriptEntry } from './agents.js';
+import { AgentOption, AgentUsage, LevelTable, PendingPermission, SandboxStatus, TranscriptEntry, WaitingPermission } from './agents.js';
 import { AiReview, StagedSkill } from './skills.js';
 import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post, Question, QuestionAnswer } from './home.js';
@@ -322,7 +322,13 @@ export const METHODS = {
   'providers.delete': m('owner', 'Remove a provider and its key.', z.object({ name: z.string() }), z.object({ deleted: z.boolean() })),
   'providers.check': m('owner', 'Ask the provider to list its models with the stored key: does the key work?', z.object({ name: z.string() }), z.object({ ok: z.boolean(), message: z.string(), models: z.number().int().nullable() })),
 
-  'agents.options': m('owner', 'Every way to run an agent here (agent × sign-in), which can run, and the default.', z.object({}).default({}), z.object({ options: z.array(AgentOption), default: z.string().nullable() })),
+  'agents.options': m(
+    'owner',
+    'Every way to run an agent here (agent × sign-in; an OpenRouter key once), which can run, the default (the provider agents run on unless they name one), and each option’s model for each level.',
+    z.object({}).default({}),
+    z.object({ options: z.array(AgentOption), default: z.string().nullable(), levels: z.record(z.string(), LevelTable) }),
+  ),
+  'agents.setLevels': m('owner', 'One option’s model for each level (high, moderate, light), from its own model list; null: none chosen.', z.object({ option: z.string(), levels: LevelTable }), LevelTable),
   'agents.setDefault': m('owner', 'The agent Drydock uses unless a run or an agent.select filter picks another (null: the first available).', z.object({ option: z.string().nullable() }), z.object({ default: z.string().nullable() })),
   'agents.usage': m(
     'owner',
@@ -346,6 +352,7 @@ export const METHODS = {
     z.object({ session: z.string(), after: z.number().int().nonnegative().default(0) }),
     z.object({ entries: z.array(TranscriptEntry), next: z.number().int(), pending: z.array(PendingPermission) }),
   ),
+  'agents.waiting': m('owner', 'Every permission an agent waits on the user for, in any session, oldest first: who asks, where, since when, and its options (answered with agents.permit).', z.object({}).default({}), z.array(WaitingPermission)),
 
   'skills.status': m('owner', 'Where skills are looked for, when they were last scanned, and whether Cisco’s skill-scanner is installed.', z.object({}).default({}), z.object({ scannedAt: z.string().nullable(), cisco: z.object({ path: z.string() }).nullable(), locations: z.array(z.object({ label: z.string(), path: z.string(), exists: z.boolean() })) })),
   'skills.scan': m('owner', 'Find and check every skill on this machine now (also on start and every 15 minutes). The records are in the skills collection.', z.object({}).default({}), z.object({ count: z.number().int() })),
@@ -354,6 +361,12 @@ export const METHODS = {
   'skills.file': m('owner', 'A file of a skill, as text.', z.object({ id: z.string(), path: z.string() }), z.object({ text: z.string().nullable(), size: z.number(), binary: z.boolean() })),
   'skills.deepScan': m('owner', 'Run Cisco’s skill-scanner on a skill; its findings join Drydock’s until the skill changes.', z.object({ id: z.string() }), z.object({ findings: z.number().int() })),
   'skills.review': m('owner', 'Ask an agent (the default, or the option named) to read the skill and say what it does and what risk it carries. Runs without tools; the skill’s content is passed as data.', z.object({ id: z.string(), option: z.string().optional() }), AiReview),
+  'skills.improve': m(
+    'owner',
+    'Ask an agent (the default, or the option named) to write a new, better version of the skill from its files and its quality findings. Runs without tools; the skill’s content is passed as data. The original is not changed: the new skill is staged and checked like any other, for skills.install or skills.discard.',
+    z.object({ id: z.string(), option: z.string().optional() }),
+    z.object({ stage: z.string(), source: z.string(), skills: z.array(StagedSkill) }),
+  ),
   'skills.stage': m(
     'owner',
     'Fetch a skill (a folder, a git URL, owner/repo, or a GitHub folder URL) into a staging area and check every skill in it. Nothing is installed.',
@@ -372,9 +385,9 @@ export const METHODS = {
   'profiles.save': m('owner', 'Create or change an agent: its soul (written to Agents/<Name>/SOUL.md), engine, model, autonomy, skill, folder, budget and approval.', ProfileInput, Entity),
   'profiles.get': m(
     'owner',
-    'An agent with its soul, memory, learnings, and what its instructions cost in every session.',
+    'An agent with its soul, memory, learnings, and what its instructions cost in every session; the workspaces it works on, with its roles and what it remembers about each.',
     z.object({ id: z.string() }),
-    z.object({ profile: Entity, soul: z.string(), memory: z.array(MemoryLine), learnings: z.array(MemoryLine), context: ProfileContext }),
+    z.object({ profile: Entity, soul: z.string(), memory: z.array(MemoryLine), learnings: z.array(MemoryLine), context: ProfileContext, workspaces: z.array(z.object({ id: z.string(), name: z.string(), roles: z.array(z.string()), memory: z.array(MemoryLine) })) }),
   ),
   'profiles.delete': m('owner', 'Remove an agent. Its notes stay in the vault.', z.object({ id: z.string() }), z.object({ deleted: z.boolean() })),
   'profiles.models': m('owner', 'The models an engine offers (asked of the engine, no prompt sent; cached for a day).', z.object({ engine: z.string().nullable() }), z.object({ models: z.array(z.object({ value: z.string(), name: z.string() })), current: z.string().nullable() })),
@@ -416,7 +429,8 @@ export const METHODS = {
   ),
   'home.post': m('granted', 'For an agent session: post a message or a one-line update in the session’s own scope.', z.object({ text: z.string().min(1).max(20_000), line: z.boolean().default(false) }), z.object({ post: z.string() })),
   'home.showCard': m('granted', 'For an agent session: show a card in the session’s scope. A core kind (text…) or a package’s kind; the summary is what it says in plain words.', z.object({ kind: z.string(), package: z.string().nullable().default(null), data: z.unknown().default({}), summary: z.string().min(1).max(2000), follows: z.string().optional() }), z.object({ post: z.string() })),
-  'home.ask': m('granted', 'For an agent session: ask the user one or more questions on a card, each with the answers to pick from (they can always add their own words). Posted in the workspace’s chat (else the session’s scope); the answer comes back to the agent as the user’s next message.', z.object({ questions: z.array(Question).min(1).max(6), summary: z.string().max(500).optional() }), z.object({ post: z.string() })),
+  'home.ask': m('granted', 'For an agent session: ask whoever is above it on its scope one or more questions, each with the answers to pick from. An agent above is woken to answer them (`home.reply`) or pass them up; with nobody above but the user (a PM, the main agent), they are a card for the user, who can always add their own words. The exchange is posted in the workspace’s chat (else the session’s scope); the answer comes back to the first asker on its scope. Called by an agent woken with a question, it passes that question up.', z.object({ questions: z.array(Question).min(1).max(6), summary: z.string().max(500).optional() }), z.object({ post: z.string() })),
+  'home.reply': m('granted', 'For an agent session woken with a question from an agent below: answer it. The answer is posted, and the agent that first asked runs on with it.', z.object({ text: z.string().min(1).max(20_000) }), z.object({ post: z.string() })),
   'home.answer': m('owner', 'Answer a question card: for each question, the options picked and any words of your own. Sent to the agent that asked, as your message, where it asked.', z.object({ post: EntityId, answers: z.array(QuestionAnswer).min(1).max(6) }), z.object({ post: z.string(), session: z.string() })),
   'home.catalog': m('granted', 'What exists: packages with their tools and card kinds, and the agents with their roles.', z.object({}).default({}), Catalog),
   'home.delegate': m(
@@ -453,7 +467,7 @@ export const METHODS = {
   'workspaces.planFolder': m('owner', 'Where a new workspace’s folder would be made: in the workspaces folder, named after it (or after the repository, or folderName), with -2, -3 when the name is taken.', z.object({ name: z.string().max(200).default(''), folderName: z.string().max(120).optional(), url: z.string().max(2000).optional() }), PlannedFolder),
   'workspaces.update': m('owner', 'Rename a workspace or change what it is.', z.object({ id: EntityId, name: z.string().min(1).max(200).optional(), description: z.string().max(4000).optional() }), Entity),
   'workspaces.archive': m('owner', 'Archive a workspace. Runs workspace.archive.before (a package may veto), then emits workspace.archive.after.', z.object({ id: EntityId }), Entity),
-  'workspaces.remove': m('owner', 'Remove an archived workspace from Drydock: its record, its PM and its team go; its folder (and what is in it) stays on disk, so it can be opened again. Agents never remove workspaces.', z.object({ id: EntityId }), z.object({ removed: z.literal(true), folder: z.string().nullable() })),
+  'workspaces.remove': m('owner', 'Remove an archived workspace from Drydock: its record, its PM and its places on teams go (the agents on its team stay: they are shared with other workspaces); its folder (and what is in it) stays on disk, so it can be opened again. Agents never remove workspaces.', z.object({ id: EntityId }), z.object({ removed: z.literal(true), folder: z.string().nullable() })),
   'workspaces.folder': m('owner', 'A workspace’s folder: whether it is there, and its git branch and remote.', z.object({ id: EntityId }), FolderInfo),
   'workspaces.setFolder': m('owner', 'Give a workspace a folder, or point it at where its folder moved. What it holds moves with it.', z.object({ id: EntityId, path: z.string().min(1), create: z.boolean().default(false) }), Entity),
   'workspaces.setAuto': m('owner', 'Auto mode for a workspace: while on, the agents working there run what they ask permission for without asking the user, except what the command guard refuses or marks risky (that still comes to the user). An agent whose autonomy is read-only stays read-only.', z.object({ id: EntityId, on: z.boolean() }), Entity),
