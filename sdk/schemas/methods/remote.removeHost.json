@@ -1,0 +1,33 @@
+{
+  "access": "owner",
+  "description": "Stop answering at a hostname.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "host": {
+        "type": "string",
+        "maxLength": 253
+      }
+    },
+    "required": [
+      "host"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "hosts": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "hosts"
+    ],
+    "additionalProperties": false
+  }
+}

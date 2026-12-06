@@ -8,6 +8,7 @@
 //   drydock service install|uninstall  start it with the computer and keep it running
 //   drydock mcp add <name> [--read-only] | list | remove <name>   connect outside agents
 //   drydock mcp [--connection <name>]  the MCP server an agent runs (stdio)
+//   drydock remote add <host> | remove <host> | list | pair | devices | revoke <id>   reach it from your phone
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -223,6 +224,50 @@ async function mcp(args: string[]): Promise<void> {
   fail('drydock mcp add <name> [--read-only] | list | remove <name>');
 }
 
+/** Remote access (docs/remote-plan.md): the hostnames a tunnel reaches Drydock at, and the devices paired with it. */
+async function remote(args: string[]): Promise<void> {
+  const [sub, arg] = args;
+  const api = createClient(daemonUrl(), token());
+  const reach = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof TypeError) fail('Drydock is not running. Start it first: drydock start');
+      fail((e as Error).message);
+    }
+  };
+  const hosts = (list: string[]) => console.log(list.length ? list.map((h) => `  ${bold(h)}  ${dim(`https://${h}/`)}`).join('\n') : 'No remote hostnames: Drydock answers on this computer only.');
+  if (sub === 'list' || sub === undefined) return hosts((await reach(() => api.call('remote.hosts'))).hosts);
+  if (sub === 'add') {
+    if (!arg) fail('Which hostname? e.g. drydock remote add mac.tailnet.ts.net');
+    hosts((await reach(() => api.call('remote.addHost', { host: arg }))).hosts);
+    return console.log(`\n  ${dim('The tunnel in front must end HTTPS and pass the Host header on. Pair a phone with')} drydock remote pair`);
+  }
+  if (sub === 'remove') {
+    if (!arg) fail('Which hostname? drydock remote list');
+    return hosts((await reach(() => api.call('remote.removeHost', { host: arg }))).hosts);
+  }
+  if (sub === 'pair') {
+    const p = await reach(() => api.call('devices.pairBegin'));
+    return console.log(`
+  Pairing code  ${bold(p.code)}  ${dim(`(once, until ${new Date(p.expiresAt).toLocaleTimeString()})`)}
+${p.links.length ? p.links.map((l) => `  Link          ${l}`).join('\n') : `  ${yellow('No remote hostname yet:')} add one with drydock remote add <host>`}
+`);
+  }
+  if (sub === 'devices') {
+    const list = await reach(() => api.call('devices.list'));
+    if (!list.length) return console.log('No devices paired. Pair one: drydock remote pair');
+    for (const d of list) console.log(`  ${bold(d.name)}  ${dim(d.id)}  paired ${d.pairedAt.slice(0, 10)}${d.lastSeen ? `, last seen ${d.lastSeen.slice(0, 16).replace('T', ' ')}${d.lastAddress ? ` from ${d.lastAddress}` : ''}` : ''}`);
+    return;
+  }
+  if (sub === 'revoke') {
+    if (!arg) fail('Which device? drydock remote devices');
+    const { revoked } = await reach(() => api.call('devices.revoke', { id: arg }));
+    return console.log(revoked ? 'Unpaired: its token no longer works.' : `There is no device ${arg}.`);
+  }
+  fail('drydock remote add <host> | remove <host> | list | pair | devices | revoke <id>');
+}
+
 /** The vendor hook bridge: packages allow or block agent CLIs' tool calls, even in a plain terminal. */
 function hooks(args: string[]): void {
   const [sub, which = 'all'] = args;
@@ -289,6 +334,7 @@ async function main(): Promise<void> {
     return;
   }
   if (cmd === 'mcp') return mcp(args);
+  if (cmd === 'remote') return remote(args);
   if (cmd === 'hooks') return hooks(args);
   if (cmd === 'service') {
     if (args[0] === 'install') {
@@ -319,6 +365,8 @@ async function main(): Promise<void> {
   ${bold('drydock')} mcp list | remove <n>  see or disconnect them
   ${bold('drydock')} hooks install <agent>  let packages allow or block an agent CLI's tool calls (claude, codex, gemini, all)
   ${bold('drydock')} hooks status | uninstall <agent>
+  ${bold('drydock')} remote add <host>      let your phone reach Drydock through a tunnel (Tailscale serve, …)
+  ${bold('drydock')} remote pair | devices  pair a phone, see the paired ones (revoke <id> to unpair)
 `);
   if (cmd !== 'help' && cmd !== '--help' && cmd !== '-h') process.exit(1);
 }

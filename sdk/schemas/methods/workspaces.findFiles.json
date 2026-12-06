@@ -1,0 +1,41 @@
+{
+  "access": "owner",
+  "description": "Every file in a workspace’s folder, for going to one by name: what git tracks plus new files it does not ignore (in a folder without git, a walk that skips node_modules, .git and build folders). At most 20,000.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "files": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "truncated": {
+        "type": "boolean"
+      },
+      "git": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "files",
+      "truncated",
+      "git"
+    ],
+    "additionalProperties": false
+  }
+}

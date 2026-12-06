@@ -20,6 +20,8 @@ export interface HomeConfig {
   projects?: string;
   /** must agents run sandboxed? required (the default): a session that cannot be is refused; preferred: it runs and says so; off */
   sandbox?: 'required' | 'preferred' | 'off';
+  /** remote access (remote.ts): the hostnames Drydock may be reached at through a tunnel; none by default */
+  remote?: { hosts?: string[] };
 }
 
 export interface LibraryPaths {

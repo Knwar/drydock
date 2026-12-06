@@ -15,7 +15,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
+import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChangeProgress, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
 import { newId } from './files.js';
 import { attempt, behind, conflicts, defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
 import type { Home } from './home.js';
@@ -194,7 +194,7 @@ export class Changes {
     if (live) return live;
     const ws = this.d.scopes().workspaceOf(scope);
     const id = newId();
-    return this.d.store.write('changesets', id, { scope, ...(ws ? { workspace: `workspaces/${ws}` } : {}), status: 'open', version: 0, ...(worker ? { worker } : {}), held: [], items: [], versions: [], comments: [] }, null, { kind: 'daemon' });
+    return this.d.store.write('changesets', id, { scope, ...(ws ? { workspace: `workspaces/${ws}` } : {}), status: 'open', version: 0, ...(worker ? { worker } : {}), held: [], items: [], versions: [], comments: [], openedAt: new Date().toISOString() }, null, { kind: 'daemon' });
   }
 
   private save(cs: Entity, patch: Record<string, unknown>): Entity {
@@ -526,14 +526,70 @@ export class Changes {
 
   info(id: string) {
     const cs = this.sync(this.get(id));
+    const versions = (cs.props.versions as Version[]) ?? [];
+    // a pull request you started has no agent; a card's: its worker, a run on it now, and since when it has been worked on
+    const sessions = cs.props.pr ? [] : this.d.store.index.query('sessions', { scope: String(cs.props.scope) }, 500);
+    const live = sessions.filter((x) => ['starting', 'running', 'waiting'].includes(String(x.props.status))).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const first = sessions.map((x) => String(x.props.startedAt ?? '')).filter(Boolean).sort()[0];
     return {
       changeset: cs,
       items: (cs.props.items as ChangeItem[]) ?? [],
-      versions: (cs.props.versions as Version[]) ?? [],
+      versions,
       comments: (cs.props.comments as Comment[]) ?? [],
       title: this.titleOf(cs),
       worktree: cs.props.pr ? ((cs.props.repo as string | undefined) ?? null) : this.worktree(cs),
+      worker: cs.props.worker ? this.name(String(cs.props.worker)) : null,
+      run: live?.id ?? null,
+      since: typeof cs.props.openedAt === 'string' ? cs.props.openedAt : (first ?? versions[0]?.at ?? null),
     };
+  }
+
+  /**
+   * What the agent has in the card's worktree and has not submitted: the commits
+   * since the last version (or since the branch started) and every file changed,
+   * committed or not, with its diff. Read-only; it can still change.
+   */
+  progress(id: string): ChangeProgress {
+    const cs = this.get(id);
+    const none: ChangeProgress = { worktree: null, gone: false, from: null, fromCommit: null, commits: [], files: [], uncommitted: false, truncated: false };
+    if (cs.props.pr || !cs.props.repo) return none;
+    const dir = this.worktree(cs);
+    if (!dir) return { ...none, gone: true };
+    const last = ((cs.props.versions as Version[]) ?? []).at(-1);
+    const from = last?.commit ?? (cs.props.base ? String(cs.props.base) : null);
+    if (!from) return { ...none, worktree: dir };
+    const out: ChangeProgress = { ...none, worktree: dir, from: last?.commit ? `v${last.version}` : 'base', fromCommit: from };
+    const SEP = '\x1f';
+    out.commits = attempt(dir, ['log', `${from}..HEAD`, '-n', '100', `--format=%H${SEP}%s${SEP}%an${SEP}%aI`]).out.split('\n').filter(Boolean).map((l) => {
+      const [sha, subject, author, at] = l.split(SEP);
+      return { sha, subject, author, at };
+    });
+    const dirty = attempt(dir, ['status', '--porcelain']).out.trim();
+    out.uncommitted = dirty.length > 0;
+    // what is committed on the branch since `from`, to tell committed files from ones only in the working tree
+    const committed = new Set(attempt(dir, ['diff', '--name-only', `${from}..HEAD`]).out.split('\n').filter(Boolean));
+    // the working tree against `from`: commits and edits not committed yet, together
+    const status = new Map(attempt(dir, ['diff', '--no-renames', '--name-status', from]).out.split('\n').filter(Boolean).map((l) => {
+      const [st, path] = l.split('\t');
+      return [path, st[0]];
+    }));
+    const counts = attempt(dir, ['diff', '--no-renames', '--numstat', from]).out.split('\n').filter(Boolean).map((l) => l.split('\t'));
+    const untracked = attempt(dir, ['ls-files', '--others', '--exclude-standard']).out.split('\n').filter(Boolean);
+    const MAX = 1 << 20;
+    let size = 0;
+    const add = (path: string, st: string, a: number | null, d: number | null, diff: string, isCommitted: boolean) => {
+      if (out.files.length >= 300) return void (out.truncated = true);
+      const keep = size + diff.length > MAX ? '' : diff;
+      if (!keep && diff) out.truncated = true;
+      size += keep.length;
+      out.files.push({ path, status: st, additions: a, deletions: d, diff: keep, committed: isCommitted });
+    };
+    for (const [a, d, path] of counts) add(path, status.get(path) ?? 'M', a === '-' ? null : Number(a), d === '-' ? null : Number(d), attempt(dir, ['diff', '--no-color', from, '--', path]).out, committed.has(path));
+    for (const path of untracked) {
+      const r = attempt(dir, ['diff', '--no-color', '--no-index', '--', '/dev/null', path]);
+      add(path, 'A', r.out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).length, 0, r.out, false);
+    }
+    return out;
   }
 
   diff(id: string, path: string, since: 'base' | 'comment'): { kind: string; diff: string | null; before: string | null; after: string | null } {

@@ -1,0 +1,26 @@
+{
+  "access": "owner",
+  "description": "The hostnames Drydock may be reached at through a tunnel you run (none by default: loopback only).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "hosts": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "hosts"
+    ],
+    "additionalProperties": false
+  }
+}

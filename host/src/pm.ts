@@ -101,7 +101,7 @@ const LIVE = ['starting', 'running', 'waiting'];
 const NUDGE_MAX = 3;
 
 /** A transcript step in words: what a run is doing now. */
-function stepOf(e: { kind: string; text?: string } | undefined): string | null {
+export function stepOf(e: { kind: string; text?: string } | undefined): string | null {
   if (!e) return null;
   if (e.kind === 'thought') return 'Thinking';
   if (e.kind === 'text') return 'Writing its answer';

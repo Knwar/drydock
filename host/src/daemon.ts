@@ -12,6 +12,8 @@ import { AgentSignIn } from './agent-signin.js';
 import { DEFAULT_DOMAINS } from './egress.js';
 import type { SandboxStatus } from '@drydock/sdk';
 import { Auth } from './auth.js';
+import { Live } from './live.js';
+import { Remote } from './remote.js';
 import { CliScanner } from './clis.js';
 import { Dispatcher } from './dispatcher.js';
 import { ExtensionHost } from './ext-host.js';
@@ -219,7 +221,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       return sandbox.status();
     },
   };
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();

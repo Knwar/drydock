@@ -1,0 +1,62 @@
+{
+  "access": "owner",
+  "description": "The live updates sent since a cursor (from home.summary, subscribe, or a WebSocket message), from a short buffer. reset: the cursor is from before the buffer or before Drydock restarted: read home.summary again.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": "string",
+        "maxLength": 100
+      }
+    },
+    "required": [
+      "cursor"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": "string"
+      },
+      "reset": {
+        "type": "boolean"
+      },
+      "events": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "cursor": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string"
+            },
+            "params": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "required": [
+            "cursor",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "cursor",
+      "reset",
+      "events"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "access": "owner",
+  "description": "Start pairing a device: a one-time code (five minutes, used once) and the link to show as a QR code for each remote hostname. A new code replaces the last.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "code": {
+        "type": "string"
+      },
+      "expiresAt": {
+        "type": "string"
+      },
+      "links": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "code",
+      "expiresAt",
+      "links"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "access": "owner",
+  "description": "Let Drydock be reached at a hostname, through a tunnel that ends HTTPS (Tailscale serve, Cloudflare Tunnel, a reverse proxy). Only paired devices can use it.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "host": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 253,
+        "pattern": "^(?=.*[a-z])(?!.*\\.localhost$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+      }
+    },
+    "required": [
+      "host"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "hosts": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "hosts"
+    ],
+    "additionalProperties": false
+  }
+}

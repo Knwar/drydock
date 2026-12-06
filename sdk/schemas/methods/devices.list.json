@@ -1,0 +1,48 @@
+{
+  "access": "owner",
+  "description": "The paired devices: name, when paired, when last seen and from where.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pairedAt": {
+          "type": "string"
+        },
+        "lastSeen": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastAddress": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "pairedAt",
+        "lastSeen",
+        "lastAddress"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

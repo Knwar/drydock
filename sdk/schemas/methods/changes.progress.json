@@ -1,0 +1,129 @@
+{
+  "access": "granted",
+  "description": "What a card’s agent has in its worktree and has not submitted: commits since the last version (or since its branch started) and the files changed, committed or not, with their diffs. Read-only, and it can still change. Needs read access to changesets.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "worktree": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "gone": {
+        "type": "boolean"
+      },
+      "from": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "fromCommit": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "commits": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "sha": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sha",
+            "subject",
+            "author",
+            "at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "additions": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "deletions": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "diff": {
+              "type": "string"
+            },
+            "committed": {
+              "type": "boolean",
+              "description": "false: only in the working tree, not committed yet"
+            }
+          },
+          "required": [
+            "path",
+            "status",
+            "additions",
+            "deletions",
+            "diff",
+            "committed"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "uncommitted": {
+        "type": "boolean"
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "worktree",
+      "gone",
+      "from",
+      "fromCommit",
+      "commits",
+      "files",
+      "uncommitted",
+      "truncated"
+    ],
+    "additionalProperties": false
+  }
+}

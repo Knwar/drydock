@@ -60,7 +60,8 @@ Each phase is built, checked in the user's running Drydock, and committed before
 ### R7. Code (built)
 - [x] One page: an explorer (Changes: work in progress and in review, those for you first; Files; More: your folder, branches with starting a pull request, history) and tabs for what is open: a change's review (its files, diffs, checks, Approve, Request changes, Turn down), a file, the branches, the history. Where work lands and the checks are settings now (Workspace settings)
 - [x] Files folds into it; its address opens the file in Code
-- Verify: reviewing a card's diff and approving it from Code
+- [x] As in an IDE (6 Dec 2026): the side panel's three views (Explorer, Search, Source control with a count), the tree by keyboard with git's letters, Go to file (Cmd/Ctrl+P), Search in files (Cmd/Ctrl+Shift+F), tabs with a preview, a file at a line and its changes, your folder's git (stage, commit, branches, pull, push, history, a commit's files), and a change that says what it is, who is on it and what happens next, with the agent's unsubmitted work shown read-only and only the actions that do something (`docs/git-plan.md`, Step 4b)
+- Verify: reviewing a card's diff and approving it from Code; Go to file, Search, the tree's keys, staging and committing in a browser
 
 ### R8. Docs, Team, Settings (built)
 - [x] Docs: the Brief and the tech specs in one list, each with where it stands, the one picked beside it (read, approve, send back); the Brief's old address and Tech spec's tab open here. Other packages' documents come with R9

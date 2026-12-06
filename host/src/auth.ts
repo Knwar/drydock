@@ -14,6 +14,11 @@
 //            …), by a token made when the user adds it. Connection tokens
 //            survive restarts: only their SHA-256 is kept, in
 //            <home>/connections.json.
+// - device:  a phone (or another client) the user paired (remote.ts), by a
+//            token it was given once; only its SHA-256 is kept, in
+//            <home>/devices.json. It may call a fixed list of methods only
+//            (api.ts DEVICE_METHODS), and it is the only caller a request that
+//            arrives under a remote hostname can be (no cookie, no local token).
 // - none:    everything else.
 //
 // user and local are the owner: they may do anything. A package or an agent
@@ -28,8 +33,11 @@ import type { Access, Grant } from '@drydock/sdk';
 export type { Access, Grant };
 
 export type Principal =
-  | { kind: 'user' }
+  /** `device`: the user, through a paired device (set by dispatch, for a device's allowed calls) */
+  | { kind: 'user'; device?: string }
   | { kind: 'local' }
+  /** a paired device, by its id */
+  | { kind: 'device'; id: string }
   /** `user`: the user's own app acting for one of the package's views (the user is there, clicking) */
   | { kind: 'package'; id: string; grant: Grant; user?: true }
   | { kind: 'agent'; id: string; grant: Grant }
@@ -66,12 +74,28 @@ export interface Connection {
 
 export const CONNECTION_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
+/** A paired device (a phone). */
+export interface Device {
+  id: string;
+  name: string;
+  pairedAt: string;
+  lastSeen: string | null;
+  lastAddress: string | null;
+  /** sha-256 of its token; the token itself is never stored */
+  hash: string;
+}
+
+/** What a device may hear about as it changes (entity.changed carries ids only): what Home is drawn from. */
+export const DEVICE_COLLECTIONS = new Set(['workspaces', 'posts', 'sessions', 'changesets', 'cards', 'specs', 'plans', 'phases', 'assignments', 'agent_profiles', 'agent_proposals']);
+
 export class Auth {
   readonly localToken: string;
   readonly sessionKey: string;
   private scoped = new Map<string, { who: Scoped; expiresAt: number | null }>();
   private connectionsFile: string;
   private connections: Connection[];
+  private devicesFile: string;
+  private devices: Device[];
 
   /** `home` is the daemon's home (~/.drydock). DRYDOCK_TOKEN overrides the local token (tests). */
   constructor(home: string, env: NodeJS.ProcessEnv = process.env) {
@@ -83,6 +107,56 @@ export class Auth {
     } catch {
       this.connections = [];
     }
+    this.devicesFile = join(home, 'devices.json');
+    try {
+      this.devices = JSON.parse(readFileSync(this.devicesFile, 'utf8'));
+    } catch {
+      this.devices = [];
+    }
+  }
+
+  private saveDevices(): void {
+    mkdirSync(join(this.devicesFile, '..'), { recursive: true });
+    writeFileSync(this.devicesFile, JSON.stringify(this.devices, null, 2) + '\n', { mode: 0o600 });
+    chmodSync(this.devicesFile, 0o600);
+  }
+
+  listDevices(): Omit<Device, 'hash'>[] {
+    return this.devices.map(({ hash: _, ...d }) => d);
+  }
+
+  /** Pair a device; returns its token, which is shown once and never stored. */
+  addDevice(name: string, now = new Date()): { id: string; token: string } {
+    const id = `d${randomBytes(6).toString('hex')}`;
+    const token = `dev_${randomBytes(32).toString('base64url')}`;
+    this.devices = [...this.devices, { id, name, pairedAt: now.toISOString(), lastSeen: null, lastAddress: null, hash: sha(token) }];
+    this.saveDevices();
+    return { id, token };
+  }
+
+  removeDevice(id: string): boolean {
+    const before = this.devices.length;
+    this.devices = this.devices.filter((d) => d.id !== id);
+    if (this.devices.length === before) return false;
+    this.saveDevices();
+    return true;
+  }
+
+  renameDevice(id: string, name: string): boolean {
+    const d = this.devices.find((x) => x.id === id);
+    if (!d) return false;
+    d.name = name;
+    this.saveDevices();
+    return true;
+  }
+
+  /** A device was heard from: kept to the minute, so its file is not written on every call. */
+  seen(id: string, address: string | null, now = new Date()): void {
+    const d = this.devices.find((x) => x.id === id);
+    if (!d || (d.lastAddress === address && d.lastSeen && now.getTime() - Date.parse(d.lastSeen) < 60_000)) return;
+    d.lastSeen = now.toISOString();
+    d.lastAddress = address;
+    this.saveDevices();
   }
 
   private saveConnections(): void {
@@ -123,9 +197,20 @@ export class Auth {
     this.scoped.delete(token);
   }
 
-  /** The caller behind these request headers (HTTP or a WebSocket handshake). */
-  resolve(headers: { authorization?: string; cookie?: string }, now = Date.now()): Principal {
+  /**
+   * The caller behind these request headers (HTTP or a WebSocket handshake).
+   * `remote`: it came under a remote hostname, through a tunnel: a device's
+   * token is the only thing that counts (no cookie, no local, package, agent or
+   * connection token).
+   */
+  resolve(headers: { authorization?: string; cookie?: string }, now = Date.now(), remote = false): Principal {
     const bearer = /^Bearer\s+(\S+)$/i.exec(headers.authorization ?? '')?.[1];
+    if (bearer?.startsWith('dev_')) {
+      const h = sha(bearer);
+      const d = this.devices.find((x) => same(x.hash, h));
+      return d ? { kind: 'device', id: d.id } : { kind: 'none' };
+    }
+    if (remote) return { kind: 'none' };
     if (bearer) {
       const s = this.scoped.get(bearer);
       if (s) {
@@ -175,23 +260,24 @@ export function allowed(access: Access, p: Principal): boolean {
 export function canRead(p: Principal, collection: string): boolean {
   if (isOwner(p)) return true;
   if (p.kind === 'none') return false;
+  if (p.kind === 'device') return DEVICE_COLLECTIONS.has(collection);
   // whoever may write a collection may read it
   return listed(p.grant.collections.read, collection) || listed(p.grant.collections.write, collection);
 }
 
 export function canWrite(p: Principal, collection: string): boolean {
   if (isOwner(p)) return true;
-  return p.kind !== 'none' && listed(p.grant.collections.write, collection);
+  return (p.kind === 'package' || p.kind === 'agent') && listed(p.grant.collections.write, collection);
 }
 
 export function canCallTool(p: Principal, tool: string): boolean {
   if (isOwner(p)) return true;
-  return p.kind !== 'none' && listed(p.grant.tools, tool);
+  return (p.kind === 'package' || p.kind === 'agent') && listed(p.grant.tools, tool);
 }
 
 export function canSpawnAgents(p: Principal): boolean {
   if (isOwner(p)) return true;
-  return p.kind !== 'none' && p.grant.spawnAgents;
+  return (p.kind === 'package' || p.kind === 'agent') && p.grant.spawnAgents;
 }
 
 /** Only a package or agent whose grant names the secret may read it: not the owner, and never through '*'. */

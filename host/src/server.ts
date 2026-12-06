@@ -4,16 +4,22 @@
 // workspace's preview instead (previews.ts), and never reach the API. Every request passes the request gate, then the caller is
 // resolved from its token or session cookie, then the method's access level
 // and the caller's grant decide. Every call is written to the audit log.
+//
+// Under a remote hostname (remote.ts: a tunnel the user runs), the daemon is
+// reached by paired devices only: there is no session handshake, no web app,
+// no package files and no preview; /rpc and /ws take a device's token and
+// nothing else (the one call without one is devices.pair); /ping and /pair
+// answer with nothing but that this is Drydock.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, normalize, sep } from 'node:path';
-import { ErrorCode, RpcRequest, type EntityChanged } from '@drydock/sdk';
+import { ErrorCode, HOST_API_VERSION, RpcRequest, type EntityChanged } from '@drydock/sdk';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { dispatch, Fault, principalKey, type Services } from './api.js';
 import { canRead, type Auth, type Principal } from './auth.js';
 import { grantOf } from './packages.js';
-import { checkRequest, gatePolicy, type GatePolicy } from './request-gate.js';
+import { checkRequest, gatePolicy, isRemote, PROXY_HEADERS, type GatePolicy } from './request-gate.js';
 
 const MAX_BODY = 10 * 1024 * 1024;
 
@@ -25,13 +31,15 @@ const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.j
 /** Pages may load and talk to this origin only. */
 const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
-const who = (p: Principal) => (p.kind === 'package' || p.kind === 'agent' ? `${p.kind}:${p.id}` : p.kind);
+const who = (p: Principal) => (p.kind === 'package' || p.kind === 'agent' || p.kind === 'device' ? `${p.kind}:${p.id}` : p.kind);
 
 export class ApiServer {
   private http: Server;
   private wss = new WebSocketServer({ noServer: true });
-  private policy: GatePolicy = gatePolicy(0);
+  private port = 0;
   private subs = new Map<WebSocket, { p: Principal; collections: Set<string> | null }>();
+  /** every open socket and who it is */
+  private sockets = new Map<WebSocket, Principal>();
 
   constructor(
     private auth: Auth,
@@ -49,7 +57,7 @@ export class ApiServer {
         socket.end(`HTTP/1.1 ${why ? 403 : 404} ${why ?? 'Not Found'}\r\n\r\n`);
         return;
       }
-      const p = this.auth.resolve({ authorization: req.headers.authorization, cookie: req.headers.cookie });
+      const p = this.caller(req);
       if (p.kind === 'none') {
         socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
         return;
@@ -57,26 +65,53 @@ export class ApiServer {
       this.wss.handleUpgrade(req, socket, head, (ws) => this.socket(ws, p));
     });
     services.store.onChange((c) => this.notify(c));
-    services.agents.onUpdate((session) => {
-      for (const [ws, sub] of this.subs) if (canRead(sub.p, 'sessions')) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'agent.update', params: { session } }));
-    });
+    services.agents.onUpdate((session) => this.broadcast('agent.update', { session }, (sub) => canRead(sub.p, 'sessions')));
     // a tool call's progress: to the one who made it, and to the user's app
     services.ext.onProgress = (progress) => {
       const owner = services.ext.callOf(progress.call)?.owner;
       for (const [ws, sub] of this.subs) if (principalKey(sub.p) === owner || sub.p.kind === 'user' || sub.p.kind === 'local') ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'tool.progress', params: progress }));
     };
-    services.store.onLibrary(() => {
-      for (const ws of this.subs.keys()) ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'library.changed', params: {} }));
-    });
+    services.store.onLibrary(() => this.broadcast('library.changed', {}, () => true));
+    // an unpaired device's connections close at once
+    services.remote.onRevoke = (device) => {
+      for (const [ws, p] of this.sockets) {
+        if (p.kind !== 'device' || p.id !== device) continue;
+        this.subs.delete(ws);
+        this.sockets.delete(ws);
+        ws.close(4001, 'unpaired');
+      }
+    };
+  }
+
+  /** The gate's policy now: loopback, and the remote hostnames as they are set. */
+  private get policy(): GatePolicy {
+    return gatePolicy(this.port, this.webPort, this.services.remote.hosts());
+  }
+
+  /** Who is calling: under a remote hostname, a paired device or nobody. A device is marked seen. */
+  private caller(req: IncomingMessage): Principal {
+    const remote = isRemote(req.headers.host, this.policy);
+    const p = this.auth.resolve({ authorization: req.headers.authorization, cookie: req.headers.cookie }, Date.now(), remote);
+    if (p.kind === 'device') {
+      const fwd = req.headers['x-forwarded-for'];
+      this.auth.seen(p.id, remote ? (String(Array.isArray(fwd) ? fwd[0] : (fwd ?? '')).split(',')[0].trim() || 'through the tunnel') : 'this computer');
+    }
+    return p;
+  }
+
+  /** A notification to the subscribers `to` picks, numbered and kept for events.since. */
+  private broadcast(method: string, params: Record<string, unknown>, to: (sub: { p: Principal; collections: Set<string> | null }) => boolean): void {
+    const cursor = this.services.live.add(method, params);
+    const msg = JSON.stringify({ jsonrpc: '2.0', method, params: { ...params, cursor } });
+    for (const [ws, sub] of this.subs) if (to(sub)) ws.send(msg);
   }
 
   listen(port: number): Promise<number> {
     return new Promise((resolve, reject) => {
       this.http.once('error', reject);
       this.http.listen(port, '127.0.0.1', () => {
-        const actual = (this.http.address() as AddressInfo).port;
-        this.policy = gatePolicy(actual, this.webPort);
-        resolve(actual);
+        this.port = (this.http.address() as AddressInfo).port;
+        resolve(this.port);
       });
     });
   }
@@ -89,7 +124,7 @@ export class ApiServer {
   private gate(req: IncomingMessage, upgrade = false): string | null {
     const h = req.headers;
     return checkRequest(
-      { method: req.method ?? 'GET', host: h.host, origin: h.origin, secFetchSite: h['sec-fetch-site'] as string | undefined, secFetchMode: h['sec-fetch-mode'] as string | undefined, contentType: h['content-type'], hasBody: Number(h['content-length'] ?? 0) > 0 || Boolean(h['transfer-encoding']), upgrade, path: (req.url ?? '/').split('?')[0], secFetchDest: h['sec-fetch-dest'] as string | undefined },
+      { method: req.method ?? 'GET', host: h.host, origin: h.origin, secFetchSite: h['sec-fetch-site'] as string | undefined, secFetchMode: h['sec-fetch-mode'] as string | undefined, contentType: h['content-type'], hasBody: Number(h['content-length'] ?? 0) > 0 || Boolean(h['transfer-encoding']), upgrade, path: (req.url ?? '/').split('?')[0], secFetchDest: h['sec-fetch-dest'] as string | undefined, forwardedProto: h['x-forwarded-proto'] as string | undefined, proxied: PROXY_HEADERS.some((x) => h[x] !== undefined) },
       this.policy,
     );
   }
@@ -111,6 +146,8 @@ export class ApiServer {
     if (!parsed.success) return { jsonrpc: '2.0', id: null, error: { code: ErrorCode.InvalidRequest, message: 'not a JSON-RPC 2.0 request' } };
     const req = parsed.data;
     try {
+      // without a token, only pairing (on loopback, too: devices.pair is the one public method)
+      if (p.kind === 'none' && req.method !== 'devices.pair') throw new Fault(ErrorCode.Unauthorized, 'a token is required');
       const result = await dispatch(req, p, this.services);
       this.audit(p, req.method, req.params, null);
       return req.id === undefined ? null : { jsonrpc: '2.0', id: req.id, result };
@@ -136,6 +173,17 @@ export class ApiServer {
     const why = this.gate(req);
     if (why) return send(403, { error: why });
     const path = new URL(req.url ?? '/', 'http://x').pathname;
+
+    // who is there, for a client deciding whether this is Drydock (nothing else)
+    if (path === '/ping' && req.method === 'GET') return send(200, { app: 'drydock', hostApi: HOST_API_VERSION });
+    // under a remote hostname: the API, for devices; a pairing link opened in a browser says what it is for
+    if (isRemote(req.headers.host, this.policy)) {
+      if (path === '/pair' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end('This is a Drydock pairing link. Scan it with the app you are pairing on your phone.\n');
+        return;
+      }
+      if (path !== '/rpc') return send(404, { error: 'not found' });
+    }
 
     // the web app's handshake: a same-origin page gets the session cookie
     if (path === '/session' && req.method === 'GET') {
@@ -166,7 +214,7 @@ export class ApiServer {
     } catch {
       return send(400, { jsonrpc: '2.0', id: null, error: { code: ErrorCode.ParseError, message: 'body is not JSON' } });
     }
-    const p = this.asPackage(this.auth.resolve({ authorization: req.headers.authorization, cookie: req.headers.cookie }), req.headers['x-drydock-package']);
+    const p = this.asPackage(this.caller(req), req.headers['x-drydock-package']);
     if (!p) return send(403, { jsonrpc: '2.0', id: null, error: { code: ErrorCode.Forbidden, message: 'no such started package to act as' } });
     const out = await this.rpc(raw, p);
     if (!out) {
@@ -230,6 +278,7 @@ export class ApiServer {
   }
 
   private socket(ws: WebSocket, p: Principal): void {
+    this.sockets.set(ws, p);
     ws.on('message', async (data) => {
       let raw: unknown;
       try {
@@ -242,20 +291,19 @@ export class ApiServer {
       if (req?.method === 'subscribe') {
         this.subs.set(ws, { p, collections: req.params?.collections ? new Set(req.params.collections) : null });
         this.audit(p, 'subscribe', req.params, null);
-        ws.send(JSON.stringify({ jsonrpc: '2.0', id: req.id ?? null, result: { ok: true } }));
+        ws.send(JSON.stringify({ jsonrpc: '2.0', id: req.id ?? null, result: { ok: true, cursor: this.services.live.cursor() } }));
         return;
       }
       const out = await this.rpc(raw, p);
       if (out) ws.send(JSON.stringify(out));
     });
-    ws.on('close', () => this.subs.delete(ws));
+    ws.on('close', () => {
+      this.subs.delete(ws);
+      this.sockets.delete(ws);
+    });
   }
 
   private notify(c: EntityChanged): void {
-    for (const [ws, sub] of this.subs) {
-      if (sub.collections && !sub.collections.has(c.collection)) continue;
-      if (!canRead(sub.p, c.collection)) continue;
-      ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'entity.changed', params: c }));
-    }
+    this.broadcast('entity.changed', c, (sub) => (!sub.collections || sub.collections.has(c.collection)) && canRead(sub.p, c.collection));
   }
 }

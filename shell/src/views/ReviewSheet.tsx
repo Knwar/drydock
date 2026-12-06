@@ -1,19 +1,37 @@
 // The review sheet: what a card, or a phase of cards, changed, held until the
-// user approves. Changes are grouped by card; each gets the preview its kind
-// needs (a code diff, a note with tracked changes, a record before and after,
-// an image); a comment goes back to the card's worker (the lead is told), and
-// the next version can show only what changed since. Keyboard: J and K move,
-// C comments, A approves.
-import type { ChangeItem, ChecksRun } from '@drydock/sdk';
+// user approves. It says first what it is: the card or spec it is for, the
+// agent on it (and its run, when one is live), its branch and where it lands,
+// and what happens next. Changes are grouped by card; each gets the preview its
+// kind needs (a code diff, a note with tracked changes, a record before and
+// after, an image); what the agent has in its worktree and has not submitted is
+// shown apart, read-only. A comment goes back to the card's worker (the lead is
+// told), and the next version can show only what changed since. Approve,
+// request changes and turn down show only when there is a version to decide
+// on. Keyboard: J and K move, C comments, A approves.
+import type { ChangeItem, ChangeProgress, ChecksRun } from '@drydock/sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
 import { View } from '../components/Catalog';
-import { inSlot, useUi } from '../lib/ui';
+import { DiffText } from '../components/DiffText';
+import { nextStep } from '../lib/code';
+import { href } from '../lib/router';
+import { inSlot, useUi, type Ui } from '../lib/ui';
+import { ago } from '../lib/when';
 import { CopyButton, editorLink } from './WorkspaceCode';
 
 const STATUS: Record<string, [string, string]> = { open: ['', 'open'], checking: ['', 'being checked'], in_review: ['', 'with the reviewer'], changes_requested: ['a', 'changes asked'], ready: ['a', 'waiting for you'], applied: ['g', 'landed'], rejected: ['', 'turned down'], reverted: ['', 'undone'] };
 
-/** A change set as a pull request: what it is, where it goes, its checks, how it stands against its target, its versions. */
+/** The page a scope (cards/<id>, specs/<id>) opens on: a package page whose conversation is that scope, else the record itself. */
+function scopePage(ui: Ui | undefined, scope: string): { href: string; kind: string } | null {
+  const i = scope.indexOf('/');
+  if (i < 1) return null;
+  const [collection, id] = [scope.slice(0, i), scope.slice(i + 1)];
+  const page = inSlot(ui, 'shell.pages').find((p) => p.chat === `${collection}/{{params.0}}`);
+  if (page) return { href: href('p', page.package, page.id, id), kind: (page.label ?? collection).toLowerCase() };
+  return { href: href('c', collection, id), kind: collection === 'cards' ? 'card' : collection.replace(/s$/, '') };
+}
+
+/** A change set: what it is for, who works on it, where it goes, what happens next; its checks, how it stands against its target, its versions. */
 function PrHead({ s }: { s: Info }) {
   const ui = useUi();
   const p = s.changeset.props;
@@ -23,23 +41,37 @@ function PrHead({ s }: { s: Info }) {
   // a card's work is in its own worktree; a pull request you started is your branch, in your folder
   const where = s.worktree;
   const note = guidance(s);
+  const target = String(p.target ?? fresh?.target ?? '');
+  const forPage = p.pr ? null : scopePage(ui.data, String(p.scope));
+  const version = Number(p.version);
   return (
     <div className="pr-set">
       <div className="row">
         <span className={`pill ${st[0]}`}>{st[1]}</span>
         <h2 className="pr-title">{s.title}</h2>
-        <span className="muted" style={{ fontSize: 12 }}>v{String(p.version)}{p.pr ? ' · pull request' : ''}</span>
+        <span className="muted" style={{ fontSize: 12 }}>{version ? `v${version}` : 'nothing submitted yet'}{p.pr ? ' · pull request' : ''}</span>
+      </div>
+      <div className="pr-about">
+        {p.pr ? <span>A pull request you started from your branch.</span> : (
+          <span>
+            The work on {forPage ? <>the {forPage.kind} <a href={forPage.href}>{s.title}</a></> : s.title}
+            {s.worker ? <>, by <b>{s.worker}</b></> : ''}
+            {s.run ? <> · <a href={href('agents', s.run)}>working now: watch the run</a></> : s.worker ? ' · not running now' : ''}
+            {s.since ? <span className="muted"> · since {ago(s.since)} ago</span> : ''}
+          </span>
+        )}
+        <span className="pr-next">{nextStep({ status: String(p.status), version, pr: !!p.pr, worker: s.worker, live: !!s.run, target: target || 'its target' })}</span>
       </div>
       {p.branch ? (
         <div className="row muted" style={{ fontSize: 13 }}>
-          <span className="mono">{String(p.branch)}</span> → <span className="mono">{String(p.target ?? fresh?.target ?? '')}</span>
+          <span>On <span className="mono">{String(p.branch)}</span>, landing on <span className="mono">{target}</span></span>
           {fresh && (fresh.conflicts.length ? <span className="pill r">conflicts in {fresh.conflicts.join(', ')}</span> : fresh.behind ? <span className="pill">{fresh.behind} behind</span> : <span className="pill g">up to date</span>)}
           <span style={{ flex: 1 }} />
           {where && editorLink(where) && <a className="btn quiet" href={editorLink(where)!}>Open in editor</a>}
           <CopyButton text={`git switch ${p.branch}`} label="Copy checkout" />
         </div>
       ) : null}
-      {p.summary ? <div className="pr-desc">{String(p.summary)}</div> : null}
+      {p.summary && version > 0 ? <div className="pr-desc"><div className="pr-label">{p.pr ? 'Description' : 'What changed and why'}</div>{String(p.summary)}</div> : null}
       {note && <div className={`pr-note${note.bad ? ' bad' : ''}`}>{note.text}</div>}
       {checks && checks.version === p.version && (
         <div className="pr-checks">
@@ -85,7 +117,8 @@ function guidance(s: Info): { text: string; bad: boolean } | null {
     if (st === 'changes_requested') return { bad: true, text: `It conflicts with ${target} in ${where}. Drydock sent it back to its agent to merge ${target} in and resolve them; it comes back to you when it is submitted again. If it is no longer wanted, turn it down.` };
     return { bad: true, text: `It conflicts with ${target} in ${where}, so it cannot land as it is. Request changes (its agent merges ${target} in and resolves them), or turn it down.` };
   }
-  if (unsubmitted) return { bad: false, text: 'Nothing submitted yet: an agent works on this card on its own branch, and what it changes shows here when it submits. Nothing to do until then.' };
+  if (unsubmitted) return null;
+  if (!s.items.length && p.pr) return { bad: false, text: `Its branch has nothing ${target} does not already have, so there is nothing to land. Commit to ${p.branch} and the next version shows here, or turn it down.` };
   if (!s.items.length) return { bad: false, text: 'This version changes nothing: it was submitted with no files, notes or records. Request changes to ask for the work, or turn it down.' };
   return null;
 }
@@ -125,14 +158,8 @@ function Preview({ id, item, since }: { id: string; item: ChangeItem; since: boo
   if (item.kind === 'media') return img ? <img className="rv-img" src={img} alt={item.path} /> : <div className="muted">Loading…</div>;
   if (!d) return <div className="muted">Loading…</div>;
   if (d.diff !== null) {
-    if (!d.diff.trim()) return <div className="muted">{since ? 'Nothing changed in this file since your comment.' : 'No changes.'}</div>;
-    return (
-      <pre className="rv-diff mono">
-        {d.diff.split('\n').filter((l) => !/^(diff --git|index |--- |\+\+\+ )/.test(l)).map((l, i) => (
-          <div key={i} className={l.startsWith('+') ? 'rv-add' : l.startsWith('-') ? 'rv-del' : l.startsWith('@@') ? 'rv-hunk' : undefined}>{l || ' '}</div>
-        ))}
-      </pre>
-    );
+    if (!d.diff.trim()) return <div className="muted">{since ? 'Nothing changed in this file since your comment.' : 'No change to its text: only its mode changed, or it is a binary file.'}</div>;
+    return <DiffText diff={d.diff} />;
   }
   if (item.kind === 'note') {
     if (d.after === null) return <div className="rv-doc"><del>{d.before}</del></div>;
@@ -146,23 +173,55 @@ function Preview({ id, item, since }: { id: string; item: ChangeItem; since: boo
   );
 }
 
+const CLOSED = ['applied', 'rejected', 'reverted'];
+const live = (s: Info) => !s.changeset.props.pr && !CLOSED.includes(String(s.changeset.props.status));
+
+/** Why there is nothing in the worktree to show. */
+function nothingYet(s: Info, w: ChangeProgress): string {
+  const p = s.changeset.props;
+  const who = s.worker ?? 'Its agent';
+  if (w.gone) return 'Its worktree is gone (the work was closed or turned down), so there is nothing left to show.';
+  if (!w.worktree) return `${who} has not started on its own branch yet: nothing is there to show.`;
+  if (w.from === 'base') return `Nothing changed yet: its branch ${p.branch ?? ''} is still where it started from ${p.target ?? 'its target'}${w.fromCommit ? ` (${w.fromCommit.slice(0, 7)})` : ''}, and ${who} has not changed a file.`;
+  return '';
+}
+
 export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
   const sets = useQuery(() => Promise.all(ids.map((id) => api.call('changes.get', { id }))), [ids.join(',')], ['changesets']);
-  const [sel, setSel] = useState<{ set: string; path: string } | null>(null);
+  // what each card's agent has in its worktree and has not submitted (looked at again while a run works on it)
+  const progress = useQuery(() => Promise.all(ids.map((id) => api.call('changes.progress', { id }).catch(() => null))), [ids.join(',')], ['changesets']);
+  const [sel, setSel] = useState<{ set: string; path: string; wip?: boolean } | null>(null);
   const [since, setSince] = useState(false);
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [seen, setSeen] = useState<Set<string>>(new Set());
+  const [confirm, setConfirm] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  const wipOf = (id: string) => {
+    const s = sets.data?.find((x) => x.changeset.id === id);
+    return s && live(s) ? (progress.data?.[ids.indexOf(id)] ?? null) : null;
+  };
   const all = useMemo(() => (sets.data ?? []).flatMap((s) => s.items.map((it) => ({ set: s.changeset.id, it }))), [sets.data]);
-  const current = sel ?? (all[0] ? { set: all[0].set, path: all[0].it.path } : null);
+  const wipAll = useMemo(() => (sets.data ?? []).flatMap((s) => (wipOf(s.changeset.id)?.files ?? []).map((f) => ({ set: s.changeset.id, f }))), [sets.data, progress.data]);
+  const current = sel ?? (all[0] ? { set: all[0].set, path: all[0].it.path } : wipAll[0] ? { set: wipAll[0].set, path: wipAll[0].f.path, wip: true } : null);
   // with nothing to show, the (first) change set itself, so it can still be sent back with a comment
   const curSet = sets.data?.find((s) => s.changeset.id === current?.set) ?? (all.length ? undefined : sets.data?.[0]);
-  const curItem = curSet?.items.find((it) => it.path === current?.path);
+  const curItem = current?.wip ? undefined : curSet?.items.find((it) => it.path === current?.path);
+  const curWip = current?.wip ? wipOf(current.set)?.files.find((f) => f.path === current.path) : undefined;
   const status = new Set((sets.data ?? []).map((s) => String(s.changeset.props.status)));
   const ready = sets.data?.every((s) => s.changeset.props.status === 'ready');
-  const closed = sets.data?.every((s) => ['applied', 'rejected', 'reverted'].includes(String(s.changeset.props.status)));
+  const closed = sets.data?.every((s) => CLOSED.includes(String(s.changeset.props.status)));
+  // there is a version to decide on: only then approve, request changes and turn down
+  const decide = !!sets.data?.some((s) => Number(s.changeset.props.version) > 0 && !CLOSED.includes(String(s.changeset.props.status)));
+  const unsubmitted = !decide && !closed && !!sets.data?.length && sets.data.every((s) => !s.changeset.props.pr && Number(s.changeset.props.version) === 0);
+  const runs = (sets.data ?? []).map((s) => s.run).filter((r): r is string => !!r);
+
+  useEffect(() => {
+    if (!runs.length) return;
+    const t = setInterval(progress.reload, 8000);
+    return () => clearInterval(t);
+  }, [runs.join(',')]);
 
   useEffect(() => {
     if (current) setSeen((x) => new Set(x).add(`${current.set}:${current.path}`));
@@ -186,7 +245,8 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === 'TEXTAREA') return;
+      // only keys meant for the page: not typed in a field, the file tree or a dialog, nor taken by them already
+      if (!decide || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement)?.closest?.('input, textarea, select, [role="tree"], [role="dialog"], [contenteditable="true"]')) return;
       if (e.key === 'j') move(1);
       else if (e.key === 'k') move(-1);
       else if (e.key === 'c') (e.preventDefault(), box.current?.focus());
@@ -211,27 +271,52 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
       </div>
       <div className="rv-body">
         <nav className="rv-list" aria-label="Changes">
-          {sets.data.map((s: Info) => (
-            <div key={s.changeset.id}>
-              <div className="rv-grp"><span>{s.title}</span><span className="muted">v{String(s.changeset.props.version)}</span></div>
-              {s.items.map((it) => {
-                const key = `${s.changeset.id}:${it.path}`;
-                const on = current?.set === s.changeset.id && current.path === it.path;
-                return (
-                  <button key={key} className={`rv-it${on ? ' on' : ''}`} aria-current={on} onClick={() => setSel({ set: s.changeset.id, path: it.path })}>
-                    <span className="rv-dot" style={{ background: seen.has(key) ? 'var(--g-fg)' : 'transparent' }} />
-                    <span className="mono" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.path}</span>
-                    <span className="muted">{it.additions !== null ? `+${it.additions} −${it.deletions}` : it.op}</span>
-                  </button>
-                );
-              })}
-              {s.versions.at(-1) && <div className="muted rv-sum">{s.versions.at(-1)!.summary}</div>}
-            </div>
-          ))}
-          <div className="muted" style={{ fontSize: 12, margin: '12px 8px 0' }}>{seen.size} of {all.length} viewed</div>
+          {sets.data.map((s: Info) => {
+            const w = wipOf(s.changeset.id);
+            const v = Number(s.changeset.props.version);
+            return (
+              <div key={s.changeset.id}>
+                <div className="rv-grp"><span>{s.title}</span><span className="muted">{v ? `v${v}` : ''}</span></div>
+                {s.items.map((it) => {
+                  const key = `${s.changeset.id}:${it.path}`;
+                  const on = !current?.wip && current?.set === s.changeset.id && current.path === it.path;
+                  return (
+                    <button key={key} className={`rv-it${on ? ' on' : ''}`} aria-current={on} onClick={() => setSel({ set: s.changeset.id, path: it.path })}>
+                      <span className="rv-dot" style={{ background: seen.has(key) ? 'var(--g-fg)' : 'transparent' }} />
+                      <span className="mono" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.path}</span>
+                      <span className="muted">{it.additions !== null ? `+${it.additions} −${it.deletions}` : it.op}</span>
+                    </button>
+                  );
+                })}
+                {s.versions.at(-1) && <div className="muted rv-sum">{s.versions.at(-1)!.summary}</div>}
+                {w && w.files.length > 0 && (
+                  <>
+                    <div className="rv-grp rv-wip"><span>Not submitted yet{v ? ` (after v${v})` : ''}</span></div>
+                    {w.files.map((f) => {
+                      const on = !!current?.wip && current.set === s.changeset.id && current.path === f.path;
+                      return (
+                        <button key={`wip:${f.path}`} className={`rv-it${on ? ' on' : ''}`} aria-current={on} onClick={() => setSel({ set: s.changeset.id, path: f.path, wip: true })} title={f.committed ? 'Committed on its branch, not submitted' : 'Only in its worktree, not committed yet'}>
+                          <span className="rv-dot rv-dot-wip" />
+                          <span className="mono" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.path}</span>
+                          <span className="muted">{f.additions !== null ? `+${f.additions} −${f.deletions}` : f.status}</span>
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
+              </div>
+            );
+          })}
+          {all.length > 0 && <div className="muted" style={{ fontSize: 12, margin: '12px 8px 0' }}>{[...seen].filter((k) => all.some((x) => `${x.set}:${x.it.path}` === k)).length} of {all.length} viewed</div>}
         </nav>
         <div className="rv-view">
-          {curSet && curItem ? (
+          {curSet && curWip ? (
+            <>
+              <div className="pr-note">Not submitted yet: this can still change. {curWip.committed ? 'Committed on its branch' : 'Only in its worktree, not committed'}; {wipOf(curSet.changeset.id)?.from === 'base' ? 'shown against where its branch started' : `shown against ${wipOf(curSet.changeset.id)?.from}, the last version submitted`}.</div>
+              <div className="row"><span className="mono">{curWip.path}</span></div>
+              {curWip.diff.trim() ? <DiffText diff={curWip.diff} /> : <div className="muted">{progress.data && wipOf(curSet.changeset.id)?.truncated ? 'Too much changed to show this file’s diff here: open the worktree in your editor.' : 'No change to its text: only its mode changed, or it is a binary file.'}</div>}
+            </>
+          ) : curSet && curItem ? (
             <>
               <div className="row" style={{ justifyContent: 'space-between' }}>
                 <div className="row"><span className="pill">{curItem.kind}</span><span className="mono">{curItem.path}</span><span className="muted" style={{ fontSize: 12 }}>{curSet.title} · v{String(curSet.changeset.props.version)}</span></div>
@@ -239,13 +324,22 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
               </div>
               <Preview id={curSet.changeset.id} item={curItem} since={since} />
               {curSet.comments.map((c, i) => <div key={i} className="rv-comment"><b>You</b> <span className="muted">on v{c.version}{c.anchor ? ` · ${c.anchor}` : ''}</span><div>{c.text}</div></div>)}
-              <label htmlFor="rv-c" className="sr-only">Comment</label>
-              <textarea id="rv-c" ref={box} className="input" rows={2} placeholder={curSet.changeset.props.pr ? `Comment on ${curItem.path}: kept on the pull request` : `Comment on ${curItem.path}: it goes back to the worker, the lead is told`} value={comment} onChange={(e) => setComment(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical' }} />
+              {decide && (
+                <>
+                  <label htmlFor="rv-c" className="sr-only">Comment</label>
+                  <textarea id="rv-c" ref={box} className="input" rows={2} placeholder={curSet.changeset.props.pr ? `Comment on ${curItem.path}: kept on the pull request` : `Comment on ${curItem.path}: it goes back to the worker, the lead is told`} value={comment} onChange={(e) => setComment(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical' }} />
+                </>
+              )}
             </>
           ) : (
             <>
-              <div className="muted">{sets.data.some((s) => !s.changeset.props.pr && Number(s.changeset.props.version) === 0) ? 'Nothing submitted yet.' : 'Nothing in this version.'}</div>
-              {curSet && Number(curSet.changeset.props.version) > 0 && (
+              {sets.data.map((s) => {
+                const w = wipOf(s.changeset.id);
+                const why = Number(s.changeset.props.version) === 0 && !s.changeset.props.pr ? (w ? nothingYet(s, w) : progress.data ? '' : 'Looking at its worktree…') : '';
+                return why ? <div key={s.changeset.id} className="muted">{ids.length > 1 ? `${s.title}: ` : ''}{why}</div> : null;
+              })}
+              {!unsubmitted && <div className="muted">Nothing in this version.</div>}
+              {curSet && decide && Number(curSet.changeset.props.version) > 0 && (
                 <>
                   <label htmlFor="rv-c" className="sr-only">Comment</label>
                   <textarea id="rv-c" ref={box} className="input" rows={2} placeholder="What should it do? It goes back to the worker, the lead is told" value={comment} onChange={(e) => setComment(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical' }} />
@@ -255,13 +349,31 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
           )}
         </div>
       </div>
-      <div className="row rv-foot">
-        <span className="muted" style={{ fontSize: 12 }}><kbd>J</kbd> <kbd>K</kbd> move · <kbd>C</kbd> comment · <kbd>A</kbd> approve</span>
-        {error && <span className="error" style={{ margin: 0 }}>{error}</span>}
-        <button className="btn danger" disabled={busy || closed} onClick={() => act(() => api.call('changes.reject', { ids }))}>Turn down</button>
-        <button className="btn" disabled={busy || closed || !comment.trim() || !curSet} onClick={() => act(async () => { await api.call('changes.comment', { id: curSet!.changeset.id, text: comment.trim(), anchor: curItem?.path }); setComment(''); })}>{curSet?.changeset.props.pr ? 'Comment' : 'Request changes'}</button>
-        <button className="btn primary" disabled={busy || !ready} onClick={() => act(() => api.call('changes.approve', { ids }))}>{busy ? 'Applying…' : `Approve${ids.length > 1 ? ` all ${ids.length}` : ''}`}</button>
-      </div>
+      {decide ? (
+        <div className="row rv-foot">
+          <span className="muted" style={{ fontSize: 12 }}><kbd>J</kbd> <kbd>K</kbd> move · <kbd>C</kbd> comment{ready ? <> · <kbd>A</kbd> approve</> : ''}</span>
+          {error && <span className="error" style={{ margin: 0 }}>{error}</span>}
+          <button className="btn danger" disabled={busy} onClick={() => act(() => api.call('changes.reject', { ids }))}>Turn down</button>
+          <button className="btn" disabled={busy || !comment.trim() || !curSet} title={comment.trim() ? undefined : 'Write what should change first'} onClick={() => act(async () => { await api.call('changes.comment', { id: curSet!.changeset.id, text: comment.trim(), anchor: curItem?.path }); setComment(''); })}>{curSet?.changeset.props.pr ? 'Comment' : 'Request changes'}</button>
+          {ready && <button className="btn primary" disabled={busy} onClick={() => act(() => api.call('changes.approve', { ids }))}>{busy ? 'Applying…' : `Approve${ids.length > 1 ? ` all ${ids.length}` : ''}`}</button>}
+        </div>
+      ) : unsubmitted ? (
+        <div className="row rv-foot">
+          {error && <span className="error" style={{ margin: 0 }}>{error}</span>}
+          {confirm ? (
+            <>
+              <span className="rv-confirm">Turn this work down? Its worktree is removed with everything not submitted in it (its branch is kept for a week). {runs.length ? 'Stop the run first, or it goes on working without a worktree. ' : ''}This cannot be undone.</span>
+              <button className="btn" onClick={() => setConfirm(false)}>Keep it</button>
+              <button className="btn danger" disabled={busy} autoFocus onClick={() => act(() => api.call('changes.reject', { ids })).then(() => setConfirm(false))}>Turn it down</button>
+            </>
+          ) : (
+            <>
+              {runs.length > 0 && <button className="btn" disabled={busy} title="Stops what the agent is doing now; its session stays, and its work is kept" onClick={() => act(() => Promise.all(runs.map((session) => api.call('agents.cancel', { session }))))}>Stop the run</button>}
+              <button className="btn danger" disabled={busy} onClick={() => setConfirm(true)}>Turn down…</button>
+            </>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

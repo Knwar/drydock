@@ -1,0 +1,117 @@
+{
+  "access": "owner",
+  "description": "One commit of your folder: its message, author, when, and the files it changed (read each one’s diff with gitDiff, mode commit).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "sha": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{4,64}$"
+      }
+    },
+    "required": [
+      "id",
+      "sha"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "sha": {
+        "type": "string"
+      },
+      "subject": {
+        "type": "string"
+      },
+      "author": {
+        "type": "string"
+      },
+      "at": {
+        "type": "string"
+      },
+      "card": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "cardTitle": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "pr": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "body": {
+        "type": "string"
+      },
+      "email": {
+        "type": "string"
+      },
+      "parents": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "additions": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "deletions": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "path",
+            "status",
+            "additions",
+            "deletions"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "sha",
+      "subject",
+      "author",
+      "at",
+      "card",
+      "cardTitle",
+      "pr",
+      "body",
+      "email",
+      "parents",
+      "files"
+    ],
+    "additionalProperties": false
+  }
+}

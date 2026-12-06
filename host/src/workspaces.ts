@@ -12,8 +12,9 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { ChecksSettings, TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type CodeInfo, type PlannedFolder, type SetupStatus, type DirEntry, type Entity, type FileContent, type FileEntry, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
+import { ChecksSettings, TEAMS_SCHEMA, WORKSPACES_SCHEMA, type Caller, type CodeInfo, type CommitDetail, type RepoStatus, type PlannedFolder, type SetupStatus, type DirEntry, type Entity, type FileContent, type FileEntry, type FolderChoice, type FolderInfo, type WorkspaceDraft } from '@drydock/sdk';
 import { newId } from './files.js';
+import * as co from './checkout.js';
 import { attempt, conflicts, defaultTarget, git, isRepo, revOf } from './git.js';
 import type { HookBus } from './hook-bus.js';
 import { isInside } from './library.js';
@@ -65,6 +66,22 @@ export const folderNameOf = (s: string) =>
 
 /** A repository's name from its address (https, ssh, scp-like). */
 export const repoNameOf = (url: string) => url.replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).pop() ?? ''
+
+/** Git's refusals in your folder, as the caller's errors. */
+function checked<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    throw e instanceof co.CheckoutError ? new WorkspaceError(e.message, e.kind) : e;
+  }
+}
+async function checkedAsync<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    throw e instanceof co.CheckoutError ? new WorkspaceError(e.message, e.kind) : e;
+  }
+}
 
 const today = () => new Date().toISOString().slice(0, 10);
 const expand = (p: string) => resolve(p.replace(/^~(?=$|\/)/, homedir()));
@@ -224,16 +241,7 @@ export class Workspaces {
         changeset: cs ? { id: cs.id, title: cs.props.pr ? String(cs.props.title ?? name) : this.d.scopes().title(String(cs.props.scope)), status: String(cs.props.status), pr: !!cs.props.pr, version: Number(cs.props.version ?? 0), items: ((cs.props.items as unknown[] | undefined) ?? []).length, worker: cs.props.worker ? String(this.d.store.index.get('agent_profiles', String(cs.props.worker))?.props.name ?? '') || null : null, worktree: typeof cs.props.worktree === 'string' ? cs.props.worktree : existsSync(join(this.d.store.lib.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-'))) ? join(this.d.store.lib.data, 'worktrees', String(cs.props.scope).replace(/[^\w-]+/g, '-')) : null } : null,
       });
     }
-    for (const l of lines(['log', target, '-n', '40', `--format=%H${SEP}%s${SEP}%an${SEP}%aI${SEP}%(trailers:key=Drydock-Card,valueonly,separator=)${SEP}%(trailers:key=Drydock-PR,valueonly,separator=)`])) {
-      const [sha, subject, author, at, card, pr] = l.split(SEP);
-      let cardTitle: string | null = null;
-      if (card) {
-        try {
-          cardTitle = this.d.scopes().title(card.trim());
-        } catch {}
-      }
-      out.log.push({ sha, subject, author, at, card: card?.trim() || null, cardTitle, pr: pr?.trim() || null });
-    }
+    out.log = co.commitLines(attempt(repo, ['log', target, '-n', '40', co.LOG_FORMAT]).out, (card) => this.d.scopes().title(card));
     return out;
   }
 
@@ -346,14 +354,104 @@ export class Workspaces {
 
   // ── its files (read-only) ──
 
-  /** A path inside the workspace's folder, or an error: nothing outside it is shown, through `..` or a link. */
-  private inFolder(id: string, path: string): { folder: string; abs: string; rel: string } {
+  /** A path inside the workspace's folder, or an error: nothing outside it is shown, through `..` or a link. (`exists` false: it may be gone, as a deleted file git still lists.) */
+  private inFolder(id: string, path: string, exists = true): { folder: string; abs: string; rel: string } {
     const folder = this.get(id).props.folder;
     if (typeof folder !== 'string' || !existsSync(folder)) throw new WorkspaceError('this workspace has no folder on disk', 'not-found');
     const abs = resolve(folder, path.replace(/^\/+/, ''));
     if (!isInside(folder, abs)) throw new WorkspaceError('that is outside the workspace’s folder');
-    if (!existsSync(abs)) throw new WorkspaceError(`there is no ${path}`, 'not-found');
+    if (exists && !existsSync(abs)) throw new WorkspaceError(`there is no ${path}`, 'not-found');
     return { folder, abs, rel: relative(folder, abs) };
+  }
+
+  // ── your folder, as git sees it (Code: Source control, go to file, search) ──
+
+  /** The workspace's folder, which must be a git repository. */
+  private checkout(id: string): string {
+    const folder = this.get(id).props.folder;
+    if (typeof folder !== 'string' || !existsSync(folder)) throw new WorkspaceError('this workspace has no folder on disk', 'not-found');
+    if (!isRepo(folder)) throw new WorkspaceError('this workspace’s folder is not a git repository yet', 'conflict');
+    return folder;
+  }
+
+  /** Paths for git: each checked to be inside the folder, relative to it. */
+  private rels(id: string, paths: string[]): string[] {
+    return paths.map((p) => this.inFolder(id, p, false).rel || '.');
+  }
+
+  findFiles(id: string): { files: string[]; truncated: boolean; git: boolean } {
+    const { folder } = this.inFolder(id, '');
+    return co.findFiles(folder, isRepo(folder));
+  }
+
+  search(id: string, query: string, matchCase: boolean, regex: boolean) {
+    const { folder } = this.inFolder(id, '');
+    if (!isRepo(folder)) return { git: false, results: [], truncated: false };
+    return { git: true, ...checked(() => co.search(folder, query, matchCase, regex)) };
+  }
+
+  gitStatus(id: string): RepoStatus {
+    const folder = this.inFolder(id, '').folder;
+    if (!isRepo(folder)) return { git: false, branch: null, head: null, upstream: null, ahead: 0, behind: 0, remote: false, busy: null, staged: [], changes: [], untracked: [], conflicted: [], branches: [], truncated: false };
+    return co.status(folder);
+  }
+
+  gitDiff(id: string, path: string, mode: 'staged' | 'unstaged' | 'untracked' | 'head' | 'commit', sha?: string) {
+    const dir = this.checkout(id);
+    const [rel] = this.rels(id, [path]);
+    return checked(() => co.diff(dir, rel, mode, sha));
+  }
+
+  gitStage(id: string, paths: string[]): RepoStatus {
+    const dir = this.checkout(id);
+    checked(() => co.stage(dir, this.rels(id, paths)));
+    return co.status(dir);
+  }
+
+  gitUnstage(id: string, paths: string[]): RepoStatus {
+    const dir = this.checkout(id);
+    checked(() => co.unstage(dir, this.rels(id, paths)));
+    return co.status(dir);
+  }
+
+  gitDiscard(id: string, paths: string[]): RepoStatus {
+    const dir = this.checkout(id);
+    checked(() => co.discard(dir, this.rels(id, paths)));
+    return co.status(dir);
+  }
+
+  gitCommit(id: string, message: string, all: boolean): { commit: string; status: RepoStatus } {
+    const dir = this.checkout(id);
+    const commit = checked(() => co.commit(dir, message, all));
+    return { commit, status: co.status(dir) };
+  }
+
+  gitSwitch(id: string, branch: string, create: boolean): RepoStatus {
+    const dir = this.checkout(id);
+    checked(() => co.switchTo(dir, branch, create));
+    return co.status(dir);
+  }
+
+  async gitPull(id: string): Promise<RepoStatus> {
+    const dir = this.checkout(id);
+    await checkedAsync(() => co.pull(dir));
+    return co.status(dir);
+  }
+
+  async gitPush(id: string): Promise<RepoStatus> {
+    const dir = this.checkout(id);
+    await checkedAsync(() => co.push(dir));
+    return co.status(dir);
+  }
+
+  gitLog(id: string, ref: string | undefined, limit: number, skip: number) {
+    const dir = this.checkout(id);
+    return checked(() => co.log(dir, ref ?? 'HEAD', limit, skip, (card) => this.d.scopes().title(card)));
+  }
+
+  gitShow(id: string, sha: string): CommitDetail {
+    const dir = this.checkout(id);
+    return checked(() => co.show(dir, sha, (card) => this.d.scopes().title(card)));
   }
 
   files(id: string, path: string): { path: string; entries: FileEntry[] } {

@@ -231,6 +231,27 @@
           "string",
           "null"
         ]
+      },
+      "worker": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "run": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "since": {
+        "default": null,
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [
@@ -239,7 +260,10 @@
       "versions",
       "comments",
       "title",
-      "worktree"
+      "worktree",
+      "worker",
+      "run",
+      "since"
     ],
     "additionalProperties": false
   }

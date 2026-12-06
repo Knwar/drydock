@@ -1,0 +1,96 @@
+{
+  "access": "owner",
+  "description": "The commits of your folder’s current branch (or `ref`), newest first, with the cards and pull requests they landed from.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "ref": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 250
+      },
+      "limit": {
+        "default": 100,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 500
+      },
+      "skip": {
+        "default": 0,
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "commits": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "sha": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            },
+            "card": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cardTitle": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pr": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "sha",
+            "subject",
+            "author",
+            "at",
+            "card",
+            "cardTitle",
+            "pr"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "more": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "commits",
+      "more"
+    ],
+    "additionalProperties": false
+  }
+}

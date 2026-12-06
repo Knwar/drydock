@@ -65,3 +65,26 @@ export const ChecksRun = z.object({
   at: z.string(),
 });
 export type ChecksRun = z.infer<typeof ChecksRun>;
+
+/**
+ * What an agent has in its worktree now that it has not submitted: the commits
+ * since the last version (or since its branch started) and what it changed,
+ * committed or not. It can still change.
+ */
+export const ChangeProgress = z.object({
+  /** the worktree, when it is there */
+  worktree: z.string().nullable(),
+  /** the change set had a worktree and it is gone (closed, or removed) */
+  gone: z.boolean(),
+  /** what it is measured from: "base" (where the branch started) or "v<n>" (the last version submitted) */
+  from: z.string().nullable(),
+  /** the commit it is measured from */
+  fromCommit: z.string().nullable(),
+  commits: z.array(z.object({ sha: z.string(), subject: z.string(), author: z.string(), at: z.string() })),
+  files: z.array(z.object({ path: z.string(), status: z.string(), additions: z.number().nullable(), deletions: z.number().nullable(), diff: z.string(), committed: z.boolean().describe('false: only in the working tree, not committed yet') })),
+  /** there are edits in the worktree not committed yet */
+  uncommitted: z.boolean(),
+  /** more changed than is shown */
+  truncated: z.boolean(),
+});
+export type ChangeProgress = z.infer<typeof ChangeProgress>;

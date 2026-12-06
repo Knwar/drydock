@@ -1,0 +1,181 @@
+{
+  "access": "owner",
+  "description": "Push the current branch to its upstream (to origin, setting it as the upstream, when it has none), with this computer’s git sign-in. Never forced.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "git": {
+        "type": "boolean"
+      },
+      "branch": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "head": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "upstream": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "ahead": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "behind": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "remote": {
+        "type": "boolean"
+      },
+      "busy": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "staged": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "from": {
+              "description": "a renamed file’s old path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "changes": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "from": {
+              "description": "a renamed file’s old path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "untracked": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "from": {
+              "description": "a renamed file’s old path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "conflicted": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "from": {
+              "description": "a renamed file’s old path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "branches": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "git",
+      "branch",
+      "head",
+      "upstream",
+      "ahead",
+      "behind",
+      "remote",
+      "busy",
+      "staged",
+      "changes",
+      "untracked",
+      "conflicted",
+      "branches",
+      "truncated"
+    ],
+    "additionalProperties": false
+  }
+}

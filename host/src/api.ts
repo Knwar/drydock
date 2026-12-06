@@ -6,6 +6,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import { isAbsolute, join } from 'node:path';
 import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest, type SandboxStatus, type ToolCaller } from '@drydock/sdk';
 import { allowed, canCallTool, canRead, canReadSecret, canSpawnAgents, canWrite, type Auth, type Principal } from './auth.js';
+import type { Live } from './live.js';
+import { RemoteError, type Remote } from './remote.js';
+import { homeItem, homeSummary } from './summary.js';
 import type { Dispatcher } from './dispatcher.js';
 import { ProcessError, type Processes } from './processes.js';
 import { NetError, type Net } from './net.js';
@@ -63,6 +66,8 @@ export interface Services {
   passwords: Passwords;
   presence: Presence;
   standing: StandingApprovals;
+  remote: Remote;
+  live: Live;
   startedAt: number;
   /** the dispatcher should run soon (something was queued) */
   kick: () => void;
@@ -267,6 +272,15 @@ function scopeCall<T>(fn: () => T): T {
     return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
   } catch (e) {
     throw fault(e);
+  }
+}
+
+/** Run a remote-access call; its errors are the caller's to see. */
+function remoteCall<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    throw e instanceof RemoteError ? new Fault(e.kind === 'forbidden' ? ErrorCode.Forbidden : ErrorCode.InvalidParams, e.message) : e;
   }
 }
 
@@ -950,6 +964,20 @@ Answer with the files and nothing else, each as:
   'workspaces.suggestChecks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.suggestChecks(id)),
   'workspaces.files': ({ id, path }, p, s) => (filesReader(p, path), workspaceCall(() => s.workspaces.files(id, path))),
   'workspaces.readFile': ({ id, path }, p, s) => (filesReader(p, path), workspaceCall(() => s.workspaces.readFile(id, path))),
+  // your folder, as in an IDE: the owner only (dispatch refuses agents and packages), never an agent's session
+  'workspaces.findFiles': ({ id }, _p, s) => workspaceCall(() => s.workspaces.findFiles(id)),
+  'workspaces.search': ({ id, query, matchCase, regex }, _p, s) => workspaceCall(() => s.workspaces.search(id, query, matchCase, regex)),
+  'workspaces.gitStatus': ({ id }, _p, s) => workspaceCall(() => s.workspaces.gitStatus(id)),
+  'workspaces.gitDiff': ({ id, path, mode, sha }, _p, s) => workspaceCall(() => s.workspaces.gitDiff(id, path, mode, sha)),
+  'workspaces.gitStage': ({ id, paths }, _p, s) => workspaceCall(() => s.workspaces.gitStage(id, paths)),
+  'workspaces.gitUnstage': ({ id, paths }, _p, s) => workspaceCall(() => s.workspaces.gitUnstage(id, paths)),
+  'workspaces.gitDiscard': ({ id, paths }, _p, s) => workspaceCall(() => s.workspaces.gitDiscard(id, paths)),
+  'workspaces.gitCommit': ({ id, message, all }, _p, s) => workspaceCall(() => s.workspaces.gitCommit(id, message, all)),
+  'workspaces.gitSwitch': ({ id, branch, create }, _p, s) => workspaceCall(() => s.workspaces.gitSwitch(id, branch, create)),
+  'workspaces.gitPull': ({ id }, _p, s) => workspaceCall(() => s.workspaces.gitPull(id)),
+  'workspaces.gitPush': ({ id }, _p, s) => workspaceCall(() => s.workspaces.gitPush(id)),
+  'workspaces.gitLog': ({ id, ref, limit, skip }, _p, s) => workspaceCall(() => s.workspaces.gitLog(id, ref, limit, skip)),
+  'workspaces.gitShow': ({ id, sha }, _p, s) => workspaceCall(() => s.workspaces.gitShow(id, sha)),
   'workspaces.brief': ({ id }, p, s) => {
     readable(p, 'workspaces');
     const session = p.kind === 'agent' && p.id.startsWith('session:') ? s.store.index.get('sessions', p.id.slice('session:'.length)) : null;
@@ -981,6 +1009,7 @@ Answer with the files and nothing else, each as:
   'fs.mkdir': ({ path }) => workspaceCall(() => makeDir(path)),
   'changes.get': ({ id }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.info(id))),
   'changes.diff': ({ id, path, since }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.diff(id, path, since))),
+  'changes.progress': ({ id }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.progress(id))),
   'changes.file': ({ id, path }, p, s) => (readable(p, 'changesets'), changeCall(() => s.changes.file(id, path))),
   'changes.comment': ({ id, text, anchor }, _p, s) => (changeCall(() => s.changes.comment(id, text, anchor)), { ok: true as const }),
   'changes.open': ({ workspace, branch, title, description }, _p, s) => changeCall(() => s.changes.startPr(workspace, branch, title, description)),
@@ -1030,20 +1059,86 @@ Answer with the files and nothing else, each as:
     return { active: pkg };
   },
 
+  'home.summary': (_params, _p, s) => homeSummary(s),
+  'home.item': ({ kind, id }, _p, s) => homeCall(() => homeItem(s, kind, id)),
+  'events.since': ({ cursor }, p, s) =>
+    s.live.since(cursor, (method, params) => {
+      const v = viewerOf(p);
+      if (method === 'entity.changed') return canRead(v, String(params.collection));
+      if (method === 'agent.update') return canRead(v, 'sessions');
+      return method === 'library.changed';
+    }),
+  'remote.hosts': (_params, _p, s) => ({ hosts: s.remote.hosts() }),
+  'remote.addHost': ({ host }, _p, s) => ({ hosts: remoteCall(() => s.remote.addHost(host)) }),
+  'remote.removeHost': ({ host }, _p, s) => ({ hosts: s.remote.removeHost(host) }),
+  'devices.list': (_params, _p, s) => s.auth.listDevices(),
+  'devices.pairBegin': (_params, _p, s) => s.remote.pairBegin(),
+  'devices.pair': ({ code, name }, _p, s) => remoteCall(() => s.remote.pair(code, name)),
+  'devices.revoke': ({ id }, _p, s) => ({ revoked: s.remote.revoke(id) }),
+  'devices.rename': ({ id, name }, _p, s) => {
+    if (!s.auth.renameDevice(id, name)) throw new Fault(ErrorCode.NotFound, `no device ${id}`);
+    return { ok: true as const };
+  },
+
   subscribe: () => {
     throw new Fault(ErrorCode.InvalidRequest, 'subscribe works over the WebSocket only');
   },
 };
+
+/** The plan and tech-spec decisions a user makes from Home: the only tools a device may call. */
+export const DEVICE_TOOLS = ['plan.approve', 'plan.send_back', 'techspec.approve', 'techspec.send_back'];
+const noFiles = (x: { attachments?: string[] }) => (x.attachments?.length ? 'attach files on your computer' : null);
+
+/**
+ * Everything a paired device (a phone) may call, and nothing else: a method
+ * not here is refused for a device, every one added later included. Each runs
+ * as the user; a check on its params (null: fine) narrows it further. Never
+ * here: secrets, providers, passwords, passkeys, settings, packages, skills,
+ * agents' profiles, the sandbox, git, files, deploys, devices and remote
+ * access themselves, writing records.
+ */
+export const DEVICE_METHODS: Partial<Record<Method, true | ((params: any) => string | null)>> = {
+  'home.summary': true,
+  'home.item': true,
+  'events.since': true,
+  'home.feed': true,
+  'agents.waiting': true,
+  'changes.get': true,
+  'changes.diff': true,
+  'workspaces.state': true,
+  'workspaces.activity': true,
+  'home.send': noFiles,
+  'workspaces.send': noFiles,
+  'home.answer': true,
+  'agents.permit': true,
+  'agents.prompt': true,
+  'agents.cancel': true,
+  'agents.close': true,
+  'changes.approve': true,
+  'changes.reject': true,
+  'changes.comment': true,
+  // a passkey cannot be shown from a device, and no tool here asks for one: a device's call never carries one
+  'tools.call': (x) => (!DEVICE_TOOLS.includes(x.tool) ? `a device may call ${DEVICE_TOOLS.join(', ')} only: do this on your computer` : x.presence || x.standing || x.parent ? 'a device’s tool call carries no passkey, standing approval or parent call' : null),
+};
+
+/** The device a call comes from, as one that may read what a device may (events.since). */
+const viewerOf = (p: Principal): Principal => (p.kind === 'user' && p.device ? { kind: 'device', id: p.device } : p);
 
 /** Run one request for one caller. Throws Fault for anything the caller should see. */
 export async function dispatch(req: RpcRequest, p: Principal, s: Services): Promise<unknown> {
   if (!Object.hasOwn(METHODS, req.method)) throw new Fault(ErrorCode.MethodNotFound, `no method ${req.method}`);
   const method = req.method as Method;
   const spec = METHODS[method];
-  if (!allowed(spec.access, p)) throw new Fault(p.kind === 'none' ? ErrorCode.Unauthorized : ErrorCode.Forbidden, p.kind === 'none' ? 'a token is required' : `${method} is for the owner only`);
+  // a device: only what the list names, as the user; refused before anything else is looked at
+  const rule = p.kind === 'device' ? DEVICE_METHODS[method] : undefined;
+  if (p.kind === 'device' && !rule) throw new Fault(ErrorCode.Forbidden, `a paired device may not call ${method}: do this on your computer`);
+  const as: Principal = p.kind === 'device' ? { kind: 'user', device: p.id } : p;
+  if (!allowed(spec.access, as)) throw new Fault(as.kind === 'none' ? ErrorCode.Unauthorized : ErrorCode.Forbidden, as.kind === 'none' ? 'a token is required' : `${method} is for the owner only`);
   const params = spec.params.safeParse(req.params ?? {});
   if (!params.success) throw new Fault(ErrorCode.InvalidParams, params.error.issues.map((i) => `${i.path.join('.') || 'params'}: ${i.message}`).join('; '));
-  const result = await HANDLERS[method](params.data, p, s);
+  const narrowed = typeof rule === 'function' ? rule(params.data) : null;
+  if (narrowed) throw new Fault(ErrorCode.Forbidden, narrowed);
+  const result = await HANDLERS[method](params.data, as, s);
   const checked = spec.result.safeParse(result);
   if (!checked.success) throw new Fault(ErrorCode.Internal, `${method} produced a result its schema rejects`, checked.error.issues);
   return checked.data;

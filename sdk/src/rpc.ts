@@ -10,10 +10,11 @@ import { AiReview, StagedSkill } from './skills.js';
 import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post, Question, QuestionAnswer } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
-import { ChangeItem, ChecksSettings } from './changes.js';
+import { ChangeItem, ChangeProgress, ChecksSettings } from './changes.js';
 import { BackupInfo } from './library.js';
-import { CodeInfo, DirEntry, FileContent, FileEntry, FolderChoice, FolderInfo, PlannedFolder, SetupStatus, FolderSuggestion, ProposedMember, WorkspaceActivity, WorkspaceState } from './workspaces.js';
+import { CodeInfo, CommitDetail, CommitLine, DirEntry, FileContent, FileEntry, FolderChoice, RepoStatus, FolderInfo, PlannedFolder, SetupStatus, FolderSuggestion, ProposedMember, WorkspaceActivity, WorkspaceState } from './workspaces.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
+import { Device, HomeItem, HomeSummary, LiveEvent, RemoteHost } from './remote.js';
 
 export const RpcRequest = z.object({
   jsonrpc: z.literal('2.0'),
@@ -489,6 +490,34 @@ export const METHODS = {
   'workspaces.setRemote': m('owner', 'Set up git in a workspace’s folder if needed, and set its remote (origin). Drydock never pushes on its own.', z.object({ id: EntityId, url: z.string().min(1).max(2000) }), FolderInfo),
   'workspaces.files': m('granted', 'What is in a folder of a workspace (its top folder when `path` is empty): folders first, then files, each marked when git ignores it. Read-only. The user, or a package with the processes capability.', z.object({ id: EntityId, path: z.string().max(4000).default('') }), z.object({ path: z.string(), entries: z.array(FileEntry) })),
   'workspaces.readFile': m('granted', 'A file in a workspace’s folder, as text (nothing for a binary file or one over 1 MB). Read-only; changes to a workspace’s files go through review. The user, or a package with the processes capability (never a file that holds keys: .env, *.pem, id_*, credentials).', z.object({ id: EntityId, path: z.string().min(1).max(4000) }), FileContent),
+  'workspaces.findFiles': m('owner', 'Every file in a workspace’s folder, for going to one by name: what git tracks plus new files it does not ignore (in a folder without git, a walk that skips node_modules, .git and build folders). At most 20,000.', z.object({ id: EntityId }), z.object({ files: z.array(z.string()), truncated: z.boolean(), git: z.boolean() })),
+  'workspaces.search': m(
+    'owner',
+    'Search the text of a workspace’s files (git grep: tracked files and new ones git does not ignore; binary files skipped): a plain string unless `regex`, any case unless `matchCase`. Grouped by file, with each matching line; capped.',
+    z.object({ id: EntityId, query: z.string().min(1).max(500), matchCase: z.boolean().default(false), regex: z.boolean().default(false) }),
+    z.object({ git: z.boolean(), results: z.array(z.object({ path: z.string(), lines: z.array(z.object({ line: z.number().int(), text: z.string() })) })), truncated: z.boolean() }),
+  ),
+  'workspaces.gitStatus': m('owner', 'Your folder as git sees it: its branch and upstream (ahead, behind), whether git is in the middle of a merge or rebase, the staged, changed, untracked and conflicted files, and the local branches.', z.object({ id: EntityId }), RepoStatus),
+  'workspaces.gitDiff': m(
+    'owner',
+    'A file’s diff in your folder: staged (index against the last commit), unstaged (working tree against the index), untracked (all of it, as added), head (working tree against the last commit), or commit (what `sha` changed in it).',
+    z.object({ id: EntityId, path: z.string().min(1).max(4000), mode: z.enum(['staged', 'unstaged', 'untracked', 'head', 'commit']), sha: z.string().regex(/^[0-9a-f]{4,64}$/).optional() }),
+    z.object({ diff: z.string(), truncated: z.boolean() }),
+  ),
+  'workspaces.gitStage': m('owner', 'Stage files in your folder (git add), for the next commit.', z.object({ id: EntityId, paths: z.array(z.string().min(1).max(4000)).min(1).max(2000) }), RepoStatus),
+  'workspaces.gitUnstage': m('owner', 'Unstage files in your folder: their changes stay in the working tree.', z.object({ id: EntityId, paths: z.array(z.string().min(1).max(4000)).min(1).max(2000) }), RepoStatus),
+  'workspaces.gitDiscard': m('owner', 'Throw away the unstaged changes to files in your folder: each goes back to what is staged (or last committed). It cannot be undone. New files git does not track are never removed.', z.object({ id: EntityId, paths: z.array(z.string().min(1).max(4000)).min(1).max(2000) }), RepoStatus),
+  'workspaces.gitCommit': m(
+    'owner',
+    'Commit what is staged in your folder, with your own git identity and hooks. With `all`, everything changed is staged first (new files included). Git’s own words when it refuses.',
+    z.object({ id: EntityId, message: z.string().trim().min(1).max(20_000), all: z.boolean().default(false) }),
+    z.object({ commit: z.string(), status: RepoStatus }),
+  ),
+  'workspaces.gitSwitch': m('owner', 'Switch your folder to a local branch, or (create) make a new branch from the current commit and switch to it. Git refuses when it would lose your changes; nothing is forced.', z.object({ id: EntityId, branch: z.string().min(1).max(250), create: z.boolean().default(false) }), RepoStatus),
+  'workspaces.gitPull': m('owner', 'Pull the current branch from its upstream, fast-forward only (never a merge or a rebase), with this computer’s git sign-in.', z.object({ id: EntityId }), RepoStatus),
+  'workspaces.gitPush': m('owner', 'Push the current branch to its upstream (to origin, setting it as the upstream, when it has none), with this computer’s git sign-in. Never forced.', z.object({ id: EntityId }), RepoStatus),
+  'workspaces.gitLog': m('owner', 'The commits of your folder’s current branch (or `ref`), newest first, with the cards and pull requests they landed from.', z.object({ id: EntityId, ref: z.string().min(1).max(250).optional(), limit: z.number().int().min(1).max(500).default(100), skip: z.number().int().min(0).default(0) }), z.object({ commits: z.array(CommitLine), more: z.boolean() })),
+  'workspaces.gitShow': m('owner', 'One commit of your folder: its message, author, when, and the files it changed (read each one’s diff with gitDiff, mode commit).', z.object({ id: EntityId, sha: z.string().regex(/^[0-9a-f]{4,64}$/) }), CommitDetail),
   'workspaces.brief': m(
     'granted',
     'A workspace’s Brief (Markdown; empty before the PM writes one). Without `id`, an agent gets the Brief of the workspace it works in. Needs read access to workspaces.',
@@ -529,7 +558,19 @@ export const METHODS = {
       title: z.string(),
       /** where its work is, to open in an editor: a card's worktree, or the folder of a pull request you started */
       worktree: z.string().nullable().default(null),
+      /** the agent doing the work, by name */
+      worker: z.string().nullable().default(null),
+      /** a run working on its card now (a session id), if any */
+      run: z.string().nullable().default(null),
+      /** since when the work has been going (ISO), when known */
+      since: z.string().nullable().default(null),
     }),
+  ),
+  'changes.progress': m(
+    'granted',
+    'What a card’s agent has in its worktree and has not submitted: commits since the last version (or since its branch started) and the files changed, committed or not, with their diffs. Read-only, and it can still change. Needs read access to changesets.',
+    z.object({ id: z.string() }),
+    ChangeProgress,
   ),
   'changes.diff': m(
     'granted',
@@ -550,7 +591,19 @@ export const METHODS = {
   'themes.list': m('granted', 'Enabled packages that carry a theme, and which one is in use.', z.object({}).default({}), z.object({ active: z.string().nullable(), themes: z.array(z.object({ package: z.string(), tokens: ThemeTokens.nullable(), error: z.string().nullable() })) })),
   'themes.use': m('owner', 'Use a theme package (null for the built-in look).', z.object({ package: z.string().nullable() }), z.object({ active: z.string().nullable() })),
 
-  'subscribe': m('granted', 'WebSocket only: receive entity.changed notifications for collections the caller may read.', z.object({ collections: z.array(CollectionName).optional() }).default({}), z.object({ ok: z.literal(true) })),
+  'home.summary': m('owner', 'Home in one call, for any client (a phone): every project as one line (how it stands, its cards per lane, what waits on you with a kind and id for home.item, who works now, the PM’s last words, what comes next), what waits on you outside any project, every agent at work, the counts, and the cursor to hear changes from (events.since).', z.object({}).default({}), HomeSummary),
+  'home.item': m('owner', 'The detail behind one thing on Home, by the kind and id home.summary gave it (permission, question, change, plan, spec; agent: a run at work, by its session), with the calls that answer it.', z.object({ kind: z.string().min(1).max(40), id: z.string().min(1).max(2000) }), HomeItem),
+  'events.since': m('owner', 'The live updates sent since a cursor (from home.summary, subscribe, or a WebSocket message), from a short buffer. reset: the cursor is from before the buffer or before Drydock restarted: read home.summary again.', z.object({ cursor: z.string().max(100) }), z.object({ cursor: z.string(), reset: z.boolean(), events: z.array(LiveEvent) })),
+  'remote.hosts': m('owner', 'The hostnames Drydock may be reached at through a tunnel you run (none by default: loopback only).', z.object({}).default({}), z.object({ hosts: z.array(z.string()) })),
+  'remote.addHost': m('owner', 'Let Drydock be reached at a hostname, through a tunnel that ends HTTPS (Tailscale serve, Cloudflare Tunnel, a reverse proxy). Only paired devices can use it.', z.object({ host: RemoteHost }), z.object({ hosts: z.array(z.string()) })),
+  'remote.removeHost': m('owner', 'Stop answering at a hostname.', z.object({ host: z.string().max(253) }), z.object({ hosts: z.array(z.string()) })),
+  'devices.list': m('owner', 'The paired devices: name, when paired, when last seen and from where.', z.object({}).default({}), z.array(Device)),
+  'devices.pairBegin': m('owner', 'Start pairing a device: a one-time code (five minutes, used once) and the link to show as a QR code for each remote hostname. A new code replaces the last.', z.object({}).default({}), z.object({ code: z.string(), expiresAt: z.string(), links: z.array(z.string()) })),
+  'devices.pair': m('public', 'For a device: trade the one-time code for its own token, given once. Wrong codes are counted: a few in a row end the code and stop pairing for a while.', z.object({ code: z.string().min(1).max(100), name: z.string().trim().min(1).max(60) }), z.object({ device: z.string(), token: z.string() })),
+  'devices.revoke': m('owner', 'Unpair a device: its token stops working and its open connections close.', z.object({ id: z.string() }), z.object({ revoked: z.boolean() })),
+  'devices.rename': m('owner', 'Rename a paired device.', z.object({ id: z.string(), name: z.string().trim().min(1).max(60) }), z.object({ ok: z.literal(true) })),
+
+  'subscribe': m('granted', 'WebSocket only: receive entity.changed notifications for collections the caller may read. Every notification carries a cursor; the answer gives the current one (for events.since).', z.object({ collections: z.array(CollectionName).optional() }).default({}), z.object({ ok: z.literal(true), cursor: z.string().optional() })),
 } satisfies Record<string, MethodSpec>;
 
 export type Method = keyof typeof METHODS;

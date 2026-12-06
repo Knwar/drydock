@@ -27,7 +27,8 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "ws": "^8.23.1"
   },
   "bin": {
     "drydock": "bin/drydock.js"

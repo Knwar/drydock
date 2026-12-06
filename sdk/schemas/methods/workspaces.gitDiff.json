@@ -1,0 +1,55 @@
+{
+  "access": "owner",
+  "description": "A file’s diff in your folder: staged (index against the last commit), unstaged (working tree against the index), untracked (all of it, as added), head (working tree against the last commit), or commit (what `sha` changed in it).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "path": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "staged",
+          "unstaged",
+          "untracked",
+          "head",
+          "commit"
+        ]
+      },
+      "sha": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{4,64}$"
+      }
+    },
+    "required": [
+      "id",
+      "path",
+      "mode"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "diff": {
+        "type": "string"
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "diff",
+      "truncated"
+    ],
+    "additionalProperties": false
+  }
+}

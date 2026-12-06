@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "WebSocket only: receive entity.changed notifications for collections the caller may read.",
+  "description": "WebSocket only: receive entity.changed notifications for collections the caller may read. Every notification carries a cursor; the answer gives the current one (for events.since).",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "default": {},
@@ -22,6 +22,9 @@
       "ok": {
         "type": "boolean",
         "const": true
+      },
+      "cursor": {
+        "type": "string"
       }
     },
     "required": [

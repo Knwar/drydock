@@ -213,3 +213,46 @@ export type FileEntry = z.infer<typeof FileEntry>;
 /** A file in a workspace's folder, as text; `text` is null for a binary file or one too big to show. */
 export const FileContent = z.object({ path: z.string(), size: z.number(), text: z.string().nullable(), binary: z.boolean(), tooBig: z.boolean() });
 export type FileContent = z.infer<typeof FileContent>;
+
+/** A file git reports in your folder: its path, and a letter for what happened to it (M changed, A added, D deleted, R renamed, U untracked, ! conflicted). */
+export const GitFile = z.object({ path: z.string(), status: z.string(), from: z.string().optional().describe('a renamed file’s old path') });
+export type GitFile = z.infer<typeof GitFile>;
+
+/** Your folder as git sees it, for Code's Source control: the branch, how it stands against its upstream, and its files by where they are. */
+export const RepoStatus = z.object({
+  git: z.boolean(),
+  /** the branch checked out (null: detached, or no git) */
+  branch: z.string().nullable(),
+  /** the commit checked out, short (null before the first commit) */
+  head: z.string().nullable(),
+  /** the branch it pulls from and pushes to (origin/main), if it has one */
+  upstream: z.string().nullable(),
+  ahead: z.number().int(),
+  behind: z.number().int(),
+  /** it has a remote to pull from and push to */
+  remote: z.boolean(),
+  /** git is in the middle of something (merging, rebasing, cherry-picking, reverting): Drydock does nothing until it is finished */
+  busy: z.string().nullable(),
+  staged: z.array(GitFile),
+  changes: z.array(GitFile),
+  untracked: z.array(GitFile),
+  conflicted: z.array(GitFile),
+  /** the local branches, to switch to */
+  branches: z.array(z.string()),
+  /** more files changed than are listed */
+  truncated: z.boolean(),
+});
+export type RepoStatus = z.infer<typeof RepoStatus>;
+
+/** A commit, as a history lists it, with the card or pull request it landed from. */
+export const CommitLine = z.object({ sha: z.string(), subject: z.string(), author: z.string(), at: z.string(), card: z.string().nullable(), cardTitle: z.string().nullable(), pr: z.string().nullable() });
+export type CommitLine = z.infer<typeof CommitLine>;
+
+/** One commit, whole: its message, who and when, and the files it changed. */
+export const CommitDetail = CommitLine.extend({
+  body: z.string(),
+  email: z.string(),
+  parents: z.array(z.string()),
+  files: z.array(z.object({ path: z.string(), status: z.string(), additions: z.number().nullable(), deletions: z.number().nullable() })),
+});
+export type CommitDetail = z.infer<typeof CommitDetail>;

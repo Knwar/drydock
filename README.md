@@ -27,6 +27,18 @@ API keys go in Settings › Providers and secrets: Anthropic, OpenAI, Google, Op
 
 `npm link` puts `drydock` on your PATH.
 
+### From your phone
+
+Drydock listens on this computer only. To reach it from your phone, put a tunnel that ends HTTPS in front of it (Tailscale `serve` keeps it inside your tailnet), tell Drydock the name it is reached at, and pair the phone:
+
+```bash
+tailscale serve --bg 7800
+node bin/drydock.js remote add mac.your-tailnet.ts.net
+node bin/drydock.js remote pair     # or Settings › Remote access, with a QR code
+```
+
+Under that name only a paired device gets in, and only to see Home and answer what waits on you. The rules and the API a client implements: `docs/remote-plan.md`.
+
 ## Develop
 
 Needs Node 22 or newer.

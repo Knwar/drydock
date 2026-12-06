@@ -1,16 +1,23 @@
-// A workspace's code, as in an IDE: an explorer (what waits for review, the
-// files, the branches, your folder, the history) and what you opened beside
-// it in tabs: a change's review, a file, the branches (with starting a pull
-// request from one of yours), the history. Where cards land and the checks
-// each version runs are settings (Landing, Checks: in Workspace settings).
-import type { ChecksSettings, CodeInfo } from '@drydock/sdk';
-import { useEffect, useState } from 'react';
+// A workspace's code, as in an IDE. A side panel with three views switched at
+// its top: Explorer (the agents' work in short, the files as a tree, packages'
+// panels), Search (the text of every file) and Source control (the agents'
+// work, then your own folder's git). What you open shows beside it in tabs: a
+// change's review, a file, a diff, a commit, the history, the branches (with
+// starting a pull request from one of yours). Cmd/Ctrl+P goes to a file.
+// Where cards land and the checks each version runs are settings (Landing,
+// Checks: in Workspace settings).
+import type { ChecksSettings, CodeInfo, RepoStatus } from '@drydock/sdk';
+import { ChevronsDownUp, FileSearch, Files, GitBranch, Search } from 'lucide-react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { api, message, useQuery } from '../lib/api';
+import { decorations, keyOf, nextAfterClose, parseKey, pending, tabKey, tabsReducer, type Opened, type Tabs } from '../lib/code';
 import { go } from '../lib/router';
 import { ReviewSheet } from './ReviewSheet';
 import { View } from '../components/Catalog';
-import { inSlot, useUi, type Item } from '../lib/ui';
-import { FileView, FilesTree } from './WorkspaceFiles';
+import { inSlot, useUi } from '../lib/ui';
+import { QuickOpen, SearchPanel } from './CodeFind';
+import { CommitView, FolderDiff, groupsOf, History, SourceControl, WorkRow } from './CodeScm';
+import { FileView, FilesTree, localStore } from './WorkspaceFiles';
 
 /** The editor a folder opens in: remembered in this browser. */
 export const EDITORS: Record<string, string> = { vscode: 'VS Code', cursor: 'Cursor', windsurf: 'Windsurf' };
@@ -36,12 +43,15 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-const OPEN_STATUS = ['ready', 'in_review', 'checking', 'changes_requested', 'open'];
-
-/** What is open in the editor: a change (c:<id>), a file (f:<path>), the branches, your folder, the history. */
-type Open = { kind: 'change'; id: string; title: string } | { kind: 'file'; path: string } | { kind: 'page'; page: Item } | { kind: 'branches' | 'folder' | 'history' };
-const keyOf = (o: Open) => (o.kind === 'change' ? `c:${o.id}` : o.kind === 'file' ? `f:${o.path}` : o.kind === 'page' ? `p:${o.page.package}.${o.page.id}` : o.kind);
-const labelOf = (o: Open) => (o.kind === 'change' ? o.title : o.kind === 'file' ? o.path.split('/').pop()! : o.kind === 'page' ? (o.page.label ?? o.page.id) : o.kind === 'branches' ? 'Branches' : o.kind === 'folder' ? 'Your folder' : 'History');
+/** Can it open in preview (replaced by the next single click), as a file does? */
+const previewable = (o: Opened) => o.kind === 'file' || o.kind === 'diff' || o.kind === 'commit';
+const SIDES = [
+  { id: 'explorer', label: 'Explorer', Icon: Files },
+  { id: 'search', label: 'Search', Icon: Search },
+  { id: 'scm', label: 'Source control', Icon: GitBranch },
+] as const;
+type Side = (typeof SIDES)[number]['id'];
+const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 export function WorkspaceCode({ id, open }: { id: string; open?: string }) {
   const code = useQuery(() => api.call('workspaces.code', { id }), [id], ['changesets', 'workspaces']);
@@ -49,145 +59,214 @@ export function WorkspaceCode({ id, open }: { id: string; open?: string }) {
   // packages' panels: their pages that name Code as their place
   const panels = inSlot(ui.data, 'workspace.tabs').filter((p) => p.place === 'code');
   const [error, setError] = useState<string | null>(null);
-  const [tabs, setTabs] = useState<Open[]>([]);
+  const [side, setSideState] = useState<Side>(() => localStore.get(`drydock.code.${id}.side`, 'explorer'));
+  const setSide = (s: Side) => (setSideState(s), localStore.set(`drydock.code.${id}.side`, s));
+  const [tabs, dispatch] = useReducer(tabsReducer, null, () => localStore.get<Tabs>(`drydock.code.${id}.tabs`, { tabs: [], preview: null }));
+  useEffect(() => localStore.set(`drydock.code.${id}.tabs`, tabs), [tabs]);
+  const [recent, setRecent] = useState<string[]>(() => localStore.get(`drydock.code.${id}.recent`, []));
+  const [quick, setQuick] = useState(false);
+  const [searchFocus, setSearchFocus] = useState(0);
+  const [reveal, setReveal] = useState<{ path: string; n: number }>();
+  const [collapse, setCollapse] = useState(0);
   const c = code.data;
-  // a card's change set before its first submission holds nothing to review yet: listed last, as work in progress
-  const rank = (b: CodeInfo['branches'][number]) => OPEN_STATUS.indexOf(b.changeset!.status) + (unsubmitted(b) ? OPEN_STATUS.length : 0);
-  const waiting = (c?.branches ?? []).filter((b) => b.changeset && OPEN_STATUS.includes(b.changeset.status)).sort((a, b) => rank(a) - rank(b));
-  const parse = (key?: string): Open | null => {
-    if (!key) return null;
-    if (key.startsWith('f:')) return { kind: 'file', path: key.slice(2) };
-    if (key.startsWith('p:')) {
-      const page = panels.find((p) => `${p.package}.${p.id}` === key.slice(2));
-      return page ? { kind: 'page', page } : null;
-    }
-    if (key.startsWith('c:')) {
-      const b = (c?.branches ?? []).find((x) => x.changeset?.id === key.slice(2));
-      return { kind: 'change', id: key.slice(2), title: b?.changeset?.title ?? 'Change' };
-    }
-    return key === 'branches' || key === 'folder' || key === 'history' ? { kind: key } : null;
+
+  // your folder as git sees it: looked at again every few seconds while the page is in view, and when you come back to it
+  const [st, setStRaw] = useState<RepoStatus>();
+  const [rev, setRev] = useState(0);
+  const last = useRef('');
+  const setSt = (s: RepoStatus) => {
+    const j = JSON.stringify(s);
+    if (j !== last.current) (last.current = j, setStRaw(s), setRev((n) => n + 1));
   };
-  // what opens with no address: the first change waiting for you, else the first with something to read, else your folder
-  const first = waiting.find((b) => b.changeset!.status === 'ready') ?? waiting.find((b) => !unsubmitted(b));
-  const current = parse(open) ?? (first ? { kind: 'change' as const, id: first.changeset!.id, title: first.changeset!.title } : { kind: 'folder' as const });
   useEffect(() => {
-    if (c) setTabs((t) => (t.some((x) => keyOf(x) === keyOf(current)) ? t : [...t, current].slice(-6)));
-  }, [keyOf(current), !!c]);
-  const show = (o: Open) => go('workspaces', id, 'code', keyOf(o));
-  const close = (o: Open) => {
-    const rest = tabs.filter((x) => keyOf(x) !== keyOf(o));
-    setTabs(rest);
-    if (keyOf(o) === keyOf(current)) show(rest.at(-1) ?? { kind: 'folder' });
+    if (!c?.git) return;
+    const look = () => document.visibilityState === 'visible' && api.call('workspaces.gitStatus', { id }).then(setSt, () => {});
+    look();
+    const t = setInterval(look, 5000);
+    window.addEventListener('focus', look);
+    return () => (clearInterval(t), window.removeEventListener('focus', look));
+  }, [id, c?.git]);
+  const marks = useMemo(() => decorations(st), [st]);
+
+  // the agents' work: what waits for you first
+  const groups = groupsOf(c?.branches ?? []);
+  const work = groups.flatMap((g) => g.items);
+  const forYou = groups.find((g) => g.label === 'Waiting for you')?.items.length ?? 0;
+  // what opens with no address: the first change waiting for you, else your folder
+  const firstReady = work.find((b) => b.changeset!.status === 'ready');
+  const current: Opened = parseKey(open) ?? (firstReady ? { kind: 'change', id: firstReady.changeset!.id } : { kind: 'folder' });
+  const curKey = keyOf(current);
+  const curTab = tabKey(curKey);
+
+  const show = (key: string, pin: boolean) => {
+    dispatch({ type: 'open', key, pin });
+    go('workspaces', id, 'code', key);
   };
+  // what the address opens is a tab (in preview when it is a file), and a file is one of the recent ones
+  useEffect(() => {
+    // (what opens with no address is known once the code is loaded)
+    if (!c) return;
+    dispatch({ type: 'open', key: curKey, pin: !previewable(current) });
+    if (current.kind === 'file')
+      setRecent((r) => {
+        const next = [current.path, ...r.filter((p) => p !== current.path)].slice(0, 30);
+        localStore.set(`drydock.code.${id}.recent`, next);
+        return next;
+      });
+  }, [curKey, !!c]);
+  const close = (key: string) => {
+    const next = nextAfterClose(tabs.tabs, key);
+    dispatch({ type: 'close', key });
+    if (tabKey(key) === curTab) go('workspaces', id, 'code', next ?? 'folder');
+  };
+  const pickFile = (path: string, pin: boolean) => show(`f:${path}`, pin);
+
+  // Cmd/Ctrl+P: go to a file; Cmd/Ctrl+Shift+F: search in files
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'p' && !e.shiftKey) (e.preventDefault(), setQuick(true));
+      else if (k === 'f' && e.shiftKey) (e.preventDefault(), setSide('search'), setSearchFocus((n) => n + 1));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+  const tabRow = useRef<HTMLDivElement>(null);
+  // (a block: Chrome's scrollIntoView returns a promise, which React would call as the effect's cleanup)
+  useEffect(() => {
+    tabRow.current?.querySelector('.ide-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [curTab, tabs.tabs.length]);
+
   if (code.error) return <div className="page error">{code.error}</div>;
   if (!c) return <div className="page muted">Loading…</div>;
-  if (!c.git) return <div className="page"><p className="muted">This workspace’s folder is not a git repository yet. Set a remote under Settings (it sets git up), or run <code>git init</code> in {c.folder ?? 'its folder'}.</p></div>;
-  const on = (o: Open) => keyOf(o) === keyOf(current);
+  if (!c.folder) return <div className="page"><p className="muted">This workspace has no folder yet: give it one under Settings.</p></div>;
+
+  const changeTitle = (cid: string) => c.branches.find((b) => b.changeset?.id === cid)?.changeset?.title ?? 'Change';
+  const pageOf = (ref: string) => panels.find((p) => `${p.package}.${p.id}` === ref);
+  const label = (key: string): string => {
+    const o = parseKey(key);
+    if (!o) return key;
+    if (o.kind === 'change') return changeTitle(o.id);
+    if (o.kind === 'file') return o.path.split('/').pop()!;
+    if (o.kind === 'diff') return `${o.path.split('/').pop()} (${o.mode === 'staged' ? 'staged' : o.mode === 'unstaged' ? 'changes' : 'new'})`;
+    if (o.kind === 'commit') return o.sha.slice(0, 7);
+    if (o.kind === 'page') return pageOf(o.ref)?.label ?? o.ref;
+    return o.kind === 'branches' ? 'Branches' : o.kind === 'history' ? 'History' : 'Your folder';
+  };
+  const titleOf = (key: string) => {
+    const o = parseKey(key);
+    return o?.kind === 'file' || o?.kind === 'diff' ? o.path : o?.kind === 'commit' ? `Commit ${o.sha}` : label(key);
+  };
+  const toExplorer = (path: string) => (setSide('explorer'), setReveal({ path, n: Date.now() }));
+  const count = pending(st, forYou);
+  const page = current.kind === 'page' ? pageOf(current.ref) : null;
+
   return (
     <div className="ide">
-      <nav className="ide-side" aria-label="Explorer">
-        <details open>
-          <summary>Changes <span className="muted">{waiting.filter((b) => b.changeset!.status === 'ready').length ? `${waiting.filter((b) => b.changeset!.status === 'ready').length} for you` : ''}</span></summary>
-          {waiting.length === 0 && <div className="muted ide-empty">No work in progress or in review.</div>}
-          {waiting.map((b) => {
-            const o: Open = { kind: 'change', id: b.changeset!.id, title: b.changeset!.title };
-            return (
-              <button key={b.name} className={`ide-row${on(o) ? ' on' : ''}`} onClick={() => show(o)} title={b.name}>
-                <span className={`ide-dot ${b.changeset!.status === 'ready' ? 'you' : ''}`} aria-hidden />
-                <span className="ide-name">{b.changeset!.title}</span>
-                <span className="muted ide-meta">{unsubmitted(b) ? (b.changeset!.worker ? `${b.changeset!.worker} on it, nothing yet` : 'nothing submitted yet') : (STATUS[b.changeset!.status] ?? b.changeset!.status)}{b.conflicts.length ? ' · conflicts' : ''}</span>
-              </button>
-            );
-          })}
-        </details>
-        <details open>
-          <summary>Files</summary>
-          <FilesTree id={id} file={current.kind === 'file' ? current.path : undefined} onPick={(path) => show({ kind: 'file', path })} />
-        </details>
-        <details>
-          <summary>More</summary>
-          {(['folder', 'branches', 'history'] as const).map((k) => (
-            <button key={k} className={`ide-row${current.kind === k ? ' on' : ''}`} onClick={() => show({ kind: k })}>
-              <span className="ide-name">{labelOf({ kind: k })}</span>
-              <span className="muted ide-meta">{k === 'branches' ? c.branches.length : k === 'folder' ? (c.dirty.length ? `${c.dirty.length} uncommitted` : c.current ?? '') : c.target}</span>
+      <nav className="ide-side" aria-label="Code">
+        <div className="ide-bar" role="tablist" aria-label="Side panel">
+          {SIDES.map(({ id: s, label: l, Icon }) => (
+            <button key={s} type="button" role="tab" aria-selected={side === s} className={`ide-act${side === s ? ' on' : ''}`} title={s === 'search' ? `${l} (${mod}Shift+F)` : l} aria-label={s === 'scm' && count ? `${l}, ${count} waiting` : l} onClick={() => setSide(s)}>
+              <Icon size={17} aria-hidden />
+              {s === 'scm' && count > 0 && <span className="ide-badge" aria-hidden>{count > 99 ? '99+' : count}</span>}
             </button>
           ))}
-        </details>
-        {panels.length > 0 && (
-          <details open>
-            <summary>From packages</summary>
-            {panels.map((p) => {
-              const o: Open = { kind: 'page', page: p };
-              return <button key={`${p.package}.${p.id}`} className={`ide-row${on(o) ? ' on' : ''}`} onClick={() => show(o)}><span className="ide-name">{p.label ?? p.id}</span><span className="muted ide-meta">{p.package}</span></button>;
-            })}
-          </details>
+          <span style={{ flex: 1 }} />
+          <button type="button" className="btn quiet ide-goto" onClick={() => setQuick(true)} title={`Go to a file (${mod}P)`}>
+            <FileSearch size={14} aria-hidden /> Go to file <kbd>{mod}P</kbd>
+          </button>
+        </div>
+        {side === 'explorer' && (
+          <>
+            {work.length > 0 && (
+              <>
+                <div className="ide-sec">Agents’ work</div>
+                {work.slice(0, 5).map((b) => <WorkRow key={b.name} b={b} on={curKey === `c:${b.changeset!.id}`} open={() => show(`c:${b.changeset!.id}`, true)} />)}
+                {work.length > 5 && <button type="button" className="ide-row muted" onClick={() => setSide('scm')}><span className="ide-name">All {work.length} in Source control</span></button>}
+              </>
+            )}
+            <div className="ide-sec scm-head">
+              <span>Files</span>
+              <button type="button" className="icon-btn" title="Collapse all folders" aria-label="Collapse all folders" onClick={() => setCollapse((n) => n + 1)}><ChevronsDownUp size={14} aria-hidden /></button>
+            </div>
+            <FilesTree id={id} file={current.kind === 'file' ? current.path : undefined} onPick={pickFile} marks={marks} reveal={reveal} collapse={collapse} refresh={rev} />
+            {panels.length > 0 && (
+              <>
+                <div className="ide-sec">From packages</div>
+                {panels.map((p) => {
+                  const key = `p:${p.package}.${p.id}`;
+                  return <button key={key} type="button" className={`ide-row${curKey === key ? ' on' : ''}`} onClick={() => show(key, true)}><span className="ide-name">{p.label ?? p.id}</span><span className="muted ide-meta">{p.package}</span></button>;
+                })}
+              </>
+            )}
+            <a className="ide-row ide-settings" href={`#/workspaces/${id}/settings`}>Where work lands, and checks · Settings</a>
+          </>
         )}
-        <a className="ide-row ide-settings" href={`#/workspaces/${id}/settings`}>Where work lands, and checks · Settings</a>
-      </nav>
-      <section className="ide-main" aria-label={labelOf(current)}>
-        <div className="ide-tabs" role="tablist" aria-label="Open">
-          {tabs.map((o) => (
-            <span key={keyOf(o)} className={`ide-tab${on(o) ? ' on' : ''}`}>
-              <button role="tab" aria-selected={on(o)} onClick={() => show(o)} title={o.kind === 'file' ? o.path : labelOf(o)}>{labelOf(o)}</button>
-              <button className="ide-x" aria-label={`Close ${labelOf(o)}`} onClick={() => close(o)}>×</button>
-            </span>
+        {side === 'search' && <SearchPanel id={id} focus={searchFocus} onOpen={(path, line, pin) => show(`f:${path}:${line}`, pin)} />}
+        {side === 'scm' &&
+          (c.git ? (
+            <SourceControl id={id} c={c} st={st} setSt={setSt} work={work} current={curTab} show={show} />
+          ) : (
+            <div className="ide-empty muted" style={{ paddingTop: 10 }}>This workspace’s folder is not a git repository yet. Set a remote under Settings (it sets git up), or run <code>git init</code> in {c.folder}.</div>
           ))}
+      </nav>
+      <section className="ide-main" aria-label={label(curKey)}>
+        <div className="ide-tabs" role="tablist" aria-label="Open" ref={tabRow}>
+          {tabs.tabs.map((t) => {
+            const on = t === curTab;
+            const preview = tabs.preview === t;
+            return (
+              <span key={t} className={`ide-tab${on ? ' on' : ''}${preview ? ' preview' : ''}`} onAuxClick={(e) => e.button === 1 && (e.preventDefault(), close(t))} onMouseDown={(e) => e.button === 1 && e.preventDefault()}>
+                <button
+                  role="tab"
+                  aria-selected={on}
+                  title={`${titleOf(t)}${preview ? ' (preview: double-click to keep it open)' : ''}`}
+                  onClick={() => (on && preview ? dispatch({ type: 'pin', key: t }) : go('workspaces', id, 'code', t))}
+                  onDoubleClick={() => dispatch({ type: 'pin', key: t })}
+                >
+                  {label(t)}
+                </button>
+                <button className="ide-x" aria-label={`Close ${label(t)}`} onClick={() => close(t)}>×</button>
+              </span>
+            );
+          })}
         </div>
         {error && <div className="error" style={{ margin: 12 }}>{error}</div>}
         <div className="ide-body">
-          {current.kind === 'change' && <ReviewSheet key={current.id} ids={[current.id]} title={current.title} />}
-          {current.kind === 'file' && <FileView key={current.path} id={id} path={current.path} />}
+          {current.kind === 'change' && <ReviewSheet key={current.id} ids={[current.id]} title={changeTitle(current.id)} />}
+          {current.kind === 'file' && <FileView key={current.path} id={id} path={current.path} line={current.line} mark={marks.files.get(current.path) ?? null} onFolder={toExplorer} />}
+          {current.kind === 'diff' && <FolderDiff key={`${current.mode}:${current.path}`} id={id} mode={current.mode} path={current.path} rev={String(rev)} openFile={() => show(`f:${current.path}`, false)} />}
+          {current.kind === 'commit' && <CommitView key={current.sha} id={id} sha={current.sha} openFile={(path) => show(`f:${path}`, false)} />}
           {current.kind === 'branches' && <div className="ide-pad"><Branches id={id} c={c} setError={setError} /></div>}
-          {current.kind === 'history' && <div className="ide-pad"><History c={c} /></div>}
-          {current.kind === 'folder' && <div className="ide-pad"><Folder c={c} /></div>}
-          {current.kind === 'page' && <div className="ide-pad"><View pkg={current.page.package} view={current.page.view!} context={{ workspace: id }} /></div>}
+          {current.kind === 'history' && <div className="ide-pad">{c.git ? <History id={id} branch={st?.branch ?? c.current} current={curTab} show={show} /> : <span className="muted">No history: the folder is not a git repository.</span>}</div>}
+          {current.kind === 'folder' && <div className="ide-pad"><Folder c={c} st={st} goTo={() => setQuick(true)} /></div>}
+          {current.kind === 'page' && (page ? <div className="ide-pad"><View pkg={page.package} view={page.view!} context={{ workspace: id }} /></div> : <div className="ide-pad muted">That package’s panel is not here (the package is off).</div>)}
         </div>
       </section>
+      {quick && <QuickOpen id={id} recent={recent} onPick={(path) => show(`f:${path}`, true)} close={() => setQuick(false)} />}
     </div>
   );
 }
 
-/** A card's change set that nothing was submitted to yet (an agent works on the card; a daemon from before 30 Nov 2026 does not say). */
-const unsubmitted = (b: CodeInfo['branches'][number]) => !!b.changeset && !b.changeset.pr && b.changeset.version === 0;
-
 const STATUS: Record<string, string> = { open: 'open', checking: 'being checked', in_review: 'with the reviewer', changes_requested: 'changes asked', ready: 'waiting for you', applied: 'landed', rejected: 'turned down', reverted: 'undone' };
 
-/** Your folder: its branch and what is uncommitted in it. */
-function Folder({ c }: { c: CodeInfo }) {
+/** Your folder, where nothing else is open: where it is, its branch, and how to find your way. */
+function Folder({ c, st, goTo }: { c: CodeInfo; st: RepoStatus | undefined; goTo: () => void }) {
+  const changed = st ? st.staged.length + st.changes.length + st.untracked.length : c.dirty.length;
   return (
     <section className="card stack">
       <b>Your folder</b>
       <div className="row muted" style={{ fontSize: 13 }}>
-        <span>On <span className="mono">{c.current ?? '(detached)'}</span></span>
-        <span>·</span>
+        {c.git && <><span>On <span className="mono">{st?.branch ?? c.current ?? '(detached)'}</span></span><span>·</span></>}
         <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.folder}</span>
         {c.folder && editorLink(c.folder) && <a className="btn quiet" href={editorLink(c.folder)!}>Open in editor</a>}
       </div>
-      {c.dirty.length ? (
-        <ul className="code-files">{c.dirty.map((f) => <li key={f.path}><span className="mono code-st">{f.status}</span> <span className="mono">{f.path}</span></li>)}</ul>
-      ) : (
-        <span className="muted" style={{ fontSize: 13 }}>Nothing uncommitted.</span>
-      )}
-    </section>
-  );
-}
-
-/** The target's last commits, with the cards and pull requests they came from. */
-function History({ c }: { c: CodeInfo }) {
-  return (
-    <section className="card stack">
-      <b>History of <span className="mono">{c.target}</span></b>
-      <ul className="code-log">
-        {c.log.map((l) => (
-          <li key={l.sha}>
-            <span className="mono muted">{l.sha.slice(0, 7)}</span>
-            <span className="code-subj">{l.subject}</span>
-            {l.card && <a className="pill" href={`#/c/${l.card}`} title="The card it came from">{l.cardTitle ?? l.card}</a>}
-            {l.pr && <a className="pill" href={`#/pr/${l.pr}`}>pull request</a>}
-            <span className="muted">{l.author} · {ago(l.at)}</span>
-          </li>
-        ))}
-      </ul>
+      {c.git && <span style={{ fontSize: 13 }}>{changed ? `${changed} file${changed === 1 ? '' : 's'} changed since the last commit: see Source control.` : 'Nothing changed since the last commit.'}</span>}
+      <div className="row" style={{ fontSize: 13 }}>
+        <button type="button" className="btn" onClick={goTo}>Go to a file</button>
+        <span className="muted"><kbd>{mod}P</kbd> go to a file · <kbd>{mod}Shift+F</kbd> search in files · one click opens a file in preview, a double click keeps it open</span>
+      </div>
     </section>
   );
 }

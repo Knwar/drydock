@@ -12,6 +12,13 @@
 //   no-preflight text/plain "simple request".
 // Local processes (the CLI, agents, the extension host) send no Origin and
 // pass here; their token decides the rest (auth.ts).
+//
+// Remote hostnames (remote.ts; none unless the user adds one) name this
+// machine through a tunnel the user runs. Such a request must not say it came
+// over plain http (X-Forwarded-Proto), and the server lets it reach the API
+// with a paired device's token only. A request under a loopback name that
+// carries a forwarding proxy's headers came through a tunnel that rewrote the
+// Host: refused, so a tunnel can never reach what loopback alone may do.
 
 export interface GateRequest {
   method: string;
@@ -29,6 +36,10 @@ export interface GateRequest {
   path?: string;
   /** Sec-Fetch-Dest: what the page wants it for (script, style, image, font…) */
   secFetchDest?: string;
+  /** X-Forwarded-Proto, from a tunnel */
+  forwardedProto?: string;
+  /** it carries a forwarding proxy's headers (X-Forwarded-For, Forwarded, …) */
+  proxied?: boolean;
 }
 
 export interface GatePolicy {
@@ -36,17 +47,29 @@ export interface GatePolicy {
   hosts: Set<string>;
   /** exact origins of Drydock's own app, e.g. http://localhost:7900 */
   origins: Set<string>;
+  /** hostnames Drydock is reached at through a tunnel (also in hosts) */
+  remote: Set<string>;
 }
 
 const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 
 /** The hosts and app origins for a daemon on `port` (and the dev UI on `webPort`, when there is one). */
-export function gatePolicy(port: number, webPort?: number): GatePolicy {
+export function gatePolicy(port: number, webPort?: number, remote: string[] = []): GatePolicy {
   const hosts = new Set(LOOPBACK);
   const origins = new Set<string>();
   for (const h of hosts) for (const p of new Set([port, webPort ?? port])) origins.add(`http://${h}:${p}`);
-  return { hosts, origins };
+  for (const h of remote) {
+    hosts.add(h);
+    origins.add(`https://${h}`);
+  }
+  return { hosts, origins, remote: new Set(remote) };
 }
+
+/** The headers a forwarding proxy or tunnel adds. */
+export const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'x-real-ip', 'cf-connecting-ip', 'tailscale-user-login'];
+
+/** Does this Host header name one of the remote hostnames? */
+export const isRemote = (host: string | undefined, policy: GatePolicy) => Boolean(host && policy.remote.has(hostName(host)));
 
 /** The hostname in a Host header ("localhost:7900" → "localhost", "[::1]:7900" → "[::1]"). */
 export function hostName(host: string): string {
@@ -58,6 +81,10 @@ export function hostName(host: string): string {
 /** null when the request may go on; otherwise why it is refused. */
 export function checkRequest(r: GateRequest, policy: GatePolicy): string | null {
   if (!r.host || !policy.hosts.has(hostName(r.host))) return 'unknown host';
+  if (policy.remote.has(hostName(r.host))) {
+    // the tunnel ends HTTPS; one that says it came over plain http is refused
+    if (r.forwardedProto !== undefined && r.forwardedProto.split(',')[0].trim().toLowerCase() !== 'https') return 'remote access is over https only';
+  } else if (r.proxied) return 'came through a proxy under this machine’s own name: add the name it is reached at in Settings › Remote access';
   const browser = Boolean(r.origin) || Boolean(r.secFetchSite);
   if (!browser) return null;
   // opening the app from a link elsewhere is a plain page load: it changes nothing and reads nothing back to the other site

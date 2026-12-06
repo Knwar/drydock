@@ -1,0 +1,157 @@
+// Remote access: the user's phone (or any other client) reaching Drydock
+// through a tunnel the user runs (docs/remote-plan.md). A paired device holds a
+// token of its own and may call a fixed set of methods only. These are what it
+// reads: Home in one call (home.summary), the detail behind one thing on it
+// (home.item), and what changed since it last looked (events.since).
+import { z } from 'zod';
+import { Question, QuestionAnswer } from './home.js';
+
+/** A phone or another client paired with Drydock. Its token is shown once, at pairing; only its SHA-256 is kept. */
+export const Device = z.object({
+  id: z.string(),
+  name: z.string(),
+  pairedAt: z.string(),
+  /** when it last called Drydock, ISO (kept to the minute) */
+  lastSeen: z.string().nullable(),
+  /** where it last called from, as the tunnel said (X-Forwarded-For), or "this computer" */
+  lastAddress: z.string().nullable(),
+});
+export type Device = z.infer<typeof Device>;
+
+/** A hostname Drydock may be reached at through a tunnel: a plain DNS name, lowercase, no port, no scheme, no wildcard. */
+export const RemoteHost = z
+  .string()
+  .min(3)
+  .max(253)
+  .regex(/^(?=.*[a-z])(?!.*\.localhost$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/, 'a hostname such as mac.tailnet.ts.net: lowercase letters, digits, - and dots; no scheme, port, wildcard or IP address; not under .localhost');
+
+/** Something on Home that waits on the user, as Home says it, with a stable kind and id for home.item. */
+export const WaitKind = z.enum(['permission', 'question', 'change', 'plan', 'spec', 'brief', 'chat', 'team', 'vertical', 'checks', 'stuck', 'phase', 'memories', 'other']);
+export type WaitKind = z.infer<typeof WaitKind>;
+/** The kinds home.item explains; the rest are decided on the computer (or by answering in Chat). */
+export const ITEM_KINDS = ['permission', 'question', 'change', 'plan', 'spec', 'agent'] as const;
+
+export const WaitItem = z.object({
+  kind: WaitKind,
+  id: z.string(),
+  /** what it is, in Home's words */
+  title: z.string(),
+  /** the desk button's words: "Approve the plan", "Allow a step" */
+  gate: z.string(),
+  /** who asks, when known */
+  who: z.string().nullable(),
+  since: z.string().nullable(),
+  /** how long it has waited, in words */
+  waited: z.string().nullable(),
+  /** core, or the package that said it waits */
+  source: z.string(),
+  /** home.item has the detail behind it (and how to answer it) */
+  detail: z.boolean(),
+});
+export type WaitItem = z.infer<typeof WaitItem>;
+
+const Run = z.object({ session: z.string(), agent: z.string(), title: z.string(), status: z.string(), where: z.string(), workspace: z.string().nullable(), doing: z.string().nullable(), since: z.string().nullable() });
+
+/** One project as one line, as Home draws it: what happened, what waits on you, what comes next. */
+export const HomeLine = z.object({
+  /** the workspace's id, or "home" for the main agent's line */
+  id: z.string(),
+  name: z.string(),
+  workspace: z.string().nullable(),
+  state: z.enum(['stopped', 'moving', 'quiet']),
+  /** "Ada working", "Nobody working", "Moving", "Quiet" */
+  status: z.string(),
+  phase: z.string().nullable(),
+  /** the starter list's steps while it runs */
+  starter: z.array(z.object({ label: z.string(), done: z.boolean(), current: z.boolean() })).nullable(),
+  /** its Board's cards in each lane */
+  cards: z.record(z.string(), z.number().int()),
+  /** the PM by name (the main agent on its own line) */
+  pm: z.string(),
+  busy: z.number().int(),
+  happened: z.array(z.object({ who: z.string(), what: z.string(), when: z.string(), you: z.boolean() })),
+  /** what waits on you, most important first */
+  waiting: z.array(WaitItem),
+  gate: z.string().nullable(),
+  waitedMs: z.number().nullable(),
+  waited: z.string().nullable(),
+  working: z.array(Run),
+  next: z.array(z.object({ text: z.string(), live: z.boolean() })),
+  /** the PM's last few messages in its chat, oldest first */
+  messages: z.array(z.object({ at: z.string(), text: z.string() })),
+});
+export type HomeLine = z.infer<typeof HomeLine>;
+
+export const HomeSummary = z.object({
+  at: z.string(),
+  /** where live updates stand now: give it to events.since to hear what changes after this */
+  cursor: z.string(),
+  /** the main agent's name */
+  main: z.string(),
+  /** Home's line over the page */
+  headline: z.object({ desk: z.string(), work: z.string() }),
+  counts: z.object({ decisions: z.number().int(), stopped: z.number().int(), working: z.number().int(), running: z.number().int(), doneToday: z.number().int() }),
+  /** in Home's order: stopped lines first (the longest waiting first), then moving, then quiet; the main agent's line only when something waits there */
+  lines: z.array(HomeLine),
+  /** what waits on you outside any workspace */
+  outside: z.array(WaitItem),
+  /** every agent at work now, anywhere */
+  running: z.array(Run),
+});
+export type HomeSummary = z.infer<typeof HomeSummary>;
+
+/** A call that answers an item. `fill`: the params the client fills in (e.g. args.comments, optionId). */
+export const ItemAction = z.object({ label: z.string(), method: z.string(), params: z.record(z.string(), z.unknown()), fill: z.array(z.string()).default([]) });
+export type ItemAction = z.infer<typeof ItemAction>;
+
+const Change = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: z.string(),
+  version: z.number().nullable(),
+  worker: z.string().nullable(),
+  files: z.array(z.object({ kind: z.string(), path: z.string(), additions: z.number().nullable(), deletions: z.number().nullable() })),
+  /** what the reviewer said, oldest first */
+  review: z.array(z.object({ at: z.string(), by: z.string(), text: z.string() })),
+  comments: z.array(z.object({ at: z.string(), text: z.string(), anchor: z.string().nullable(), version: z.number() })),
+  checks: z.object({ status: z.string(), version: z.number(), results: z.array(z.object({ name: z.string(), ok: z.boolean() })) }).nullable(),
+  conflicts: z.array(z.string()),
+});
+
+export const HomeItem = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('permission'), id: z.string(), session: z.string(), request: z.string(), agent: z.string(), project: z.string().nullable(), on: z.string().nullable(), title: z.string(), command: z.string(), toolKind: z.string().nullable(), guard: z.string().nullable(), at: z.string(), options: z.array(z.object({ optionId: z.string(), name: z.string(), kind: z.string() })), actions: z.array(ItemAction) }),
+  z.object({ kind: z.literal('question'), id: z.string(), agent: z.string(), status: z.string(), questions: z.array(Question), answers: z.array(QuestionAnswer).nullable(), actions: z.array(ItemAction) }),
+  z.object({ kind: z.literal('change'), id: z.string(), changes: z.array(Change), actions: z.array(ItemAction) }),
+  z.object({
+    kind: z.literal('plan'),
+    id: z.string(),
+    title: z.string(),
+    status: z.string(),
+    by: z.string().nullable(),
+    points: z.number().nullable(),
+    revision: z.boolean(),
+    why: z.string().nullable(),
+    phases: z.array(z.object({ name: z.string(), goal: z.string().nullable(), after: z.array(z.string()), cards: z.array(z.object({ title: z.string(), size: z.string().nullable(), agent: z.string().nullable() })) })),
+    actions: z.array(ItemAction),
+  }),
+  z.object({
+    kind: z.literal('spec'),
+    id: z.string(),
+    title: z.string(),
+    status: z.string(),
+    by: z.string().nullable(),
+    summary: z.string().nullable(),
+    /** its Open questions section, as written */
+    questions: z.string().nullable(),
+    findings: z.array(z.object({ id: z.string(), severity: z.string(), what: z.string(), where: z.string().nullable(), status: z.string() })),
+    decisions: z.array(z.object({ number: z.number(), title: z.string(), decision: z.string(), status: z.string() })),
+    reviewer: z.object({ by: z.string().nullable(), verdict: z.string().nullable(), comments: z.string().nullable() }),
+    actions: z.array(ItemAction),
+  }),
+  z.object({ kind: z.literal('agent'), id: z.string(), agent: z.string(), title: z.string(), status: z.string(), where: z.string(), workspace: z.string().nullable(), started: z.string().nullable(), doing: z.string().nullable(), waitsOn: z.array(z.string()), actions: z.array(ItemAction) }),
+]);
+export type HomeItem = z.infer<typeof HomeItem>;
+
+/** A live update kept for replay: what a WebSocket subscriber was sent, with its cursor. */
+export const LiveEvent = z.object({ cursor: z.string(), method: z.string(), params: z.record(z.string(), z.unknown()) });
+export type LiveEvent = z.infer<typeof LiveEvent>;

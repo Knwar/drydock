@@ -10,12 +10,14 @@ The daemon is the only thing that holds logic. Every client (the CLI, the web sh
   ```json
   { "jsonrpc": "2.0", "method": "entity.changed", "params": { "op": "save", "collection": "tasks", "id": "t1", "hash": "…" } }
   ```
-  You only receive changes to collections you may read.
+  You only receive changes to collections you may read. Each notification carries `params.cursor`; `events.since { cursor }` replays what you missed (or says `reset`).
 - **Session handshake:** `GET /session` from Drydock's own web app sets an HttpOnly session cookie. Other clients use a bearer token.
 - **The web shell:** `GET /app/`, served by the daemon (build it with `npm run build`).
 - **Package UI files:** `GET /pkg/<name>/ui/<file>`, from a started package's `ui/` folder only, served with a sandbox policy for iframe views (opaque origin, no network).
 
 Every request passes the request gate first: the `Host` header must name this machine, and a browser request must come from Drydock's own origin with a JSON body.
+
+- **Remote hostnames** (off by default; `docs/remote-plan.md`): names a tunnel you run reaches Drydock at. Under them only `POST /rpc`, `/ws`, `GET /ping` and `GET /pair` answer, and only a paired device's token counts.
 
 ## Callers
 
@@ -26,6 +28,7 @@ Every request passes the request gate first: the `Host` header must name this ma
 | package | a token minted when the package activates | what its `capabilities` grant |
 | agent | a token minted per session (Phase 2), or an MCP connection's lasting token (`drydock mcp add`) | what its grant names: read and write the library and call package tools (read-only connections: read) |
 | a package's view | the user's session plus `x-drydock-package: <name>` (the shell sends it for catalog and iframe views) | that package's grant: it only ever lowers what the call may do |
+| device | a token given once at pairing (`devices.pair`), `dev_…` | a fixed list of methods (Home, its decisions, chat), as the user; nothing else (`docs/remote-plan.md`) |
 
 Each method's access level is `public`, `granted` (any caller with a token; the method checks the grant) or `owner` (user or local only). Every call is appended to `<library>/.drydock/log/audit-YYYY-MM-DD.jsonl` with the caller, method, target and outcome.
 

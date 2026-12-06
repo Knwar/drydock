@@ -1,0 +1,528 @@
+{
+  "access": "owner",
+  "description": "Home in one call, for any client (a phone): every project as one line (how it stands, its cards per lane, what waits on you with a kind and id for home.item, who works now, the PM’s last words, what comes next), what waits on you outside any project, every agent at work, the counts, and the cursor to hear changes from (events.since).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "at": {
+        "type": "string"
+      },
+      "cursor": {
+        "type": "string"
+      },
+      "main": {
+        "type": "string"
+      },
+      "headline": {
+        "type": "object",
+        "properties": {
+          "desk": {
+            "type": "string"
+          },
+          "work": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "desk",
+          "work"
+        ],
+        "additionalProperties": false
+      },
+      "counts": {
+        "type": "object",
+        "properties": {
+          "decisions": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "stopped": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "working": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "running": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "doneToday": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "decisions",
+          "stopped",
+          "working",
+          "running",
+          "doneToday"
+        ],
+        "additionalProperties": false
+      },
+      "lines": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "workspace": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "stopped",
+                "moving",
+                "quiet"
+              ]
+            },
+            "status": {
+              "type": "string"
+            },
+            "phase": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "starter": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "done": {
+                        "type": "boolean"
+                      },
+                      "current": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "label",
+                      "done",
+                      "current"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cards": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "pm": {
+              "type": "string"
+            },
+            "busy": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "happened": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "who": {
+                    "type": "string"
+                  },
+                  "what": {
+                    "type": "string"
+                  },
+                  "when": {
+                    "type": "string"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "who",
+                  "what",
+                  "when",
+                  "you"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "waiting": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "permission",
+                      "question",
+                      "change",
+                      "plan",
+                      "spec",
+                      "brief",
+                      "chat",
+                      "team",
+                      "vertical",
+                      "checks",
+                      "stuck",
+                      "phase",
+                      "memories",
+                      "other"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "gate": {
+                    "type": "string"
+                  },
+                  "who": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "since": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "waited": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "detail": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id",
+                  "title",
+                  "gate",
+                  "who",
+                  "since",
+                  "waited",
+                  "source",
+                  "detail"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "gate": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "waitedMs": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "waited": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "working": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "type": "string"
+                  },
+                  "agent": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "where": {
+                    "type": "string"
+                  },
+                  "workspace": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "doing": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "since": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "session",
+                  "agent",
+                  "title",
+                  "status",
+                  "where",
+                  "workspace",
+                  "doing",
+                  "since"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "next": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "live": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "text",
+                  "live"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "messages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "workspace",
+            "state",
+            "status",
+            "phase",
+            "starter",
+            "cards",
+            "pm",
+            "busy",
+            "happened",
+            "waiting",
+            "gate",
+            "waitedMs",
+            "waited",
+            "working",
+            "next",
+            "messages"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "outside": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "permission",
+                "question",
+                "change",
+                "plan",
+                "spec",
+                "brief",
+                "chat",
+                "team",
+                "vertical",
+                "checks",
+                "stuck",
+                "phase",
+                "memories",
+                "other"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "gate": {
+              "type": "string"
+            },
+            "who": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "since": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "waited": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "title",
+            "gate",
+            "who",
+            "since",
+            "waited",
+            "source",
+            "detail"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "running": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string"
+            },
+            "agent": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "where": {
+              "type": "string"
+            },
+            "workspace": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "doing": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "since": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "session",
+            "agent",
+            "title",
+            "status",
+            "where",
+            "workspace",
+            "doing",
+            "since"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "at",
+      "cursor",
+      "main",
+      "headline",
+      "counts",
+      "lines",
+      "outside",
+      "running"
+    ],
+    "additionalProperties": false
+  }
+}

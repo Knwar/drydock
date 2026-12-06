@@ -119,6 +119,21 @@ A bug card's reproduction runs with the checks (18 Nov 2026): it must pass on th
 
   It is at `#/pr/<ids>`. A version's card in a card's thread shows the files with +/−, the checks and conflicts, and opens it.
 
+### Step 4b: the Code tab as in an IDE, and a change that explains itself (built, 6 Dec 2026)
+
+Asked for: Code was hard to move around in, git in it was only a list, and a card's change with nothing submitted showed an empty page with buttons that did nothing.
+
+- [x] **Moving around, read-only (as VS Code):**
+  - the side panel has three views switched at its top: *Explorer*, *Search*, *Source control* (a count of changed files and changes waiting for you);
+  - Explorer: the agents' work in short (waiting for you, in review, in progress), the file tree, packages' panels. The tree is moved through with the keyboard (up and down, right and left to open, close or go to the parent, Enter or Space to open, a letter to jump to a name), shows git's letter on each file (M, A, D, U, R, ! in conflict) and a dot on folders that hold changes, keeps the open file shown and marked, folds all at once, and remembers its open folders per workspace;
+  - *Go to file* (Cmd/Ctrl+P, and a button): a palette matching letters in order over every file (`workspaces.findFiles`: git's tracked files and new ones it does not ignore; in a folder without git, a walk that skips `node_modules`, `.git` and build folders), the files opened lately first;
+  - *Search in files* (Cmd/Ctrl+Shift+F, `workspaces.search`: `git grep`, a plain string in any case by default, match case and patterns when asked), grouped by file; a line opens the file at it, marked;
+  - tabs as in an editor: one click opens a file in preview (in italics, replaced by the next), a double click keeps it, a middle click closes; they scroll rather than being cut, and are remembered per workspace. `f:<path>:<line>` opens a file at a line; older addresses still work;
+  - a file shows the folders above it (each opens in the tree), line numbers, and, when it differs from the last commit, *File / Changes*.
+- [x] **Source control, for your own folder** (all git in the daemon; the owner only, never an agent's or a package's token): the branch with switching and making one, ahead and behind its upstream, *Pull* (fast-forward only) and *Push* (never forced; a branch without an upstream is published to origin); the staged, changed and new files, each opening its diff in a tab, with stage, unstage, and discard (asked in the page, said to be for good; new files are never removed); a message and *Commit* (your identity and hooks; with nothing staged, *Commit all changes* says it stages everything); git's own words when it refuses. Nothing runs while git is in the middle of a merge or rebase: the page says to finish it in a terminal. Never `--force`, `reset --hard`, `clean` or `stash`. *History* of the current branch (the cards and pull requests linked) opens each commit in a tab with its files and diffs; *Branches* (with starting a pull request) is there too. Methods: `workspaces.gitStatus`, `gitDiff`, `gitStage`, `gitUnstage`, `gitDiscard`, `gitCommit`, `gitSwitch`, `gitPull`, `gitPush`, `gitLog`, `gitShow` (`host/src/checkout.ts`).
+- [x] **A change that explains itself** (the review sheet, wherever it is used): what it is for (the card or spec, linked), who works on it and whether a run is live now (linked), its branch and where it lands, since when, and one sentence on what happens next for each status. What the agent has in its worktree and has not submitted (`changes.progress`: commits since the last version, or since the branch started, and its files, committed or not) is listed apart, read-only, marked *Not submitted yet: this can still change*; a gone worktree, or a branch that has not moved, says so. The submit's summary is shown as *What changed and why*. Approve, Request changes and Turn down show only when there is a version to decide on; before one, *Stop the run* (when one is live) and *Turn down…* (asked in the page).
+- Verified: `test/code.test.ts` (16 tests, over the socket, in temporary repositories): find and search (with and without git, case, patterns, a query starting with a dash), status, stage, unstage, discard (and a new file refused), paths outside the folder refused, commit with your identity and a failing hook's words, branches made and switched (git refusing to lose changes), push, publish, pull fast-forward only (refused when both sides moved), everything refused mid-merge, history and a commit's files and diffs, every method refused to an agent's token, and an agent's unsubmitted work before and after a commit and once turned down. `shell/src/lib/code.test.ts` (16 tests): matching file names, the addresses, the tabs with their preview, the tree's keys, git's letters, what happens next. Not yet checked in a browser.
+
 ### Step 5 (G6): the GitHub and Gitea package (built)
 
 - [x] Core: the `push` capability (`packages.push`: a workspace's branch to its `origin`, with the machine's git sign-in, only for workspaces with pushing on) and a `review.panels` slot in the pull-request page.
@@ -161,6 +176,7 @@ A bug card's reproduction runs with the checks (18 Nov 2026): it must pass on th
 | `host/src/git.ts` | Every git call; landing; conflicts; branches |
 | `host/src/changes.ts` | Branch from the target; land, unland, housekeep; checks; freshness; trailers; pull requests started by the user; milestones |
 | `host/src/workspaces.ts` | Target, landing, checks and editor settings; the Code tab's data |
+| `host/src/checkout.ts` | Git in your own folder for Code: status, stage, commit, branches, pull, push, history; going to a file and searching |
 | `host/src/agents.ts` | Ad-hoc worktrees through `git.ts` |
 | `sdk/src/hooks.ts`, `rpc.ts`, `changes.ts` | `changeset.approve.before`; new methods; the change set's new fields |
 | `shell` | The pull-request page, the Code tab, the workspace's git settings |
