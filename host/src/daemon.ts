@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { spacesOf, type Services } from './api.js';
 import { Agents, agentHomeOf } from './agents.js';
 import { Egress } from './egress.js';
+import { anthropicBase, CLAUDE_TOKEN, ModelGate } from './model-gate.js';
 import { sandboxHere, sandboxMode, selfTest } from './sandbox.js';
 import { AgentSignIn } from './agent-signin.js';
 import { DEFAULT_DOMAINS } from './egress.js';
@@ -29,7 +30,7 @@ import { Home } from './home.js';
 import { Scopes } from './scopes.js';
 import { Backup } from './backup.js';
 import { Changes } from './changes.js';
-import { policyOf } from './providers.js';
+import { automatedRefusal } from './providers.js';
 import { ApiServer } from './server.js';
 import { Store } from './store.js';
 import { Watcher } from './watcher.js';
@@ -79,9 +80,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
 
   const auth = new Auth(drydockHome(env), env);
   const secrets = new Secrets(drydockHome(env), env);
-  const providers = new Providers(drydockHome(env), secrets);
-  const clis = new CliScanner(drydockHome(env), env, undefined, agentHomeOf(drydockHome(env)));
+  const providers = new Providers(drydockHome(env), secrets, env);
+  const clis = new CliScanner(drydockHome(env), env, undefined, agentHomeOf(drydockHome(env)), (id) => id === 'claude' && secrets.has(CLAUDE_TOKEN));
   const egress = new Egress();
+  const gate = new ModelGate(() => anthropicBase(env));
   const index = new Index(lib.index);
   const store = new Store(lib, index);
   let url = '';
@@ -114,6 +116,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     env,
     sandbox: () => sandboxMode(env, readConfig(env).sandbox),
     egress,
+    gate,
     keep: () => [readConfig(env).projects, ...store.index.list('workspaces', 1000, 0).map((w) => w.props.folder)].filter((f): f is string => typeof f === 'string' && f.length > 0),
     url: () => `http://127.0.0.1:${port}`,
     kick,
@@ -148,7 +151,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     },
     onProposed: (id) => home.proposed(id),
   });
-  const automated = () => policyOf(providers.list(), clis.list().clis).automated;
+  const automated = () => automatedRefusal(providers.policy(clis.list().clis));
   const home: Home = new Home({ store, agents, profiles, packages, automated, log, scopes: () => scopes });
   const scopes: Scopes = new Scopes({ store, packages, agents, home: () => home, automated, env, log, changes: () => changes });
   const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log });
@@ -192,6 +195,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   async function keyFor(pkg: string, name: string): Promise<string | null | undefined> {
     // a value kept from an answer (a registry login): its package's only
     if (name.startsWith('tmp:')) return net.captured(pkg, name);
+    if (name.startsWith('agent-token:')) return null; // an agent's sign-in: the model gate's alone
     if (!spacesOf(pkg, services).some((sp) => name.startsWith(`${sp}:`))) return null;
     const v = secrets.get(name);
     if (v === null) return undefined;
@@ -243,6 +247,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
 
   const server = new ApiServer(auth, services, join(lib.data, 'log'), log, opts.webPort);
   await egress.start();
+  await gate.start();
   port = await server.listen(opts.port ?? readConfig(env).port ?? DEFAULT_PORT);
   url = `http://127.0.0.1:${port}`;
   writeFileSync(runFile(env), JSON.stringify({ pid: process.pid, port, url, library: lib.root, startedAt: new Date().toISOString() }, null, 2) + '\n');
@@ -314,6 +319,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         backup.stop();
         agents.stopAll();
         egress.stop();
+        gate.stop();
         signIn.stop();
         await processes.stopAll();
         passwords.lock();

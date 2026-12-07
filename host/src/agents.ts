@@ -28,6 +28,7 @@ import { claudePlanUsage, type PlanUsage } from './claude-usage.js';
 import { codexPlanUsage } from './codex-usage.js';
 import { searchDirs } from './clis.js';
 import { AGENT_DOMAINS, DEFAULT_DOMAINS, type Egress } from './egress.js';
+import { CLAUDE_TOKEN, type ModelGate } from './model-gate.js';
 import { real, sandboxHere, sessionPolicy, toolchainDirs, wrap, type SandboxMode } from './sandbox.js';
 import { newId } from './files.js';
 import type { HookBus } from './hook-bus.js';
@@ -324,6 +325,8 @@ export interface AgentDeps {
   /** must agents be sandboxed? (config.json; DRYDOCK_SANDBOX overrides it) */
   sandbox: () => SandboxMode;
   egress: Egress;
+  /** where a sandboxed Claude Code's placeholder becomes the token Drydock keeps (model-gate.ts) */
+  gate: ModelGate;
   /** what no session reads unless it is its own: every workspace's folder, and where new ones are made */
   keep: () => string[];
   /** the daemon's address, for a session's MCP server (it cannot read ~/.drydock from inside the sandbox) */
@@ -623,7 +626,19 @@ export class Agents {
 
   /** The home a CLI is asked from when Drydock asks it something itself (its models, its plan's usage): the agents', once it is signed in there. */
   private askEnv(agent: AgentKind): Record<string, string | null> {
+    if (agent === 'claude' && this.d.secrets.has(CLAUDE_TOKEN)) {
+      // Drydock's own questions go through the gate too: the token is in no process but the daemon
+      this.ownGate ??= this.d.gate.open(() => this.d.secrets.get(CLAUDE_TOKEN));
+      return { HOME: this.agentHome(), CLAUDE_CONFIG_DIR: null, ...this.gateEnv(this.ownGate) };
+    }
     return this.d.clis().find((c) => c.id === agent)?.forAgents?.signedIn === true ? { HOME: this.agentHome(), CLAUDE_CONFIG_DIR: null, CODEX_HOME: null } : {};
+  }
+
+  private ownGate: { placeholder: string; base: string } | null = null;
+
+  /** Claude Code on the model gate: a placeholder for a token, and the gate for Anthropic's API. */
+  private gateEnv(g: { placeholder: string; base: string }): Record<string, string | null> {
+    return { CLAUDE_CODE_OAUTH_TOKEN: g.placeholder, ANTHROPIC_BASE_URL: g.base, ANTHROPIC_API_KEY: null, ANTHROPIC_AUTH_TOKEN: null };
   }
 
   /** Is this option's own CLI signed in at the agents' home? An API key, and a stand-in agent (tests), need no sign-in. */
@@ -689,8 +704,11 @@ export class Agents {
             },
           )
         : null;
+    // Claude Code on its own sign-in, with the token Drydock keeps: a placeholder, swapped at the gate
+    const gate = option.agent === 'claude' && !option.profile && this.d.secrets.has(CLAUDE_TOKEN) ? this.d.gate.open(() => this.d.secrets.get(CLAUDE_TOKEN)) : null;
     const env: Record<string, string | null> = {
       ...launch.env,
+      ...(gate ? this.gateEnv(gate) : {}),
       HOME: agentHome,
       TMPDIR: tmp,
       CLAUDE_CODE_TMPDIR: tmp,
@@ -709,6 +727,7 @@ export class Agents {
       note: proxy ? null : 'Files are walled in; the network is not (on Linux the sandbox cannot yet limit it to a list of domains).',
       undo: () => {
         this.d.egress.close(id);
+        gate?.close();
         rmSync(tmp, { recursive: true, force: true });
       },
       onDenied: (fn) => void listeners.push(fn),
@@ -827,11 +846,12 @@ export class Agents {
     input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean },
     caller: Caller,
     owner: boolean,
-    automatedAllowed: boolean,
+    /** why an automated run may not start now (providers.ts), or null */
+    automatedRefused: string | null,
     opts: { tools?: boolean; title?: string; props?: Record<string, unknown>; delegates?: boolean } = {},
   ): Promise<{ session: string; option: string }> {
     const tools = opts.tools ?? true;
-    if (!owner && !automatedAllowed) throw new AgentError('automated runs need two separate providers (Settings › Providers and secrets); with one, Drydock is interactive only', 'forbidden');
+    if (!owner && automatedRefused) throw new AgentError(automatedRefused, 'forbidden');
     let profile = input.profile ? this.d.profile(input.profile, opts.props?.fresh === true, typeof opts.props?.scope === 'string' ? opts.props.scope : undefined) : null;
     if (input.profile && !profile) throw new AgentError(`no agent ${input.profile}`, 'not-found');
     const options = this.options();
@@ -1077,7 +1097,7 @@ export class Agents {
 
   /** One prompt, no tools: the agent's answer as text. The session is closed after; its record stays. */
   async ask(option: string | undefined, prompt: string, title: string, cwd: string, timeoutMs = 5 * 60_000): Promise<{ text: string; option: AgentOption }> {
-    const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false }, { kind: 'daemon' }, true, true, { tools: false, title });
+    const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false }, { kind: 'daemon' }, true, null, { tools: false, title });
     const l = this.live.get(session);
     try {
       if (l?.busy) {
@@ -1235,7 +1255,7 @@ export class Agents {
     if (!first?.text) throw new AgentError('that run has no prompt to run again');
     const props: Record<string, unknown> = {};
     for (const k of ['scope', 'origin', 'role', 'delegatedBy']) if (s.props[k] !== undefined) props[k] = s.props[k];
-    const out = await this.run({ prompt: first.text, ...(s.props.profile ? { profile: String(s.props.profile) } : { option: String(s.props.option) }), cwd: String(s.props.cwd), worktree: false }, caller, true, true, { title: String(s.props.title), props, ...(s.props.role === 'lead' ? { delegates: true } : {}) });
+    const out = await this.run({ prompt: first.text, ...(s.props.profile ? { profile: String(s.props.profile) } : { option: String(s.props.option) }), cwd: String(s.props.cwd), worktree: false }, caller, true, null, { title: String(s.props.title), props, ...(s.props.role === 'lead' ? { delegates: true } : {}) });
     this.record(id, { retried: out.session });
     return out.session;
   }

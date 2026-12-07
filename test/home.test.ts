@@ -24,8 +24,8 @@ before(async () => {
   Object.assign(box.env, { DRYDOCK_ACP_AGENT: JSON.stringify({ command: process.execPath, args: ['--import', TSX, join(import.meta.dirname, 'fixtures', 'fake-agent.ts')] }) });
   d = await box.start();
   await d.client.call('providers.scan');
-  // a second, separate provider: delegation is an automated run
-  await d.client.call('providers.save', { name: 'openai', kind: 'openai', key: 'sk-test-0000000000' });
+  // one provider only (the signed-in Claude Code): delegation, an automated run, runs on it
+  assert.deepEqual((await d.client.call('providers.list')).policy, { providers: ['anthropic'], needed: 1, automated: true, requireTwo: false });
   await d.client.call('profiles.save', { name: 'Helper', soul: 'Does small jobs.', autonomy: 'ask' });
 });
 after(async () => {

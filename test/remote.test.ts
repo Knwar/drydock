@@ -81,7 +81,7 @@ describe('remote hostnames', () => {
   });
 
   it('only a plain lowercase hostname is taken', async () => {
-    for (const bad of ['https://mac.tailnet.ts.net', 'mac.tailnet.ts.net:443', '*.tailnet.ts.net', 'Mac.Tailnet.ts.net', '100.64.0.1', 'localhost', 'app.localhost', 'mac', 'mac.tailnet.ts.net/', 'a..b.com']) {
+    for (const bad of ['https://mac.tailnet.ts.net', 'mac.tailnet.ts.net:0', 'mac.tailnet.ts.net:65536', 'mac.tailnet.ts.net:08240', 'mac.tailnet.ts.net:', '100.64.0.1:8240', 'app.localhost:8240', '*.tailnet.ts.net', 'Mac.Tailnet.ts.net', '100.64.0.1', 'localhost', 'app.localhost', 'mac', 'mac.tailnet.ts.net/', 'a..b.com']) {
       await assert.rejects(d.client.call('remote.addHost', { host: bad }), /hostname/, bad);
     }
     assert.deepEqual((await d.client.call('remote.addHost', { host: HOST })).hosts, [HOST]);
@@ -145,6 +145,21 @@ describe('pairing', () => {
     assert.equal((await remote('devices.pairBegin', {})).error?.code, -32001);
   });
 
+  it('a hostname with its tunnel’s port: matched by name, and the links carry the port (443 is https’s own)', async () => {
+    const PORTED = 'studio.tailnet.ts.net:8240';
+    assert.deepEqual((await d.client.call('remote.addHost', { host: PORTED })).hosts, [HOST, PORTED]);
+    assert.deepEqual((await d.client.call('remote.addHost', { host: 'other.tailnet.ts.net:443' })).hosts, [HOST, PORTED, 'other.tailnet.ts.net']);
+    const p = await d.client.call('devices.pairBegin');
+    assert.deepEqual(p.links, [`https://${HOST}/pair#${p.code}`, `https://${PORTED}/pair#${p.code}`, `https://other.tailnet.ts.net/pair#${p.code}`]);
+    // the tunnel passes the Host on with its port, or without it
+    for (const host of [PORTED, 'studio.tailnet.ts.net']) assert.equal((await http('/ping', { host })).body.app, 'drydock', host);
+    // a device's page there may call in (its origin has the port)
+    assert.match((await rpc('devices.pair', { code: 'x', name: 'x' }, { host: PORTED, headers: { origin: `https://${PORTED}` } })).error!.message, /not right/);
+    await d.client.call('remote.removeHost', { host: PORTED });
+    assert.deepEqual((await d.client.call('remote.removeHost', { host: 'other.tailnet.ts.net' })).hosts, [HOST]);
+    assert.equal((await http('/ping', { host: PORTED })).body.error, 'unknown host');
+  });
+
   it('a wrong code is refused; the right one works once; a used one is refused', async () => {
     const { code } = await d.client.call('devices.pairBegin');
     assert.match((await remote('devices.pair', { code: 'AAAAA-AAAAA-AAAAA-AAAAA', name: 'Pixel' })).error!.message, /not right/);
@@ -176,7 +191,7 @@ describe('pairing', () => {
 });
 
 /** What a device may call: kept here by hand, so a method added later is refused until it is named here and in the daemon both. */
-const ALLOWED = ['home.summary', 'home.item', 'events.since', 'home.feed', 'agents.waiting', 'changes.get', 'changes.diff', 'workspaces.state', 'workspaces.activity', 'home.send', 'workspaces.send', 'home.answer', 'agents.permit', 'agents.prompt', 'agents.cancel', 'agents.close', 'changes.approve', 'changes.reject', 'changes.comment', 'tools.call'];
+const ALLOWED = ['home.summary', 'home.item', 'events.since', 'home.feed', 'agents.waiting', 'changes.get', 'changes.diff', 'workspaces.state', 'workspaces.activity', 'home.send', 'workspaces.send', 'home.answer', 'agents.permit', 'agents.prompt', 'agents.cancel', 'agents.close', 'changes.approve', 'changes.reject', 'changes.comment', 'workspaces.decideMember', 'workspaces.decideVertical', 'workspaces.approveBrief', 'profiles.decide', 'tools.call'];
 
 describe('a paired device', () => {
   let dev: { device: string; token: string };
@@ -212,8 +227,8 @@ describe('a paired device', () => {
     assert.ok((await rpc('agents.waiting', {}, { token: dev.token })).result);
   });
 
-  it('tools: only the plan and spec decisions, with no passkey, standing approval or parent call', async () => {
-    assert.match((await remote('tools.call', { tool: 'deploy.release', args: {} }, dev.token)).error!.message, /a device may call plan.approve, plan.send_back, techspec.approve, techspec.send_back only/);
+  it('tools: only the plan and spec decisions and reading the board, with no passkey, standing approval or parent call', async () => {
+    assert.match((await remote('tools.call', { tool: 'deploy.release', args: {} }, dev.token)).error!.message, /a device may call plan.approve, plan.send_back, techspec.approve, techspec.send_back, board.list only/);
     assert.match((await remote('tools.call', { tool: 'board.move', args: {} }, dev.token)).error!.message, /only/);
     assert.match((await remote('tools.call', { tool: 'plan.approve', args: {}, presence: 'x' }, dev.token)).error!.message, /carries no passkey/);
     assert.match((await remote('tools.call', { tool: 'plan.approve', args: {}, standing: true }, dev.token)).error!.message, /carries no passkey/);

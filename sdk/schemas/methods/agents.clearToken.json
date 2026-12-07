@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "The code the sign-in page showed (Claude Code): handed to the CLI and not kept.",
+  "description": "Forget the Claude Code token kept for agents. Sandboxed Claude sessions cannot run until another is set.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -8,35 +8,24 @@
       "agent": {
         "type": "string",
         "enum": [
-          "claude",
-          "codex"
+          "claude"
         ]
-      },
-      "code": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 2000
       }
     },
     "required": [
-      "agent",
-      "code"
+      "agent"
     ]
   },
   "result": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "properties": {
-      "signedIn": {
+      "deleted": {
         "type": "boolean"
-      },
-      "message": {
-        "type": "string"
       }
     },
     "required": [
-      "signedIn",
-      "message"
+      "deleted"
     ],
     "additionalProperties": false
   }

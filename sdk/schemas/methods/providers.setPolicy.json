@@ -1,0 +1,46 @@
+{
+  "access": "owner",
+  "description": "Require two separate providers for automated runs (an agent or package starting another), or not (the default: they run on whatever provider there is, and use a second when there is one).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "requireTwo": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "requireTwo"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "providers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "needed": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "automated": {
+        "type": "boolean"
+      },
+      "requireTwo": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "providers",
+      "needed",
+      "automated",
+      "requireTwo"
+    ],
+    "additionalProperties": false
+  }
+}

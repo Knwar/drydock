@@ -29,8 +29,8 @@ export interface HomeDeps {
   agents: Agents;
   profiles: Profiles;
   packages: Packages;
-  /** may automated runs start (the two-provider rule) */
-  automated: () => boolean;
+  /** why automated runs may not start now, or null when they may (providers.ts) */
+  automated: () => string | null;
   log: (msg: string, data?: object) => void;
 }
 
@@ -213,7 +213,7 @@ When the user floats a new idea, capture it on an idea board if a package offers
     const said = c.text === null ? '' : `The user says:\n${c.text}${attachments.length ? `\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}` : ''}`;
     const prompt = [c.context, said].filter(Boolean).join('\n\n');
     const title = c.title ?? cut((c.text ?? 'Starts').replace(/\s+/g, ' '), 80);
-    const { session } = await this.d.agents.run({ prompt, profile: c.profile, worktree: false, ...(c.cwd ? { cwd: c.cwd } : {}) }, { kind: 'user' }, true, true, { title, props: { scope: c.scope, origin: 'home', ...(c.role ? { role: c.role } : {}) }, ...(c.role === 'lead' ? { delegates: true } : {}) });
+    const { session } = await this.d.agents.run({ prompt, profile: c.profile, worktree: false, ...(c.cwd ? { cwd: c.cwd } : {}) }, { kind: 'user' }, true, null, { title, props: { scope: c.scope, origin: 'home', ...(c.role ? { role: c.role } : {}) }, ...(c.role === 'lead' ? { delegates: true } : {}) });
     if (post) this.d.store.write('posts', post, { ...this.d.store.index.get('posts', post)!.props, session }, null, { kind: 'daemon' });
     return { post, session };
   }
@@ -474,10 +474,11 @@ Carry on with your work there from here.`;
     const target = all.find((p) => p.id === agent) ?? all.find((p) => String(p.props.name).toLowerCase() === agent.toLowerCase());
     if (!target) throw new HomeError(`no agent ${agent}: the catalog lists them`, 'not-found');
     if (target.props.main) throw new HomeError('the main agent does not delegate to itself');
-    if (!this.d.automated()) throw new HomeError('automated runs need two separate providers (Settings › Providers and secrets)', 'forbidden');
+    const refused = this.d.automated();
+    if (refused) throw new HomeError(refused, 'forbidden');
     const fromName = this.nameOf(from);
     const prompt = `${fromName} gives you this task:\n${task}\n\nWhen you are done, end with a short paragraph: what you did, what you found, and anything that needs a decision.`;
-    const { session } = await this.d.agents.run({ prompt, profile: target.id, worktree: false }, caller, false, true, { title: cut(task.replace(/\s+/g, ' '), 80), props: { scope: String(from.props.scope ?? 'home'), origin: 'delegate', delegatedBy: from.id, ...(fresh ? { fresh: true } : {}) } });
+    const { session } = await this.d.agents.run({ prompt, profile: target.id, worktree: false }, caller, false, null, { title: cut(task.replace(/\s+/g, ' '), 80), props: { scope: String(from.props.scope ?? 'home'), origin: 'delegate', delegatedBy: from.id, ...(fresh ? { fresh: true } : {}) } });
     const post = this.post(String(from.props.scope ?? 'home'), { author: `agent:${from.props.profile}`, authorName: fromName, kind: 'card', summary: `${fromName} gave ${target.props.name} a task: ${cut(task, 200)}`, card: { package: null, kind: 'task', data: { agent: String(target.props.name), task: cut(task, 500) } }, follows: `sessions/${session}`, session });
     return { session, post };
   }

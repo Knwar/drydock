@@ -183,37 +183,73 @@ function CliCard({ c }: { c: CliAgent }) {
   );
 }
 
-/** One agent CLI's sign-in for agents: its state, and the sign-in itself (a page to open, then a code to paste back or to type there). */
+/** One agent CLI's sign-in for agents: its state, and the sign-in itself (Claude Code: a token pasted in; Codex: a page to open and a code to type there). */
 function AgentSignInCard({ c, reload }: { c: CliAgent; reload: () => void }) {
+  return c.id === 'claude' ? <ClaudeTokenCard c={c} reload={reload} /> : <CodexSignInCard c={c} reload={reload} />;
+}
+
+function SignInState({ c }: { c: CliAgent }) {
+  return c.forAgents?.signedIn === true ? <span className="pill g">signed in for agents: {c.forAgents.detail}</span> : <span className="pill a">not signed in for agents</span>;
+}
+
+/** Claude Code: a `claude setup-token` token, kept by Drydock. Agents get a stand-in; Drydock adds the token on the way to Anthropic. */
+function ClaudeTokenCard({ c, reload }: { c: CliAgent; reload: () => void }) {
   const { busy, error, run } = useAction();
-  const [flow, setFlow] = useState<{ url: string; code: string | null; paste: boolean } | null>(null);
-  const [code, setCode] = useState('');
+  const [open, setOpen] = useState(false);
+  const [token, setToken] = useState('');
   const [note, setNote] = useState<string | null>(null);
-  const agent = c.id as 'claude' | 'codex';
-  const done = (r: { signedIn: boolean; message: string }) => (setNote(r.message), r.signedIn && (setFlow(null), setCode('')), reload());
+  const on = c.forAgents?.signedIn === true;
+  const save = () => run(async () => {
+    const r = await api.call('agents.setToken', { agent: 'claude', token });
+    setNote(r.message), setOpen(false), setToken(''), reload();
+  });
+  const remove = () => run(async () => (await api.call('agents.clearToken', { agent: 'claude' }), setNote('The token is forgotten. Sandboxed Claude sessions cannot run until you add another.'), reload()));
+  return (
+    <div className="card stack">
+      <div className="row">
+        <b>{c.name}</b>
+        <SignInState c={c} />
+        <span className="spacer" />
+        {!open && <button className="btn" disabled={busy} onClick={() => (setNote(null), setOpen(true))}>{on ? 'Replace the token' : 'Sign in for agents'}</button>}
+        {!open && on && <button className="btn" disabled={busy} onClick={() => void remove()}>Remove</button>}
+      </div>
+      {open && (
+        <form className="stack" onSubmit={(e) => (e.preventDefault(), void save())}>
+          <span>1. In a terminal, run <b className="mono">claude setup-token</b> and sign in. It prints a token starting <span className="mono">sk-ant-oat</span>.</span>
+          <div className="row">
+            <span>2. Paste it here:</span>
+            <input className="input mono" type="password" style={{ flex: 1 }} value={token} autoComplete="off" onChange={(e) => setToken(e.target.value)} aria-label="The token from claude setup-token" />
+            <button className="btn primary" disabled={busy || !token.trim()}>{busy ? 'Saving…' : 'Save'}</button>
+          </div>
+          <span className="muted">Drydock keeps it encrypted with its other secrets. Agents never see it: they get a stand-in, and Drydock adds the token on the way to Anthropic. <a onClick={() => (setOpen(false), setToken(''))} style={{ cursor: 'pointer' }}>Cancel</a></span>
+        </form>
+      )}
+      {(error || note) && <span className={error ? 'error' : 'muted'}>{error ?? note}</span>}
+    </div>
+  );
+}
+
+/** Codex: its own login at the agents' home, on a page the user opens and a code they type there. */
+function CodexSignInCard({ c, reload }: { c: CliAgent; reload: () => void }) {
+  const { busy, error, run } = useAction();
+  const [flow, setFlow] = useState<{ url: string; code: string | null } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const done = (r: { signedIn: boolean; message: string }) => (setNote(r.message), r.signedIn && setFlow(null), reload());
   const on = c.forAgents?.signedIn === true;
   return (
     <div className="card stack">
       <div className="row">
         <b>{c.name}</b>
-        {on ? <span className="pill g">signed in for agents: {c.forAgents!.detail}</span> : <span className="pill a">not signed in for agents</span>}
+        <SignInState c={c} />
         <span className="spacer" />
-        {!flow && <button className="btn" disabled={busy} onClick={() => run(async () => (setNote(null), setFlow(await api.call('agents.signIn', { agent }))))}>{busy ? 'Starting…' : on ? 'Sign in again' : 'Sign in for agents'}</button>}
+        {!flow && <button className="btn" disabled={busy} onClick={() => run(async () => (setNote(null), setFlow(await api.call('agents.signIn', { agent: 'codex' }))))}>{busy ? 'Starting…' : on ? 'Sign in again' : 'Sign in for agents'}</button>}
       </div>
       {flow && (
         <div className="stack">
           <span>1. Open this page in your browser and sign in: <a href={flow.url} target="_blank" rel="noreferrer">{new URL(flow.url).host} sign-in</a></span>
           {flow.code && <span>2. Enter this code there: <b className="mono">{flow.code}</b></span>}
-          {flow.paste ? (
-            <form className="row" onSubmit={(e) => (e.preventDefault(), void run(async () => done(await api.call('agents.signInCode', { agent, code }))))}>
-              <span>2. Paste the code the page shows:</span>
-              <input className="input mono" style={{ flex: 1 }} value={code} autoComplete="off" onChange={(e) => setCode(e.target.value)} aria-label="The code from the sign-in page" />
-              <button className="btn primary" disabled={busy || !code.trim()}>{busy ? 'Signing in…' : 'Finish'}</button>
-            </form>
-          ) : (
-            <div className="row"><button className="btn primary" disabled={busy} onClick={() => run(async () => done(await api.call('agents.signInCheck', { agent })))}>{busy ? 'Checking…' : 'I have signed in'}</button></div>
-          )}
-          <span className="muted">The code goes straight to {c.name} and is not kept. <a onClick={() => (setFlow(null), setNote(null))} style={{ cursor: 'pointer' }}>Cancel</a></span>
+          <div className="row"><button className="btn primary" disabled={busy} onClick={() => run(async () => done(await api.call('agents.signInCheck', { agent: 'codex' })))}>{busy ? 'Checking…' : 'I have signed in'}</button></div>
+          <span className="muted"><a onClick={() => (setFlow(null), setNote(null))} style={{ cursor: 'pointer' }}>Cancel</a></span>
         </div>
       )}
       {(error || note) && <span className={error ? 'error' : 'muted'}>{error ?? note}</span>}
@@ -381,9 +417,21 @@ export function ProvidersView() {
         {list.data && !profiles.length && <p className="muted">None. A key is another way in, besides a signed-in agent.</p>}
       </div>
       {policy && (
-        <p className="muted" style={{ margin: '12px 0' }}>
-          {policy.automated ? <><span className="pill g">Automated runs allowed</span> {policy.providers.length} separate providers: {policy.providers.join(', ')}.</> : <>Automated runs (started by a package or an agent) need {policy.needed} separate providers, so one going down or refusing does not stop your work; you have {policy.providers.length ? policy.providers.join(', ') : 'none'}. Runs you start yourself work with one. An OpenRouter key counts as one provider.</>}
-        </p>
+        <div className="stack" style={{ margin: '12px 0' }}>
+          <p className="muted" style={{ margin: 0 }}>
+            {policy.automated ? <span className="pill g">Automated runs allowed</span> : <span className="pill a">Automated runs off</span>}{' '}
+            Automated runs are those an agent or package starts (a PM handing work to its team).{' '}
+            {policy.providers.length >= 2
+              ? <>You have {policy.providers.length} separate providers ({policy.providers.join(', ')}): a second one reads specs afresh and keeps work going if one goes down or refuses.</>
+              : policy.providers.length === 1
+                ? <>You have one provider ({policy.providers[0]}){policy.automated ? ', and they run on it' : ''}. A second (another company’s key, a signed-in CLI or a local model) would read specs afresh and keep work going if one goes down. An OpenRouter key counts as one.</>
+                : <>Sign an agent in or add an API key first.</>}
+          </p>
+          <label className="row">
+            <input type="checkbox" checked={policy.requireTwo} disabled={busy} onChange={(e) => void run(() => api.call('providers.setPolicy', { requireTwo: e.target.checked })).then(list.reload)} />
+            <span>Require two separate providers for automated runs</span>
+          </label>
+        </div>
       )}
       {adding ? <AddProvider taken={profiles.map((p) => p.name)} reload={() => (setAdding(false), list.reload())} /> : <button className="btn" onClick={() => setAdding(true)}>Add an API key</button>}
       <Credentials />

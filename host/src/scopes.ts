@@ -30,8 +30,8 @@ export interface ScopesDeps {
   packages: Packages;
   agents: Agents;
   home: () => Home;
-  /** may automated runs start (the two-provider rule) */
-  automated: () => boolean;
+  /** why automated runs may not start now, or null when they may (providers.ts) */
+  automated: () => string | null;
   env: NodeJS.ProcessEnv;
   log: (msg: string, data?: object) => void;
 }
@@ -241,11 +241,12 @@ export class Scopes {
       this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.title(b.scope)} has used its ${b.limit} agent runs for today; ${this.nameOf(profile)} waits until tomorrow, or raise the budget on its lead.` });
       throw new ScopeError(`${this.title(b.scope)} has used its ${b.limit} agent runs for today`, 'forbidden');
     }
-    if (!this.d.automated()) throw new ScopeError('automated runs need two separate providers (Settings › Providers and secrets)', 'forbidden');
+    const refused = this.d.automated();
+    if (refused) throw new ScopeError(refused, 'forbidden');
     const role = a.props.role as Role;
     // on a card of a workspace whose folder is a git repository: the card's own branch, in its own worktree
     const cwd = this.d.changes().workdir(scope, profile) ?? undefined;
-    const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}) }, caller, false, true, {
+    const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}) }, caller, false, null, {
       title,
       delegates: role === 'lead' || role === 'senior',
       props: { scope, role, origin, startedAt: new Date().toISOString(), ...extra },

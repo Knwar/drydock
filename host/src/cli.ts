@@ -8,7 +8,7 @@
 //   drydock service install|uninstall  start it with the computer and keep it running
 //   drydock mcp add <name> [--read-only] | list | remove <name>   connect outside agents
 //   drydock mcp [--connection <name>]  the MCP server an agent runs (stdio)
-//   drydock remote add <host> | remove <host> | list | pair | devices | revoke <id>   reach it from your phone
+//   drydock remote add <host[:port]> | remove <host> | list | pair | devices | revoke <id>   reach it from your phone
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -239,7 +239,7 @@ async function remote(args: string[]): Promise<void> {
   const hosts = (list: string[]) => console.log(list.length ? list.map((h) => `  ${bold(h)}  ${dim(`https://${h}/`)}`).join('\n') : 'No remote hostnames: Drydock answers on this computer only.');
   if (sub === 'list' || sub === undefined) return hosts((await reach(() => api.call('remote.hosts'))).hosts);
   if (sub === 'add') {
-    if (!arg) fail('Which hostname? e.g. drydock remote add mac.tailnet.ts.net');
+    if (!arg) fail('Which hostname? e.g. drydock remote add mac.tailnet.ts.net (or mac.tailnet.ts.net:8240 when the tunnel serves on a port)');
     hosts((await reach(() => api.call('remote.addHost', { host: arg }))).hosts);
     return console.log(`\n  ${dim('The tunnel in front must end HTTPS and pass the Host header on. Pair a phone with')} drydock remote pair`);
   }

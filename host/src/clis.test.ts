@@ -44,7 +44,7 @@ describe('the CLI scanner', () => {
     assert.equal(by.gemini.detail, 'Google account');
     assert.equal(by.copilot.installed, false, 'the stub is not counted as installed');
     assert.equal(by.cursor.installed, false);
-    assert.deepEqual(policyOf([], clis), { providers: ['anthropic', 'google', 'openai'], needed: 2, automated: true });
+    assert.deepEqual(policyOf([], clis), { providers: ['anthropic', 'google', 'openai'], needed: 1, automated: true, requireTwo: false });
     assert.equal(new CliScanner(join(root, 'signed-in')).list().clis.length, 5, 'the last scan is kept');
   });
 

@@ -58,11 +58,11 @@ export function gatePolicy(port: number, webPort?: number, remote: string[] = []
   const hosts = new Set(LOOPBACK);
   const origins = new Set<string>();
   for (const h of hosts) for (const p of new Set([port, webPort ?? port])) origins.add(`http://${h}:${p}`);
-  for (const h of remote) {
-    hosts.add(h);
-    origins.add(`https://${h}`);
-  }
-  return { hosts, origins, remote: new Set(remote) };
+  // a remote host may carry its tunnel's port: the Host header is matched by name, a browser's origin with the port
+  const names = remote.map((h) => h.replace(/:\d+$/, ''));
+  for (const n of names) hosts.add(n);
+  for (const h of remote) origins.add(`https://${h}`);
+  return { hosts, origins, remote: new Set(names) };
 }
 
 /** The headers a forwarding proxy or tunnel adds. */

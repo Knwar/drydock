@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "Start signing an agent CLI in at the agents’ own home (sandboxed agents never use your own sign-in). Returns the page to open in your browser; nothing is opened on the computer Drydock runs on.",
+  "description": "Start signing an agent CLI (Codex) in at the agents’ own home (sandboxed agents never use your own sign-in). Returns the page to open in your browser; nothing is opened on the computer Drydock runs on. Claude Code signs in with agents.setToken.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -8,7 +8,6 @@
       "agent": {
         "type": "string",
         "enum": [
-          "claude",
           "codex"
         ]
       }
@@ -29,15 +28,11 @@
           "string",
           "null"
         ]
-      },
-      "paste": {
-        "type": "boolean"
       }
     },
     "required": [
       "url",
-      "code",
-      "paste"
+      "code"
     ],
     "additionalProperties": false
   }

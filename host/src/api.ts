@@ -24,6 +24,7 @@ import type { Packages } from './packages.js';
 import { AgentError, type Agents } from './agents.js';
 import type { CliScanner } from './clis.js';
 import { SignInError, type AgentSignIn } from './agent-signin.js';
+import { checkClaudeToken, CLAUDE_TOKEN } from './model-gate.js';
 import { blockedReason, checkDir, improvedFiles, SkillError, type Skills } from './skills.js';
 import { ProfileError, type Profiles } from './profiles.js';
 import { HomeError, type Home } from './home.js';
@@ -31,7 +32,7 @@ import { ScopeError, type Scopes } from './scopes.js';
 import { ChangeError, type Changes } from './changes.js';
 import { listDirs, makeDir, pickFolder, WorkspaceError, type Workspaces } from './workspaces.js';
 import { PmError, type Pm } from './pm.js';
-import { policyOf, ProviderError, type Providers } from './providers.js';
+import { automatedRefusal, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
 import { readLibraryFile, writeConfig, writeLibraryFile } from './library.js';
@@ -685,12 +686,14 @@ const HANDLERS: Handlers = {
 
   'secrets.set': ({ name, value }, _p, s) => {
     if (name.startsWith('provider:')) throw new Fault(ErrorCode.InvalidParams, 'provider keys are set with providers.save');
+    if (name.startsWith('agent-token:')) throw new Fault(ErrorCode.InvalidParams, 'an agent’s sign-in is set with agents.setToken');
     secretsCall(() => s.secrets.set(name, value));
     return { name };
   },
 
   'secrets.delete': ({ name }, _p, s) => {
     if (name.startsWith('provider:')) throw new Fault(ErrorCode.InvalidParams, 'provider keys are removed with providers.delete');
+    if (name.startsWith('agent-token:')) throw new Fault(ErrorCode.InvalidParams, 'an agent’s sign-in is removed with agents.clearToken');
     return { deleted: s.secrets.delete(name) };
   },
 
@@ -704,14 +707,30 @@ const HANDLERS: Handlers = {
   'providers.list': (_params, _p, s) => {
     const profiles = s.providers.list();
     const { clis, scannedAt } = s.clis.list();
-    return { profiles, clis, scannedAt, policy: policyOf(profiles, clis) };
+    return { profiles, clis, scannedAt, policy: s.providers.policy(clis) };
   },
   'providers.scan': (_params, _p, s) => s.clis.scan(),
+  'providers.setPolicy': ({ requireTwo }, _p, s) => {
+    writeConfig({ requireTwoProviders: requireTwo });
+    return s.providers.policy(s.clis.list().clis);
+  },
   'sandbox.status': (_params, _p, s) => s.sandbox.status(),
   'sandbox.setMode': ({ mode }, _p, s) => s.sandbox.setMode(mode),
   'sandbox.test': (_params, _p, s) => s.sandbox.test(),
   'agents.signIn': ({ agent }, _p, s) => signInCall(() => s.signIn.start(agent)),
-  'agents.signInCode': ({ agent, code }, _p, s) => signInCall(() => s.signIn.code(agent, code)),
+  'agents.setToken': async ({ token }, _p, s) => {
+    const t = token.trim();
+    const wrong = checkClaudeToken(t);
+    if (wrong) throw new Fault(ErrorCode.InvalidParams, wrong);
+    secretsCall(() => s.secrets.set(CLAUDE_TOKEN, t));
+    await s.clis.scan();
+    return { signedIn: true, message: 'Claude Code is signed in for agents. They get a stand-in; Drydock adds the token on the way to Anthropic.' };
+  },
+  'agents.clearToken': async (_params, _p, s) => {
+    const deleted = s.secrets.delete(CLAUDE_TOKEN);
+    await s.clis.scan();
+    return { deleted };
+  },
   'agents.signInCheck': ({ agent }, _p, s) => signInCall(() => s.signIn.check(agent)),
   'providers.save': (input, _p, s) => secretsCall(() => s.providers.save(input)),
   'providers.delete': ({ name }, _p, s) => ({ deleted: s.providers.delete(name) }),
@@ -733,8 +752,8 @@ const HANDLERS: Handlers = {
   'agents.run': (input, p, s) => {
     const owner = allowed('owner', p);
     if (!owner && !canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not start agents (capabilities.spawnAgents)');
-    const automated = policyOf(s.providers.list(), s.clis.list().clis).automated;
-    return agentCall(() => s.agents.run(input, callerOf(p), owner, automated));
+    const refused = automatedRefusal(s.providers.policy(s.clis.list().clis));
+    return agentCall(() => s.agents.run(input, callerOf(p), owner, refused));
   },
 
   'agents.prompt': ({ session, prompt }, p, s) => agentCall(() => (s.agents.prompt(session, prompt, callerOf(p), allowed('owner', p)), { ok: true as const })),
@@ -896,7 +915,8 @@ Answer with the files and nothing else, each as:
   },
   'packages.ask': async ({ prompt, title, avoid }, p, s) => {
     if (p.kind !== 'package' || !p.grant.ask) throw new Fault(ErrorCode.Forbidden, 'only a package with the ask capability asks a model');
-    if (!policyOf(s.providers.list(), s.clis.list().clis).automated) throw new Fault(ErrorCode.Forbidden, 'automated runs need two separate providers (Settings › Providers and secrets)');
+    const refused = automatedRefusal(s.providers.policy(s.clis.list().clis));
+    if (refused) throw new Fault(ErrorCode.Forbidden, refused);
     // another provider than the one avoided, when one can run
     const avoided = avoid ? s.agents.option(avoid) : null;
     const other = avoided ? s.agents.options().find((o) => o.available && o.vendor !== avoided.vendor) : null;
@@ -1086,7 +1106,7 @@ Answer with the files and nothing else, each as:
 };
 
 /** The plan and tech-spec decisions a user makes from Home: the only tools a device may call. */
-export const DEVICE_TOOLS = ['plan.approve', 'plan.send_back', 'techspec.approve', 'techspec.send_back'];
+export const DEVICE_TOOLS = ['plan.approve', 'plan.send_back', 'techspec.approve', 'techspec.send_back', 'board.list'];
 const noFiles = (x: { attachments?: string[] }) => (x.attachments?.length ? 'attach files on your computer' : null);
 
 /**
@@ -1117,6 +1137,13 @@ export const DEVICE_METHODS: Partial<Record<Method, true | ((params: any) => str
   'changes.approve': true,
   'changes.reject': true,
   'changes.comment': true,
+  // a PM's proposed team: add or turn down its members (on Home as a team item, home.item)
+  'workspaces.decideMember': true,
+  // a vertical the PM proposes, and the Brief (asking for changes to it is workspaces.send, to the PM)
+  'workspaces.decideVertical': true,
+  'workspaces.approveBrief': true,
+  // what an agent wants to remember or learn: keep it (as worded, or reworded) or turn it down
+  'profiles.decide': true,
   // a passkey cannot be shown from a device, and no tool here asks for one: a device's call never carries one
   'tools.call': (x) => (!DEVICE_TOOLS.includes(x.tool) ? `a device may call ${DEVICE_TOOLS.join(', ')} only: do this on your computer` : x.presence || x.standing || x.parent ? 'a device’s tool call carries no passkey, standing approval or parent call' : null),
 };

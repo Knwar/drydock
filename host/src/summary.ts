@@ -5,7 +5,7 @@
 // shell/src/lib/home.ts and the parts of shell/src/lib/overview.ts it uses
 // (what counts as waiting, the order, the desk button's words). The web Home
 // still assembles its own from the same calls; keep the two in step.
-import { ITEM_KINDS, type Entity, type HomeItem, type HomeLine, type HomeSummary, type ItemAction, type Post, type Question, type QuestionAnswer, type StatusItem, type WaitItem, type WaitKind, type WorkspaceActivity, type WorkspaceState } from '@drydock/sdk';
+import { ITEM_KINDS, type Entity, type HomeItem, type HomeLine, type HomeSummary, type ItemAction, type MemberCard, type Post, type Question, type QuestionAnswer, type StatusItem, type WaitItem, type WaitKind, type WorkspaceActivity, type WorkspaceState } from '@drydock/sdk';
 import { createHash } from 'node:crypto';
 import type { Services } from './api.js';
 import { HomeError } from './home.js';
@@ -513,7 +513,86 @@ export function homeItem(s: S, kind: string, id: string): HomeItem {
         actions: live ? [{ label: 'Stop this turn', method: 'agents.cancel', params: { session: id }, fill: [] }, { label: 'End the run', method: 'agents.close', params: { session: id }, fill: [] }] : [],
       };
     }
+    case 'team': {
+      const post = ix.get('posts', id);
+      const card = post?.props.card as { kind?: string; data?: { workspace: string; vertical?: string; team?: string; why?: string; members: MemberCard[] } } | undefined;
+      if (!post || card?.kind !== 'team' || !card.data) throw new HomeError('that is not a team card', 'not-found');
+      const { data } = card;
+      const decide = (label: string, add: boolean, index?: number): ItemAction => ({ label, method: 'workspaces.decideMember', params: { post: id, ...(index === undefined ? {} : { index }), add }, fill: [] });
+      const open = data.members.flatMap((m, i) => (m.status === 'proposed' ? [i] : []));
+      return {
+        kind,
+        id,
+        workspace: data.workspace,
+        by: post.props.authorName ? String(post.props.authorName) : null,
+        vertical: data.vertical ?? null,
+        team: data.team ?? null,
+        why: data.why || null,
+        members: data.members.map((m) => ({ name: m.name, role: m.role, reportsTo: m.reportsTo, soul: m.soul, why: m.why ?? '', status: m.status })),
+        actions: [...open.flatMap((i) => [decide(`Add ${data.members[i].name}`, true, i), decide(`Turn down ${data.members[i].name}`, false, i)]), ...(open.length > 1 ? [decide('Add all', true)] : [])],
+      };
+    }
+    case 'vertical': {
+      const post = ix.get('posts', id);
+      const card = post?.props.card as { kind?: string; data?: { workspace: string; name: string; why?: string; status: string } } | undefined;
+      if (!post || card?.kind !== 'vertical' || !card.data) throw new HomeError('that is not a vertical card', 'not-found');
+      const { data } = card;
+      const decide = (label: string, add: boolean): ItemAction => ({ label, method: 'workspaces.decideVertical', params: { post: id, add }, fill: [] });
+      return {
+        kind,
+        id,
+        workspace: data.workspace,
+        by: post.props.authorName ? String(post.props.authorName) : null,
+        name: data.name,
+        why: data.why || null,
+        status: data.status,
+        actions: data.status === 'proposed' ? [decide(`Add ${data.name}`, true), decide('Turn down', false)] : [],
+      };
+    }
+    case 'brief': {
+      const w = ix.get('workspaces', id);
+      if (!w) throw new HomeError('no such workspace', 'not-found');
+      const st = s.pm.state(id);
+      // approving the Brief is what makes a workspace active (pm.approveBrief)
+      const approved = st.phase === 'active';
+      return {
+        kind,
+        id,
+        workspace: id,
+        name: String(w.props.name),
+        by: st.pm?.name ?? null,
+        text: st.brief,
+        approved,
+        actions:
+          approved || !st.brief.trim()
+            ? []
+            : [
+                { label: 'Approve', method: 'workspaces.approveBrief', params: { id }, fill: [] },
+                // changes are asked of the PM, who writes the Brief: the client fills the message
+                { label: 'Ask for changes', method: 'workspaces.send', params: { id }, fill: ['text'] },
+              ],
+      };
+    }
+    case 'memories': {
+      const proposals = ix.query('agent_proposals', { status: 'proposed' }, 200).map((pr) => {
+        const decide = (label: string, approve: boolean): ItemAction => ({ label, method: 'profiles.decide', params: { proposal: pr.id, approve }, fill: [] });
+        const ws = typeof pr.props.workspace === 'string' ? pr.props.workspace : null;
+        return {
+          id: pr.id,
+          agent: String(ix.get('agent_profiles', String(pr.props.profile))?.props.name ?? 'An agent'),
+          kind: pr.props.kind === 'learning' ? ('learning' as const) : ('memory' as const),
+          text: String(pr.props.text),
+          why: typeof pr.props.why === 'string' ? pr.props.why : null,
+          workspace: ws ? String(ix.get('workspaces', ws)?.props.name ?? ws) : null,
+          risk: String(pr.props.risk ?? 'none'),
+          findings: Array.isArray(pr.props.findings) ? pr.props.findings.map(String) : [],
+          at: new Date(pr.updatedAt).toISOString(),
+          actions: [decide('Keep', true), decide('Turn down', false)],
+        };
+      });
+      return { kind, id, proposals, actions: [] };
+    }
     default:
-      throw new HomeError(`home.item explains ${ITEM_KINDS.join(', ')}; ${kind} is not one of them${['brief', 'chat', 'team', 'vertical', 'checks', 'stuck', 'phase', 'memories', 'other'].includes(kind) ? ' (decide it on your computer, or answer in Chat)' : ''}`);
+      throw new HomeError(`home.item explains ${ITEM_KINDS.join(', ')}; ${kind} is not one of them${['chat', 'checks', 'stuck', 'phase', 'other'].includes(kind) ? ' (decide it on your computer, or answer in Chat)' : ''}`);
   }
 }

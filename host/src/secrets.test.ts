@@ -67,9 +67,12 @@ describe('provider profiles', () => {
 
   it('the two-provider rule counts vendors, not profiles: one OpenRouter key is one provider', () => {
     const at = (kind: any, baseUrl: string | null = null) => ({ name: kind, kind, baseUrl, keyHint: null, createdAt: '' });
-    assert.equal(policyOf([at('openrouter')]).automated, false);
-    assert.equal(policyOf([at('compatible', 'http://127.0.0.1:11434/v1'), at('compatible', 'http://127.0.0.1:1234/v1')]).automated, false, 'two ports on one host');
-    assert.deepEqual(policyOf([at('anthropic'), at('openrouter')]), { providers: ['anthropic', 'openrouter'], needed: 2, automated: true });
+    // when two are required (requireTwo); otherwise one is enough, and none is not
+    assert.equal(policyOf([at('openrouter')], [], true).automated, false);
+    assert.equal(policyOf([at('compatible', 'http://127.0.0.1:11434/v1'), at('compatible', 'http://127.0.0.1:1234/v1')], [], true).automated, false, 'two ports on one host');
+    assert.deepEqual(policyOf([at('anthropic'), at('openrouter')], [], true), { providers: ['anthropic', 'openrouter'], needed: 2, automated: true, requireTwo: true });
+    assert.deepEqual(policyOf([at('openrouter')]), { providers: ['openrouter'], needed: 1, automated: true, requireTwo: false });
+    assert.equal(policyOf([]).automated, false, 'no provider at all');
   });
 
   it('check asks the provider with the stored key, and says when it is refused', async () => {

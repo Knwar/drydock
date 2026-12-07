@@ -77,7 +77,7 @@ export function RemoteAccess() {
           e.preventDefault();
           if (host.trim()) void act(() => api.call('remote.addHost', { host: host.trim() }).then(() => (setHost(''), hosts.reload())));
         }}>
-          <input className="input mono" style={{ flex: 1 }} placeholder="mac.your-tailnet.ts.net" value={host} onChange={(e) => setHost(e.target.value)} aria-label="Hostname" />
+          <input className="input mono" style={{ flex: 1 }} placeholder="mac.your-tailnet.ts.net or mac.your-tailnet.ts.net:8240" value={host} onChange={(e) => setHost(e.target.value)} aria-label="Hostname" />
           <button className="btn" disabled={busy || !host.trim()}>Add</button>
         </form>
       </section>

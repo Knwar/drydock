@@ -5,6 +5,7 @@
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { Post } from '@drydock/sdk';
@@ -18,6 +19,10 @@ let ws: string;
 let other: string;
 const yard = join(box.dir, 'projects', 'yard');
 const userHome = join(box.dir, 'user');
+// a stand-in for Anthropic's API: what reached it, and with which token
+const anthropic: { url: string; auth: string | undefined; body: string }[] = [];
+let anthropicServer: Server;
+const REAL_TOKEN = 'sk-ant-oat01-' + 'R3al_t0ken-'.repeat(5);
 
 const feed = async () => (await d.client.call('home.feed', { scope: `workspaces/${ws}`, limit: 300 })) as Post[];
 const idle = () => until(async () => ((await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).every((s) => ['closed', 'failed', 'ready'].includes(String(s.props.status))) ? true : null), 30_000, 'agents idle');
@@ -40,6 +45,15 @@ describe('the sandbox', { skip: mac ? false : 'Seatbelt is macOS only' }, () => 
     mkdirSync(join(userHome, '.ssh'), { recursive: true });
     writeFileSync(join(userHome, '.ssh', 'id_ed25519'), 'pretend-private-key\n');
     writeFileSync(join(userHome, 'notes.txt'), 'the user’s own file\n');
+    anthropicServer = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c)).on('end', () => {
+        anthropic.push({ url: req.url ?? '', auth: req.headers.authorization, body });
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"from":"anthropic"}');
+      });
+    });
+    await new Promise<void>((done) => anthropicServer.listen(0, '127.0.0.1', done));
+    Object.assign(box.env, { DRYDOCK_ANTHROPIC_URL: `http://127.0.0.1:${(anthropicServer.address() as { port: number }).port}` });
     Object.assign(box.env, { DRYDOCK_SANDBOX: 'required', DRYDOCK_KEEP_MS: '600000', DRYDOCK_ACP_AGENT: JSON.stringify({ command: process.execPath, args: ['--import', TSX, join(import.meta.dirname, 'fixtures', 'fake-agent.ts')] }) });
     d = await box.start();
     await d.client.call('providers.scan');
@@ -50,6 +64,7 @@ describe('the sandbox', { skip: mac ? false : 'Seatbelt is macOS only' }, () => 
     await idle();
   });
   after(async () => {
+    anthropicServer?.close();
     await d?.kill();
     box.cleanup();
   });
@@ -114,6 +129,49 @@ describe('the sandbox', { skip: mac ? false : 'Seatbelt is macOS only' }, () => 
     assert.match(await shell(`curl -s -o /dev/null -w "%{http_code}" -m 8 --proxy "$HTTPS_PROXY" --noproxy "" ${viaName}/app/ ; true`), /^ok (200|30\d|404)$/);
     // the proxy wants the session's own name and password
     assert.equal(await shell(`curl -s -o /dev/null -w "%{http_code}" -m 8 --proxy "http://127.0.0.1:$(echo "$HTTPS_PROXY" | sed 's/.*://')" --noproxy "" ${viaName}/app/ ; true`), 'ok 407');
+  });
+
+  it('Claude Code’s token for agents: kept by Drydock, never in the agent’s reach, added on the way to Anthropic', async () => {
+    await assert.rejects(d.client.call('agents.setToken', { agent: 'claude', token: 'sk-ant-api03-' + 'k'.repeat(40) }), /API key/);
+    await assert.rejects(d.client.call('agents.setToken', { agent: 'claude', token: 'hello' }), /claude setup-token/);
+    await assert.rejects(d.client.call('secrets.set', { name: 'agent-token:claude', value: 'x' }), /agents\.setToken/);
+    await d.client.call('agents.setToken', { agent: 'claude', token: `  ${REAL_TOKEN}\n` });
+    const claude = (await d.client.call('providers.list')).clis.find((c) => c.id === 'claude')!;
+    assert.equal(claude.forAgents?.signedIn, true);
+    assert.match(String(claude.forAgents?.detail), /token Drydock keeps/);
+    assert.ok((await d.client.call('secrets.list')).some((x) => x.name === 'agent-token:claude'), 'kept with the other secrets');
+    await assert.rejects(d.client.call('agents.signIn', { agent: 'claude' } as never), /./, 'the login that wanted a Keychain is gone');
+
+    // a new session: its environment is fixed when it starts
+    await d.client.call('agents.close', { session: (await session()).id }).catch(() => {});
+    await idle();
+    // the agent holds a stand-in, never the token: not in its environment, not in the agents' home
+    assert.match(await shell('echo "$CLAUDE_CODE_OAUTH_TOKEN $ANTHROPIC_BASE_URL"'), /^ok drydock-gate-[0-9a-f]{48} http:\/\/127\.0\.0\.1:\d+$/);
+    assert.equal(await shell('env | grep -c sk-ant ; true'), 'ok 0');
+    assert.equal(await shell('grep -rl sk-ant-oat "$HOME" 2>/dev/null | wc -l | tr -d " "'), 'ok 0');
+    // through the gate, from inside the sandbox: Anthropic sees the real token
+    const call = 'curl -s -m 8 -X POST "$ANTHROPIC_BASE_URL/v1/messages?beta=true" -H "authorization: Bearer $CLAUDE_CODE_OAUTH_TOKEN" -H "content-type: application/json" -d \'{"hi":1}\'';
+    assert.equal(await shell(call), 'ok {"from":"anthropic"}');
+    const got = anthropic.at(-1)!;
+    assert.deepEqual([got.url, got.auth, got.body], ['/v1/messages?beta=true', `Bearer ${REAL_TOKEN}`, '{"hi":1}']);
+    // the gate answers only its own placeholders, and only the API
+    const seen = anthropic.length;
+    assert.match(await shell('curl -s -m 8 -o /dev/null -w "%{http_code}" -H "authorization: Bearer drydock-gate-made-up" "$ANTHROPIC_BASE_URL/v1/messages"'), /^ok 401$/);
+    assert.match(await shell('curl -s -m 8 -o /dev/null -w "%{http_code}" -H "authorization: Bearer $CLAUDE_CODE_OAUTH_TOKEN" "$ANTHROPIC_BASE_URL/api/oauth/profile"'), /^ok 404$/);
+    assert.equal(anthropic.length, seen, 'neither reached Anthropic');
+
+    // a session's placeholder ends with it
+    const placeholder = /ok (\S+)/.exec(await shell('echo "$CLAUDE_CODE_OAUTH_TOKEN"'))![1];
+    const base = /ok (\S+)/.exec(await shell('echo "$ANTHROPIC_BASE_URL"'))![1];
+    await d.client.call('agents.close', { session: (await session()).id }).catch(() => {});
+    await idle();
+    assert.equal((await fetch(`${base}/v1/messages`, { method: 'POST', headers: { authorization: `Bearer ${placeholder}` } })).status, 401);
+
+    await d.client.call('agents.clearToken', { agent: 'claude' });
+    assert.ok(!(await d.client.call('secrets.list')).some((x) => x.name === 'agent-token:claude'));
+    assert.doesNotMatch(String((await d.client.call('providers.list')).clis.find((c) => c.id === 'claude')!.forAgents?.detail), /token/);
+    await d.client.call('agents.close', { session: (await session()).id }).catch(() => {});
+    await idle();
   });
 
   it('a folder the workspace adds is writable too', async () => {

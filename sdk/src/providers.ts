@@ -43,11 +43,12 @@ export const CliAgent = z.object({
 });
 export type CliAgent = z.infer<typeof CliAgent>;
 
-/** The plan's rule: anything automated needs at least two separate providers; with fewer, Drydock is interactive only. */
+/** Automated runs (started by an agent or a package) need `needed` separate providers: one, or two when the user requires two (requireTwo); with fewer, Drydock is interactive only. A second provider is used when there is one. */
 export const ProviderPolicy = z.object({
   /** separate providers set up: one per vendor (an API key or a signed-in CLI), one per host for 'compatible' (an OpenRouter key is one provider) */
   providers: z.array(z.string()),
   needed: z.number().int(),
   automated: z.boolean(),
+  requireTwo: z.boolean(),
 });
 export type ProviderPolicy = z.infer<typeof ProviderPolicy>;
