@@ -14,7 +14,7 @@
 // signs in by itself; Drydock never touches its credentials.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { attempt, run } from './git.js';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { readOnlyCommand, staysInside } from './command-check.js';
@@ -1096,8 +1096,15 @@ export class Agents {
   private turnEnded = new Map<string, () => void>();
 
   /** One prompt, no tools: the agent's answer as text. The session is closed after; its record stays. */
-  async ask(option: string | undefined, prompt: string, title: string, cwd: string, timeoutMs = 5 * 60_000): Promise<{ text: string; option: AgentOption }> {
-    const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false }, { kind: 'daemon' }, true, null, { tools: false, title });
+  async ask(option: string | undefined, prompt: string, title: string, timeoutMs = 5 * 60_000): Promise<{ text: string; option: AgentOption }> {
+    // an empty folder of its own in the agents' home: it has no tools, but its CLI must be able to start
+    // there, and the sandbox hides the library's data (where these runs used to start, and could not)
+    mkdirSync(join(this.agentHome(), 'asks'), { recursive: true });
+    const cwd = mkdtempSync(join(this.agentHome(), 'asks', 'run-'));
+    const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false }, { kind: 'daemon' }, true, null, { tools: false, title }).catch((e) => {
+      rmSync(cwd, { recursive: true, force: true });
+      throw e;
+    });
     const l = this.live.get(session);
     try {
       if (l?.busy) {
@@ -1116,6 +1123,7 @@ export class Agents {
     } finally {
       this.turnEnded.delete(session);
       if (this.live.has(session)) this.end(this.live.get(session)!, 'closed');
+      rmSync(cwd, { recursive: true, force: true });
     }
   }
 

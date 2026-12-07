@@ -174,6 +174,21 @@ describe('the sandbox', { skip: mac ? false : 'Seatbelt is macOS only' }, () => 
     await idle();
   });
 
+  it('a one-off run with no tools (a spec’s fresh reader, compacting a memory) starts in a folder the sandbox lets it into', async () => {
+    const p = await d.client.call('profiles.save', { name: 'Tidy', soul: 'Keeps notes.' });
+    mkdirSync(join(box.library, 'notes', 'Agents', 'Tidy'), { recursive: true });
+    writeFileSync(join(box.library, 'notes', 'Agents', 'Tidy', 'Memory.md'), '# Memory\n\n- The user prefers tabs.\n- The repo uses pnpm.\n');
+    await until(async () => (await d.client.call('profiles.get', { id: p.id })).memory.length === 2 || null, 10_000, 'the memory indexed');
+    // it used to start in the library's data, which the sandbox hides: "its working directory doesn't exist"
+    await d.client.call('profiles.compact', { id: p.id });
+    assert.deepEqual((await d.client.call('profiles.get', { id: p.id })).memory.map((m) => m.text), ['The user prefers tabs.']);
+    const run = (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).find((x) => String(x.props.title ?? '').startsWith('Compacting the memory of Tidy'))!;
+    assert.equal(run.props.sandbox, 'on');
+    // its folder is gone with it
+    const { readdirSync } = await import('node:fs');
+    assert.deepEqual(readdirSync(join(box.home, 'agent-home', 'asks')), []);
+  });
+
   it('a folder the workspace adds is writable too', async () => {
     const extra = join(box.dir, 'shared-cache');
     mkdirSync(extra);

@@ -805,9 +805,7 @@ END SKILL
 
 Answer with one JSON object and nothing else:
 {"verdict": "safe" | "caution" | "dangerous", "summary": "two or three sentences: what the skill does, and the risk if any", "concerns": ["one short sentence per concern; empty if none"]}`;
-    const tmp = join(s.store.lib.data, 'review');
-    mkdirSync(tmp, { recursive: true });
-    const { text, option: used } = await agentCall(() => s.agents.ask(option, prompt, `Skill review: ${skill.name}`, tmp));
+    const { text, option: used } = await agentCall(() => s.agents.ask(option, prompt, `Skill review: ${skill.name}`));
     const json = /\{[\s\S]*\}/.exec(text)?.[0];
     let parsed: { verdict?: unknown; summary?: unknown; concerns?: unknown } = {};
     try {
@@ -853,9 +851,7 @@ Answer with the files and nothing else, each as:
 ===== NEW FILE: <path in the skill folder, e.g. SKILL.md or references/api.md> =====
 <the file's full content>
 ===== END FILE =====`;
-    const tmp = join(s.store.lib.data, 'review');
-    mkdirSync(tmp, { recursive: true });
-    const { text, option: used } = await agentCall(() => s.agents.ask(option, prompt, `Skill improvement: ${skill.name}`, tmp, 10 * 60_000));
+    const { text, option: used } = await agentCall(() => s.agents.ask(option, prompt, `Skill improvement: ${skill.name}`, 10 * 60_000));
     return skillCall(async () => {
       const { folder, files } = improvedFiles(text, skill.name);
       const st = await s.skills.stageFiles(folder, files, `an improved version of ${skill.name} written by ${used.label}`);
@@ -920,9 +916,7 @@ Answer with the files and nothing else, each as:
     // another provider than the one avoided, when one can run
     const avoided = avoid ? s.agents.option(avoid) : null;
     const other = avoided ? s.agents.options().find((o) => o.available && o.vendor !== avoided.vendor) : null;
-    const dir = join(s.store.lib.data, 'asks');
-    mkdirSync(dir, { recursive: true });
-    const r = await agentCall(() => s.agents.ask(other?.id, prompt, `${p.id}: ${title}`, dir, 4 * 60_000));
+    const r = await agentCall(() => s.agents.ask(other?.id, prompt, `${p.id}: ${title}`, 4 * 60_000));
     return { text: r.text, option: r.option.id, label: r.option.label };
   },
   'home.post': ({ text, line }, p, s) => ({ post: homeCall(() => s.home.agentPost(callerOf(p), text, line)) }),

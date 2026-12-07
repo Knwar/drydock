@@ -342,9 +342,7 @@ ${learnings.filter((l) => !l.pinned).map((l) => `- ${l.text}`).join('\n') || '(n
 END LEARNINGS
 
 Answer with one JSON object and nothing else: {"memory": ["…"], "learnings": ["…"]}`;
-      const dir = join(this.d.store.lib.data, 'agents', id);
-      mkdirSync(dir, { recursive: true });
-      const { text } = await this.d.agents().ask((p.props.engine as string) ?? undefined, prompt, `Compacting the memory of ${p.props.name}`, dir);
+      const { text } = await this.d.agents().ask((p.props.engine as string) ?? undefined, prompt, `Compacting the memory of ${p.props.name}`);
       let out: { memory?: unknown; learnings?: unknown } = {};
       try {
         out = JSON.parse(/\{[\s\S]*\}/.exec(text)?.[0] ?? '{}');
