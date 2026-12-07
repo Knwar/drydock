@@ -463,9 +463,11 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
   useEffect(() => {
     if (tab === 'files') go('workspaces', id, 'code', ...(open ? [`f:${open}`] : []));
     if (tab === 'brief') go('workspaces', id, 'docs', 'brief');
+    // the checks item's address: chosen on Overview, beside the list
+    if (tab === 'checks') go('workspaces', id, 'overview', `workspaces/${id}/checks`);
     if (tab === 'inbox' || tab === 'team') go('workspaces', id, ...(tab === 'inbox' && open ? ['overview', open] : []));
   }, [tab, open, id]);
-  if (tab === 'files' || tab === 'brief' || tab === 'inbox' || tab === 'team') return null;
+  if (tab === 'files' || tab === 'brief' || tab === 'inbox' || tab === 'team' || tab === 'checks') return null;
   if (w.error) return <div className="page error">{w.error}</div>;
   if (w.data === null) return <div className="page muted">There is no such workspace.</div>;
   if (!w.data) return <div className="page muted">Loading…</div>;
@@ -735,8 +737,8 @@ function SandboxSettings({ ws }: { ws: Entity }) {
         {usual?.network ? <> They reach their own model provider and where packages come from ({usual.domains.filter((d) => !d.startsWith('*.')).slice(0, 4).join(', ')}, …), and nothing else unless you add it.</> : usual ? <> On this system the sandbox does not limit the network.</> : null}
       </p>
       <label className="stack" style={{ gap: 4 }}>
-        <span className="muted">More domains agents here may reach, one per line (api.example.com, or *.example.com for every name under it).</span>
-        <textarea className="input mono" rows={3} value={domains} placeholder={'api.stripe.com\n*.supabase.co'} onChange={(e) => (setDomains(e.target.value), setNote(null))} />
+        <span className="muted">More places agents here may reach, one per line: a domain (api.example.com, or *.example.com for every name under it) or an IP address (100.64.0.5). A pasted address such as http://100.64.0.5:8080 keeps just its host; any port on it is reachable.</span>
+        <textarea className="input mono" rows={3} value={domains} placeholder={'api.stripe.com\n*.supabase.co\n100.64.0.5'} onChange={(e) => (setDomains(e.target.value), setNote(null))} />
       </label>
       <label className="stack" style={{ gap: 4 }}>
         <span className="muted">Folders outside this workspace that agents here may also write, one per line (on the computer Drydock runs on).</span>

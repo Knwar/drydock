@@ -118,7 +118,7 @@ Decided with the user: on an npm install, which most people will use, nothing bu
 - **The network (Linux): not limited yet.** bubblewrap can only remove the network whole; limiting it to a list needs a bridge to the proxy (as Anthropic's sandbox-runtime does with socat). Sessions there are marked "sandboxed (files only)".
 - **When there can be no sandbox** (no bubblewrap, user namespaces refused, or the agent not signed in for agents): the session is refused, with the reason. The user can choose "run it, and say it is not sandboxed" or "off" (Settings › Providers and secrets; `sandbox` in `~/.drydock/config.json`; `DRYDOCK_SANDBOX` overrides it). Every session's record says `sandbox: on | partial | off`, shown on its page.
 - **Tried for real at every start:** a self-test (a write inside works; a hidden read, a write outside and a direct connection are refused), shown in Settings with "Try it again".
-- **Per workspace** (Workspace settings › How work gets done): more domains, and more folders agents may write (`workspaces.setSandbox`).
+- **Per workspace** (Workspace settings › How work gets done): more domains, and more folders agents may write (`workspaces.setSandbox`). An entry is a domain (`*.example.com` for every name under it) or an IPv4 address, such as a server on a tailnet; a pasted address (`http://100.64.0.5:8080/path`) keeps just its host, and the proxy lets any port on it through (7 Dec 2026).
 - A session's MCP server is told the daemon's address (`DRYDOCK_MCP_URL`): it cannot read `~/.drydock/daemon.json` from inside.
 
 Checked:

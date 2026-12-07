@@ -54,7 +54,8 @@ agent({ name: 'fake' })
     const texts = params.prompt.map((b) => (b.type === 'text' ? b.text : ''));
     const prompt = texts.at(-1)!;
     // cues come from what the user said, not from a digest of earlier posts around it
-    const said = prompt.includes('The user says:') ? prompt.slice(prompt.lastIndexOf('The user says:')) : prompt.includes('Ideaboard: the user answered') ? prompt.slice(prompt.indexOf('Ideaboard: the user answered')) : prompt;
+    // a wake carries the workspace's thread first: its cue is what follows "Since you last looked:"
+    const said = prompt.includes('The user says:') ? prompt.slice(prompt.lastIndexOf('The user says:')) : prompt.includes('Since you last looked:') ? prompt.slice(prompt.lastIndexOf('Since you last looked:')) : prompt.includes('Ideaboard: the user answered') ? prompt.slice(prompt.indexOf('Ideaboard: the user answered')) : prompt;
     // compacting an agent's memory: one merged lesson, the first fact
     if (prompt.includes('BEGIN LEARNINGS')) {
       const facts = prompt.slice(prompt.indexOf('BEGIN MEMORY'), prompt.indexOf('END MEMORY')).split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2));
@@ -203,9 +204,11 @@ agent({ name: 'fake' })
       return { stopReason: 'end_turn' };
     }
     // woken to act on reports: roll the first one up
-    const woken = /^You are the (lead|senior|reviewer|worker) of ([^.]+)\. Since you last looked:/.exec(prompt);
-    if (woken && !/(delegate-card:|report:|touch-|make-note|run-command:|use-tool:|edit-file:)/.test(prompt)) {
-      const first = /reports: ([^(\n]+)/.exec(prompt)?.[1]?.trim() ?? /The user says in [^:]+: (.+)/.exec(prompt)?.[1] ?? 'nothing';
+    // (a wake in a workspace carries its thread first: the wake itself is what follows it)
+    const wake = prompt.slice(Math.max(0, prompt.lastIndexOf('\nYou are the ') + 1));
+    const woken = /^You are the (lead|senior|reviewer|worker) of ([^.]+)\. Since you last looked:/.exec(wake);
+    if (woken && !/(delegate-card:|report:|touch-|make-note|run-command:|use-tool:|edit-file:)/.test(wake)) {
+      const first = /reports: ([^(\n]+)/.exec(wake)?.[1]?.trim() ?? /The user says in [^:]+: (.+)/.exec(wake)?.[1] ?? 'nothing';
       const r = await drydock('scopes.report', { headline: `Rolled up: ${first}`, summary: `As ${woken[1]} of ${woken[2]}.` });
       await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);
       return { stopReason: 'end_turn' };

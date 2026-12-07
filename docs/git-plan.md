@@ -66,6 +66,7 @@ Agreed with the user on 16 Nov 2026; all six steps built the same day. Drydock a
 ### Step 2 (G4): checks on every submit (built)
 
 - [x] Workspace settings: the checks (name, command), a setup command run once per worktree (`npm ci`…), and block or warn. Suggestions are detected from the project, and none runs until saved.
+- [x] Until they are chosen, an active workspace asks, on its Overview (and Home, and a paired phone): "Choose how agents' changes are tested", showing what Drydock suggests with **Use these** and **No checks** (`workspaces.decideChecks`); either clears it, and Workspace settings edits them later (6 Dec 2026: it used to point at Code, where there was nothing to do).
 - [x] On submit, the checks run in the card's worktree, in the background, one at a time, with a 10-minute cap each. Results are kept on the change set (`checks`: version, status, each check's result and the tail of its output).
 - [x] The reviewer agent's wake includes the results. With block on, a failed check sends the version back to the worker with the output instead of on to the user. Approve is refused while checks run or have failed.
 - Verified (`test/changes.test.ts`):

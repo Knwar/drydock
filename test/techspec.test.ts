@@ -273,6 +273,44 @@ describe('approved', () => {
   });
 });
 
+describe('changed after it was approved', () => {
+  it('its author (or the PM) reopens it to write in what was settled since; it goes to the user again', async () => {
+    assert.equal((await specRec()).props.status, 'approved');
+    const text = String((await specRec()).props.text);
+    await assert.rejects(tool('write', { spec, text }), /the spec is approved: to write in what was settled since, reopen it first with techspec\.revise/);
+    await assert.rejects(tool('revise', { spec }), /say what changed/);
+    const r = await tool('revise', { spec, why: 'Stop cancels the running tools (ADR-11)' });
+    assert.deepEqual([r.status, (await specRec()).props.status, (await specRec()).props.approvedAt], ['draft', 'draft', undefined]);
+    await until(async () => (await feed()).find((p) => /reopened the approved tech spec "Garage bookings" to write in: Stop cancels the running tools \(ADR-11\)\. It comes back to you for approval; the plan made from it stays/.test(p.text ?? '')) ?? null, 10_000, 'the reopening said');
+    await assert.rejects(tool('revise', { spec, why: 'again' }), /techspec\.revise reopens an approved one/);
+    await idle();
+  });
+
+  it('after three fresh readings in a row it goes on as it is, with what the reader still guessed', async () => {
+    // (earlier tests left the stand-in reader's markers in it)
+    let text = String((await specRec()).props.text).replace(/ ?READER-(FAILS|REFUSED)/g, '');
+    for (let n = 1; n <= 3; n++) {
+      text = text.replace('## Design\n', `## Design\nStop cancels the running tools (${n}).\n`);
+      await tool('write', { spec, text });
+      await tool('submit', { spec, summary: 'A booking site on Postgres; Stop cancels tools.' });
+      if (n < 3) {
+        await until(async () => ((await specRec()).props.status === 'checked' ? true : null), 30_000, `reading ${n}`);
+        assert.equal((await specRec()).props.roundReadings, n);
+      }
+      await idle();
+    }
+    // the third reading still guessed: on to the reviewer, not back to its author
+    await until(async () => ((await specRec()).props.status === 'in_review' ? true : null), 30_000, 'gone on after the third');
+    assert.equal((await specRec()).props.roundReadings, 0, 'counted afresh from here');
+    assert.deepEqual((await tool('read', { spec })).reading.guesses, ['how a booking is stored'], 'what it guessed stays on the spec');
+    assert.ok((await feed()).some((p) => /still had to guess 1 point\. After 3 readings in a row it goes on as it is, with those guesses listed on it/.test(p.text ?? '')));
+    await idle();
+    await tool('approve', { spec });
+    assert.deepEqual([(await specRec()).props.status, !!(await specRec()).props.planned], ['approved', true], 'approved again; its plan stays');
+    await idle();
+  });
+});
+
 describe('the drift check', () => {
   it('a phase done has its code checked against the spec, by a reviewer handed it fresh', async () => {
     const [phase] = (await d.client.call('entities.query', { collection: 'phases', where: { workspace: ws } })) as Entity[];

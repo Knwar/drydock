@@ -11,7 +11,7 @@ import type { Services } from './api.js';
 import { HomeError } from './home.js';
 import { stepOf } from './pm.js';
 
-type S = Pick<Services, 'store' | 'pm' | 'home' | 'agents' | 'scopes' | 'changes' | 'live'>;
+type S = Pick<Services, 'store' | 'pm' | 'home' | 'agents' | 'scopes' | 'changes' | 'live' | 'workspaces'>;
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -81,7 +81,7 @@ export function gateOf(i: StatusItem, ws: string, pm: string): string {
     default:
       if (/team member/i.test(i.text)) return 'Decide on the team';
       if (/vertical/i.test(i.text)) return 'Decide on a vertical';
-      if (/checks/i.test(i.text)) return 'Set up checks';
+      if (/checks/i.test(i.text)) return 'Choose checks';
       if (/remember/i.test(i.text)) return 'Keep or turn down memories';
       if (/changes wait/i.test(i.text)) return 'Review the changes';
       if (/start it/i.test(i.text)) return 'Start it';
@@ -194,7 +194,7 @@ function keyOf(s: S, i: StatusItem, ws: string): { kind: WaitKind; id: string } 
   if ((m = /^agents\/(.+)$/.exec(h)) && /permission/i.test(i.text)) return { kind: 'permission', id: m[1] };
   if ((m = /^(?:workspaces\/[^/]+\/chat|home)\/(.+)$/.exec(h))) return { kind: /asks you/.test(i.text) ? 'question' : /team member/i.test(i.text) ? 'team' : /vertical/i.test(i.text) ? 'vertical' : 'other', id: m[1] };
   if (/^workspaces\/[^/]+\/chat$/.test(h)) return { kind: 'chat', id: ws };
-  if (/^workspaces\/[^/]+\/code$/.test(h)) return { kind: 'checks', id: ws };
+  if (/^workspaces\/[^/]+\/(code|checks)$/.test(h)) return { kind: 'checks', id: ws };
   if ((m = /^p\/techspec\/spec\/(.+)$/.exec(h))) return { kind: 'spec', id: m[1] };
   if (h === LEARNINGS) return { kind: 'memories', id: LEARNINGS };
   if (i.source === 'board') return { kind: 'stuck', id: ws };
@@ -573,6 +573,22 @@ export function homeItem(s: S, kind: string, id: string): HomeItem {
               ],
       };
     }
+    case 'checks': {
+      const w = ix.get('workspaces', id);
+      if (!w) throw new HomeError('no such workspace', 'not-found');
+      const saved = (w.props.git as { checks?: unknown } | undefined)?.checks !== undefined;
+      const suggested = s.workspaces.suggestChecks(id);
+      const decide = (label: string, use: boolean): ItemAction => ({ label, method: 'workspaces.decideChecks', params: { id, use }, fill: [] });
+      return {
+        kind,
+        id,
+        workspace: id,
+        name: String(w.props.name),
+        decided: saved,
+        suggested,
+        actions: saved ? [] : [...(suggested.checks.length ? [decide('Use these', true)] : []), decide('No checks', false)],
+      };
+    }
     case 'memories': {
       const proposals = ix.query('agent_proposals', { status: 'proposed' }, 200).map((pr) => {
         const decide = (label: string, approve: boolean): ItemAction => ({ label, method: 'profiles.decide', params: { proposal: pr.id, approve }, fill: [] });
@@ -593,6 +609,6 @@ export function homeItem(s: S, kind: string, id: string): HomeItem {
       return { kind, id, proposals, actions: [] };
     }
     default:
-      throw new HomeError(`home.item explains ${ITEM_KINDS.join(', ')}; ${kind} is not one of them${['chat', 'checks', 'stuck', 'phase', 'other'].includes(kind) ? ' (decide it on your computer, or answer in Chat)' : ''}`);
+      throw new HomeError(`home.item explains ${ITEM_KINDS.join(', ')}; ${kind} is not one of them${['chat', 'stuck', 'phase', 'other'].includes(kind) ? ' (decide it on your computer, or answer in Chat)' : ''}`);
   }
 }

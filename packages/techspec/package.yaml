@@ -13,7 +13,7 @@
 # reviewer handed the spec without its memory; and when a phase is done, a
 # fresh reviewer lists where the code drifted from the spec.
 name: techspec
-version: 0.4.1
+version: 0.5.0
 description: Technical specs and their decisions, written by the architect, reviewed, and approved before work is planned.
 hostApi: ">=0.1 <1"
 
@@ -74,6 +74,10 @@ tools:
     ask: false
     schema: schema/tools/submit.json
     description: "As the spec's author: submit it. A fresh reader, given the spec alone, reads it first and its reading comes back to you: revise, or submit with checked: true. Then the team's reviewer (the PM hands it over), then the user. Sent back with findings: answer each open one (fixed, or contested with why)."
+  - name: techspec.revise
+    ask: false
+    schema: schema/tools/revise.json
+    description: "As the spec's author or the workspace's PM: reopen an approved spec to write in what was settled since (a decision the user made, something the work found). It becomes a draft: write the change with techspec.write and submit it; it is read and goes to the user for approval again. Its plan stays, and is revised where the change touches it."
   - name: techspec.review
     ask: false
     schema: schema/tools/review.json

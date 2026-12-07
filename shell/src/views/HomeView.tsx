@@ -214,7 +214,7 @@ function ChangeCard({ post, open }: { post: Post; open: () => void }) {
       )}
       <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
         {checks && checks.version === cs?.props.version && <span className={`pill ${checks.status === 'passed' ? 'g' : checks.status === 'failed' ? 'r' : ''}`} title={checks.results.map((r) => `${r.ok ? '✓' : '✕'} ${r.name}`).join('\n')}>checks {checks.status === 'running' ? 'running' : checks.status}</span>}
-        {!checks && code.length > 0 && <span className="pill a" title="This workspace has no checks set up: nothing ran its tests on this change. Set them up in Code.">nothing checks this change</span>}
+        {!checks && code.length > 0 && <span className="pill a" title="This workspace has no checks set up: nothing ran its tests on this change. Choose them on its Overview, or in Workspace settings.">nothing checks this change</span>}
         {fresh?.conflicts?.length ? <span className="pill r">conflicts with its target</span> : null}
         <span style={{ flex: 1 }} />
         <button className="btn" onClick={() => go('pr', id)}>Open pull request</button>

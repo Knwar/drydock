@@ -1212,6 +1212,115 @@
         "properties": {
           "kind": {
             "type": "string",
+            "const": "checks"
+          },
+          "id": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "decided": {
+            "type": "boolean"
+          },
+          "suggested": {
+            "type": "object",
+            "properties": {
+              "setup": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "command": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "command"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "gate": {
+                "type": "string",
+                "enum": [
+                  "block",
+                  "warn"
+                ]
+              }
+            },
+            "required": [
+              "setup",
+              "checks",
+              "gate"
+            ],
+            "additionalProperties": false
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "params": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "fill": {
+                  "default": [],
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "label",
+                "method",
+                "params",
+                "fill"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "workspace",
+          "name",
+          "decided",
+          "suggested",
+          "actions"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
             "const": "memories"
           },
           "id": {

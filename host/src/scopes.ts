@@ -32,6 +32,8 @@ export interface ScopesDeps {
   home: () => Home;
   /** why automated runs may not start now, or null when they may (providers.ts) */
   automated: () => string | null;
+  /** what an agent in a workspace is told before anything else (the Brief, the team, the recent thread, what the user said): pm.ts */
+  context?: (wsId: string, profile: string) => string;
   env: NodeJS.ProcessEnv;
   log: (msg: string, data?: object) => void;
 }
@@ -283,7 +285,15 @@ export class Scopes {
     if (!a) return;
     const role = a.props.role as Role;
     const to = this.reportsTo(scope, role);
-    const prompt = `You are the ${role} of ${this.title(scope)}. Since you last looked:\n${w.reasons.map((r) => `- ${r}`).join('\n')}\n\nDecide what to do next. ${role === 'lead' || role === 'senior' ? 'Hand out follow-up work with `delegate` (an agent, on a card below you), ' : ''}Answer in your scope with \`post\` if needed, and report up to ${this.nameOf(to.profile)} with \`report\`: one headline, and only the issues they must handle.`;
+    // a woken agent starts fresh: without the workspace's thread it asks the user again what they already answered
+    const ws = this.workspaceOf(scope);
+    let context = '';
+    try {
+      context = ws && this.d.context ? this.d.context(ws, profile) : '';
+    } catch (e) {
+      this.d.log('wake: no context', { profile, scope, error: String(e) });
+    }
+    const prompt = `${context ? `${context}\n\n` : ''}You are the ${role} of ${this.title(scope)}. Since you last looked:\n${w.reasons.map((r) => `- ${r}`).join('\n')}\n\nDecide what to do next. ${role === 'lead' || role === 'senior' ? 'Hand out follow-up work with `delegate` (an agent, on a card below you), ' : ''}Answer in your scope with \`post\` if needed, and report up to ${this.nameOf(to.profile)} with \`report\`: one headline, and only the issues they must handle. Never ask the user again for what they already told you above, or for a decision they already made: act on it. If something still waits on the user and you have asked already, do not ask again: say it waits on them in one line.`;
     try {
       await this.run(scope, profile, prompt, 'wake', { kind: 'daemon' }, `${this.nameOf(profile)} catches up`);
     } catch (e) {

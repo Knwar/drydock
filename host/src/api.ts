@@ -976,6 +976,12 @@ Answer with the files and nothing else, each as:
   'workspaces.checks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.checks(id)),
   'workspaces.setChecks': ({ id, ...c }, _p, s) => workspaceCall(() => s.workspaces.setChecks(id, c)),
   'workspaces.suggestChecks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.suggestChecks(id)),
+  'workspaces.decideChecks': ({ id, use }, _p, s) =>
+    workspaceCall(() => {
+      const suggested = s.workspaces.suggestChecks(id);
+      if (use && !suggested.checks.length) throw new WorkspaceError('the project suggests no checks: choose none, or add your own in Workspace settings');
+      return s.workspaces.setChecks(id, use ? { ...suggested, gate: 'block' } : { setup: null, checks: [], gate: 'block' });
+    }),
   'workspaces.files': ({ id, path }, p, s) => (filesReader(p, path), workspaceCall(() => s.workspaces.files(id, path))),
   'workspaces.readFile': ({ id, path }, p, s) => (filesReader(p, path), workspaceCall(() => s.workspaces.readFile(id, path))),
   // your folder, as in an IDE: the owner only (dispatch refuses agents and packages), never an agent's session
@@ -1135,6 +1141,8 @@ export const DEVICE_METHODS: Partial<Record<Method, true | ((params: any) => str
   'workspaces.decideMember': true,
   // a vertical the PM proposes, and the Brief (asking for changes to it is workspaces.send, to the PM)
   'workspaces.decideVertical': true,
+  // how a workspace's changes are tested: Drydock's own suggestions, or none (never a command the phone wrote)
+  'workspaces.decideChecks': true,
   'workspaces.approveBrief': true,
   // what an agent wants to remember or learn: keep it (as worded, or reworded) or turn it down
   'profiles.decide': true,

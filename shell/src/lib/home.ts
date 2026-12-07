@@ -87,7 +87,7 @@ export function gateOf(i: StatusItem, ws: string, pm: string): string {
     default:
       if (/team member/i.test(i.text)) return 'Decide on the team';
       if (/vertical/i.test(i.text)) return 'Decide on a vertical';
-      if (/checks/i.test(i.text)) return 'Set up checks';
+      if (/checks/i.test(i.text)) return 'Choose checks';
       if (/remember/i.test(i.text)) return 'Keep or turn down memories';
       if (/changes wait/i.test(i.text)) return 'Review the changes';
       if (/start it/i.test(i.text)) return 'Start it';

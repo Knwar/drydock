@@ -493,6 +493,12 @@ export const METHODS = {
   'workspaces.code': m('owner', 'A workspace’s code, for its Code tab: the target and landing, your folder’s branch and uncommitted files, every branch (its card or pull request, ahead/behind, conflicts), and the target’s last 40 commits with the cards they came from.', z.object({ id: EntityId }), CodeInfo),
   'workspaces.checks': m('owner', 'The checks a workspace runs on each version of a card (setup once per worktree, then each check), and whether a failure blocks approval.', z.object({ id: EntityId }), ChecksSettings),
   'workspaces.setChecks': m('owner', 'Save a workspace’s checks. Only saved checks ever run.', z.object({ id: EntityId }).merge(ChecksSettings), ChecksSettings),
+  'workspaces.decideChecks': m(
+    'owner',
+    'Settle how a workspace’s changes are tested, in one step: use the checks Drydock suggests from the project (as suggestChecks gives them, a failure sending a version back), or none. Edit them later in Workspace settings. A paired phone may call it: it saves only what Drydock suggests, never a command of its own.',
+    z.object({ id: EntityId, use: z.boolean() }),
+    ChecksSettings,
+  ),
   'workspaces.suggestChecks': m('owner', 'Checks the project suggests (package.json scripts, a Makefile, Python, Rust, Go): only suggested, nothing runs until saved.', z.object({ id: EntityId }), ChecksSettings),
   'workspaces.setRemote': m('owner', 'Set up git in a workspace’s folder if needed, and set its remote (origin). Drydock never pushes on its own.', z.object({ id: EntityId, url: z.string().min(1).max(2000) }), FolderInfo),
   'workspaces.files': m('granted', 'What is in a folder of a workspace (its top folder when `path` is empty): folders first, then files, each marked when git ignores it. Read-only. The user, or a package with the processes capability.', z.object({ id: EntityId, path: z.string().max(4000).default('') }), z.object({ path: z.string(), entries: z.array(FileEntry) })),

@@ -263,11 +263,50 @@ export function Detail({ item, ws, pm }: { item: StatusItem; ws: Entity; pm: { i
   if (isPermission(item)) return <PermissionPointer key={item.href} item={item} />;
   if (to[0] === 'agents' && to[1]) return <SessionView key={to[1]} id={to[1]} />;
   if (to[0] === 'workspaces' && to[2] === 'brief') return <div className="ib-pad"><BriefView id={ws.id} /></div>;
+  if (to[0] === 'workspaces' && (to[2] === 'checks' || to[2] === 'code') && /checks/i.test(item.text)) return <ChecksChoice key={ws.id} ws={ws.id} />;
   if (to[0] === 'workspaces' && to[2] === 'chat') return <>{to[3] && <PostDetail key={to[3]} ws={ws.id} id={to[3]} />}<PmDock ws={ws} pm={pm} /></>;
   return (
     <div className="ib-pad">
       <p>{item.text}</p>
       {item.href && <a className="btn primary" href={href(...to)}>Open</a>}
+    </div>
+  );
+}
+
+/** How the workspace's changes are tested, settled in one step: what Drydock suggests from the project, or none. Either clears the item; Workspace settings edits them later. */
+function ChecksChoice({ ws }: { ws: string }) {
+  const suggested = useQuery(() => api.call('workspaces.suggestChecks', { id: ws }), [ws]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const decide = (use: boolean) => (setBusy(true), setError(null), api.call('workspaces.decideChecks', { id: ws, use }).then((c) => setDone(c.checks.length ? `Saved: every version an agent submits runs ${c.checks.map((x) => x.name).join(', ')}.` : 'Saved: no checks. You review changes without them.'), (e) => setError(message(e))).finally(() => setBusy(false)));
+  const s = suggested.data;
+  return (
+    <div className="ib-pad stack">
+      <h3 style={{ margin: 0 }}>How should agents’ changes be tested?</h3>
+      <p className="muted" style={{ margin: 0 }}>Checks run each time an agent submits a change, in its own copy of the project, before it reaches you. A failure sends the change back to the agent with the output, so you only review work that passes.</p>
+      {!s && !suggested.error && <span className="muted">Looking at the project…</span>}
+      {suggested.error && <span className="error">{suggested.error}</span>}
+      {s && (s.checks.length ? (
+        <div className="card stack">
+          <b>Drydock suggests, from the project</b>
+          {s.setup && <div className="row"><span className="muted" style={{ width: 90 }}>Setup, once</span><span className="mono">{s.setup}</span></div>}
+          {s.checks.map((c) => <div key={c.name} className="row"><span style={{ width: 90 }}>{c.name}</span><span className="mono">{c.command}</span></div>)}
+        </div>
+      ) : (
+        <p style={{ margin: 0 }}>The project has nothing Drydock can suggest yet (no test script, Makefile or the like). Choose none for now; add your own any time in Workspace settings.</p>
+      ))}
+      {done ? (
+        <span className="pill g">{done}</span>
+      ) : (
+        <div className="row">
+          {s && s.checks.length > 0 && <button className="btn primary" disabled={busy} onClick={() => void decide(true)}>Use these</button>}
+          <button className="btn" disabled={busy || !s} onClick={() => void decide(false)}>No checks</button>
+          <span className="spacer" />
+          <a className="btn quiet" href={href('workspaces', ws, 'settings')}>Edit in settings</a>
+        </div>
+      )}
+      {error && <span className="error">{error}</span>}
     </div>
   );
 }

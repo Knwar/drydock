@@ -19,7 +19,7 @@ describe('the desk button', () => {
     assert.equal(gateOf(you('kusic PM asked you something in Chat and waits for your answer', 'workspaces/w1/chat'), 'w1', 'PM'), 'Answer kusic PM');
     assert.equal(gateOf(you('Kickoff: answer Garage PM in Chat; it writes the Brief from what you say', 'workspaces/w1/chat'), 'w1', 'PM'), 'Answer Garage PM');
     assert.equal(gateOf(you('Dev asks your permission: Running npm install', 'agents/s1'), 'w1', 'PM'), 'Allow a step');
-    assert.equal(gateOf(you('No checks are set up, so nothing verifies the agents’ changes', 'workspaces/w1/code'), 'w1', 'PM'), 'Set up checks');
+    assert.equal(gateOf(you('Choose how agents’ changes are tested: the checks Drydock suggests from the project, or none', 'workspaces/w1/checks'), 'w1', 'PM'), 'Choose checks');
     assert.equal(gateOf(you('2 proposed team members wait for you to add or turn down'), 'w1', 'PM'), 'Decide on the team');
     assert.equal(gateOf(you('Staging is down: connection refused'), 'w1', 'PM'), 'See the deploy');
     assert.equal(gateOf(you('Phase 1 is ready: start it from its card on the plan'), 'w1', 'PM'), 'Start it');

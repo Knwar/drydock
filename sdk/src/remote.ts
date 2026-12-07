@@ -34,7 +34,7 @@ export const RemoteHost = z
 export const WaitKind = z.enum(['permission', 'question', 'change', 'plan', 'spec', 'brief', 'chat', 'team', 'vertical', 'checks', 'stuck', 'phase', 'memories', 'other']);
 export type WaitKind = z.infer<typeof WaitKind>;
 /** The kinds home.item explains; the rest are decided on the computer (or by answering in Chat). */
-export const ITEM_KINDS = ['permission', 'question', 'change', 'plan', 'spec', 'agent', 'team', 'vertical', 'brief', 'memories'] as const;
+export const ITEM_KINDS = ['permission', 'question', 'change', 'plan', 'spec', 'agent', 'team', 'vertical', 'brief', 'memories', 'checks'] as const;
 
 export const WaitItem = z.object({
   kind: WaitKind,
@@ -170,6 +170,16 @@ export const HomeItem = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('vertical'), id: z.string(), workspace: z.string(), by: z.string().nullable(), name: z.string(), why: z.string().nullable(), status: z.string(), actions: z.array(ItemAction) }),
   /** a workspace's Brief (id: the workspace): its text, Approve while it is not, and asking the PM for changes (a message in its chat) */
   z.object({ kind: z.literal('brief'), id: z.string(), workspace: z.string(), name: z.string(), by: z.string().nullable(), text: z.string(), approved: z.boolean(), actions: z.array(ItemAction) }),
+  /** how a workspace's changes are tested (id: the workspace): what Drydock suggests from the project, Use these (when it suggests any) or No checks; decided once either is saved */
+  z.object({
+    kind: z.literal('checks'),
+    id: z.string(),
+    workspace: z.string(),
+    name: z.string(),
+    decided: z.boolean(),
+    suggested: z.object({ setup: z.string().nullable(), checks: z.array(z.object({ name: z.string(), command: z.string() })), gate: z.enum(['block', 'warn']) }),
+    actions: z.array(ItemAction),
+  }),
   /** what agents want to remember (id: "learnings"): each proposal with its own Keep and Turn down; risk is what Drydock's check found in it */
   z.object({
     kind: z.literal('memories'),

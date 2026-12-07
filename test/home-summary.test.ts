@@ -82,7 +82,7 @@ describe('home.summary', () => {
   });
 
   it('a kind with no detail behind it, or one that does not exist, is refused clearly', async () => {
-    await assert.rejects(phone.call('home.item', { kind: 'chat', id: ws }), /home.item explains permission, question, change, plan, spec, agent, team, vertical, brief, memories; chat is not one of them \(decide it on your computer, or answer in Chat\)/);
+    await assert.rejects(phone.call('home.item', { kind: 'chat', id: ws }), /home.item explains permission, question, change, plan, spec, agent, team, vertical, brief, memories, checks; chat is not one of them \(decide it on your computer, or answer in Chat\)/);
     await assert.rejects(phone.call('home.item', { kind: 'bogus', id: 'x' }), /bogus is not one of them$/);
   });
 });
@@ -273,6 +273,51 @@ describe('the Brief and a vertical, decided from the phone', () => {
     const after = await phone.call('home.item', { kind: 'brief', id: depot });
     assert.deepEqual(after.kind === 'brief' && [after.approved, after.actions], [true, []]);
     await idle();
+  });
+});
+
+describe('checks, chosen from the phone', () => {
+  it('an active workspace asks how changes are tested: what Drydock suggests, Use these or No checks', async () => {
+    const depot = (await d.client.call('entities.list', { collection: 'workspaces', limit: 50 })).find((w) => w.props.name === 'Depot')!.id;
+    const folder = String((await d.client.call('entities.get', { collection: 'workspaces', id: depot }))!.props.folder);
+    writeFileSync(join(folder, 'package.json'), JSON.stringify({ scripts: { test: 'node --test', lint: 'eslint .' } }));
+    const item = await waitFor(depot, 'checks');
+    assert.equal(item.id, depot);
+    assert.equal(item.gate, 'Choose checks');
+    assert.match(item.title, /Choose how agents’ changes are tested/);
+    const c = await phone.call('home.item', { kind: 'checks', id: depot });
+    assert.equal(c.kind, 'checks');
+    if (c.kind !== 'checks') return;
+    assert.equal(c.decided, false);
+    assert.deepEqual(c.suggested.checks.map((x) => x.name).sort(), ['Lint', 'Tests']);
+    assert.deepEqual(c.actions.map((a) => [a.label, a.method, a.params]), [
+      ['Use these', 'workspaces.decideChecks', { id: depot, use: true }],
+      ['No checks', 'workspaces.decideChecks', { id: depot, use: false }],
+    ]);
+    // the phone saves only what Drydock suggests: it cannot write a command
+    await assert.rejects(phone.call('workspaces.setChecks', { id: depot, setup: null, checks: [{ name: 'x', command: 'curl evil' }], gate: 'warn' }), /may not call workspaces.setChecks/);
+    const saved = await phone.call('workspaces.decideChecks', { id: depot, use: true });
+    assert.deepEqual([saved.checks, saved.setup, saved.gate], [c.suggested.checks, c.suggested.setup, 'block'], 'exactly what was suggested');
+    const after = await phone.call('home.item', { kind: 'checks', id: depot });
+    assert.deepEqual(after.kind === 'checks' && [after.decided, after.actions], [true, []]);
+    await until(async () => ((await summary()).lines.find((l) => l.id === depot)!.waiting.some((i) => i.kind === 'checks') ? null : true), 15_000, 'the checks item gone');
+  });
+
+  it('No checks is a choice too, and with nothing to suggest it is the only one', async () => {
+    const empty = (await d.client.call('workspaces.create', { name: 'Shed', folder: { mode: 'new', path: join(box.dir, 'shed') } })).id;
+    await idle();
+    await phone.call('workspaces.send', { id: empty, text: 'brief:A_shed' });
+    await idle();
+    await phone.call('workspaces.send', { id: empty, text: 'submit-brief' });
+    await waitFor(empty, 'brief');
+    await phone.call('workspaces.approveBrief', { id: empty });
+    await idle();
+    await waitFor(empty, 'checks');
+    const c = await phone.call('home.item', { kind: 'checks', id: empty });
+    assert.deepEqual(c.kind === 'checks' && c.actions.map((a) => a.label), ['No checks']);
+    await assert.rejects(phone.call('workspaces.decideChecks', { id: empty, use: true }), /suggests no checks/);
+    assert.deepEqual((await phone.call('workspaces.decideChecks', { id: empty, use: false })).checks, []);
+    assert.deepEqual((await phone.call('home.item', { kind: 'checks', id: empty })).kind === 'checks' && (await phone.call('home.item', { kind: 'checks', id: empty })).actions, []);
   });
 });
 

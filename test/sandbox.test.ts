@@ -127,6 +127,13 @@ describe('the sandbox', { skip: mac ? false : 'Seatbelt is macOS only' }, () => 
     await d.client.call('workspaces.setSandbox', { id: ws, domains: ['localhost'], folders: [] });
     const viaName = d.url.replace('127.0.0.1', 'localhost');
     assert.match(await shell(`curl -s -o /dev/null -w "%{http_code}" -m 8 --proxy "$HTTPS_PROXY" --noproxy "" ${viaName}/app/ ; true`), /^ok (200|30\d|404)$/);
+    // an IP address, pasted whole (scheme, port, path): its host is kept, and the proxy lets it through on any port
+    const viaIp = `curl -s -o /dev/null -w "%{http_code}" -m 8 --proxy "$HTTPS_PROXY" --noproxy "" ${d.url}/app/ ; true`;
+    assert.equal(await shell(viaIp), 'ok 403', 'not on the list yet');
+    await assert.rejects(d.client.call('workspaces.setSandbox', { id: ws, domains: ['999.1.1.1'], folders: [] }), /not a domain or an IP address/);
+    const saved = await d.client.call('workspaces.setSandbox', { id: ws, domains: [`${d.url}/app/`, 'https://search.example.com', 'localhost'], folders: [] });
+    assert.deepEqual(saved.props.sandboxDomains, ['127.0.0.1', 'search.example.com', 'localhost']);
+    assert.match(await shell(viaIp), /^ok (200|30\d|404)$/);
     // the proxy wants the session's own name and password
     assert.equal(await shell(`curl -s -o /dev/null -w "%{http_code}" -m 8 --proxy "http://127.0.0.1:$(echo "$HTTPS_PROXY" | sed 's/.*://')" --noproxy "" ${viaName}/app/ ; true`), 'ok 407');
   });

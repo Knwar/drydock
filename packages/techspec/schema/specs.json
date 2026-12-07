@@ -111,5 +111,13 @@
       "type": "number",
       "description": "Fresh readings it has had"
     }
+  },
+  "roundReadings": {
+    "type": "number",
+    "description": "Fresh readings in a row since it last went on (to the reviewer or the user); after 3 it goes on as it is"
+  },
+  "revising": {
+    "type": "text",
+    "description": "Why its author reopened it after it was approved"
   }
 }

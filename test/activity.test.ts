@@ -116,9 +116,46 @@ describe('moving on by itself', () => {
     const item = (await d.client.call('workspaces.activity', { id: ws })).items.find((i) => /proposes the first team/.test(i.text));
     assert.equal(item?.waiting, 'agent');
     await until(async () => ((await wakes(/Stalled: Workshop PM proposes the first team for the approved Brief/)).length >= 1 ? true : null), 20_000, 'the PM woken for it');
+    // it is woken knowing the workspace: the Brief, the thread, and what the user said (so it does not ask it again)
+    const [woken] = await wakes(/Stalled: Workshop PM proposes the first team/);
+    assert.match(woken, /^Workspace: Workshop/);
+    assert.match(woken, /The Brief:\n# Brief\n\n## Goal\nBookings/);
+    assert.match(woken, /What the user told you lately, in their words[^\n]*\n(- .*\n)*- \([^)]+\) submit-brief/);
+    assert.match(woken, /Never ask the user again for what they already told you/);
     await until(async () => ((await d.client.call('home.feed', { scope: `workspaces/${ws}`, limit: 500 })) as Post[]).find((p) => p.authorName === 'Drydock' && /woke Workshop PM 3 times for “Workshop PM proposes the first team for the approved Brief”, and it has not moved: it needs you/.test(p.text ?? '')) ?? null, 30_000, 'the line that it needs the user');
     assert.equal((await wakes(/Stalled: Workshop PM proposes the first team/)).length, 3, 'woken three times, no more');
     assert.equal((await d.client.call('workspaces.activity', { id: ws })).items.find((i) => /proposes the first team/.test(i.text))?.nudged, 3);
+    await idle();
+  });
+
+  it('while its question to the user is open, the keeper does not wake the PM to ask again; once the user writes, it may', async () => {
+    const kiln = (await d.client.call('workspaces.create', { name: 'Kiln', folder: { mode: 'new', path: join(box.dir, 'kiln') } })).id;
+    await idle();
+    await d.client.call('workspaces.send', { id: kiln, text: 'brief:Pottery' });
+    await idle();
+    await d.client.call('workspaces.send', { id: kiln, text: 'submit-brief' });
+    await idle();
+    await d.client.call('workspaces.approveBrief', { id: kiln });
+    // the PM asks at once, before the keeper looks: a question card, open, after the user's last word
+    await d.client.call('workspaces.send', { id: kiln, text: 'ask-user' });
+    await until(async () => ((await d.client.call('home.feed', { scope: `workspaces/${kiln}`, limit: 200 })) as Post[]).find((p) => p.card?.kind === 'question' && (p.card.data as { status?: string }).status === 'open') ?? null, 20_000, 'the question');
+    await idle();
+    const stalled = async () => {
+      let n = 0;
+      for (const s of await d.client.call('entities.list', { collection: 'sessions', limit: 500 })) {
+        if (s.props.origin !== 'wake' || s.props.scope !== `workspaces/${kiln}`) continue;
+        const first = (await d.client.call('agents.transcript', { session: s.id, after: 0 })).entries.find((e) => e.kind === 'user')?.text ?? '';
+        if (/Stalled: Kiln PM proposes the first team/.test(first)) n++;
+      }
+      return n;
+    };
+    assert.ok((await d.client.call('workspaces.activity', { id: kiln })).items.some((i) => i.stalled), 'something is stalled');
+    const before = await stalled();
+    await new Promise((r) => setTimeout(r, 3000)); // the keeper looks every 300 ms, and may nudge every 800
+    assert.equal(await stalled(), before, 'not woken while the question waits');
+    // the user writes (perhaps answering in their own words): the keeper may wake the PM again
+    await d.client.call('workspaces.send', { id: kiln, text: 'Postgres, and I sign off.' });
+    await until(async () => ((await stalled()) > before ? true : null), 20_000, 'woken again once the user wrote');
     await idle();
   });
 

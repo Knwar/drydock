@@ -283,7 +283,7 @@ export class Pm {
       items.push({ text: `${pmName} proposes the first team for the approved Brief`, waiting: 'agent', agent: pmName, scope: home, ...(approved ? { since: String(approved.props.at) } : {}), source: 'core' });
     }
     // nothing verifies agents' changes until the workspace has checks: the user sets them up (or saves none, for work that has nothing to run)
-    if (phase === 'active' && typeof w.props.folder === 'string' && (w.props.git as { checks?: unknown } | undefined)?.checks === undefined) items.push({ text: 'No checks are set up, so nothing verifies the agents’ changes: set them up in Code (Drydock suggests them from the project), or save none', waiting: 'you', href: `workspaces/${wsId}/code`, source: 'core' });
+    if (phase === 'active' && typeof w.props.folder === 'string' && (w.props.git as { checks?: unknown } | undefined)?.checks === undefined) items.push({ text: 'Choose how agents’ changes are tested: the checks Drydock suggests from the project, or none', waiting: 'you', href: `workspaces/${wsId}/checks`, source: 'core' });
     for (const c of this.d.store.index.query('changesets', { workspace: home }, 500)) {
       const card = scopes.title(String(c.props.scope));
       if (c.props.status === 'ready') items.push({ text: `Changes on “${card}” are ready for your review`, waiting: 'you', href: `pr/${c.id}`, since: new Date(c.updatedAt).toISOString(), source: 'core' });
@@ -347,6 +347,8 @@ export class Pm {
         continue;
       }
       if (a.working.length) continue;
+      // a question to the user is open: what is stuck waits on their answer, and waking the PM only has it ask again
+      if (this.asking(w.id)) continue;
       for (const i of a.items.filter((x) => x.stalled)) {
         const key = `${w.id}|${i.text}`;
         const n = this.nudges.get(key) ?? { count: 0, at: 0 };
@@ -362,6 +364,16 @@ export class Pm {
         this.d.scopes().wake(pm.id, `workspaces/${w.id}`, `Stalled: ${i.text}${i.since ? ` (nobody has worked on it since ${i.since})` : ''}. Move it on now: hand it to whoever has it with delegate, or do it yourself.`, true);
       }
     }
+  }
+
+  /** Does a question an agent put to the user here wait for them: open, and asked after they last wrote (if they wrote since, they may have answered in their own words)? */
+  private asking(wsId: string): boolean {
+    const posts = this.d.store.index.query('posts', { scope: `workspaces/${wsId}` }, 500);
+    const last = posts.filter((p) => p.props.author === 'user').reduce((m, p) => (String(p.props.at) > m ? String(p.props.at) : m), '');
+    return posts.some((p) => {
+      const card = p.props.card as { kind?: string; data?: { status?: string } } | undefined;
+      return card?.kind === 'question' && card.data?.status === 'open' && String(p.props.at) > last;
+    });
   }
 
   /** How many times the keeper woke the PM for an item. */
@@ -405,6 +417,13 @@ export class Pm {
       .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
       .slice(-16)
       .map((p) => `- ${p.props.authorName}: ${String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' ').slice(0, 300)}`);
+    // what the user said lately, in full: the details and decisions they gave (an address, a yes) outlive the short thread above
+    const said = this.d.store.index
+      .query('posts', { scope }, 500)
+      .filter((p) => p.props.author === 'user')
+      .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
+      .slice(-12)
+      .map((p) => `- (${String(p.props.at).slice(0, 16).replace('T', ' ')}) ${String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' ').slice(0, 1200)}`);
     const brief = this.brief(wsId).trim();
     const phase = this.phaseOf(w);
     const from = phase !== 'active' && typeof w.props.startedFrom === 'string' ? `What the user already settled before this workspace started (from their talk with the main agent; build on it, do not ask it again):\n${w.props.startedFrom.slice(0, 8000)}` : '';
@@ -417,6 +436,7 @@ export class Pm {
       `Verticals: ${verticals.length ? verticals.join(', ') : 'none yet'}`,
       `Team:\n${team.length ? team.join('\n') : '- nobody yet'}`,
       recent.length ? `Recent in this workspace:\n${recent.join('\n')}` : '',
+      said.length ? `What the user told you lately, in their words (decisions and details they gave: act on them, never ask for them again):\n${said.join('\n')}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
