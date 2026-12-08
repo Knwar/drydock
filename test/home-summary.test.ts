@@ -351,6 +351,28 @@ describe('what agents want to remember, decided from the phone', () => {
     await d.client.call('agents.close', { session });
     await idle();
   });
+  it('a project’s agent asks on that project’s line, in that project’s chat; Drydock’s own line does not show it', async () => {
+    await d.client.call('workspaces.send', { id: ws, text: 'remember: Garage quotes prices with VAT' });
+    const item = await waitFor(ws, 'memories', () => true);
+    assert.equal(item.id, ws);
+    const m = await until(async () => {
+      const x = await phone.call('home.item', { kind: 'memories', id: ws });
+      return x.kind === 'memories' && x.proposals.some((y) => y.text.includes('VAT')) ? x : null;
+    }, 30_000, 'this project’s proposal');
+    const mine = (await d.client.call('entities.query', { collection: 'agent_proposals', where: { status: 'proposed' }, limit: 200 })).filter((x) => m.kind === 'memories' && m.proposals.some((y) => y.id === x.id));
+    assert.ok(mine.every((x) => (x.props.project ?? x.props.workspace) === ws), 'only this project’s');
+    const vat = m.kind === 'memories' ? m.proposals.find((x) => x.text.includes('VAT'))! : null!;
+    const outside = await phone.call('home.item', { kind: 'memories', id: 'learnings' });
+    assert.ok(outside.kind === 'memories' && !outside.proposals.some((x) => x.text.includes('VAT')), 'not among those in no project');
+    const card = await until(async () => ((await d.client.call('home.feed', { scope: `workspaces/${ws}`, limit: 100 })) as Post[]).find((x) => x.card?.kind === 'learning' && /VAT/.test(x.summary ?? '')) ?? null, 10_000, 'the card in the project');
+    assert.equal(card.author.startsWith('agent:'), true);
+    assert.ok(!((await d.client.call('home.feed', { scope: 'home', limit: 200 })) as Post[]).some((x) => x.card?.kind === 'learning' && /VAT/.test(x.summary ?? '')), 'not on Home');
+    const s = await summary();
+    const own = s.lines.find((l) => l.id === 'home');
+    assert.ok(!own || !own.happened.some((h) => /PM/.test(h.who)), 'a project’s agents never show on Drydock’s own line');
+    await phone.call('profiles.decide', { proposal: vat.id, approve: false });
+    await idle();
+  });
 });
 
 describe('the Board, read from the phone', () => {

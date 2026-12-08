@@ -102,6 +102,16 @@ export class Profiles {
   }
 
   private note = (p: Entity, name: 'SOUL' | 'Memory' | 'Learnings') => `${p.props.notes}/${name}`;
+  /** Proposals waiting from before `project` was kept: given the project their session worked in. Called once scopes exist. */
+  backfillProjects(): void {
+    for (const pr of this.d.store.index.query('agent_proposals', { status: 'proposed' }, 1000)) {
+      if (pr.props.project || typeof pr.props.session !== 'string') continue;
+      const scope = this.d.store.index.get('sessions', pr.props.session)?.props.scope;
+      const project = typeof scope === 'string' ? this.d.workspaceOf(scope) : null;
+      if (project) this.d.store.write('agent_proposals', pr.id, { ...pr.props, project }, null, { kind: 'daemon' });
+    }
+  }
+
   /** its memory of one workspace: what it keeps there is told to it only there */
   private wsNote = (p: Entity, ws: string) => `${p.props.notes}/Workspaces/${ws}`;
   private wsTitle = (ws: string) => `Memory: ${this.d.store.index.get('workspaces', ws)?.props.name ?? ws}`;
@@ -276,8 +286,10 @@ export class Profiles {
     const id = newId();
     const session = principalId.slice('session:'.length);
     // a fact kept on a workspace is about it (a PM has only its own workspace, so its memory stays in one place)
-    const ws = kind === 'memory' && !p.props.pm ? this.d.workspaceOf(String(this.d.store.index.get('sessions', session)?.props.scope ?? 'home')) : null;
-    this.d.store.write('agent_proposals', id, { profile: p.id, kind, text: clean, ...(why ? { why } : {}), session, ...(ws ? { workspace: ws } : {}), status: 'proposed', risk, findings: findings.map((f) => f.message) }, null, { kind: 'daemon' });
+    // the project it was working in, whatever it proposes: where the user is asked about it (Home only for none)
+    const project = this.d.workspaceOf(String(this.d.store.index.get('sessions', session)?.props.scope ?? 'home'));
+    const ws = kind === 'memory' && !p.props.pm ? project : null;
+    this.d.store.write('agent_proposals', id, { profile: p.id, kind, text: clean, ...(why ? { why } : {}), session, ...(ws ? { workspace: ws } : {}), ...(project ? { project } : {}), status: 'proposed', risk, findings: findings.map((f) => f.message) }, null, { kind: 'daemon' });
     if (p.props.approval === 'auto' && (risk === 'none' || risk === 'low')) {
       this.decide(id, true);
       return { id, status: 'approved' };

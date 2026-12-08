@@ -104,7 +104,7 @@ export class Home {
   }
 
   /** The workspace a scope is in (workspaces/<id>), or null. */
-  private workspaceOf(scope: string): string | null {
+  workspaceOf(scope: string): string | null {
     if (scope.startsWith('workspaces/')) return scope;
     if (scope === 'home') return null;
     try {
@@ -114,13 +114,16 @@ export class Home {
     }
   }
 
-  /** An agent proposed a memory: a learning card on Home, which follows the proposal. */
+  /** An agent proposed a memory: a learning card in its project's chat (Home when it is in none), which follows the proposal. */
   proposed(proposalId: string): void {
     const pr = this.d.store.index.get('agent_proposals', proposalId);
     if (!pr || pr.props.status !== 'proposed') return;
     const p = this.d.store.index.get('agent_profiles', String(pr.props.profile));
     const name = p ? String(p.props.name) : 'An agent';
-    this.post('home', { author: `agent:${pr.props.profile}`, authorName: name, kind: 'card', summary: `${name} wants to ${pr.props.kind === 'memory' ? 'remember' : 'learn'}: ${pr.props.text}`, card: { package: null, kind: 'learning', data: { proposal: proposalId } }, follows: `agent_proposals/${proposalId}`, ...(pr.props.session ? { session: String(pr.props.session) } : {}) });
+    // in the project it came from, where its line on Home shows it; Home only for an agent in no project
+    const from = String(pr.props.project ?? pr.props.workspace ?? '');
+    const ws = from && this.d.store.index.get('workspaces', from) ? `workspaces/${from}` : 'home';
+    this.post(ws, { author: `agent:${pr.props.profile}`, authorName: name, kind: 'card', summary: `${name} wants to ${pr.props.kind === 'memory' ? 'remember' : 'learn'}: ${pr.props.text}`, card: { package: null, kind: 'learning', data: { proposal: proposalId } }, follows: `agent_proposals/${proposalId}`, ...(pr.props.session ? { session: String(pr.props.session) } : {}) });
   }
 
   private nameOf(s: Entity): string {

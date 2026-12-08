@@ -585,6 +585,9 @@ function Learnings({ list }: { list: Entity[] }) {
 
 const none = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[]);
 const LEARNINGS = 'learnings';
+/** The project a proposal came from (before `project` was kept: the workspace its memory is for). */
+const projectOf = (pr: Entity) => String(pr.props.project ?? pr.props.workspace ?? '');
+const isLearnings = (i: StatusItem) => i.href === LEARNINGS || !!i.href?.startsWith(`${LEARNINGS}/`);
 
 /**
  * Everything Home's lines are drawn from: each project's live panel
@@ -640,6 +643,12 @@ function useLines() {
       queued: (queued.data ?? []).filter((c) => c.props.workspace === w.id).map((c) => String(c.props.title)),
     };
   });
+  // what a project's agents want to remember is that project's to decide
+  const learn = proposals.data ?? [];
+  for (const l of lines) {
+    const n = learn.filter((pr) => projectOf(pr) === l.ws).length;
+    if (n) l.items = [...l.items, { text: `Agents want to remember ${n} thing${n === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: `${LEARNINGS}/${l.ws}`, source: 'core' }];
+  }
 
   // what waits on the user outside any project: a run asking that no project lists, the main agent's questions, reviews of changes in no project, memories
   const inProjects = new Set(Object.values(per.data ?? {}).flatMap((p) => p.activity?.working.map((r) => r.session) ?? []));
@@ -652,8 +661,10 @@ function useLines() {
     if (r && r.ids.length && r.ids.every((id) => readyIds.has(id))) mine.push({ text: `Changes on “${r.title}” are ready for your review`, waiting: 'you', href: `pr/${r.ids.join(',')}`, since: p.at, source: 'core' });
   }
   for (const s of all.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(s.props.label).split(' · ')[0]} asks your permission for “${String(s.props.title)}”`, waiting: 'you', href: `agents/${s.id}`, since: new Date(s.updatedAt).toISOString(), source: 'core' });
-  const learn = proposals.data ?? [];
-  if (learn.length) mine.push({ text: `Agents want to remember ${learn.length} thing${learn.length === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
+  const projectIds = new Set(list.map((w) => w.id));
+  const outside = learn.filter((pr) => !projectIds.has(projectOf(pr))).length;
+  if (outside) mine.push({ text: `Agents want to remember ${outside} thing${outside === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
+  const mainId = profiles.data?.find((p) => p.props.main)?.id;
   const home: LineIn = {
     id: 'home',
     name: main,
@@ -662,7 +673,8 @@ function useLines() {
     items: mine,
     working: all.filter((s) => s.props.scope === 'home' && ['starting', 'running', 'waiting'].includes(String(s.props.status))).map(runOf),
     recent: [],
-    posts: (feed.data ?? []).slice(-4),
+    // only the main agent's own work, the user's and Drydock's: a project's agents post in their project
+    posts: (feed.data ?? []).filter((p) => p.author === 'user' || p.author === 'daemon' || (mainId !== undefined && p.author === `agent:${mainId}`)).slice(-4),
     starter: null,
     queued: [],
   };
@@ -685,8 +697,8 @@ function useLines() {
 /** Where a decision is made, opened under its line: the real thing, with its buttons (a review, a spec, the Brief, the card that asks, the memories); a permission opens the permission tray on it. */
 function Decision({ item, ws, pm, posts, learnings }: { item: StatusItem; ws: Entity | null; pm: { id: string; name: string } | null; posts: Post[]; learnings: Entity[] }) {
   const to = (item.href ?? '').split('/');
+  if (isLearnings(item)) return <Learnings list={learnings} />;
   if (ws) return <Detail item={item} ws={ws} pm={pm} />;
-  if (item.href === LEARNINGS) return <Learnings list={learnings} />;
   if (to[0] === 'home') {
     const post = posts.find((p) => p.id === to[1]);
     return post ? <div className="ov-post"><PostView post={post} open={() => go('home', post.id)} working={false} /></div> : null;
@@ -702,9 +714,9 @@ function Decision({ item, ws, pm, posts, learnings }: { item: StatusItem; ws: En
 function Opened({ l, item, pick, d }: { l: Line; item: StatusItem; pick: (key: string) => void; d: ReturnType<typeof useLines> }) {
   const ws = d.workspaces.find((w) => w.id === l.id) ?? null;
   const pm = ws ? d.pms[ws.id] : null;
-  const s = item.href === LEARNINGS ? { title: 'Keep or turn down what agents want to remember', why: 'Agents keep only what you approve. Each is shown with why the agent wants it.' } : stepOf(item, ws?.id ?? '', pm?.name ?? 'the PM');
+  const s = isLearnings(item) ? { title: 'Keep or turn down what agents want to remember', why: 'Agents keep only what you approve. Each is shown with why the agent wants it.' } : stepOf(item, ws?.id ?? '', pm?.name ?? 'the PM');
   const waited = waitOf(item, d.now);
-  const open = ws ? href('workspaces', ws.id, 'overview', keyOf(item)) : item.href === LEARNINGS ? href('settings', 'agents') : item.href ? routeOf(item.href) : null;
+  const open = isLearnings(item) ? href('settings', 'agents') : ws ? href('workspaces', ws.id, 'overview', keyOf(item)) : item.href ? routeOf(item.href) : null;
   return (
     <section className="hl-open" aria-label={`${l.name}: ${s.title}`}>
       <div className="hl-open-head">
@@ -722,7 +734,7 @@ function Opened({ l, item, pick, d }: { l: Line; item: StatusItem; pick: (key: s
         </div>
       </div>
       <div className="hl-detail">
-        <Decision key={keyOf(item)} item={item} ws={ws} pm={pm} posts={d.posts} learnings={d.learnings} />
+        <Decision key={keyOf(item)} item={item} ws={ws} pm={pm} posts={d.posts} learnings={d.learnings.filter((pr) => (ws ? projectOf(pr) === ws.id : !d.projects.has(projectOf(pr))))} />
       </div>
     </section>
   );

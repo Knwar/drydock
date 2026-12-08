@@ -199,7 +199,7 @@ export const HomeItem = z.discriminatedUnion('kind', [
     suggested: z.object({ setup: z.string().nullable(), checks: z.array(z.object({ name: z.string(), command: z.string() })), gate: z.enum(['block', 'warn']) }),
     actions: z.array(ItemAction),
   }),
-  /** what agents want to remember (id: "learnings"): each proposal with its own Keep and Turn down; risk is what Drydock's check found in it */
+  /** what agents want to remember (id: a project's workspace id for that project's, or "learnings" for those in no project): each proposal with its own Keep and Turn down; risk is what Drydock's check found in it */
   z.object({
     kind: z.literal('memories'),
     id: z.string(),

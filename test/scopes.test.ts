@@ -65,18 +65,21 @@ describe('the chain at work', () => {
     await until(async () => (await feed(`cards/${card}`)).find((p) => p.card?.kind === 'report' && p.authorName === 'Dev') ?? null, 30_000, 'the worker’s report');
     const c = await d.client.call('scopes.get', { scope: `cards/${card}` });
     assert.deepEqual(c.assignments.map((a) => [a.name, a.role, a.reportsTo]), [['Senior', 'reviewer', 'Lead (Punjab Garage)'], ['Dev', 'worker', 'Senior']]);
-    // the reviewer was woken and rolled it up to the lead, who rolled it up to Home
-    const line = await until(async () => (await feed('home')).find((p) => p.kind === 'line' && p.text === 'Punjab Garage: Rolled up: Rolled up: Form built and tested') ?? null, 30_000, 'the roll-up on Home');
-    assert.equal(line.authorName, 'Lead');
+    // the reviewer was woken and rolled it up to the lead, who reported to the main agent: in the project, which its line on Home shows; Home itself holds only the main agent's own work
+    const report = await until(async () => (await feed(`workspaces/${project}`)).find((p) => p.card?.kind === 'report' && p.summary === 'Rolled up: Rolled up: Form built and tested') ?? null, 30_000, 'the lead’s report in the project');
+    assert.equal(report.authorName, 'Lead');
+    assert.ok(!(await feed('home')).some((p) => p.authorName === 'Lead'), 'not on Home');
     assert.ok((await feed(`workspaces/${project}`)).some((p) => p.kind === 'line' && p.text === 'Senior (Wire the booking form): Rolled up: Form built and tested'));
     assert.equal((await d.client.call('scopes.get', { scope: `cards/${card}` })).assignments.find((a) => a.name === 'Dev')!.headline, 'Form built and tested');
     assert.ok(!(await feed('home')).some((p) => p.text?.includes('Form built and tested') && p.authorName === 'Dev'), 'the worker’s own report does not skip to Home');
     await idle();
   });
 
-  it('a blocking issue goes straight to Home, and wakes the agent above at once', async () => {
+  it('a blocking issue is said at once in the project, as needing you, and wakes the agent above at once', async () => {
     await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: 'report: Checkout blocked' });
-    const card2 = await until(async () => (await feed('home')).find((p) => p.card?.kind === 'findings' && p.summary?.includes('Wire the booking form')) ?? null, 30_000, 'the issue on Home');
+    const card2 = await until(async () => (await feed(`workspaces/${project}`)).find((p) => p.card?.kind === 'findings' && p.summary?.includes('Wire the booking form')) ?? null, 30_000, 'the issue in the project');
+    assert.equal(card2.attention, 'needs-you');
+    assert.ok(!(await feed('home')).some((p) => p.card?.kind === 'findings' && p.summary?.includes('Wire the booking form')), 'not on Home');
     assert.deepEqual((card2.card!.data as { items: { text: string; where: string }[] }).items.map((i) => [i.text, i.where]), [['No Stripe test key', 'Dev · needs you']]);
     await idle();
   });
@@ -90,10 +93,10 @@ describe('the chain at work', () => {
     await idle();
   });
 
-  it('a lead’s budget caps the runs under it, and Home says so', async () => {
+  it('a lead’s budget caps the runs under it, and its project says so', async () => {
     const used = (await d.client.call('scopes.get', { scope: `workspaces/${project}` })).budget!.used;
     await d.client.call('scopes.assign', { scope: `workspaces/${project}`, profile: ids.Lead, role: 'lead', budget: used });
     await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: 'report: one more' });
-    await until(async () => (await feed('home')).find((p) => p.kind === 'line' && p.text?.includes(`Punjab Garage has used its ${used} agent runs for today`)) ?? null, 30_000, 'the budget line');
+    await until(async () => (await feed(`workspaces/${project}`)).find((p) => p.kind === 'line' && p.text?.includes(`Punjab Garage has used its ${used} agent runs for today`)) ?? null, 30_000, 'the budget line');
   });
 });

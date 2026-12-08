@@ -185,6 +185,19 @@ function finishedToday(cards: { updatedAt: number }[], now: number): number {
 // ── what each waiting thing is, for home.item ──
 
 const LEARNINGS = 'learnings';
+/** The project a proposal came from (before `project` was kept: the workspace its memory is for). */
+const projectOf = (pr: Entity) => String(pr.props.project ?? pr.props.workspace ?? '');
+
+/**
+ * What Home's own line shows as having happened: the main agent's work, the
+ * user's, and Drydock's notices in no project. A project's agents post in their
+ * project (older posts of theirs on Home are left out too), so the main agent's
+ * line never seems to say what they did.
+ */
+export function ownPosts(feed: Post[], ix: S['store']['index']): Post[] {
+  const main = ix.list('agent_profiles', 500, 0).find((p) => p.props.main)?.id;
+  return feed.filter((p) => p.author === 'user' || p.author === 'daemon' || (main !== undefined && p.author === `agent:${main}`));
+}
 
 /** A waiting item's kind and an id that stays the same while it waits. */
 function keyOf(s: S, i: StatusItem, ws: string): { kind: WaitKind; id: string } {
@@ -197,7 +210,7 @@ function keyOf(s: S, i: StatusItem, ws: string): { kind: WaitKind; id: string } 
   if (/^workspaces\/[^/]+\/chat$/.test(h)) return { kind: 'chat', id: ws };
   if (/^workspaces\/[^/]+\/(code|checks)$/.test(h)) return { kind: 'checks', id: ws };
   if ((m = /^p\/techspec\/spec\/(.+)$/.exec(h))) return { kind: 'spec', id: m[1] };
-  if (h === LEARNINGS) return { kind: 'memories', id: LEARNINGS };
+  if ((m = /^learnings(?:\/(.+))?$/.exec(h))) return { kind: 'memories', id: m[1] ?? LEARNINGS };
   if (i.source === 'board') return { kind: 'stuck', id: ws };
   if (i.source === 'plan' && ws) {
     const title = /plan “(.+)” waits for your approval/.exec(i.text)?.[1];
@@ -302,6 +315,11 @@ export async function homeSummary(s: S, now = Date.now()): Promise<HomeSummary> 
       queued: queued.filter((c) => c.props.workspace === w.id).map((c) => String(c.props.title)),
     };
   });
+  // what a project's agents want to remember is that project's to decide
+  for (const l of inputs) {
+    const n = learn.filter((pr) => projectOf(pr) === l.ws).length;
+    if (n) l.items = [...l.items, { text: `Agents want to remember ${n} thing${n === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: `${LEARNINGS}/${l.ws}`, source: 'core' }];
+  }
 
   // what waits on the user outside any project: the main agent's questions, reviews of changes in no project, a run asking that no project lists, memories
   const inProjects = new Set([...per.values()].flatMap((p) => p.activity?.working.map((r) => r.session) ?? []));
@@ -314,8 +332,10 @@ export async function homeSummary(s: S, now = Date.now()): Promise<HomeSummary> 
     if (r && r.ids.length && r.ids.every((id) => readyIds.has(id))) mine.push({ text: `Changes on “${r.title}” are ready for your review`, waiting: 'you', href: `pr/${r.ids.join(',')}`, since: p.at, source: 'core' });
   }
   for (const x of sessions.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(x.props.label).split(' · ')[0]} asks your permission${permissionOf(s, x.id)}`, waiting: 'you', href: `agents/${x.id}`, since: new Date(x.updatedAt).toISOString(), source: 'core' });
-  if (learn.length) mine.push({ text: `Agents want to remember ${learn.length} thing${learn.length === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
-  const homeIn: LineIn = { id: 'home', name: main, pm: main, ws: '', items: mine, working: sessions.filter((x) => x.props.scope === 'home' && LIVE.includes(String(x.props.status))).map(runOf), recent: [], posts: feed.slice(-4), starter: null, queued: [] };
+  const projectIds = new Set(list.map((w) => w.id));
+  const outside = learn.filter((pr) => !projectIds.has(projectOf(pr))).length;
+  if (outside) mine.push({ text: `Agents want to remember ${outside} thing${outside === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
+  const homeIn: LineIn = { id: 'home', name: main, pm: main, ws: '', items: mine, working: sessions.filter((x) => x.props.scope === 'home' && LIVE.includes(String(x.props.status))).map(runOf), recent: [], posts: ownPosts(feed, ix).slice(-4), starter: null, queued: [] };
 
   const projects = new Set(list.map((w) => w.id));
   const homeLine = lineOf(homeIn, now);
@@ -609,7 +629,9 @@ export function homeItem(s: S, kind: string, id: string): HomeItem {
       };
     }
     case 'memories': {
-      const proposals = ix.query('agent_proposals', { status: 'proposed' }, 200).map((pr) => {
+      // one project's (id is its workspace), or those in no project (learnings)
+      const projectIds = new Set(ix.query('workspaces', { status: 'active' }, 100).map((w) => w.id));
+      const proposals = ix.query('agent_proposals', { status: 'proposed' }, 200).filter((pr) => (id === LEARNINGS ? !projectIds.has(projectOf(pr)) : projectOf(pr) === id)).map((pr) => {
         const decide = (label: string, approve: boolean): ItemAction => ({ label, method: 'profiles.decide', params: { proposal: pr.id, approve }, fill: [] });
         const ws = typeof pr.props.workspace === 'string' ? pr.props.workspace : null;
         return {

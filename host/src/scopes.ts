@@ -241,7 +241,7 @@ export class Scopes {
     if (!a) throw new ScopeError(`${this.nameOf(profile)} is not assigned to ${this.title(scope)}`, 'not-found');
     const b = this.budget(scope);
     if (b && b.used >= b.limit) {
-      this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.title(b.scope)} has used its ${b.limit} agent runs for today; ${this.nameOf(profile)} waits until tomorrow, or raise the budget on its lead.` });
+      this.d.home().post(this.d.home().workspaceOf(b.scope) ?? 'home', { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.title(b.scope)} has used its ${b.limit} agent runs for today; ${this.nameOf(profile)} waits until tomorrow, or raise the budget on its lead.` });
       throw new ScopeError(`${this.title(b.scope)} has used its ${b.limit} agent runs for today`, 'forbidden');
     }
     const refused = this.d.automated();
@@ -328,17 +328,24 @@ export class Scopes {
     const to = this.reportsTo(scope, role);
     const where = this.title(scope);
     const issueLine = issues.length ? ` (${issues.map((i) => `${i.blocking ? 'blocking: ' : ''}${i.text}`).join('; ')})` : '';
-    if (to.profile === MAIN) home.post('home', { author: `agent:${profile}`, authorName: name, kind: 'line', text: `${where}: ${headline}`, session: s.id });
+    // the project's own chat holds what its agents report; Home holds only the main agent's own work
+    const project = home.workspaceOf(scope);
+    const there = project ?? 'home';
+    if (to.profile === MAIN) {
+      // a report on the project itself is its card above; one on a part of it is a line in the project
+      if (there !== scope) home.post(there, { author: `agent:${profile}`, authorName: name, kind: 'line', text: `${where}: ${headline}`, session: s.id });
+    }
     else {
       home.post(to.scope, { author: `agent:${profile}`, authorName: name, kind: 'line', text: `${name}${to.scope === scope ? '' : ` (${where})`}: ${headline}`, session: s.id });
       this.wake(to.profile, to.scope, `${name}, ${role} on ${where}, reports: ${headline}${issueLine}${summary ? ` (summary on ${where})` : ''}`, issues.some((i) => i.blocking));
     }
-    // what blocks, or needs the user, reaches Home at once, whatever the chain
+    // what blocks, or needs the user, is said at once in the project's chat (its line on Home shows it), whatever the chain
     const urgent = issues.filter((i) => i.blocking || i.needs === 'user');
+    const attention = urgent.some((i) => i.needs === 'user') ? ('needs-you' as const) : ('update' as const);
     if (urgent.length && to.profile !== MAIN)
-      home.post('home', { author: `agent:${profile}`, authorName: name, kind: 'card', summary: `${where}: ${urgent.length} issue${urgent.length > 1 ? 's' : ''} need${urgent.length > 1 ? '' : 's'} attention`, card: { package: null, kind: 'findings', data: { title: `${where}: needs attention`, items: urgent.map((i) => ({ severity: i.blocking ? 'high' : i.severity, text: i.text, where: `${name} · ${i.needs === 'user' ? 'needs you' : `needs ${i.needs}`}` })) } }, session: s.id });
+      home.post(there, { author: `agent:${profile}`, authorName: name, kind: 'card', attention, summary: `${where}: ${urgent.length} issue${urgent.length > 1 ? 's' : ''} need${urgent.length > 1 ? '' : 's'} attention`, card: { package: null, kind: 'findings', data: { title: `${where}: needs attention`, items: urgent.map((i) => ({ severity: i.blocking ? 'high' : i.severity, text: i.text, where: `${name} · ${i.needs === 'user' ? 'needs you' : `needs ${i.needs}`}` })) } }, session: s.id });
     if (urgent.length && to.profile === MAIN)
-      home.post('home', { author: `agent:${profile}`, authorName: name, kind: 'card', summary: `${where}: needs attention`, card: { package: null, kind: 'findings', data: { title: `${where}: needs attention`, items: urgent.map((i) => ({ severity: i.blocking ? 'high' : i.severity, text: i.text, where: name })) } }, session: s.id });
+      home.post(there, { author: `agent:${profile}`, authorName: name, kind: 'card', attention, summary: `${where}: needs attention`, card: { package: null, kind: 'findings', data: { title: `${where}: needs attention`, items: urgent.map((i) => ({ severity: i.blocking ? 'high' : i.severity, text: i.text, where: name })) } }, session: s.id });
     return { post, to: `${this.nameOf(to.profile)}${to.scope === 'home' ? '' : ` (${this.title(to.scope)})`}` };
   }
 

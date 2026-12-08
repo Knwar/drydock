@@ -24,7 +24,9 @@ const feed = async (scope: string) => (await d.client.call('home.feed', { scope,
 const idle = () => until(async () => ((await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).every((s) => ['closed', 'failed', 'ready'].includes(String(s.props.status))) ? true : null), 30_000, 'agents idle');
 const setOf = async (card: string) => (await d.client.call('entities.query', { collection: 'changesets', where: { scope: `cards/${card}` } })).at(-1);
 const cardIn = async (title: string, phase?: string) => (await d.client.call('entities.save', { collection: 'cards', props: { title, workspace: project, lane: 'queued', ...(phase ? { phase } : {}) } })).id;
-const reviewCard = (title: string) => until(async () => (await feed('home')).find((p) => p.card?.kind === 'review' && (p.card.data as { title: string }).title === title) ?? null, 30_000, `the review of ${title}`);
+// a change in a project is said in its chat; one in no project, on Home
+const both = async () => [...(await feed('home')), ...(project ? await feed(`workspaces/${project}`) : [])];
+const reviewCard = (title: string) => until(async () => (await both()).find((p) => p.card?.kind === 'review' && (p.card.data as { title: string }).title === title) ?? null, 30_000, `the review of ${title}`);
 
 before(async () => {
   mkdirSync(repo, { recursive: true });
@@ -89,7 +91,7 @@ describe('code held on the card’s branch', () => {
     assert.deepEqual(await d.client.call('changes.approve', { ids: [cs] }), { applied: [cs] });
     assert.equal(readFileSync(join(repo, 'form.txt'), 'utf8'), 'Final form\n');
     await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.lane === 'done' ? true : null), 10_000, 'the card done once approved');
-    assert.ok((await feed('home')).some((p) => p.card?.kind === 'applied' && (p.card.data as { changeset: string }).changeset === cs));
+    assert.ok((await both()).some((p) => p.card?.kind === 'applied' && (p.card.data as { changeset: string }).changeset === cs));
     await d.client.call('changes.undo', { id: cs });
     assert.ok(!existsSync(join(repo, 'form.txt')));
     assert.equal((await d.client.call('changes.get', { id: cs })).changeset.props.status, 'reverted');
@@ -105,7 +107,7 @@ describe('a phase is approved together', () => {
     await d.client.call('scopes.say', { scope: `cards/${a}`, to: ids.Dev, text: 'write:header.txt=Header submit: Header done' });
     await until(async () => ((await setOf(a))?.props.status === 'ready' ? true : null), 30_000, 'the header ready');
     await idle();
-    assert.ok(!(await feed('home')).some((p) => p.card?.kind === 'review' && (p.card.data as { phase: string }).phase === 'P1'), 'the phase waits for the footer');
+    assert.ok(!(await both()).some((p) => p.card?.kind === 'review' && (p.card.data as { phase: string }).phase === 'P1'), 'the phase waits for the footer');
     await d.client.call('scopes.say', { scope: `cards/${b}`, to: ids.Dev, text: 'write:footer.txt=Footer submit: Footer done' });
     const review = await reviewCard('P1 (2 cards)');
     const data = review.card!.data as { ids: string[]; counts: string };
