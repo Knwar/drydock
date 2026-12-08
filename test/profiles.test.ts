@@ -52,7 +52,7 @@ describe('making an agent', () => {
 
   it('shows what its instructions cost, part by part', async () => {
     const { context } = await d.client.call('profiles.get', { id: reviewer });
-    assert.deepEqual(context.parts.map((x) => x.part), ['soul', 'skill', 'memory', 'learnings', 'guide']);
+    assert.deepEqual(context.parts.map((x) => x.part), ['soul', 'skill', 'writing', 'memory', 'learnings', 'guide']);
     assert.match(context.text, /^You are Reviewer, an agent in Drydock\./);
     assert.match(context.text, /## Your skill: code-review\nFollow it whenever it applies: Reviews a diff/);
     assert.match(context.text, /<skill name="code-review">\nRead the diff, then the code around it\.\n<\/skill>/, 'a short skill is in its instructions whole');

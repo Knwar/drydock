@@ -88,7 +88,7 @@ export const PROPOSALS_SCHEMA: CollectionSchema = {
 
 /** What goes into an agent's instructions in every session, and what each part costs. */
 export const ProfileContext = z.object({
-  parts: z.array(z.object({ part: z.enum(['soul', 'skill', 'memory', 'learnings', 'guide']), tokens: z.number().int() })),
+  parts: z.array(z.object({ part: z.enum(['soul', 'skill', 'writing', 'memory', 'learnings', 'guide']), tokens: z.number().int() })),
   total: z.number().int(),
   /** memory and learnings, which the budget bounds */
   remembered: z.number().int(),

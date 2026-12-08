@@ -48,12 +48,34 @@ describe('the main agent', () => {
     assert.deepEqual(posts.map((p) => [p.authorName, p.kind]), [['You', 'text'], ['Drydock', 'text']]);
     assert.equal(posts[0].id, post);
     assert.equal(posts[0].session, session);
+    // what the user said and the answer to it stay open; the answer says how long it took (R1)
+    assert.deepEqual(posts.map((p) => p.attention), ['conversation', 'conversation']);
+    assert.equal(typeof posts[1].took, 'number');
+    assert.equal(typeof posts[1].steps, 'number');
     const answer = posts[1].text!;
     assert.match(answer, /What is going on \(kept by Drydock/, 'the digest was in its prompt');
     assert.match(answer, /The user says:\nhello there/);
     assert.match(answer, /system=append:You are Drydock, an agent in Drydock/);
     await until(async () => ((await status(session)) === 'closed' ? true : null), 10_000, 'the run closed');
     assert.ok((await d.client.call('entities.get', { collection: 'sessions', id: session }))!.props.headline);
+  });
+
+  it('posts progress as updates, folded in the chat, with their technical detail; something to read later as fyi', async () => {
+    await d.client.call('home.send', { text: 'post-progress' });
+    const plan = await until(async () => (await feed()).find((p) => p.text === 'Push notifications plan drafted') ?? null, 30_000, 'the posts');
+    const line = (await feed()).find((p) => p.text === 'Packages resolved')!;
+    assert.deepEqual([line.kind, line.attention, line.detail], ['line', 'update', 'pub get: 142 resolved']);
+    assert.deepEqual([plan.kind, plan.attention, plan.detail], ['text', 'fyi', null]);
+  });
+
+  it('sends a progress line in jargon back to the agent once, with what to say instead; the next is posted', async () => {
+    await d.client.call('home.send', { text: 'post-jargon' });
+    const answer = await until(async () => ((await lastFrom('Drydock'))?.text?.includes('Post 2:') ? (await lastFrom('Drydock'))!.text! : null), 30_000, 'the answer');
+    assert.match(answer, /Post 1: text is what the user reads first.*“worktree”: say the agent’s copy of the project/);
+    assert.match(answer, /Post 2: posted/);
+    const line = (await feed()).filter((p) => p.text === 'Merged the branch into the worktree');
+    assert.equal(line.length, 1);
+    assert.equal(line[0].detail, 'git merge main', 'the technical record is kept whole');
   });
 
   it('keeps an attached file, and tells the agent where it is', async () => {
@@ -74,6 +96,7 @@ describe('handing work on', () => {
     const card = await until(async () => (await feed()).find((p) => p.kind === 'card' && p.card?.kind === 'task') ?? null, 30_000, 'the task card');
     assert.equal(card.authorName, 'Drydock');
     assert.deepEqual(card.card!.data, { agent: 'Helper', task: 'tidy the README' });
+    assert.equal(card.attention, 'update', 'a task handed on is progress, not a decision');
     delegated = card.follows!.slice('sessions/'.length);
     const rec = (await d.client.call('entities.get', { collection: 'sessions', id: delegated }))!.props;
     assert.deepEqual([rec.origin, String(rec.label).split(' · ')[0]], ['delegate', 'Helper']);
@@ -87,6 +110,7 @@ describe('handing work on', () => {
   it('what an agent waits on is posted on Home, and answered from there', async () => {
     await d.client.call('home.send', { text: 'delegate: ask before you edit' });
     const card = await until(async () => (await feed()).find((p) => p.card?.kind === 'approval') ?? null, 30_000, 'the approval card');
+    assert.equal(card.attention, 'needs-you');
     const data = card.card!.data as { request: string; options: { optionId: string }[] };
     assert.deepEqual(data.options.map((o) => o.optionId), ['allow', 'reject']);
     const session = card.follows!.slice('sessions/'.length);

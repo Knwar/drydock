@@ -13,6 +13,7 @@ import { newId } from './files.js';
 import type { Packages } from './packages.js';
 import { MAIN } from './profiles.js';
 import type { Changes } from './changes.js';
+import { sayCheck } from './say.js';
 import type { Store } from './store.js';
 
 export class ScopeError extends Error {
@@ -313,6 +314,9 @@ export class Scopes {
   /** An agent reports up: kept on its scope, sent to whom it reports to, blocking issues straight to Home. */
   report(caller: Caller, headline: string, summary: string | undefined, issues: Issue[]): { post: string; to: string } {
     const s = this.sessionOf(caller);
+    // the headline is what the user reads (Home, the overview): plain; the summary keeps the record (say.ts)
+    const said = sayCheck.check(s.id, 'headline', headline, 'summary');
+    if (!said.ok) throw new ScopeError(said.message);
     const scope = String(s.props.scope);
     const profile = String(s.props.profile);
     const name = this.nameOf(profile);

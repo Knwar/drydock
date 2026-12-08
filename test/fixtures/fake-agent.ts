@@ -233,6 +233,18 @@ agent({ name: 'fake' })
     }
     // Tech spec: spec-start:<note|full>, spec-text:<good|thin>, spec-decide, spec-submit, spec-confirm (submit, checked), spec-review:<approve|changes|changes-long|nits>,
     // spec-drift:<n>, spec-context (what Tech spec told it), memory-check, read-brief, delegate-to:<Agent>:<scope> <task> (delegate-fresh-to: without its memory)
+    // post-progress: an update with its technical detail, and something to read later (R1)
+    if (said.includes('post-progress')) {
+      await drydock('home.post', { text: 'Packages resolved', line: true, detail: 'pub get: 142 resolved' });
+      await drydock('home.post', { text: 'Push notifications plan drafted', fyi: true });
+    }
+    // post-jargon: a progress line that is not plain, twice: sent back once, then taken (R4)
+    if (said.includes('post-jargon')) {
+      for (let i = 0; i < 2; i++) {
+        const r = await drydock('home.post', { text: 'Merged the branch into the worktree', line: true, detail: 'git merge main' });
+        await say(`\nPost ${i + 1}: ${r.error ?? 'posted'}`);
+      }
+    }
     if (/(spec-start:|spec-text:|spec-decide|spec-submit|spec-confirm|spec-review:|spec-drift:|spec-context|memory-check|delegate-(fresh-)?to:|read-brief)/.test(said)) {
       const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
       const out = (label: string, r: any) => say(`\n${label}: ${r.error ?? JSON.stringify(r.result ?? r)}`);
@@ -395,6 +407,15 @@ agent({ name: 'fake' })
       const r = await drydock('home.ask', { questions: [{ question: 'Which database?', options: ['Postgres', 'SQLite'] }, { question: 'Who signs off?', options: ['Me', 'The client'], multiple: true }] });
       await say(`\nAsked: ${r.error ?? r.post}`);
     }
+    // request-access: <JSON>: ask the user for what the sandbox refused (request_access)
+    const access = /request-access: (\{.*\})/.exec(said);
+    if (access) {
+      const r = await drydock('workspaces.requestAccess', JSON.parse(access[1]));
+      await say(`\nAccess: ${r.error ?? `${r.post ?? 'none'} ${r.note}`}`);
+    }
+    // instructions-has: <text>: is it in what the agent was told (its system prompt, or the preamble before the first prompt)?
+    const toldCue = /instructions-has: (.+)/.exec(said);
+    if (toldCue) await say(`\nTold: ${[system ?? '', ...texts.slice(0, -1)].some((t) => t.includes(toldCue[1].trim())) ? 'yes' : 'no'}`);
     // ask-up:<plan>: the same two questions, the first carrying a plan for those it reaches (see above)
     if (prompt.includes('The user says:') && said.includes('ask-up:')) {
       const plan = said.slice(said.lastIndexOf('ask-up:') + 7).split(/\s/)[0];

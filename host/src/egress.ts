@@ -9,8 +9,18 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 import { connect, type Socket } from 'node:net';
 import { hostMatches } from './net.js';
 
-/** What every sandboxed session may reach: where packages come from. Its own model provider and its workspace's list are added per session. */
-export const DEFAULT_DOMAINS = ['registry.npmjs.org', '*.npmjs.org', 'registry.yarnpkg.com', 'pypi.org', 'files.pythonhosted.org', 'github.com', '*.github.com', '*.githubusercontent.com', 'crates.io', '*.crates.io', 'proxy.golang.org', 'sum.golang.org', 'pub.dev', 'rubygems.org', '*.rubygems.org'];
+/**
+ * What every sandboxed session may reach: where packages and build tools come
+ * from (npm, PyPI, GitHub, crates, Go, pub, RubyGems; Maven Central, Google's
+ * Maven and Android SDK, Gradle, CocoaPods, Rust and Node downloads; the
+ * browsers Playwright installs). Its own model provider and its workspace's
+ * list are added per session.
+ */
+export const DEFAULT_DOMAINS = [
+  ...['registry.npmjs.org', '*.npmjs.org', 'registry.yarnpkg.com', 'pypi.org', 'files.pythonhosted.org', 'github.com', '*.github.com', '*.githubusercontent.com', 'crates.io', '*.crates.io', 'proxy.golang.org', 'sum.golang.org', 'pub.dev', 'rubygems.org', '*.rubygems.org'],
+  ...['repo.maven.apache.org', 'repo1.maven.org', 'maven.google.com', 'dl.google.com', 'plugins.gradle.org', 'plugins-artifacts.gradle.org', 'services.gradle.org', 'downloads.gradle.org', 'cdn.cocoapods.org', 'static.rust-lang.org', 'nodejs.org'],
+  ...['cdn.playwright.dev', 'playwright.download.prss.microsoft.com'],
+];
 
 /** Where each agent's own service is: without these it cannot think. */
 export const AGENT_DOMAINS: Record<string, string[]> = {

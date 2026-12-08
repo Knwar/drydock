@@ -5,14 +5,16 @@
 // (packages place them in the workspace.tabs slot) and its overview
 // (workspace.overview.cards). Also the cards the PM posts: the Brief, the
 // proposed team, a proposed vertical.
-import type { Entity, FolderChoice, FolderSuggestion, MemberCard, Post, ScopeInfo, WorkspaceState } from '@drydock/sdk';
+import { GlossaryLink } from '../components/Term';
+import { accessWords, type Entity, type FolderChoice, type FolderSuggestion, type MemberCard, type Post, type ScopeInfo, type WorkspaceState } from '@drydock/sdk';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { View } from '../components/Catalog';
 import { Markdown } from '../components/Markdown';
 import { Composer, Older, PostView, Sheet } from './HomeView';
 import { api, message, useQuery } from '../lib/api';
 import { useFeed } from '../lib/feed';
-import { FeedFilter, LiveReplies, isDecision, useLiveRuns } from '../components/LiveReply';
+import { LiveReplies, useLiveRuns } from '../components/LiveReply';
+import { ChatModes, Conversation, useChatMode } from '../components/Conversation';
 import { go, href } from '../lib/router';
 import { clientFor, inSlot, useUi, type Item, type Ui } from '../lib/ui';
 import { setPendingWorkspace, takePendingWorkspace } from '../lib/pending';
@@ -569,6 +571,7 @@ function WorkspaceSettings({ ws }: { ws: Entity }) {
         <>
           <GuardSettings ws={ws} />
           <SandboxSettings ws={ws} />
+          <FlutterSettings ws={ws} />
           {placed.filter((p) => !codeFrom(p)).map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={{ workspace: ws.id }} />)}
         </>
       ),
@@ -580,6 +583,7 @@ function WorkspaceSettings({ ws }: { ws: Entity }) {
       body: (
         <>
           <CodeSettings id={ws.id} />
+          <DeviceSettings ws={ws} />
           {placed.filter(codeFrom).map((p) => <View key={`${p.package}:${p.id}`} pkg={p.package} view={p.view!} context={{ workspace: ws.id }} />)}
         </>
       ),
@@ -637,8 +641,8 @@ function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header:
   const team = useQuery(() => api.call('scopes.get', { scope }), [scope], ['assignments', 'agent_profiles']);
   const all = feed.posts ?? [];
   const live = useLiveRuns(scope);
-  const [show, setShow] = useState<'all' | 'decisions'>('all');
-  const posts = show === 'decisions' ? all.filter(isDecision) : all;
+  const [mode, setMode] = useChatMode();
+  const posts = mode === 'needs-you' ? all.filter((p) => p.attention === 'needs-you') : all;
   const sheet = open ? all.find((p) => p.id === open) : undefined;
   // a post opened from a link, older than what is loaded: load back to it
   const reached = useRef<string | null>(null);
@@ -663,10 +667,10 @@ function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header:
               {feed.error && <div className="error">{feed.error}</div>}
               <Older feed={feed} />
               {feed.posts && posts.length === 0 && !opening && <div className="muted hm-empty">{pm ? `Talk to ${pm.name}, this workspace’s PM: what you want, decisions, questions.` : 'This workspace has no PM.'}</div>}
-              <FeedFilter value={show} onChange={setShow} />
-              {show === 'decisions' && posts.length === 0 && <div className="muted hm-empty">Nothing here asks you anything.</div>}
-              {posts.map((p) => <PostView key={p.id} post={p} open={() => go('workspaces', ws.id, 'chat', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session) && !live.runs.some((r) => r.id === p.session)} />)}
-              {show === 'all' && <LiveReplies live={live} posts={all} />}
+              <ChatModes value={mode} onChange={setMode} />
+              {mode === 'needs-you' && posts.length === 0 && <div className="muted hm-empty">Nothing here asks you anything.</div>}
+              <Conversation posts={posts} mode={mode} draw={(p) => <PostView post={p} open={() => go('workspaces', ws.id, 'chat', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session) && !live.runs.some((r) => r.id === p.session)} />} />
+              {mode !== 'needs-you' && <LiveReplies live={live} posts={all} />}
               {opening && <div className="muted hm-typing">{pm?.name ?? 'The PM'} is {posts.some((p) => p.author !== 'user') ? 'working' : ws.props.phase === 'discovery' ? 'reading the folder' : 'getting started'}…</div>}
             </section>
             <Composer workspace={ws.id} pm={pm?.id ?? null} team={(team.data?.assignments ?? []).map((a) => a.profile)} />
@@ -728,23 +732,105 @@ function SandboxSettings({ ws }: { ws: Entity }) {
   const [note, setNote] = useState<string | null>(null);
   const usual = useQuery(() => api.call('sandbox.status'), []).data;
   const changed = lines(domains).join('\n') !== list(ws.props.sandboxDomains).join('\n') || lines(folders).join('\n') !== list(ws.props.sandboxFolders).join('\n');
-  const save = () => api.call('workspaces.setSandbox', { id: ws.id, domains: lines(domains), folders: lines(folders) }).then(() => setNote('Saved. It applies to agents started from now on.'), (e) => setNote(message(e)));
+  const save = () => api.call('workspaces.setSandbox', { id: ws.id, domains: lines(domains), folders: lines(folders) }).then(() => setNote('Saved. New sites work at once; new folders from the next time an agent starts.'), (e) => setNote(message(e)));
   return (
     <section className="card stack">
-      <b>The sandbox</b>
+      <b>What agents can reach</b>
       <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-        Agents here are kept to this workspace's folder by the operating system: they cannot read your other files or other workspaces, and write nowhere else.
-        {usual?.network ? <> They reach their own model provider and where packages come from ({usual.domains.filter((d) => !d.startsWith('*.')).slice(0, 4).join(', ')}, …), and nothing else unless you add it.</> : usual ? <> On this system the sandbox does not limit the network.</> : null}
+        Agents here are kept to this workspace's folder by your computer itself: they cannot read your other files or other workspaces, and change nothing outside it.
+        {usual?.network ? <> On the internet they reach their AI service and the sites code libraries come from ({usual.domains.filter((d) => !d.startsWith('*.')).slice(0, 4).join(', ')}, …), and nothing else unless you add it.</> : usual ? <> On this computer Drydock cannot limit which sites they reach.</> : null}
       </p>
       <label className="stack" style={{ gap: 4 }}>
-        <span className="muted">More places agents here may reach, one per line: a domain (api.example.com, or *.example.com for every name under it) or an IP address (100.64.0.5). A pasted address such as http://100.64.0.5:8080 keeps just its host; any port on it is reachable.</span>
+        <span className="muted">More sites agents here may reach, one per line: a site’s name (api.example.com; *.example.com for all of its sub-sites) or a computer’s address (100.64.0.5). A pasted web address keeps just the site’s name.</span>
         <textarea className="input mono" rows={3} value={domains} placeholder={'api.stripe.com\n*.supabase.co\n100.64.0.5'} onChange={(e) => (setDomains(e.target.value), setNote(null))} />
       </label>
       <label className="stack" style={{ gap: 4 }}>
-        <span className="muted">Folders outside this workspace that agents here may also write, one per line (on the computer Drydock runs on).</span>
+        <span className="muted">Folders outside this workspace that agents here may also change, one per line (on the computer Drydock runs on).</span>
         <textarea className="input mono" rows={2} value={folders} placeholder={'~/Library/Caches/my-build-cache'} onChange={(e) => (setFolders(e.target.value), setNote(null))} />
       </label>
       <div className="row"><button className="btn primary" disabled={!changed} onClick={save}>Save</button>{note && <span className="muted">{note}</span>}</div>
+    </section>
+  );
+}
+
+/** A Flutter workspace's own Flutter: the version its agents run, and where that comes from. */
+function FlutterSettings({ ws }: { ws: Entity }) {
+  const info = useQuery(() => api.call('workspaces.flutter', { id: ws.id }), [ws.id]);
+  const [version, setVersion] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const f = info.data;
+  if (!f?.project) return null;
+  const value = version ?? f.setting ?? '';
+  const runs = f.setting ?? f.pinned ?? f.installed;
+  const save = () => api.call('workspaces.setFlutter', { id: ws.id, version: value.trim() || null }).then(() => (setNote('Saved. Agents get it when one next starts here; the first time, Drydock downloads that release.'), setVersion(null), info.reload()), (e) => setNote(message(e)));
+  return (
+    <section className="card stack" aria-label="Flutter">
+      <b>Flutter</b>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        Agents here run their own copy of Flutter, which they may write (yours stays as it is). It runs {runs ? <b>{runs}</b> : 'the version you have'}
+        {f.setting ? ', as set here' : f.pinned ? ', as the project pins it' : f.installed ? ', the one installed on this computer' : ''}.
+        {f.copy && f.copy !== runs ? ` Its copy is ${f.copy} until an agent next starts.` : ''} When the project needs another release than yours, set it here: Drydock makes the copy at that release and downloads its engine.
+      </p>
+      {f.error && <div className="error">{f.error}</div>}
+      <div className="row">
+        <input className="input mono" style={{ width: 160 }} value={value} placeholder={f.pinned ?? f.installed ?? '3.44.9'} onChange={(e) => (setVersion(e.target.value), setNote(null))} aria-label="Flutter version" />
+        <button className="btn primary" disabled={value.trim() === (f.setting ?? '')} onClick={save}>Save</button>
+        {note && <span className="muted">{note}</span>}
+      </div>
+    </section>
+  );
+}
+
+/** Running the app on a phone or simulator: the user's command, run by Drydock as them, outside the sandbox (it signs and installs). */
+function DeviceSettings({ ws }: { ws: Entity }) {
+  const info = useQuery(() => api.call('workspaces.device', { id: ws.id }), [ws.id]);
+  const [command, setCommand] = useState<string | null>(null);
+  const [devices, setDevices] = useState<{ id: string; name: string; platform: string; emulator: boolean }[] | null>(null);
+  const [device, setDevice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const d = info.data;
+  const running = d?.run.running ?? false;
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => info.reload(), 1500);
+    return () => clearInterval(t);
+  }, [running]);
+  if (!d) return info.error ? <div className="error">{info.error}</div> : null;
+  const value = command ?? d.command ?? '';
+  const act = (fn: () => Promise<unknown>) => (setBusy(true), fn().then(() => (setError(null), info.reload()), (e) => setError(message(e))).finally(() => setBusy(false)));
+  const look = () => act(() => api.call('workspaces.devices', { id: ws.id }).then((list) => (setDevices(list), !device && list[0] && setDevice(list[0].id))));
+  const needsDevice = (d.command ?? '').includes('{device}');
+  return (
+    <section className="card stack" aria-label="Run on a device">
+      <b>Run on a device</b>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        Agents build and test in the sandbox, which keeps them from your phone and your signing keys. To try the app on your phone (or a simulator), Drydock runs this command for you, as you and outside the sandbox, in the workspace’s folder. Only you can set it or press Run. <code>{'{device}'}</code> is the device you choose.
+      </p>
+      <div className="row">
+        <input className="input mono" style={{ flex: 1 }} value={value} placeholder={d.suggested ?? 'e.g. flutter run --release -d {device}'} onChange={(e) => setCommand(e.target.value)} aria-label="Device command" />
+        {!d.command && d.suggested && command === null && <button className="btn" onClick={() => setCommand(d.suggested)}>Use suggestion</button>}
+        <button className="btn" disabled={value.trim() === (d.command ?? '')} onClick={() => act(() => api.call('workspaces.setDeviceCommand', { id: ws.id, command: value.trim() || null }).then(() => setCommand(null)))}>Save</button>
+      </div>
+      {d.command && (
+        <div className="row">
+          {needsDevice && (devices ? (
+            <select className="input" value={device} onChange={(e) => setDevice(e.target.value)} aria-label="Device">
+              {devices.length === 0 && <option value="">No device found</option>}
+              {devices.map((x) => <option key={x.id} value={x.id}>{x.name}{x.emulator ? ' (simulator)' : ''}</option>)}
+            </select>
+          ) : <button className="btn" disabled={busy} onClick={look}>Find devices</button>)}
+          {running ? <button className="btn danger" onClick={() => act(() => api.call('workspaces.stopDevice', { id: ws.id }))}>Stop</button> : <button className="btn primary" disabled={busy || (needsDevice && !device)} onClick={() => act(() => api.call('workspaces.runOnDevice', { id: ws.id, device: device || null }))}>Run</button>}
+          {devices && <button className="btn" disabled={busy} onClick={look}>Look again</button>}
+        </div>
+      )}
+      {d.run.startedAt && (
+        <div className="stack" style={{ gap: 4 }}>
+          <span className="muted" style={{ fontSize: 13 }}>{d.run.running ? 'Running' : d.run.exitCode === 0 ? 'Finished' : d.run.exitCode !== null ? 'Failed: see what it printed below' : 'Stopped'}</span> <span className="muted mono" style={{ fontSize: 12 }} title={d.run.exitCode !== null ? `exit code ${d.run.exitCode}` : undefined}>{d.run.command}</span>
+          <pre className="mono" style={{ maxHeight: 260, overflow: 'auto', fontSize: 12, margin: 0 }}>{d.run.lines.slice(-80).join('\n')}</pre>
+        </div>
+      )}
+      {error && <div className="error">{error}</div>}
     </section>
   );
 }
@@ -760,7 +846,7 @@ export function BriefView({ id }: { id: string }) {
   return (
     <div className="stack" style={{ maxWidth: 820 }}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <span className="muted">{s.phase === 'active' ? 'Approved. The PM keeps it current as requirements change.' : s.brief.trim() ? 'A draft: the PM fills it in as you talk. Approve it to end the first phase.' : 'Empty so far: the PM writes it as you talk in Chat.'}</span>
+        <span className="muted">{s.phase === 'active' ? 'Approved. The PM keeps it current as requirements change.' : s.brief.trim() ? 'A draft: the PM fills it in as you talk. Approve it, and the PM picks a team and work starts. You can still change it later.' : 'Empty so far: the PM writes it as you talk in Chat.'}</span>
         <span className="row">
           {draft === null ? <button className="btn" onClick={() => setDraft(s.brief)}>Edit</button> : null}
           {s.phase !== 'active' && s.brief.trim() && draft === null && <button className="btn primary" onClick={() => act(() => api.call('workspaces.approveBrief', { id }))}>Approve the Brief</button>}
@@ -858,6 +944,43 @@ export function VerticalCard({ post }: { post: Post }) {
         )}
       </div>
       {data.why && <div className="muted" style={{ marginTop: 4, fontSize: 13 }}>{data.why}</div>}
+      {error && <div className="error">{error}</div>}
+    </article>
+  );
+}
+
+/** What an agent asks the sandbox to let it do, in the user's words (accessWords): change files in a folder, or connect to a site; the technical record folded under it. */
+export function AccessCard({ post }: { post: Post }) {
+  const data = (post.card?.data ?? {}) as { folder: string | null; domain: string | null; why: string; say?: string; status: string };
+  const [error, setError] = useState<string | null>(null);
+  const [tech, setTech] = useState(false);
+  const decide = (allow: boolean) => api.call('workspaces.decideAccess', { post: post.id, allow }).then(() => setError(null), (e) => setError(message(e)));
+  const w = accessWords({ agent: post.authorName, folder: data.folder, domain: data.domain, say: data.say ?? null, why: data.why });
+  const asked = data.status === 'asked';
+  return (
+    <article className={`card hm-card${asked ? ' hm-wait' : ''}`} aria-label="Access asked">
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <span className="stack" style={{ gap: 2 }}>
+          <span className="muted" style={{ fontSize: 12 }}>Permission · asked by {post.authorName}</span>
+          <b>{w.question}</b>
+        </span>
+        {!asked && <span className={`pill ${data.status === 'allowed' ? 'g' : ''}`}>{data.status === 'allowed' ? 'Allowed' : 'Refused'}</span>}
+      </div>
+      <div style={{ marginTop: 6 }}>{w.forWhat}</div>
+      {asked && (
+        <div className="muted" style={{ marginTop: 6, fontSize: 13 }}>
+          <div><b>If you allow it:</b> {w.yes}</div>
+          <div><b>If you refuse:</b> {w.no}</div>
+          <div>{w.undo}</div>
+        </div>
+      )}
+      <div className="row" style={{ marginTop: 8, gap: 6 }}>
+        {asked && <button className="btn primary" onClick={() => decide(true)}>Allow</button>}
+        {asked && <button className="btn" onClick={() => decide(false)}>Refuse</button>}
+        <button className="link" style={{ marginLeft: 'auto' }} aria-expanded={tech} onClick={() => setTech(!tech)}>{tech ? 'Hide the technical details' : 'Technical details'}</button>
+      </div>
+      {tech && <pre className="post-detail-pre">{`${data.folder ? `folder: ${data.folder}` : `site: ${data.domain}`}\nwhy: ${data.why}\nadds to: this workspace’s allowed ${data.folder ? 'folders' : 'sites'} (Workspace settings)`}</pre>}
+      {tech && <GlossaryLink />}
       {error && <div className="error">{error}</div>}
     </article>
   );

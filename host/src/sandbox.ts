@@ -35,6 +35,8 @@ export interface SandboxPolicy {
   denyWrite: string[];
   /** inside what is denied: read and written after all (a worktree in the library's data) */
   reopen: string[];
+  /** Seatbelt only: also read and written, by pattern (the few names Xcode makes in macOS's per-user temp folder) */
+  writeMatch?: string[];
 }
 
 /** A path as the kernel sees it (/tmp is /private/tmp on a Mac), also when only its parents exist yet. */
@@ -72,7 +74,7 @@ export function toolchainDirs(env: NodeJS.ProcessEnv, home: string): string[] {
  * Drydock's tools). `keep` is what no session reads unless it is its own: the
  * library, Drydock's home, and every workspace's folder.
  */
-export function sessionPolicy(p: { home: string; folder: string; writable: boolean; agentHome: string; libraryData: string; gitDir: string | null; toolchains: string[]; install: string; keep: string[]; extraWrite: string[] }): SandboxPolicy {
+export function sessionPolicy(p: { home: string; folder: string; writable: boolean; agentHome: string; libraryData: string; gitDir: string | null; toolchains: string[]; install: string; keep: string[]; extraWrite: string[]; writeMatch?: string[] }): SandboxPolicy {
   const folder = real(p.folder);
   const data = real(p.libraryData);
   const write = uniq([...(p.writable ? [folder] : []), p.agentHome, ...(p.writable && p.gitDir ? [p.gitDir] : []), ...p.extraWrite]);
@@ -94,6 +96,7 @@ export function sessionPolicy(p: { home: string; folder: string; writable: boole
     ]).filter((d) => write.some((w) => inside(d, w))),
     // a worktree lives in the library's data: its own session's, and no other's
     reopen: p.writable && inside(folder, data) && folder !== data ? [folder] : [],
+    writeMatch: p.writeMatch ?? [],
   };
 }
 
@@ -122,6 +125,7 @@ export function seatbeltProfile(p: SandboxPolicy): string {
   if (open.length) lines.push(`(allow file-read-metadata ${ancestors(open).map((a) => `(literal ${q(a)})`).join(' ')})`);
   if (p.read.length) lines.push(`(allow file-read* ${p.read.map(at).join(' ')})`);
   if (p.write.length) lines.push(`(allow file-read* file-write* ${p.write.map(at).join(' ')})`);
+  if (p.writeMatch?.length) lines.push(`(allow file-read* file-write* ${p.writeMatch.map((r) => `(regex #"${r.replace(/"/g, '\\"')}")`).join(' ')})`);
   if (p.deny.length) lines.push(`(deny file-read* file-write* ${p.deny.map(at).join(' ')})`);
   if (p.denyWrite.length) lines.push(`(deny file-write* ${p.denyWrite.map(at).join(' ')})`);
   if (p.reopen.length) lines.push(`(allow file-read-metadata ${ancestors(p.reopen).map((a) => `(literal ${q(a)})`).join(' ')})`, `(allow file-read* file-write* ${p.reopen.map(at).join(' ')})`);

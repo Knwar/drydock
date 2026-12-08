@@ -16,7 +16,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { attempt, run } from './git.js';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { readOnlyCommand, staysInside } from './command-check.js';
 import { guard, keyReadRules } from './command-guard.js';
 import { homedir } from 'node:os';
@@ -30,6 +30,7 @@ import { searchDirs } from './clis.js';
 import { AGENT_DOMAINS, DEFAULT_DOMAINS, type Egress } from './egress.js';
 import { CLAUDE_TOKEN, type ModelGate } from './model-gate.js';
 import { real, sandboxHere, sessionPolicy, toolchainDirs, wrap, type SandboxMode } from './sandbox.js';
+import { tempMatch, toolEnv, type FlutterCopies } from './toolchains.js';
 import { newId } from './files.js';
 import type { HookBus } from './hook-bus.js';
 import { keyName, openrouterBase } from './providers.js';
@@ -69,6 +70,17 @@ const INTERRUPTED = 'Drydock stopped while it was working';
 const RETRYABLE = ['home', 'wake'];
 /** Plan usage is read again after this long, or after a run on that plan. */
 const PLAN_USAGE_TTL_MS = 5 * 60_000;
+
+/** What a sandboxed agent is told about its sandbox (toolchains.ts): where it writes, its tools, and how it asks for more. */
+export function sandboxNote(network: boolean, flutter: string | null): string {
+  return [
+    'Your sandbox: you run inside an operating-system sandbox. You write only in your working folder, your home folder (HOME) and what this workspace adds; elsewhere writes fail with "Operation not permitted". Tools keep their caches and global installs in your home (npm install -g, go install, cargo install, pub global): use them as usual.',
+    ...(network ? ['The network reaches package registries, build tool downloads and your model provider; other sites are refused. Servers on this machine (localhost) are reachable: run a dev server and test it there.'] : []),
+    ...(flutter ? [`Flutter: this workspace has its own Flutter SDK at ${flutter} (on your PATH, FLUTTER_ROOT), which you may write; never point to another one or copy one into your home. It is at the version the workspace asks for (Workspace settings › Flutter, else the project's .fvmrc or .tool-versions, else the one installed): when the project needs another release, add a .fvmrc with it ({"flutter": "3.44.9"}) and say so; Drydock makes the copy at that release, engine included, when an agent next starts. Build and test on the iOS simulator (flutter build ios --simulator, xcrun simctl install/launch, screenshots with xcrun simctl io <device> screenshot) and in tests. A real phone is not reachable from the sandbox: when the work is ready to try on a phone, say so; the user runs it from Workspace settings › Run on a device.`] : []),
+    'Browsers: launch them headless with --no-sandbox (the sandbox holds them; Playwright does this by default) and test pages served on localhost.',
+    'When the sandbox refuses something the work truly needs, do not work around it (no copies of whole toolchains, no other paths in): ask with `request_access` for one folder or one domain, say why, and end your turn.',
+  ].join('\n');
+}
 
 const CLAUDE_PLAN_NOTICE = 'Runs use your Claude plan’s usage limits, the same as using Claude Code yourself (Anthropic help center, 7 Oct 2026).';
 
@@ -283,7 +295,7 @@ export const REFLECT = 'Before you finish: something in this task went wrong (an
  * Handing work to other agents (delegate) is bounded by scopes and budgets.
  * Writing still asks, but in a worktree held for review (see `unattended`).
  */
-const SAFE_DRYDOCK_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember|post|show_card|ask_user|answer|catalog|read_brief|report_of|report|submit|changes_of|review_changes|search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|hook_points|package_guide|skill|write_brief|submit_brief|propose_members|propose_vertical|propose_team|propose_workspace|delegate)\b/;
+const SAFE_DRYDOCK_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember|post|show_card|ask_user|answer|catalog|read_brief|report_of|report|submit|changes_of|review_changes|search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|hook_points|package_guide|skill|write_brief|submit_brief|propose_members|propose_vertical|propose_team|propose_workspace|delegate|request_access)\b/;
 
 /**
  * An answer that is the engine's own error, not a reply: it could not run (a
@@ -342,7 +354,9 @@ export interface AgentDeps {
   /** the started packages' tools that agents on a workspace use without asking when the call is about it (ask: outside), and the arguments that name a record, with its collection */
   insideTools?: () => { name: string; records: Record<string, string> }[];
   /** the workspace a scope is in, with its folder, its auto mode and the commands its guard lets run without asking */
-  workspaceOf?: (scope: string) => { id: string; name?: string; folder?: string | null; auto: boolean; allow: string[]; domains?: string[]; folders?: string[] } | null;
+  workspaceOf?: (scope: string) => { id: string; name?: string; folder?: string | null; auto: boolean; allow: string[]; domains?: string[]; folders?: string[]; flutter?: string | null } | null;
+  /** each workspace's own copy of the user's Flutter, for its sandboxed agents (toolchains.ts) */
+  flutter?: FlutterCopies;
 }
 
 export class Agents {
@@ -652,7 +666,7 @@ export class Agents {
    * wall, the session is refused, or (when the user lets agents run without
    * one) runs as before and says so.
    */
-  private box(id: string, option: AgentOption, cwd: string, scope: string, launch: Launch): { launch: Launch; state: 'on' | 'partial' | 'off'; note: string | null; undo: () => void; onDenied: (fn: (host: string) => void) => void } {
+  private box(id: string, option: AgentOption, cwd: string, scope: string, launch: Launch, flutter: string | null = null): { launch: Launch; state: 'on' | 'partial' | 'off'; note: string | null; undo: () => void; onDenied: (fn: (host: string) => void) => void } {
     const mode = this.d.sandbox();
     const none = (note: string) => ({ launch, state: 'off' as const, note, undo: () => {}, onDenied: () => {} });
     if (mode === 'off') return none('The sandbox is switched off (Settings › Providers and secrets).');
@@ -660,7 +674,7 @@ export class Agents {
     const name = specOf(option.agent).name;
     const why = !here.kind ? here.reason : !this.signedInForAgents(option) ? `${name} is not signed in for agents yet (Settings › Providers and secrets): sandboxed agents use a sign-in of their own, kept apart from yours` : null;
     if (why || !here.kind) {
-      if (mode === 'required') throw new AgentError(`${option.label} cannot run: agents run sandboxed, and ${why}. To let agents run without a sandbox, change it in Settings › Providers and secrets.`);
+      if (mode === 'required') throw new AgentError(`${option.label} cannot start: Drydock keeps agents to their folder with your computer’s own app sandbox, and here it cannot (${why}). Fix that, or let agents run without it in Settings › Providers and secrets › “When an agent cannot be sandboxed”.`);
       return none(`Not sandboxed: ${why}.`);
     }
     const home = this.d.env.HOME ?? homedir();
@@ -685,7 +699,8 @@ export class Agents {
       toolchains: [...toolchainDirs(this.d.env, home), ...runs],
       install: INSTALL,
       keep: [lib.root, this.d.home, ...this.d.keep()],
-      extraWrite: ws?.folders ?? [],
+      extraWrite: [...(ws?.folders ?? []), ...(flutter ? [flutter] : [])],
+      writeMatch: tempMatch(),
     });
     const wrapped = wrap(here, policy, launch, tmp);
     const listeners: ((host: string) => void)[] = [];
@@ -706,8 +721,12 @@ export class Agents {
         : null;
     // Claude Code on its own sign-in, with the token Drydock keeps: a placeholder, swapped at the gate
     const gate = option.agent === 'claude' && !option.profile && this.d.secrets.has(CLAUDE_TOKEN) ? this.d.gate.open(() => this.d.secrets.get(CLAUDE_TOKEN)) : null;
+    // tools keep their state in the agents' home, and each workspace runs its own Flutter (toolchains.ts)
+    const tools = toolEnv(this.d.env, agentHome, home);
+    if (flutter) Object.assign(tools, { FLUTTER_ROOT: flutter, PATH: [join(flutter, 'bin'), tools.PATH].join(delimiter) });
     const env: Record<string, string | null> = {
       ...launch.env,
+      ...tools,
       ...(gate ? this.gateEnv(gate) : {}),
       HOME: agentHome,
       TMPDIR: tmp,
@@ -885,13 +904,19 @@ export class Agents {
 
     const scope = typeof opts.props?.scope === 'string' ? opts.props.scope : 'home';
     let box: ReturnType<Agents['box']>;
+    let flutter: string | null = null;
     try {
-      box = this.box(id, option, cwd, scope, this.launchFor(option, model));
+      // a Flutter project's agents run a copy of the user's Flutter they may write (made the first time, and when the user's changes version)
+      const ws = this.d.sandbox() !== 'off' ? (this.d.workspaceOf?.(scope) ?? null) : null;
+      flutter = ws && this.d.flutter ? await this.d.flutter.ready(ws.id, ws.folder ?? cwd, ws.flutter ?? null) : null;
+      box = this.box(id, option, cwd, scope, this.launchFor(option, model), flutter);
     } catch (e) {
       if (branch) attempt(input.cwd ?? cwd, ['worktree', 'remove', '--force', cwd]);
       throw e;
     }
     const launch = box.launch;
+    // an agent in the sandbox is told what it is like there, so it does not fight it
+    if (profile && box.state !== 'off') profile = { ...profile, instructions: `${profile.instructions}\n\n${sandboxNote(box.state === 'on', flutter)}` };
     this.record(id, {
       title: opts.title ?? input.prompt.replace(/\s+/g, ' ').slice(0, 80),
       option: option.id,
@@ -919,7 +944,7 @@ export class Agents {
     proc.stderr!.on('data', (b) => (stderr = (stderr + b).slice(-4000)));
 
     const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {}, profile, preamble: null, signals: new Set(), reflecting: false, turnStart: 0, unbox: box.undo } as unknown as Live;
-    box.onDenied((host) => this.add(l, { kind: 'status', text: `Network: ${host} is not on this workspace’s list of allowed domains, so the sandbox refused it.` }));
+    box.onDenied((host) => this.add(l, { kind: 'status', text: `Blocked a connection to ${host}: it is not one of the sites agents here may reach. The agent can ask you for it; you can also add it in Workspace settings › What agents can reach.` }));
     const app = client({ name: 'drydock' })
       .onNotification(methods.client.session.update, ({ params }) => this.onUpdate_(l, params.update))
       .onRequest(methods.client.session.requestPermission, ({ params }) => this.permission(l, params, { tools, profile, cwd }));

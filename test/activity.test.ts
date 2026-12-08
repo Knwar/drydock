@@ -186,7 +186,7 @@ describe('what an agent does without asking', () => {
     await until(async () => (await feed()).find((p) => /Command: allow/.test(p.text ?? '')) ?? null, 20_000, 'the reading command allowed');
     await idle();
     await d.client.call('workspaces.send', { id: ws, text: 'run-command: rm -rf build' });
-    const asks = await until(async () => (await feed()).find((p) => p.card?.kind === 'approval' && /rm -rf build/.test(p.summary ?? '')) ?? null, 20_000, 'the user asked');
+    const asks = await until(async () => (await feed()).find((p) => p.card?.kind === 'approval' && /rm -rf build/.test(p.detail ?? '')) ?? null, 20_000, 'the user asked');
     assert.ok(asks);
     const s = (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).find((x) => x.props.status === 'waiting')!;
     await d.client.call('agents.cancel', { session: s.id });

@@ -9,3 +9,6 @@ export const ago = (iso: string | null) => {
 };
 
 export const routeOf = (h: string) => href(...h.split('/'));
+
+/** A time of day, as a post shows it: "9:14 AM". */
+export const when = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });

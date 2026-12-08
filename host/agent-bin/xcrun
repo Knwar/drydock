@@ -1,0 +1,9 @@
+#!/bin/sh
+# Drydock, for sandboxed agents: Xcode starts a sandbox of its own for Swift
+# package manifests and plugins, and macOS refuses a sandbox inside another.
+# The agent's sandbox already holds them, so Xcode's is turned off here.
+if [ "$1" = xcodebuild ]; then
+  shift
+  exec /usr/bin/xcrun xcodebuild -IDEPackageSupportDisableManifestSandbox=YES -IDEPackageSupportDisablePluginExecutionSandbox=YES "$@"
+fi
+exec /usr/bin/xcrun "$@"

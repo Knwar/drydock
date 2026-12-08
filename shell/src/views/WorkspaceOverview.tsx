@@ -6,10 +6,12 @@
 // that asks; a permission opens the permission tray on it); who is at work; and a line each for what changed
 // today, the team and packages' summaries (workspace.widgets). The PM is docked
 // beside it.
+import { Termed } from '../components/Term';
 import type { ActivityRun, Entity, Post, ScopeInfo, StatusItem, WorkspaceActivity, WorkspaceState } from '@drydock/sdk';
 import { useState, type ReactNode } from 'react';
 import { View } from '../components/Catalog';
 import { LiveReplies, useLiveRuns } from '../components/LiveReply';
+import { Conversation } from '../components/Conversation';
 import { api, message, useQuery } from '../lib/api';
 import { useFeed } from '../lib/feed';
 import { grouped, healthOf, isBrief, ranked, starterSteps, stepOf } from '../lib/overview';
@@ -23,6 +25,7 @@ import { PackagePage } from './PackagePage';
 import { ReviewSheet } from './ReviewSheet';
 import { BriefView } from './WorkspacesView';
 import { ago } from '../lib/when';
+import { AlsoRunning, Counters, DoneCarousel, HappeningNow, UpNext } from './OverviewLive';
 
 const none = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[]);
 const DAY = 86_400_000;
@@ -71,7 +74,7 @@ export function WorkspaceOverview({ ws, pick }: { ws: Entity; pick?: string }) {
       <div className="ov-main">
         {ready ? (
           <>
-            <Standing ws={id} phase={st.phase} a={a} you={you} pm={pm} team={team.data!} posts={posts.data!} />
+            <Standing ws={id} phase={st.phase} a={a} you={you} pm={pm} team={team.data!} posts={posts.data!} counters={<Counters cards={cards.data ?? []} a={a} waiting={you.length} />} />
             <NextStep ws={id} next={you[0]} pm={pm} working={a.working.length > 0} on={!!open && !!you[0] && keyOf(open) === keyOf(you[0])} onError={setError} />
           </>
         ) : (
@@ -96,16 +99,13 @@ export function WorkspaceOverview({ ws, pick }: { ws: Entity; pick?: string }) {
           </section>
         )}
 
-        {a && a.working.length > 0 && (
-          <section className="card ov-list" aria-labelledby="ov-work">
-            <div className="ov-head"><h2 id="ov-work">Working now</h2><span className="pill g"><span className="dot-live" aria-hidden /> {a.working.length}</span></div>
-            {a.working.map((r) => <Run key={r.session} r={r} />)}
-          </section>
-        )}
+        {a && <HappeningNow runs={a.working} cards={cards.data ?? []} />}
+        {a && <AlsoRunning ws={id} />}
+        {a && <UpNext cards={cards.data ?? []} />}
+        {a && <DoneCarousel cards={cards.data ?? []} sets={sets.data ?? []} />}
 
         {a && (
           <section className="card ov-list" aria-label="More about the project">
-            {a.working.length === 0 && <div className="ov-fold"><b>Working now</b><span className="muted">Nobody right now.</span></div>}
             <Fold title="Changed today" line={today.length ? today.join(' · ') : 'Nothing yet today.'}>
               {a.recent.length === 0 && <div className="muted ov-empty">No runs ended in the last day.</div>}
               {a.recent.map((r) => (
@@ -170,7 +170,7 @@ const short = (s: string) => {
 };
 
 /** Where things stand: a health mark, and the PM's last report on the workspace (or, before it reports, what the phase means), with who said it and when. */
-function Standing({ ws, phase, a, you, pm, team, posts }: { ws: string; phase: WorkspaceState['phase']; a: WorkspaceActivity; you: StatusItem[]; pm: string; team: ScopeInfo; posts: Post[] }) {
+function Standing({ ws, phase, a, you, pm, team, posts, counters }: { ws: string; phase: WorkspaceState['phase']; a: WorkspaceActivity; you: StatusItem[]; pm: string; team: ScopeInfo; posts: Post[]; counters?: ReactNode }) {
   const h = healthOf({ phase, you, ws, working: a.working.length, recent: a.recent.length, lastAt: posts.at(-1)?.at ?? null, now: Date.now() });
   const lead = team.assignments.find((x) => x.role === 'lead');
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
@@ -191,7 +191,8 @@ function Standing({ ws, phase, a, you, pm, team, posts }: { ws: string; phase: W
         <span className={`pill ${h.tone}`}>{h.label}</span>
         <span className="muted ov-by">{by}</span>
       </div>
-      <p className="ov-stand-text">{words}</p>
+      <p className="ov-stand-text"><Termed text={words} /></p>
+      {counters}
     </section>
   );
 }
@@ -318,16 +319,6 @@ function PostDetail({ ws, id }: { ws: string; id: string }) {
   return <div className="ib-pad ov-post"><PostView post={post} open={() => {}} working={false} /></div>;
 }
 
-function Run({ r }: { r: ActivityRun }) {
-  const asks = r.status === 'waiting';
-  return (
-    <a className="ov-row" href={href('agents', r.session)} title="Watch it live">
-      <span className={`dot-live${asks ? ' asks' : ''}`} aria-hidden />
-      <span className="ov-text"><span><b>{r.agent}</b> · {r.where === 'Chat' ? r.title : r.where}</span><span className="muted ov-sub">{asks ? 'Waits for your answer' : (r.doing ?? 'Working')}{r.started ? ` · ${ago(r.started)}` : ''}</span></span>
-    </a>
-  );
-}
-
 /** The workspace's team, opened from its line: who is on it and whom each reports to, the verticals' own teams, members proposed, and the verticals. */
 function TeamPanel({ ws, posts }: { ws: Entity; posts: Post[] }) {
   const state = useQuery(() => api.call('workspaces.state', { id: ws.id }), [ws.id, String(ws.props.phase)], ['workspaces', 'agent_profiles']).data;
@@ -397,7 +388,7 @@ export function PmDock({ ws, pm }: { ws: Entity; pm: { id: string; name: string 
       <section ref={feed.box} className="hm-feed ov-dock-feed" aria-label="Conversation" aria-live="polite">
         <Older feed={feed} />
         {feed.posts && posts.length === 0 && <div className="muted hm-empty">{pm ? `Talk to ${pm.name}: what you want, decisions, questions.` : 'This workspace has no PM.'}</div>}
-        {posts.map((p) => <PostView key={p.id} post={p} open={() => {}} working={false} />)}
+        <Conversation posts={posts} mode="readable" draw={(p) => <PostView post={p} open={() => {}} working={false} />} />
         <LiveReplies live={live} posts={posts} />
       </section>
       <Composer workspace={ws.id} pm={pm?.id ?? null} />

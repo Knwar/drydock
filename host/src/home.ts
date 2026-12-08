@@ -6,9 +6,10 @@
 // in the feed. Agents post only in their own scope (the main agent: home).
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
-import { POSTS_SCHEMA, type Caller, type Catalog, type Entity, type Post, type PostCard, type Question, type QuestionAnswer, type Role, type WaitingPermission } from '@drydock/sdk';
+import { Attention, actionOf, attentionOf, asksInProse, POSTS_SCHEMA, type Caller, type Catalog, type Entity, type Post, type PostCard, type Question, type QuestionAnswer, type Role, type WaitingPermission } from '@drydock/sdk';
 import type { Agents } from './agents.js';
 import { newId } from './files.js';
+import { sayCheck } from './say.js';
 import type { Packages } from './packages.js';
 import { MAIN, type Profiles } from './profiles.js';
 import type { Scopes } from './scopes.js';
@@ -69,7 +70,7 @@ export class Home {
       const ws = this.workspaceOf(scope);
       const where = ws ?? (s.props.origin === 'home' ? scope : 'home');
       const on = ws && scope !== ws ? ` (on ${this.d.scopes().title(scope)})` : '';
-      this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)}${on} asks: ${pending.title}${pending.guard ? ` (command guard: ${pending.guard})` : ''}`, card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options, kind: pending.kind, ...(pending.guard ? { guard: pending.guard } : {}) } }, follows: `sessions/${session}`, session });
+      this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)}${on} asks your permission to ${actionOf(pending)}${pending.guard ? `. Drydock’s safety check: ${pending.guard}` : ''}`, detail: [pending.title, pending.detail, pending.guard ? `command guard: ${pending.guard}` : ''].filter(Boolean).join('\n'), card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options, kind: pending.kind, ...(pending.guard ? { guard: pending.guard } : {}) } }, follows: `sessions/${session}`, session });
     });
     // once it stops waiting, its card keeps how: the user's answer, or that the run ended first (the chat shows it as a line)
     d.agents.onAnswered((session, request, answer) => {
@@ -140,14 +141,18 @@ export class Home {
       card: (p.card as PostCard) ?? null,
       follows: (p.follows as string) ?? null,
       session: (p.session as string) ?? null,
+      attention: Attention.safeParse(p.attention).success ? (p.attention as Attention) : attentionOf({ author: String(p.author), kind: p.kind as Post['kind'], text: (p.text as string) ?? null, card: (p.card as PostCard) ?? null }),
+      detail: (p.detail as string) ?? null,
+      took: typeof p.took === 'number' ? p.took : null,
+      steps: typeof p.steps === 'number' ? p.steps : null,
       at: String(p.at),
     };
   }
 
-  post(scope: string, p: { author: string; authorName: string; kind: Post['kind']; text?: string; summary?: string; card?: PostCard; follows?: string; session?: string }): string {
+  post(scope: string, p: { author: string; authorName: string; kind: Post['kind']; text?: string; summary?: string; card?: PostCard; follows?: string; session?: string; attention?: Attention; detail?: string; took?: number; steps?: number }): string {
     const id = newId();
     const props: Record<string, unknown> = { scope, author: p.author, authorName: p.authorName, kind: p.kind, at: new Date().toISOString() };
-    for (const k of ['text', 'summary', 'card', 'follows', 'session'] as const) if (p[k] !== undefined) props[k] = p[k];
+    for (const k of ['text', 'summary', 'card', 'follows', 'session', 'attention', 'detail', 'took', 'steps'] as const) if (p[k] !== undefined) props[k] = p[k];
     this.d.store.write('posts', id, props, null, { kind: 'daemon' });
     return id;
   }
@@ -222,8 +227,10 @@ When the user floats a new idea, capture it on an idea board if a package offers
   private turnEnded(session: string, end: { text: string; headline: string | null; ok: boolean }): void {
     const s = this.d.store.index.get('sessions', session);
     if (!s) return;
+    const work = this.workOf(s);
     if (s.props.origin === 'home') {
-      this.post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'text', text: end.text || '(No answer.)', session });
+      // the answer to what the user said: conversation, unless it asks them something in prose
+      this.post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'text', text: end.text || '(No answer.)', session, attention: asksInProse(end.text) ? 'needs-you' : 'conversation', ...work });
       // fresh each time: the next message starts a new run
       setImmediate(() => this.d.agents.closeQuietly(session));
     } else if (s.props.origin === 'delegate' || s.props.origin === 'wake') {
@@ -231,9 +238,30 @@ When the user floats a new idea, capture it on an idea board if a package offers
       const scope = String(s.props.scope ?? 'home');
       // woken with a question, what it ends with is not the answer; having neither answered nor passed it up, it goes on up
       if (s.props.asked) this.unanswered(session, end.ok ? 'did not answer' : 'failed');
-      else if (scope !== 'home' && end.text) this.post(scope, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'text', text: end.text, session });
+      // work it was handed or woken for: progress, folded, unless it ends asking the user something
+      else if (scope !== 'home' && end.text) this.post(scope, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'text', text: end.text, session, attention: asksInProse(end.text) ? 'needs-you' : 'update', ...work });
       setImmediate(() => this.d.agents.closeQuietly(session));
     }
+  }
+
+  /** How long a run worked on its turn and in how many steps: shown folded above its answer. */
+  private workOf(s: Entity): { took?: number; steps?: number } {
+    try {
+      const entries = this.d.agents.transcript(s.id, 0).entries;
+      const start = entries.map((e) => e.kind).lastIndexOf('user');
+      const turn = start === -1 ? entries : entries.slice(start + 1);
+      const from = Date.parse((start === -1 ? entries[0] : entries[start])?.at ?? '');
+      const took = Number.isFinite(from) ? Math.max(0, Math.round((Date.now() - from) / 1000)) : undefined;
+      return { ...(took !== undefined ? { took } : {}), steps: turn.filter((e) => e.kind === 'tool').length };
+    } catch {
+      return {};
+    }
+  }
+
+  /** A field the user reads first, held to the plain-words check: sent back once (thrown), then taken (say.ts). */
+  plain(session: string, field: string, text: string, detailField: string): void {
+    const c = sayCheck.check(session, field, text, detailField);
+    if (!c.ok) throw new HomeError(c.message);
   }
 
   /** The session behind an agent's token, checked to be one that runs as an agent. */
@@ -244,13 +272,17 @@ When the user floats a new idea, capture it on an idea board if a package offers
     return s;
   }
 
-  agentPost(caller: Caller, text: string, line: boolean): string {
+  /** An agent's progress post: an update, or `fyi` (ready to read when the user likes). Never needs-you: that is a card's, or ask_user's. */
+  agentPost(caller: Caller, text: string, line: boolean, o: { fyi?: boolean; detail?: string } = {}): string {
     const s = this.sessionOf(caller);
-    return this.post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile}`, authorName: this.nameOf(s), kind: line ? 'line' : 'text', text, session: s.id });
+    // what the user reads first is plain: a line whole, a message by its first paragraph (say.ts)
+    this.plain(s.id, 'text', line ? text : (text.trim().split(/\n\s*\n/)[0] ?? ''), 'detail');
+    return this.post(String(s.props.scope ?? 'home'), { author: `agent:${s.props.profile}`, authorName: this.nameOf(s), kind: line ? 'line' : 'text', text, session: s.id, attention: o.fyi ? 'fyi' : 'update', ...(o.detail ? { detail: o.detail } : {}) });
   }
 
   showCard(caller: Caller, c: { kind: string; package: string | null; data: unknown; summary: string; follows?: string }): string {
     const s = this.sessionOf(caller);
+    this.plain(s.id, 'summary', c.summary, 'data');
     if (c.package === null && !['text', 'findings', 'workspace'].includes(c.kind)) throw new HomeError(`an agent shows core cards of kind text, findings or workspace; ${c.kind} is not one (name the package that draws it)`);
     if (c.package === null && c.kind === 'workspace' && !this.d.store.index.get('workspaces', String((c.data as { workspace?: unknown })?.workspace ?? ''))) throw new HomeError('a workspace card needs data.workspace: the id of a workspace');
     if (c.package === null && c.kind === 'findings' && !Array.isArray((c.data as { items?: unknown })?.items)) throw new HomeError('a findings card needs data.items: [{ severity, text, where }]');
@@ -302,13 +334,19 @@ When the user floats a new idea, capture it on an idea board if a package offers
     const asker = this.profileName(q.profile);
     const to = this.above(from.profile, from.scope);
     if (!to) {
+      // it reaches the user: the questions and the card's summary are in plain words (say.ts)
+      const session = by ? null : this.d.store.index.get('sessions', q.session);
+      if (session) {
+        this.plain(session.id, 'question', q.questions.map((x) => x.question).join(' '), 'the options or a follow-up message');
+        if (summary?.trim()) this.plain(session.id, 'summary', summary, 'the questions');
+      }
       if (by) this.post(where, { author: by.author, authorName: by.name, kind: 'line', text: `${by.text} you.` });
       const passed = q.via.length ? ` (passed up by ${q.via.map((v) => v.name).join(', ')})` : '';
       return this.post(where, { author: `agent:${q.profile}`, authorName: asker, kind: 'card', summary: summary?.trim() || `${asker} asks${passed}: ${q.questions.map((x) => x.question).join(' · ')}`, card: { package: null, kind: 'question', data: { scope: q.scope, profile: q.profile, questions: q.questions, status: 'open', ...(q.via.length ? { via: q.via } : {}) } }, session: q.session });
     }
     const name = this.profileName(to.profile);
     const head = by ?? { author: `agent:${q.profile}`, name: asker, text: 'Asks' };
-    const post = this.post(where, { author: head.author, authorName: head.name, kind: 'text', text: `${head.text} ${name}:\n${listOf(q.questions)}`, session: q.session });
+    const post = this.post(where, { author: head.author, authorName: head.name, kind: 'text', text: `${head.text} ${name}:\n${listOf(q.questions)}`, session: q.session, attention: 'update' });
     const role = scopes.assignmentsOf(q.scope).find((a) => a.props.profile === q.profile)?.props.role ?? 'worker';
     const prompt = `${asker}, ${role} on ${scopes.title(q.scope)}, asks you${q.via.length ? ` (passed up by ${q.via.map((v) => v.name).join(', ')})` : ''}:
 ${listOf(q.questions)}
@@ -362,7 +400,7 @@ Answer it if you can, from the Brief (\`read_brief\`), the specs, what is alread
     const name = this.nameOf(s);
     const asker = this.profileName(q.profile);
     const where = this.workspaceOf(q.scope) ?? q.scope;
-    const post = this.post(where, { author: `agent:${s.props.profile}`, authorName: name, kind: 'text', text: `Answers ${asker}:\n${text}`, session: s.id });
+    const post = this.post(where, { author: `agent:${s.props.profile}`, authorName: name, kind: 'text', text: `Answers ${asker}:\n${text}`, session: s.id, attention: 'update' });
     this.tell(q, `${name} answered ${asker}’s question: ${cut(text.replace(/\s+/g, ' '), 300)}`, where);
     const was = this.d.store.index.get('sessions', q.session)?.props.title;
     const prompt = `${name} answers the question you asked on ${scopes.title(q.scope)}${was ? ` while on “${was}”` : ''}:

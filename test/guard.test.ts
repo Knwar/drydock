@@ -16,7 +16,9 @@ let d: Proc;
 let ws: string;
 
 const feed = async () => (await d.client.call('home.feed', { scope: `workspaces/${ws}`, limit: 300 })) as Post[];
-const idle = () => until(async () => ((await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).every((s) => ['closed', 'failed', 'ready'].includes(String(s.props.status))) ? true : null), 30_000, 'agents idle');
+const quiet = async () => (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).every((s) => ['closed', 'failed', 'ready'].includes(String(s.props.status)));
+// idle twice, apart: a run is ready for a moment before it reflects on a refusal (agents.ts), and that moment is not idle
+const idle = () => until(async () => ((await quiet()) && (await new Promise((r) => setTimeout(r, 500))) === undefined && (await quiet()) ? true : null), 30_000, 'agents idle');
 /** Ask the PM to run a command; what the fake agent says came back (allow, reject), or the card that asks the user. */
 async function run(command: string): Promise<{ said: string } | { card: Post }> {
   const before = (await feed()).length;
@@ -76,7 +78,8 @@ describe('the command guard', () => {
     const out = await run('git push --force origin main');
     assert.ok('card' in out, 'asked');
     assert.match(String((out.card.card!.data as { guard?: string }).guard), /force-pushes/);
-    assert.match(out.card.summary ?? '', /command guard: it force-pushes/);
+    assert.match(out.card.summary ?? '', /asks your permission to run a command\. Drydock’s safety check: it force-pushes/);
+    assert.match(out.card.detail ?? '', /git push --force origin main/, 'the exact command is in the detail');
     await reject(out.card);
   });
 });

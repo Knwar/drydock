@@ -191,7 +191,7 @@ describe('pairing', () => {
 });
 
 /** What a device may call: kept here by hand, so a method added later is refused until it is named here and in the daemon both. */
-const ALLOWED = ['home.summary', 'home.item', 'events.since', 'home.feed', 'agents.waiting', 'changes.get', 'changes.diff', 'workspaces.state', 'workspaces.activity', 'home.send', 'workspaces.send', 'home.answer', 'agents.permit', 'agents.prompt', 'agents.cancel', 'agents.close', 'changes.approve', 'changes.reject', 'changes.comment', 'workspaces.decideMember', 'workspaces.decideVertical', 'workspaces.approveBrief', 'profiles.decide', 'workspaces.decideChecks', 'tools.call'];
+const ALLOWED = ['home.summary', 'home.item', 'events.since', 'home.feed', 'agents.waiting', 'changes.get', 'changes.diff', 'workspaces.state', 'workspaces.activity', 'home.send', 'workspaces.send', 'home.answer', 'agents.permit', 'agents.prompt', 'agents.cancel', 'agents.close', 'changes.approve', 'changes.reject', 'changes.comment', 'workspaces.decideMember', 'workspaces.decideVertical', 'workspaces.approveBrief', 'profiles.decide', 'workspaces.decideChecks', 'workspaces.decideAccess', 'workspaces.device', 'workspaces.processes', 'home.working', 'workspaces.devices', 'workspaces.runOnDevice', 'workspaces.stopDevice', 'tools.call'];
 
 describe('a paired device', () => {
   let dev: { device: string; token: string };
@@ -202,7 +202,7 @@ describe('a paired device', () => {
   it('reads Home through the tunnel, and from loopback too', async () => {
     const r = await remote('home.summary', {}, dev.token, { 'x-forwarded-for': '100.101.102.103, 127.0.0.1' });
     assert.ok(r.result, JSON.stringify(r.error));
-    assert.equal(r.result.headline.desk, 'Nothing is stopped at your desk');
+    assert.equal(r.result.headline.desk, 'Nothing is waiting on you');
     assert.ok((await rpc('home.summary', {}, { token: dev.token })).result);
     const me = (await d.client.call('devices.list')).find((x) => x.id === dev.device);
     assert.equal(me?.name, 'Pixel 9');

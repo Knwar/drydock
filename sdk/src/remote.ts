@@ -4,7 +4,7 @@
 // reads: Home in one call (home.summary), the detail behind one thing on it
 // (home.item), and what changed since it last looked (events.since).
 import { z } from 'zod';
-import { Question, QuestionAnswer } from './home.js';
+import { Attention, Question, QuestionAnswer } from './home.js';
 
 /** A phone or another client paired with Drydock. Its token is shown once, at pairing; only its SHA-256 is kept. */
 export const Device = z.object({
@@ -31,17 +31,17 @@ export const RemoteHost = z
   .transform((h) => h.replace(/:443$/, ''));
 
 /** Something on Home that waits on the user, as Home says it, with a stable kind and id for home.item. */
-export const WaitKind = z.enum(['permission', 'question', 'change', 'plan', 'spec', 'brief', 'chat', 'team', 'vertical', 'checks', 'stuck', 'phase', 'memories', 'other']);
+export const WaitKind = z.enum(['permission', 'question', 'access', 'change', 'plan', 'spec', 'brief', 'chat', 'team', 'vertical', 'checks', 'stuck', 'phase', 'memories', 'other']);
 export type WaitKind = z.infer<typeof WaitKind>;
 /** The kinds home.item explains; the rest are decided on the computer (or by answering in Chat). */
-export const ITEM_KINDS = ['permission', 'question', 'change', 'plan', 'spec', 'agent', 'team', 'vertical', 'brief', 'memories', 'checks'] as const;
+export const ITEM_KINDS = ['permission', 'question', 'access', 'change', 'plan', 'spec', 'agent', 'team', 'vertical', 'brief', 'memories', 'checks'] as const;
 
 export const WaitItem = z.object({
   kind: WaitKind,
   id: z.string(),
   /** what it is, in Home's words */
   title: z.string(),
-  /** the desk button's words: "Approve the plan", "Allow a step" */
+  /** the desk button's words: "Approve the plan", "Allow or refuse" */
   gate: z.string(),
   /** who asks, when known */
   who: z.string().nullable(),
@@ -82,8 +82,8 @@ export const HomeLine = z.object({
   waited: z.string().nullable(),
   working: z.array(Run),
   next: z.array(z.object({ text: z.string(), live: z.boolean() })),
-  /** the PM's last few messages in its chat, oldest first */
-  messages: z.array(z.object({ at: z.string(), text: z.string() })),
+  /** the PM's last few messages in its chat, oldest first, each with how much it asks of the user (an update is shown folded) */
+  messages: z.array(z.object({ at: z.string(), text: z.string(), attention: Attention })),
 });
 export type HomeLine = z.infer<typeof HomeLine>;
 
@@ -164,6 +164,25 @@ export const HomeItem = z.discriminatedUnion('kind', [
     team: z.string().nullable(),
     why: z.string().nullable(),
     members: z.array(z.object({ name: z.string(), role: z.string(), reportsTo: z.string(), soul: z.string(), why: z.string(), status: z.string() })),
+    actions: z.array(ItemAction),
+  }),
+  /** what an agent asks its sandbox to let it do (its card in Chat): write in a folder or reach a domain; Allow or Refuse while it is asked */
+  z.object({
+    kind: z.literal('access'),
+    id: z.string(),
+    workspace: z.string(),
+    by: z.string().nullable(),
+    folder: z.string().nullable(),
+    domain: z.string().nullable(),
+    /** the technical record */
+    why: z.string(),
+    /** in the user's words (words.ts accessWords): the question, what it is for, what yes and no do, and where it is taken back */
+    question: z.string(),
+    forWhat: z.string(),
+    yes: z.string(),
+    no: z.string(),
+    undo: z.string(),
+    status: z.string(),
     actions: z.array(ItemAction),
   }),
   /** a vertical the PM proposes (its card in Chat): Add or Turn down while it is proposed */

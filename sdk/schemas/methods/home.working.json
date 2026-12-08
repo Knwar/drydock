@@ -1,0 +1,271 @@
+{
+  "access": "owner",
+  "description": "What is being worked on across every project now, for Home: the tasks agents are doing (with their checklist and latest update), other work running or waiting on the user, and the next two tasks in each project. No history.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "tasks": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "workspace": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            },
+            "agent": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "why": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "doing": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "waiting": {
+              "type": "boolean"
+            },
+            "started": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "criteria": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "done": {
+                      "type": "number"
+                    },
+                    "total": {
+                      "type": "number"
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "done",
+                    "total",
+                    "next"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "said": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "at"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "workspace",
+            "project",
+            "session",
+            "agent",
+            "title",
+            "why",
+            "doing",
+            "waiting",
+            "started",
+            "criteria",
+            "said"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "others": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "agent",
+                "checks",
+                "toolchain",
+                "device",
+                "access"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "running",
+                "waiting",
+                "done",
+                "failed",
+                "idle"
+              ]
+            },
+            "say": {
+              "type": "string"
+            },
+            "figure": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "progress": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "done": {
+                      "type": "number"
+                    },
+                    "total": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "done",
+                    "total"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "detail": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "since": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "href": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "workspace": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "title",
+            "state",
+            "say",
+            "figure",
+            "progress",
+            "detail",
+            "since",
+            "href",
+            "workspace",
+            "project"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "next": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "workspace": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            },
+            "card": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "size": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "workspace",
+            "project",
+            "card",
+            "title",
+            "size"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "tasks",
+      "others",
+      "next"
+    ],
+    "additionalProperties": false
+  }
+}

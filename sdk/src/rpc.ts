@@ -12,7 +12,7 @@ import { Catalog, Post, Question, QuestionAnswer } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
 import { ChangeItem, ChangeProgress, ChecksSettings } from './changes.js';
 import { BackupInfo } from './library.js';
-import { CodeInfo, CommitDetail, CommitLine, DirEntry, FileContent, FileEntry, FolderChoice, RepoStatus, FolderInfo, PlannedFolder, SetupStatus, FolderSuggestion, ProposedMember, WorkspaceActivity, WorkspaceState } from './workspaces.js';
+import { CodeInfo, CommitDetail, CommitLine, DirEntry, FileContent, FileEntry, FolderChoice, RepoStatus, FolderInfo, PlannedFolder, SetupStatus, FolderSuggestion, ProposedMember, Process, WorkingNow, WorkspaceActivity, WorkspaceState } from './workspaces.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 import { Device, HomeItem, HomeSummary, LiveEvent, RemoteHost } from './remote.js';
 
@@ -76,6 +76,8 @@ export const ProcessInfo = z.object({
 export type ProcessInfo = z.infer<typeof ProcessInfo>;
 
 /** A tool call's progress, sent to the caller's WebSockets as tool.progress. */
+/** A workspace's app running on a device (workspaces.runOnDevice): the command as run, and its last output lines. */
+export const DeviceRunSchema = z.object({ running: z.boolean(), command: z.string().nullable(), device: z.string().nullable(), startedAt: z.number().nullable(), endedAt: z.number().nullable(), exitCode: z.number().nullable(), lines: z.array(z.string()) });
 export const ToolProgress = z.object({ call: z.string(), tool: z.string(), message: z.string(), data: z.unknown().optional(), at: z.string() });
 export type ToolProgress = z.infer<typeof ToolProgress>;
 
@@ -435,7 +437,12 @@ export const METHODS = {
     z.object({ prompt: z.string().min(1).max(200_000), title: z.string().min(1).max(200), avoid: z.string().optional() }),
     z.object({ text: z.string(), option: z.string(), label: z.string() }),
   ),
-  'home.post': m('granted', 'For an agent session: post a message or a one-line update in the session’s own scope.', z.object({ text: z.string().min(1).max(20_000), line: z.boolean().default(false) }), z.object({ post: z.string() })),
+  'home.post': m(
+    'granted',
+    'For an agent session: post a message or a one-line update in the session’s own scope. It is an update, folded with the others in the user’s chat; `fyi` marks something ready to read when they like. `detail` keeps the technical record (commands, paths, errors) behind the plain text.',
+    z.object({ text: z.string().min(1).max(20_000), line: z.boolean().default(false), fyi: z.boolean().default(false), detail: z.string().max(20_000).optional() }),
+    z.object({ post: z.string() }),
+  ),
   'home.showCard': m('granted', 'For an agent session: show a card in the session’s scope. A core kind (text…) or a package’s kind; the summary is what it says in plain words.', z.object({ kind: z.string(), package: z.string().nullable().default(null), data: z.unknown().default({}), summary: z.string().min(1).max(2000), follows: z.string().optional() }), z.object({ post: z.string() })),
   'home.ask': m('granted', 'For an agent session: ask whoever is above it on its scope one or more questions, each with the answers to pick from. An agent above is woken to answer them (`home.reply`) or pass them up; with nobody above but the user (a PM, the main agent), they are a card for the user, who can always add their own words. The exchange is posted in the workspace’s chat (else the session’s scope); the answer comes back to the first asker on its scope. Called by an agent woken with a question, it passes that question up.', z.object({ questions: z.array(Question).min(1).max(6), summary: z.string().max(500).optional() }), z.object({ post: z.string() })),
   'home.reply': m('granted', 'For an agent session woken with a question from an agent below: answer it. The answer is posted, and the agent that first asked runs on with it.', z.object({ text: z.string().min(1).max(20_000) }), z.object({ post: z.string() })),
@@ -539,12 +546,28 @@ export const METHODS = {
   ),
   'workspaces.state': m('owner', 'A workspace’s phase, Brief, PM and verticals.', z.object({ id: EntityId }), WorkspaceState),
   'workspaces.activity': m('owner', 'What is going on in a workspace now: the agents at work (and their last step), what waits on you or on an agent (from the core and the workspace.status hook; an agent’s item with no run on it is stalled), and the runs that just ended.', z.object({ id: EntityId }), WorkspaceActivity),
+  'home.working': m('owner', 'What is being worked on across every project now, for Home: the tasks agents are doing (with their checklist and latest update), other work running or waiting on the user, and the next two tasks in each project. No history.', z.object({}), WorkingNow),
+  'workspaces.processes': m('owner', 'Everything Drydock is doing for a workspace that is not a task on its board: agents at other work (the PM, reviews), tests running on a change, its Flutter being made ready, a run on a device, requests waiting on the user. Each in plain words, with its technical detail.', z.object({ id: EntityId }), z.array(Process)),
   'workspaces.nudge': m('owner', 'Ask a workspace’s PM to pick up something that stalled: posted in its chat, and the PM runs on it.', z.object({ id: EntityId, text: z.string().min(1).max(600) }), z.object({ session: z.string() })),
   'agents.retry': m('owner', 'Run again, from the start, a run that stopped before it finished (Drydock stopped, or the agent quit): same agent, scope and prompt.', z.object({ session: EntityId }), z.object({ session: z.string() })),
   'workspaces.send': m('owner', 'Say something in a workspace: to its PM unless `to` names another agent. A fresh run with what the workspace says about itself; the answer is posted in the workspace.', z.object({ id: EntityId, text: z.string().min(1).max(20_000), to: z.string().optional(), attachments: z.array(z.string()).max(10).default([]) }), z.object({ post: z.string(), session: z.string() })),
   'workspaces.setBrief': m('owner', 'Change a workspace’s Brief (Markdown).', z.object({ id: EntityId, text: z.string().max(100_000) }), z.object({ ok: z.literal(true) })),
   'workspaces.approveBrief': m('owner', 'Approve the Brief: the first phase ends and the PM is told to propose the team.', z.object({ id: EntityId }), WorkspaceState),
   'workspaces.decideMember': m('owner', 'Add a proposed member to the team (made as an agent, or the one it reuses, and assigned its role), or turn it down. Without `index`, every member still proposed on the card (Add all).', z.object({ post: EntityId, index: z.number().int().min(0).optional(), add: z.boolean() }), z.object({ members: z.array(z.object({ name: z.string(), status: z.string(), agent: z.string().optional() })) })),
+  'workspaces.requestAccess': m(
+    'granted',
+    'As an agent working in a workspace: ask the user for what the sandbox refused, a folder to write outside your own or a domain to reach. It waits on a card in the workspace’s Chat until the user allows or refuses it.',
+    z.object({ folder: z.string().min(1).max(1000).optional(), domain: z.string().min(1).max(300).optional(), why: z.string().min(1).max(1000), say: z.string().min(1).max(300).optional() }),
+    z.object({ post: EntityId.nullable(), note: z.string() }),
+  ),
+  'workspaces.decideAccess': m('owner', 'Allow what an agent asked for (it joins the workspace’s sandbox list), or refuse it.', z.object({ post: EntityId, allow: z.boolean() }), z.object({ status: z.string() })),
+  'workspaces.flutter': m('owner', 'The Flutter a Flutter workspace’s agents run: the version installed on this computer, the one the project pins (.fvmrc, .tool-versions…), the workspace’s own setting, the version of its copy, and why it could not be made.', z.object({ id: EntityId }), z.object({ project: z.boolean(), installed: z.string().nullable(), pinned: z.string().nullable(), setting: z.string().nullable(), copy: z.string().nullable(), error: z.string().nullable() })),
+  'workspaces.setFlutter': m('owner', 'The Flutter version this workspace’s agents run (a release, such as 3.44.9), over the project’s pin and the one installed; null to follow those. Its copy is made at that version, with the engine downloaded, when an agent next starts there.', z.object({ id: EntityId, version: z.string().max(40).nullable() }), z.object({ setting: z.string().nullable() })),
+  'workspaces.device': m('owner', 'Running the workspace’s app on a phone or simulator: the command (set by the user; {device} is the device chosen), the one Drydock suggests, and the last run with its output.', z.object({ id: EntityId }), z.object({ command: z.string().nullable(), suggested: z.string().nullable(), run: DeviceRunSchema })),
+  'workspaces.setDeviceCommand': m('owner', 'Set the command that runs the workspace’s app on a device, in its folder, as you and outside the sandbox (it can sign and install). {device} is the device chosen. null removes it.', z.object({ id: EntityId, command: z.string().max(2000).nullable() }), z.object({ command: z.string().nullable(), suggested: z.string().nullable() })),
+  'workspaces.devices': m('owner', 'The phones and simulators this computer sees (Flutter’s list in a Flutter project, else Xcode’s).', z.object({ id: EntityId }), z.array(z.object({ id: z.string(), name: z.string(), platform: z.string(), emulator: z.boolean() }))),
+  'workspaces.runOnDevice': m('owner', 'Run the workspace’s device command for a device, as you, outside the sandbox. One run at a time per workspace.', z.object({ id: EntityId, device: z.string().max(300).nullable() }), DeviceRunSchema),
+  'workspaces.stopDevice': m('owner', 'Stop the workspace’s device run.', z.object({ id: EntityId }), DeviceRunSchema),
   'workspaces.decideVertical': m('owner', 'Add a proposed vertical to the workspace, or turn it down.', z.object({ post: EntityId, add: z.boolean() }), z.object({ verticals: z.array(z.string()) })),
   'workspaces.setVerticals': m('owner', 'Set a workspace’s verticals.', z.object({ id: EntityId, verticals: z.array(z.string().min(1).max(60)).max(50) }), z.object({ verticals: z.array(z.string()) })),
   'workspaces.startProposed': m('owner', 'Start the workspace the main agent proposed on a card, as the user filled it in. The conversation’s context goes to its PM.', z.object({ post: EntityId, name: z.string().min(1).max(200), description: z.string().max(4000).optional(), folder: FolderChoice, git: z.boolean().default(true) }), Entity),

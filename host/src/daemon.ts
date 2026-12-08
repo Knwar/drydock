@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { spacesOf, type Services } from './api.js';
 import { Agents, agentHomeOf } from './agents.js';
 import { Egress } from './egress.js';
+import { FlutterCopies } from './toolchains.js';
+import { DeviceRuns } from './devices.js';
 import { anthropicBase, CLAUDE_TOKEN, ModelGate } from './model-gate.js';
 import { sandboxHere, sandboxMode, selfTest } from './sandbox.js';
 import { AgentSignIn } from './agent-signin.js';
@@ -83,9 +85,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const providers = new Providers(drydockHome(env), secrets, env);
   const clis = new CliScanner(drydockHome(env), env, undefined, agentHomeOf(drydockHome(env)), (id) => id === 'claude' && secrets.has(CLAUDE_TOKEN));
   const egress = new Egress();
+  const flutter = new FlutterCopies({ root: join(drydockHome(env), 'toolchains'), env, agentHome: () => agentHomeOf(drydockHome(env)), log });
   const gate = new ModelGate(() => anthropicBase(env));
   const index = new Index(lib.index);
   const store = new Store(lib, index);
+  const devices = new DeviceRuns({ store, env, log });
   let url = '';
   let packages: Packages;
   const ext = new ExtensionHost((p) => packages.active(p), auth, () => url, log);
@@ -117,6 +121,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     sandbox: () => sandboxMode(env, readConfig(env).sandbox),
     egress,
     gate,
+    flutter,
     keep: () => [readConfig(env).projects, ...store.index.list('workspaces', 1000, 0).map((w) => w.props.folder)].filter((f): f is string => typeof f === 'string' && f.length > 0),
     url: () => `http://127.0.0.1:${port}`,
     kick,
@@ -134,7 +139,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       }
       const w = ref ? store.index.get('workspaces', ref.slice('workspaces/'.length)) : null;
       const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
-      return w ? { id: w.id, name: String(w.props.name ?? ''), folder: typeof w.props.folder === 'string' ? w.props.folder : null, auto: w.props.auto === true, allow: list(w.props.guardAllow), domains: list(w.props.sandboxDomains), folders: list(w.props.sandboxFolders) } : null;
+      return w ? { id: w.id, name: String(w.props.name ?? ''), folder: typeof w.props.folder === 'string' ? w.props.folder : null, auto: w.props.auto === true, allow: list(w.props.guardAllow), domains: list(w.props.sandboxDomains), folders: list(w.props.sandboxFolders), flutter: typeof w.props.flutterVersion === 'string' ? w.props.flutterVersion : null } : null;
     },
   });
   const profiles: Profiles = new Profiles({
@@ -225,7 +230,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       return sandbox.status();
     },
   };
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), flutter, devices, live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
 
   packages.load();
   const caughtUp = store.reconcileAll();
@@ -318,6 +323,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         clearInterval(keeper);
         backup.stop();
         agents.stopAll();
+        devices.stopAll();
         egress.stop();
         gate.stop();
         signIn.stop();

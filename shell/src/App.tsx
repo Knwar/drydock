@@ -2,6 +2,7 @@
 // narrow screen (a phone) the sidebar is a drawer behind a top bar. It holds
 // no state of its own; everything it shows comes from the daemon's API. The
 // permission tray sits over every page, in a corner of the frame.
+import { GlossaryView } from './components/Term';
 import { useEffect, useState } from 'react';
 import { CommandPalette } from './components/CommandPalette';
 import { PermissionTray } from './components/PermissionTray';
@@ -66,6 +67,7 @@ export function App() {
   else if (section === 'agents' && a) view = <SessionView key={a} id={a} />;
   else if (section === 'agents') view = <AgentsView />;
   else if (section === 'settings') view = <SettingsView section={a} />;
+  else if (section === 'glossary') view = <GlossaryView />;
   else if (section === 'pr' && a) view = <div key={a} className="pr-page"><ReviewSheet ids={a.split(',')} title="Pull request" /></div>;
   // old addresses
   else if (section === 'packages') view = <SettingsView section="packages" />;

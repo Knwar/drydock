@@ -1,0 +1,58 @@
+{
+  "access": "granted",
+  "description": "As an agent working in a workspace: ask the user for what the sandbox refused, a folder to write outside your own or a domain to reach. It waits on a card in the workspace’s Chat until the user allows or refuses it.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "folder": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "domain": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      },
+      "why": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      },
+      "say": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      }
+    },
+    "required": [
+      "why"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "post": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "note": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "post",
+      "note"
+    ],
+    "additionalProperties": false
+  }
+}

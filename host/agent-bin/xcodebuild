@@ -1,0 +1,3 @@
+#!/bin/sh
+# Drydock, for sandboxed agents: see xcrun beside this file.
+exec /usr/bin/xcrun xcodebuild -IDEPackageSupportDisableManifestSandbox=YES -IDEPackageSupportDisablePluginExecutionSandbox=YES "$@"

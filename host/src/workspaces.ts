@@ -21,6 +21,7 @@ import type { HookBus } from './hook-bus.js';
 import { isInside } from './library.js';
 import type { PackageManager } from './package-manager.js';
 import type { Pm } from './pm.js';
+import { FLUTTER_VERSION } from './toolchains.js';
 import type { Scopes } from './scopes.js';
 import type { Store } from './store.js';
 import type { Watcher } from './watcher.js';
@@ -335,6 +336,15 @@ export class Workspaces {
       if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new WorkspaceError(`${dir} is not a folder on the computer Drydock runs on`);
     }
     return this.d.store.write('workspaces', w.id, { ...w.props, sandboxDomains: names, sandboxFolders: dirs }, w.body ?? null, { kind: 'user' });
+  }
+
+  /** The Flutter version this workspace's agents run (toolchains.ts), or null to follow the project's pin and the one installed. */
+  setFlutter(id: string, version: string | null): { setting: string | null } {
+    const w = this.get(id);
+    const v = version?.trim() || null;
+    if (v && !FLUTTER_VERSION.test(v)) throw new WorkspaceError(`${v} is not a Flutter release: give one such as 3.44.9`);
+    this.d.store.write('workspaces', w.id, { ...w.props, flutterVersion: v }, w.body ?? null, { kind: 'user' });
+    return { setting: v };
   }
 
   /** The commands the command guard lets run here without asking (each a command's start). */

@@ -76,13 +76,13 @@ describe('home.summary', () => {
     assert.ok(l.waiting[0].since && l.waiting[0].waited);
     assert.ok(l.messages.length >= 1, 'the PM’s opening words');
     assert.deepEqual(l.next, [{ text: 'Garage PM proposes the team', live: false }]);
-    assert.equal(s.headline.desk, '1 decision at your desk, stopping 1 project');
+    assert.equal(s.headline.desk, '1 decision waiting on you, holding up 1 project');
     assert.equal(s.headline.work, 'No agent is working');
     assert.deepEqual(s.counts, { decisions: 1, stopped: 1, working: 0, running: 0, doneToday: 0 });
   });
 
   it('a kind with no detail behind it, or one that does not exist, is refused clearly', async () => {
-    await assert.rejects(phone.call('home.item', { kind: 'chat', id: ws }), /home.item explains permission, question, change, plan, spec, agent, team, vertical, brief, memories, checks; chat is not one of them \(decide it on your computer, or answer in Chat\)/);
+    await assert.rejects(phone.call('home.item', { kind: 'chat', id: ws }), /home.item explains permission, question, access, change, plan, spec, agent, team, vertical, brief, memories, checks; chat is not one of them \(decide it on your computer, or answer in Chat\)/);
     await assert.rejects(phone.call('home.item', { kind: 'bogus', id: 'x' }), /bogus is not one of them$/);
   });
 });
@@ -107,7 +107,7 @@ describe('home.item, answered from the phone', () => {
   it('a permission: the command in full, why the guard asks, and the options for agents.permit', async () => {
     await phone.call('workspaces.send', { id: ws, text: 'run-command: rm -rf ./build' });
     const item = await waitFor(ws, 'permission');
-    assert.equal(item.gate, 'Allow a step');
+    assert.equal(item.gate, 'Allow or refuse');
     const p = await phone.call('home.item', { kind: 'permission', id: item.id });
     assert.equal(p.kind, 'permission');
     if (p.kind !== 'permission') return;
@@ -283,7 +283,7 @@ describe('checks, chosen from the phone', () => {
     writeFileSync(join(folder, 'package.json'), JSON.stringify({ scripts: { test: 'node --test', lint: 'eslint .' } }));
     const item = await waitFor(depot, 'checks');
     assert.equal(item.id, depot);
-    assert.equal(item.gate, 'Choose checks');
+    assert.equal(item.gate, 'Choose how changes are tested');
     assert.match(item.title, /Choose how agents’ changes are tested/);
     const c = await phone.call('home.item', { kind: 'checks', id: depot });
     assert.equal(c.kind, 'checks');

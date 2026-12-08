@@ -2,6 +2,9 @@
 // result schemas); this is the daemon's implementation. dispatch() checks the
 // caller's access, validates the params, runs the method and validates the
 // result, so nothing the schemas do not allow leaves the daemon.
+import type { FlutterCopies } from './toolchains.js';
+import { processesOf, workingNow } from './also-running.js';
+import { DeviceError, type DeviceRuns } from './devices.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest, type SandboxStatus, type ToolCaller } from '@drydock/sdk';
@@ -41,6 +44,10 @@ import { availableBundled } from './bundled.js';
 
 export interface Services {
   store: Store;
+  /** each workspace's own Flutter, for its sandboxed agents */
+  flutter?: FlutterCopies;
+  /** a workspace's app run on a device, by the user */
+  devices: DeviceRuns;
   bus: HookBus;
   dispatcher: Dispatcher;
   packages: Packages;
@@ -250,6 +257,18 @@ function toolCaller(p: Principal, s: Services): ToolCaller {
   const scope = typeof session?.props.scope === 'string' ? session.props.scope : null;
   const workspace = scope ? s.scopes.workspaceOf(scope) : null;
   return { kind: 'agent', ...(prof ? { profile: prof.id, name: String(prof.props.name) } : {}), ...(scope ? { scope } : {}), role: typeof session?.props.role === 'string' ? session.props.role : null, workspace, pm: Boolean(workspace && prof?.props.pm === workspace), ...(typeof session?.props.option === 'string' ? { option: session.props.option } : {}) };
+}
+
+/** Run a device call; its errors are the caller's to see. */
+function deviceCall<T>(fn: () => T): T {
+  const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict };
+  const fault = (e: unknown) => (e instanceof DeviceError ? new Fault(code[e.kind], e.message) : e);
+  try {
+    const out = fn();
+    return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
+  } catch (e) {
+    throw fault(e);
+  }
 }
 
 /** Run a PM call; its errors are the caller's to see. */
@@ -919,7 +938,7 @@ Answer with the files and nothing else, each as:
     const r = await agentCall(() => s.agents.ask(other?.id, prompt, `${p.id}: ${title}`, 4 * 60_000));
     return { text: r.text, option: r.option.id, label: r.option.label };
   },
-  'home.post': ({ text, line }, p, s) => ({ post: homeCall(() => s.home.agentPost(callerOf(p), text, line)) }),
+  'home.post': ({ text, line, fyi, detail }, p, s) => ({ post: homeCall(() => s.home.agentPost(callerOf(p), text, line, { fyi, ...(detail ? { detail } : {}) })) }),
   'home.showCard': (c, p, s) => ({ post: homeCall(() => s.home.showCard(callerOf(p), c)) }),
   'home.ask': ({ questions, summary }, p, s) => ({ post: homeCall(() => s.home.ask(callerOf(p), questions, summary)) }),
   'home.reply': ({ text }, p, s) => ({ post: homeCall(() => s.home.reply(callerOf(p), text)) }),
@@ -939,7 +958,7 @@ Answer with the files and nothing else, each as:
   'workspaces.create': (input, p, s) => workspaceCall(() => s.workspaces.create(input, callerOf(p))),
   'workspaces.update': ({ id, name, description }, p, s) => workspaceCall(() => s.workspaces.update(id, { name, description }, callerOf(p))),
   'workspaces.archive': ({ id }, p, s) => workspaceCall(() => s.workspaces.archive(id, callerOf(p))),
-  'workspaces.remove': ({ id }, _p, s) => workspaceCall(() => s.workspaces.remove(id)),
+  'workspaces.remove': ({ id }, _p, s) => workspaceCall(() => { const out = s.workspaces.remove(id); s.flutter?.forget(id); return out; }),
   'workspaces.folder': ({ id }, _p, s) => workspaceCall(() => s.workspaces.folderInfo(id)),
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
@@ -1015,6 +1034,25 @@ Answer with the files and nothing else, each as:
   'workspaces.approveBrief': ({ id }, _p, s) => pmCall(() => s.pm.approveBrief(id)),
   'workspaces.decideMember': ({ post, index, add }, _p, s) => pmCall(() => s.pm.decideMember(post, index, add)),
   'workspaces.decideVertical': ({ post, add }, _p, s) => pmCall(() => s.pm.decideVertical(post, add)),
+  'workspaces.requestAccess': ({ folder, domain, why, say }, p, s) => pmCall(() => s.pm.requestAccess(callerOf(p), { ...(folder ? { folder } : {}), ...(domain ? { domain } : {}), why, ...(say ? { say } : {}) })),
+  'workspaces.flutter': ({ id }, _p, s) => workspaceCall(() => {
+    const w = s.store.index.get('workspaces', id);
+    if (!w) throw new WorkspaceError(`there is no workspace ${id}`, 'not-found');
+    return s.flutter ? s.flutter.state(id, typeof w.props.folder === 'string' ? w.props.folder : null, typeof w.props.flutterVersion === 'string' ? w.props.flutterVersion : null) : { project: false, installed: null, pinned: null, setting: null, copy: null, error: null };
+  }),
+  'workspaces.setFlutter': ({ id, version }, _p, s) => workspaceCall(() => s.workspaces.setFlutter(id, version)),
+  'home.working': (_params, _p, s) => workingNow({ store: s.store, pm: s.pm, agents: s.agents, devices: s.devices, ...(s.flutter ? { flutter: s.flutter, toolchains: s.flutter.root } : {}) }),
+  'workspaces.processes': ({ id }, _p, s) =>
+    workspaceCall(() => {
+      if (!s.store.index.get('workspaces', id)) throw new WorkspaceError(`there is no workspace ${id}`, 'not-found');
+      return processesOf({ store: s.store, pm: s.pm, agents: s.agents, devices: s.devices, ...(s.flutter ? { flutter: s.flutter, toolchains: s.flutter.root } : {}) }, id);
+    }),
+  'workspaces.device': ({ id }, _p, s) => deviceCall(() => ({ ...s.devices.settings(id), run: s.devices.status(id) })),
+  'workspaces.setDeviceCommand': ({ id, command }, _p, s) => deviceCall(() => s.devices.setCommand(id, command)),
+  'workspaces.devices': ({ id }, _p, s) => deviceCall(() => s.devices.devices(id)),
+  'workspaces.runOnDevice': ({ id, device }, _p, s) => deviceCall(() => s.devices.run(id, device)),
+  'workspaces.stopDevice': ({ id }, _p, s) => deviceCall(() => s.devices.stop(id)),
+  'workspaces.decideAccess': ({ post, allow }, _p, s) => pmCall(() => s.pm.decideAccess(post, allow, (ws, domains, folders) => workspaceCall(() => s.workspaces.setSandbox(ws, domains, folders)))),
   'workspaces.setVerticals': ({ id, verticals }, _p, s) => pmCall(() => s.pm.setVerticals(id, verticals)),
   'workspaces.startProposed': ({ post, name, description, folder, git }, p, s) => workspaceCall(() => s.workspaces.startProposed(post, { name, description, folder, git }, callerOf(p))),
   'workspaces.declineProposed': ({ post }, _p, s) => workspaceCall(() => (s.workspaces.declineProposed(post), { ok: true as const })),
@@ -1141,6 +1179,13 @@ export const DEVICE_METHODS: Partial<Record<Method, true | ((params: any) => str
   'workspaces.decideMember': true,
   // a vertical the PM proposes, and the Brief (asking for changes to it is workspaces.send, to the PM)
   'workspaces.decideVertical': true,
+  'workspaces.decideAccess': true,
+  'workspaces.device': true,
+  'workspaces.processes': true,
+  'home.working': true,
+  'workspaces.devices': true,
+  'workspaces.runOnDevice': true,
+  'workspaces.stopDevice': true,
   // how a workspace's changes are tested: Drydock's own suggestions, or none (never a command the phone wrote)
   'workspaces.decideChecks': true,
   'workspaces.approveBrief': true,

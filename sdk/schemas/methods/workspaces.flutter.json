@@ -1,0 +1,65 @@
+{
+  "access": "owner",
+  "description": "The Flutter a Flutter workspace’s agents run: the version installed on this computer, the one the project pins (.fvmrc, .tool-versions…), the workspace’s own setting, the version of its copy, and why it could not be made.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "project": {
+        "type": "boolean"
+      },
+      "installed": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "pinned": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "setting": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "copy": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "project",
+      "installed",
+      "pinned",
+      "setting",
+      "copy",
+      "error"
+    ],
+    "additionalProperties": false
+  }
+}
