@@ -3,7 +3,7 @@
 // caller's access, validates the params, runs the method and validates the
 // result, so nothing the schemas do not allow leaves the daemon.
 import type { FlutterCopies } from './toolchains.js';
-import { processesOf, workingNow } from './also-running.js';
+import { processesOf, workingNow, workspaceTasks } from './also-running.js';
 import { DeviceError, type DeviceRuns } from './devices.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
@@ -1042,6 +1042,11 @@ Answer with the files and nothing else, each as:
   }),
   'workspaces.setFlutter': ({ id, version }, _p, s) => workspaceCall(() => s.workspaces.setFlutter(id, version)),
   'home.working': (_params, _p, s) => workingNow({ store: s.store, pm: s.pm, agents: s.agents, devices: s.devices, ...(s.flutter ? { flutter: s.flutter, toolchains: s.flutter.root } : {}) }),
+  'workspaces.tasks': ({ id, next, done, before }, _p, s) =>
+    workspaceCall(() => {
+      if (!s.store.index.get('workspaces', id)) throw new WorkspaceError(`there is no workspace ${id}`, 'not-found');
+      return workspaceTasks({ store: s.store, pm: s.pm, agents: s.agents, devices: s.devices }, id, { next, done, ...(before ? { before } : {}) });
+    }),
   'workspaces.processes': ({ id }, _p, s) =>
     workspaceCall(() => {
       if (!s.store.index.get('workspaces', id)) throw new WorkspaceError(`there is no workspace ${id}`, 'not-found');
@@ -1183,6 +1188,7 @@ export const DEVICE_METHODS: Partial<Record<Method, true | ((params: any) => str
   'workspaces.device': true,
   'workspaces.processes': true,
   'home.working': true,
+  'workspaces.tasks': true,
   'workspaces.devices': true,
   'workspaces.runOnDevice': true,
   'workspaces.stopDevice': true,

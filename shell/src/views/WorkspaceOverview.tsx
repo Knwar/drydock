@@ -101,8 +101,8 @@ export function WorkspaceOverview({ ws, pick }: { ws: Entity; pick?: string }) {
 
         {a && <HappeningNow runs={a.working} cards={cards.data ?? []} />}
         {a && <AlsoRunning ws={id} />}
-        {a && <UpNext cards={cards.data ?? []} />}
-        {a && <DoneCarousel cards={cards.data ?? []} sets={sets.data ?? []} />}
+        {a && <UpNext ws={id} />}
+        {a && <DoneCarousel ws={id} />}
 
         {a && (
           <section className="card ov-list" aria-label="More about the project">

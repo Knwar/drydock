@@ -4,7 +4,7 @@
 // made ready, a run on a device, a request waiting on the user. Each says what
 // it is in plain words, with the exact record beside it. Read fresh each time
 // from what the daemon already keeps; nothing is stored for it.
-import { stepWords, accessWords, type ChecksRun, type Entity, type Process, type WorkingNow } from '@drydock/sdk';
+import { stepWords, accessWords, type ChecksRun, type Entity, type Process, type TaskLine, type TaskNow, type WorkingNow, type WorkspaceTasks } from '@drydock/sdk';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Agents } from './agents.js';
@@ -123,43 +123,74 @@ const firstSentence = (v: unknown) => {
   return t ? (/^[^.!?]+[.!?]/.exec(t)?.[0] ?? t).slice(0, 200) : null;
 };
 
-/** What is being worked on across every project now, for Home: no history. */
+/** The tasks agents are doing in a workspace now, with their checklist and latest update. */
+async function tasksNow(d: ProcessesDeps, w: Entity): Promise<TaskNow[]> {
+  const project = String(w.props.name ?? w.id);
+  const out: TaskNow[] = [];
+  for (const r of (await d.pm.activity(w.id)).working) {
+    const m = /^cards\/(.+)$/.exec(r.scope);
+    const card = m ? d.store.index.get('cards', m[1]) : null;
+    const crit = criteriaOf(card?.props.criteria);
+    const last = d.store.index
+      .query('posts', { scope: r.scope }, 500)
+      .filter((p) => String(p.props.author).startsWith('agent:') && p.props.attention !== 'needs-you' && (p.props.kind === 'line' || p.props.kind === 'text'))
+      .sort((x, y) => String(x.props.at).localeCompare(String(y.props.at)))
+      .at(-1);
+    out.push({
+      workspace: w.id,
+      project,
+      session: r.session,
+      agent: r.agent,
+      title: card ? String(card.props.title) : r.where === 'Chat' ? 'In the chat' : r.where,
+      card: card?.id ?? null,
+      why: card ? firstSentence(card.props.description) : null,
+      doing: r.doing,
+      waiting: r.status === 'waiting',
+      started: r.started,
+      criteria: crit.length ? { done: crit.filter((c) => c.done).length, total: crit.length, next: crit.find((c) => !c.done)?.text ?? null } : null,
+      said: last ? { text: String(last.props.text ?? '').split('\n')[0].slice(0, 240), at: String(last.props.at) } : null,
+    });
+  }
+  // what waits on the user first, then the newest
+  return out.sort((x, y) => Number(y.waiting) - Number(x.waiting) || String(y.started ?? '').localeCompare(String(x.started ?? '')));
+}
+
+/** What is being worked on across every project now, for Home: no history and no queue. */
 export async function workingNow(d: ProcessesDeps, now = Date.now()): Promise<WorkingNow> {
-  const out: WorkingNow = { tasks: [], others: [], next: [] };
+  const out: WorkingNow = { tasks: [], others: [] };
   for (const w of d.store.index.list('workspaces', 500, 0)) {
     if (w.props.status === 'archived') continue;
     const project = String(w.props.name ?? w.id);
-    const a = await d.pm.activity(w.id);
-    for (const r of a.working) {
-      const m = /^cards\/(.+)$/.exec(r.scope);
-      const card = m ? d.store.index.get('cards', m[1]) : null;
-      const crit = criteriaOf(card?.props.criteria);
-      const last = d.store.index
-        .query('posts', { scope: r.scope }, 500)
-        .filter((p) => String(p.props.author).startsWith('agent:') && p.props.attention !== 'needs-you' && (p.props.kind === 'line' || p.props.kind === 'text'))
-        .sort((x, y) => String(x.props.at).localeCompare(String(y.props.at)))
-        .at(-1);
-      out.tasks.push({
-        workspace: w.id,
-        project,
-        session: r.session,
-        agent: r.agent,
-        title: card ? String(card.props.title) : r.where === 'Chat' ? 'In the chat' : r.where,
-        why: card ? firstSentence(card.props.description) : null,
-        doing: r.doing,
-        waiting: r.status === 'waiting',
-        started: r.started,
-        criteria: crit.length ? { done: crit.filter((c) => c.done).length, total: crit.length, next: crit.find((c) => !c.done)?.text ?? null } : null,
-        said: last ? { text: String(last.props.text ?? '').split('\n')[0].slice(0, 240), at: String(last.props.at) } : null,
-      });
-    }
+    out.tasks.push(...(await tasksNow(d, w)));
     // other work: running or waiting, not agents (they are the tasks above) and not what ended or sits ready
     for (const p of await processesOf(d, w.id, now)) if (p.kind !== 'agent' && (p.state === 'running' || p.state === 'waiting')) out.others.push({ ...p, workspace: w.id, project });
-    for (const c of d.store.index.query('cards', { workspace: w.id, lane: 'queued' }, 500).sort((x, y) => Number(x.props.order ?? 0) - Number(y.props.order ?? 0)).slice(0, 2)) {
-      out.next.push({ workspace: w.id, project, card: c.id, title: String(c.props.title), size: typeof c.props.size === 'string' ? c.props.size : null });
-    }
   }
-  // what waits on the user first, then the newest
   out.tasks.sort((x, y) => Number(y.waiting) - Number(x.waiting) || String(y.started ?? '').localeCompare(String(x.started ?? '')));
   return out;
+}
+
+/** A workspace's tasks: now, the queue in order, and what finished, newest first, a page at a time. */
+export async function workspaceTasks(d: ProcessesDeps, wsId: string, o: { next: number; done: number; before?: string }, now = Date.now()): Promise<WorkspaceTasks> {
+  const w = d.store.index.get('workspaces', wsId);
+  if (!w) throw new Error(`there is no workspace ${wsId}`);
+  const cards = d.store.index.query('cards', { workspace: wsId }, 5000);
+  const sets = d.store.index.query('changesets', { workspace: `workspaces/${wsId}` }, 5000);
+  const line = (c: Entity): TaskLine => ({
+    card: c.id,
+    title: String(c.props.title),
+    why: firstSentence(c.props.description),
+    size: typeof c.props.size === 'string' ? c.props.size : null,
+    criteria: criteriaOf(c.props.criteria),
+    finished: c.props.lane === 'done' && typeof c.props.laneSince === 'string' ? c.props.laneSince : null,
+    changes: c.props.lane === 'done' ? sets.filter((s) => s.props.scope === `cards/${c.id}`).sort((x, y) => Number(x.props.version ?? 0) - Number(y.props.version ?? 0)).map((s) => ({ id: s.id, version: typeof s.props.version === 'number' ? s.props.version : null, status: String(s.props.status ?? '') })) : [],
+  });
+  const done = cards.filter((c) => c.props.lane === 'done').sort((x, y) => String(y.props.laneSince ?? '').localeCompare(String(x.props.laneSince ?? '')));
+  const page = o.before ? done.filter((c) => String(c.props.laneSince ?? '') < o.before!) : done;
+  return {
+    now: await tasksNow(d, w),
+    next: cards.filter((c) => c.props.lane === 'queued').sort((x, y) => Number(x.props.order ?? 0) - Number(y.props.order ?? 0)).slice(0, o.next).map(line),
+    done: page.slice(0, o.done).map(line),
+    doneTotal: done.length,
+    doneThisWeek: done.filter((c) => now - Date.parse(String(c.props.laneSince ?? '')) < 7 * DAY).length,
+  };
 }

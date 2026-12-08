@@ -3,7 +3,7 @@
 // commentary from its agent's updates, sliding away when it is done; everything
 // else Drydock does for the workspace ("Also running"); what comes next; and the
 // finished tasks, newest first, a page at a time, each opening on what it changed.
-import type { ActivityRun, Entity, Post, Process } from '@drydock/sdk';
+import type { ActivityRun, Entity, Post, Process, TaskLine, WorkspaceTasks } from '@drydock/sdk';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { api, useQuery } from '../lib/api';
@@ -164,16 +164,21 @@ export function AlsoRunning({ ws }: { ws: string }) {
   );
 }
 
+/** A workspace's queue and finished tasks, from the daemon (workspaces.tasks), as a phone's widget reads them. */
+export function useTasks(ws: string, before?: string) {
+  return useQuery(() => api.call('workspaces.tasks', { id: ws, next: 4, done: 3, ...(before ? { before } : {}) }), [ws, before ?? ''], ['cards', 'changesets', 'sessions']).data as WorkspaceTasks | undefined;
+}
+
 /** The next tasks in the queue, in order. */
-export function UpNext({ cards }: { cards: Entity[] }) {
-  const next = cards.filter((c) => c.props.lane === 'queued').sort((a, b) => Number(a.props.order ?? 0) - Number(b.props.order ?? 0)).slice(0, 4);
+export function UpNext({ ws }: { ws: string }) {
+  const next = useTasks(ws)?.next ?? [];
   if (!next.length) return null;
   return (
     <section className="ol-section" aria-labelledby="ol-next">
       <div className="ol-head"><h2 id="ol-next">Up next</h2></div>
       <ol className="ol-next">
         {next.map((c, i) => (
-          <li key={c.id}><span className="ol-num">{i + 1}</span><span><b>{String(c.props.title)}</b>{c.props.description ? <span className="muted ol-small"> {firstSentence(c.props.description)}</span> : null}</span>{c.props.size ? <span className="pill">{String(c.props.size)}</span> : null}</li>
+          <li key={c.card}><span className="ol-num">{i + 1}</span><span><b>{c.title}</b>{c.why ? <span className="muted ol-small"> {c.why}</span> : null}</span>{c.size ? <span className="pill">{c.size}</span> : null}</li>
         ))}
       </ol>
     </section>
@@ -181,49 +186,46 @@ export function UpNext({ cards }: { cards: Entity[] }) {
 }
 
 /** Finished tasks, newest first, three at a time; one opens on what it changed. */
-export function DoneCarousel({ cards, sets }: { cards: Entity[]; sets: Entity[] }) {
-  const done = cards.filter((c) => c.props.lane === 'done').sort((a, b) => String(b.props.laneSince ?? '').localeCompare(String(a.props.laneSince ?? '')));
-  const [page, setPage] = useState(0);
+export function DoneCarousel({ ws }: { ws: string }) {
+  // the pages walked so far: each starts after the last task of the one before
+  const [starts, setStarts] = useState<(string | undefined)[]>([undefined]);
+  const p = starts.length - 1;
+  const t = useTasks(ws, starts[p]);
   const [picked, setPicked] = useState<string | null>(null);
-  if (!done.length) return null;
+  if (!t || !t.doneTotal) return null;
   const per = 3;
-  const pages = Math.ceil(done.length / per);
-  const p = Math.min(page, pages - 1);
-  const pick = done.find((c) => c.id === picked) ?? null;
-  const changesOf = (c: Entity) => sets.filter((s) => s.props.scope === `cards/${c.id}`);
-  const fresh = (c: Entity) => Date.now() - Date.parse(String(c.props.laneSince ?? '')) < 10 * 60_000;
+  const pages = Math.ceil(t.doneTotal / per);
+  const pick = t.done.find((c) => c.card === picked) ?? null;
+  const fresh = (c: TaskLine) => !!c.finished && Date.now() - Date.parse(c.finished) < 10 * 60_000;
+  const older = t.done.at(-1)?.finished;
   return (
     <section className="ol-section" aria-labelledby="ol-done">
       <div className="ol-head">
         <h2 id="ol-done">Done</h2><span className="muted ol-small">Pick one to see what it changed</span>
         <span style={{ flex: 1 }} />
         <span className="muted ol-small">{p + 1} of {pages}</span>
-        <button className="btn quiet" aria-label="Newer" disabled={p === 0} onClick={() => setPage(p - 1)}><ChevronLeft size={14} aria-hidden /></button>
-        <button className="btn quiet" aria-label="Older" disabled={p >= pages - 1} onClick={() => setPage(p + 1)}><ChevronRight size={14} aria-hidden /></button>
+        <button className="btn quiet" aria-label="Newer" disabled={p === 0} onClick={() => setStarts(starts.slice(0, -1))}><ChevronLeft size={14} aria-hidden /></button>
+        <button className="btn quiet" aria-label="Older" disabled={p >= pages - 1 || !older} onClick={() => older && setStarts([...starts, older])}><ChevronRight size={14} aria-hidden /></button>
       </div>
       <div className="ol-grid">
-        {done.slice(p * per, p * per + per).map((c) => {
-          const cs = changesOf(c);
-          const crit = criteriaOf(c.props.criteria);
-          return (
-            <button key={c.id} className={`card ol-done${picked === c.id ? ' sel' : ''}${fresh(c) ? ' fresh' : ''}`} aria-pressed={picked === c.id} onClick={() => setPicked(picked === c.id ? null : c.id)}>
-              <span className="ol-done-when">✓ {c.props.laneSince ? `${ago(String(c.props.laneSince))} ago` : 'Done'}</span>
-              <b>{String(c.props.title)}</b>
-              {c.props.description ? <span className="muted ol-small">{firstSentence(c.props.description)}</span> : null}
-              {crit.slice(0, 2).map((x, i) => <span key={i} className="muted ol-small">· {x.text}</span>)}
-              {cs.length > 0 && <span className="mono muted ol-small">{cs.length} change{cs.length === 1 ? '' : 's'} added</span>}
-            </button>
-          );
-        })}
+        {t.done.map((c) => (
+          <button key={c.card} className={`card ol-done${picked === c.card ? ' sel' : ''}${fresh(c) ? ' fresh' : ''}`} aria-pressed={picked === c.card} onClick={() => setPicked(picked === c.card ? null : c.card)}>
+            <span className="ol-done-when">✓ {c.finished ? `${ago(c.finished)} ago` : 'Done'}</span>
+            <b>{c.title}</b>
+            {c.why ? <span className="muted ol-small">{c.why}</span> : null}
+            {c.criteria.slice(0, 2).map((x, i) => <span key={i} className="muted ol-small">· {x.text}</span>)}
+            {c.changes.length > 0 && <span className="mono muted ol-small">{c.changes.length} change{c.changes.length === 1 ? '' : 's'} added</span>}
+          </button>
+        ))}
       </div>
       {pick && (
         <div className="card ol-pick">
-          <div className="muted ol-small">{pick.props.laneSince ? `Finished ${ago(String(pick.props.laneSince))} ago` : 'Finished'}</div>
-          <h3 className="ol-title">{String(pick.props.title)}</h3>
-          {pick.props.description ? <p>{String(pick.props.description).replace(/[#*_`>]/g, '')}</p> : null}
-          {criteriaOf(pick.props.criteria).length > 0 && <ul>{criteriaOf(pick.props.criteria).map((x, i) => <li key={i}>{x.text}</li>)}</ul>}
+          <div className="muted ol-small">{pick.finished ? `Finished ${ago(pick.finished)} ago` : 'Finished'}</div>
+          <h3 className="ol-title">{pick.title}</h3>
+          {pick.why ? <p>{pick.why}</p> : null}
+          {pick.criteria.length > 0 && <ul>{pick.criteria.map((x, i) => <li key={i}>{x.text}</li>)}</ul>}
           <div className="row" style={{ gap: 8 }}>
-            {changesOf(pick).map((s) => <a key={s.id} className="btn" href={routeOf(`pr/${s.id}`)}>See the changes{changesOf(pick).length > 1 ? ` (v${String(s.props.version)})` : ''}</a>)}
+            {pick.changes.map((s) => <a key={s.id} className="btn" href={routeOf(`pr/${s.id}`)}>See the changes{pick.changes.length > 1 && s.version !== null ? ` (v${s.version})` : ''}</a>)}
             <button className="btn quiet" onClick={() => setPicked(null)}>Close</button>
           </div>
         </div>

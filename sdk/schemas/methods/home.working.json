@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "What is being worked on across every project now, for Home: the tasks agents are doing (with their checklist and latest update), other work running or waiting on the user, and the next two tasks in each project. No history.",
+  "description": "What is being worked on across every project now, for Home: the tasks agents are doing (with their checklist and latest update), and other work running or waiting on the user. No history and no queue: those are each workspace's (workspaces.tasks).",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -29,6 +29,12 @@
             },
             "title": {
               "type": "string"
+            },
+            "card": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "why": {
               "type": [
@@ -111,6 +117,7 @@
             "session",
             "agent",
             "title",
+            "card",
             "why",
             "doing",
             "waiting",
@@ -225,46 +232,11 @@
           ],
           "additionalProperties": false
         }
-      },
-      "next": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "workspace": {
-              "type": "string"
-            },
-            "project": {
-              "type": "string"
-            },
-            "card": {
-              "type": "string"
-            },
-            "title": {
-              "type": "string"
-            },
-            "size": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "workspace",
-            "project",
-            "card",
-            "title",
-            "size"
-          ],
-          "additionalProperties": false
-        }
       }
     },
     "required": [
       "tasks",
-      "others",
-      "next"
+      "others"
     ],
     "additionalProperties": false
   }

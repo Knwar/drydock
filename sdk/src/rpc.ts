@@ -12,7 +12,7 @@ import { Catalog, Post, Question, QuestionAnswer } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
 import { ChangeItem, ChangeProgress, ChecksSettings } from './changes.js';
 import { BackupInfo } from './library.js';
-import { CodeInfo, CommitDetail, CommitLine, DirEntry, FileContent, FileEntry, FolderChoice, RepoStatus, FolderInfo, PlannedFolder, SetupStatus, FolderSuggestion, ProposedMember, Process, WorkingNow, WorkspaceActivity, WorkspaceState } from './workspaces.js';
+import { CodeInfo, CommitDetail, CommitLine, DirEntry, FileContent, FileEntry, FolderChoice, RepoStatus, FolderInfo, PlannedFolder, SetupStatus, FolderSuggestion, ProposedMember, Process, WorkingNow, WorkspaceActivity, WorkspaceTasks, WorkspaceState } from './workspaces.js';
 import { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile, SecretName } from './providers.js';
 import { Device, HomeItem, HomeSummary, LiveEvent, RemoteHost } from './remote.js';
 
@@ -546,7 +546,8 @@ export const METHODS = {
   ),
   'workspaces.state': m('owner', 'A workspace’s phase, Brief, PM and verticals.', z.object({ id: EntityId }), WorkspaceState),
   'workspaces.activity': m('owner', 'What is going on in a workspace now: the agents at work (and their last step), what waits on you or on an agent (from the core and the workspace.status hook; an agent’s item with no run on it is stalled), and the runs that just ended.', z.object({ id: EntityId }), WorkspaceActivity),
-  'home.working': m('owner', 'What is being worked on across every project now, for Home: the tasks agents are doing (with their checklist and latest update), other work running or waiting on the user, and the next two tasks in each project. No history.', z.object({}), WorkingNow),
+  'home.working': m('owner', 'What is being worked on across every project now, for Home: the tasks agents are doing (with their checklist and latest update), and other work running or waiting on the user. No history and no queue: those are each workspace\'s (workspaces.tasks).', z.object({}), WorkingNow),
+  'workspaces.tasks': m('owner', 'A workspace\'s tasks in one call, for its overview and a phone\'s widget: what agents do now, the next tasks in the queue in order (`next`, at most that many), and finished tasks newest first (`done` of them; `before`, the last `finished` seen, for the page after).', z.object({ id: EntityId, next: z.number().int().min(0).max(50).default(4), done: z.number().int().min(0).max(100).default(12), before: z.string().optional() }), WorkspaceTasks),
   'workspaces.processes': m('owner', 'Everything Drydock is doing for a workspace that is not a task on its board: agents at other work (the PM, reviews), tests running on a change, its Flutter being made ready, a run on a device, requests waiting on the user. Each in plain words, with its technical detail.', z.object({ id: EntityId }), z.array(Process)),
   'workspaces.nudge': m('owner', 'Ask a workspace’s PM to pick up something that stalled: posted in its chat, and the PM runs on it.', z.object({ id: EntityId, text: z.string().min(1).max(600) }), z.object({ session: z.string() })),
   'agents.retry': m('owner', 'Run again, from the start, a run that stopped before it finished (Drydock stopped, or the agent quit): same agent, scope and prompt.', z.object({ session: EntityId }), z.object({ session: z.string() })),

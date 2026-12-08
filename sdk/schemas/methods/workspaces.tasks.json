@@ -1,0 +1,344 @@
+{
+  "access": "owner",
+  "description": "A workspace's tasks in one call, for its overview and a phone's widget: what agents do now, the next tasks in the queue in order (`next`, at most that many), and finished tasks newest first (`done` of them; `before`, the last `finished` seen, for the page after).",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "next": {
+        "default": 4,
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 50
+      },
+      "done": {
+        "default": 12,
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "before": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "now": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "workspace": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            },
+            "agent": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "card": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "why": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "doing": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "waiting": {
+              "type": "boolean"
+            },
+            "started": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "criteria": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "done": {
+                      "type": "number"
+                    },
+                    "total": {
+                      "type": "number"
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "done",
+                    "total",
+                    "next"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "said": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "at"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "workspace",
+            "project",
+            "session",
+            "agent",
+            "title",
+            "card",
+            "why",
+            "doing",
+            "waiting",
+            "started",
+            "criteria",
+            "said"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "next": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "card": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "why": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "criteria": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "done": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "text",
+                  "done"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "finished": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "version",
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "card",
+            "title",
+            "why",
+            "size",
+            "criteria",
+            "finished",
+            "changes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "done": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "card": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "why": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "size": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "criteria": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "done": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "text",
+                  "done"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "finished": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "changes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "version",
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "card",
+            "title",
+            "why",
+            "size",
+            "criteria",
+            "finished",
+            "changes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "doneTotal": {
+        "type": "number"
+      },
+      "doneThisWeek": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "now",
+      "next",
+      "done",
+      "doneTotal",
+      "doneThisWeek"
+    ],
+    "additionalProperties": false
+  }
+}

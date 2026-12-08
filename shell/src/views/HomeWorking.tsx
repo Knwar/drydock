@@ -1,6 +1,6 @@
 // Home's view of every project at once (docs/plain-language-plan.md, R2 on Home):
-// what agents are doing now, other work running or waiting on you, and a peek at
-// what comes next in each project. No history: that stays in each project.
+// what agents are doing now, and other work running or waiting on you. What comes
+// next and what finished stay in each project (workspaces.tasks).
 import type { WorkingNow } from '@drydock/sdk';
 import { api, useQuery } from '../lib/api';
 import { href } from '../lib/router';
@@ -12,7 +12,6 @@ export function HomeWorking() {
   const w = useQuery(() => api.call('home.working', {}), [tick], ['sessions', 'posts', 'cards', 'changesets', 'workspaces']).data as WorkingNow | undefined;
   if (!w) return null;
   const quiet = !w.tasks.length && !w.others.length;
-  const projects = [...new Set(w.next.map((n) => n.workspace))];
   return (
     <div className="hw">
       <section className="ol-section" aria-labelledby="hw-now">
@@ -58,24 +57,6 @@ export function HomeWorking() {
         )}
       </section>
 
-      {projects.length > 0 && (
-        <section className="ol-section" aria-labelledby="hw-next">
-          <div className="ol-head"><h2 id="hw-next">Up next</h2><span className="muted ol-small">the next tasks in each project</span></div>
-          <div className="hw-next">
-            {projects.map((id) => {
-              const list = w.next.filter((n) => n.workspace === id);
-              return (
-                <div key={id} className="hw-next-col">
-                  <a className="muted ol-small" href={href('workspaces', id)}>{list[0].project}</a>
-                  {list.map((n, i) => (
-                    <div key={n.card} className="hw-next-item"><span className="ol-num">{i + 1}</span><span>{n.title}</span>{n.size && <span className="pill">{n.size}</span>}</div>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
     </div>
   );
 }
