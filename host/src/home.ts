@@ -108,10 +108,14 @@ export class Home {
     if (scope.startsWith('workspaces/')) return scope;
     if (scope === 'home') return null;
     try {
-      return this.d.scopes().chain(scope).find((s) => s.startsWith('workspaces/')) ?? null;
-    } catch {
-      return null;
-    }
+      const found = this.d.scopes().chain(scope).find((s) => s.startsWith('workspaces/'));
+      if (found) return found;
+    } catch {}
+    // a record of a package turned off is no scope: its own workspace field still says where it belongs
+    const i = scope.indexOf('/');
+    const v = i > 0 ? this.d.store.index.get(scope.slice(0, i), scope.slice(i + 1))?.props.workspace : null;
+    const id = typeof v === 'string' ? v.replace(/^workspaces\//, '') : null;
+    return id && this.d.store.index.get('workspaces', id) ? `workspaces/${id}` : null;
   }
 
   /** An agent proposed a memory: a learning card in its project's chat (Home when it is in none), which follows the proposal. */

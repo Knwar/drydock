@@ -159,7 +159,6 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const automated = () => automatedRefusal(providers.policy(clis.list().clis));
   const home: Home = new Home({ store, agents, profiles, packages, automated, log, scopes: () => scopes });
   const scopes: Scopes = new Scopes({ store, packages, agents, home: () => home, automated, env, log, changes: () => changes, context: (ws, profile) => pm.context(ws, profile) });
-  profiles.backfillProjects();
   const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log });
   const skills = new Skills({
     store,
@@ -234,6 +233,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), flutter, devices, live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
 
   packages.load();
+  // after packages: a task's or spec's project is known only from its package's scopes
+  profiles.backfillProjects();
   const caughtUp = store.reconcileAll();
   store.onChange(kick);
   watcher = new Watcher(store, 75, (e) => log('watcher error', { error: String(e) }));

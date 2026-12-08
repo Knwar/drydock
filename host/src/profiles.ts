@@ -102,12 +102,22 @@ export class Profiles {
   }
 
   private note = (p: Entity, name: 'SOUL' | 'Memory' | 'Learnings') => `${p.props.notes}/${name}`;
+  /** The project a scope is in: by the scopes packages declare, else (a package turned off) the record's own workspace field. */
+  private projectOf(scope: string): string | null {
+    const ws = this.d.workspaceOf(scope);
+    if (ws) return ws;
+    const i = scope.indexOf('/');
+    const v = i > 0 ? this.d.store.index.get(scope.slice(0, i), scope.slice(i + 1))?.props.workspace : null;
+    const id = typeof v === 'string' ? v.replace(/^workspaces\//, '') : null;
+    return id && this.d.store.index.get('workspaces', id) ? id : null;
+  }
+
   /** Proposals waiting from before `project` was kept: given the project their session worked in. Called once scopes exist. */
   backfillProjects(): void {
     for (const pr of this.d.store.index.query('agent_proposals', { status: 'proposed' }, 1000)) {
       if (pr.props.project || typeof pr.props.session !== 'string') continue;
       const scope = this.d.store.index.get('sessions', pr.props.session)?.props.scope;
-      const project = typeof scope === 'string' ? this.d.workspaceOf(scope) : null;
+      const project = typeof scope === 'string' ? this.projectOf(scope) : null;
       if (project) this.d.store.write('agent_proposals', pr.id, { ...pr.props, project }, null, { kind: 'daemon' });
     }
   }
@@ -287,7 +297,7 @@ export class Profiles {
     const session = principalId.slice('session:'.length);
     // a fact kept on a workspace is about it (a PM has only its own workspace, so its memory stays in one place)
     // the project it was working in, whatever it proposes: where the user is asked about it (Home only for none)
-    const project = this.d.workspaceOf(String(this.d.store.index.get('sessions', session)?.props.scope ?? 'home'));
+    const project = this.projectOf(String(this.d.store.index.get('sessions', session)?.props.scope ?? 'home'));
     const ws = kind === 'memory' && !p.props.pm ? project : null;
     this.d.store.write('agent_proposals', id, { profile: p.id, kind, text: clean, ...(why ? { why } : {}), session, ...(ws ? { workspace: ws } : {}), ...(project ? { project } : {}), status: 'proposed', risk, findings: findings.map((f) => f.message) }, null, { kind: 'daemon' });
     if (p.props.approval === 'auto' && (risk === 'none' || risk === 'low')) {
