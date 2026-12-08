@@ -38,7 +38,13 @@ export class ModelGate {
 
   async start(): Promise<void> {
     if (this.server) return;
-    const server = createServer((req, res) => this.pass(req, res));
+    const server = createServer((req, res) => {
+      // a client or Anthropic hanging up must not take Drydock down with it
+      req.on('error', () => res.destroy());
+      res.on('error', () => req.destroy());
+      this.pass(req, res);
+    });
+    server.on('clientError', (_e, sock) => sock.destroy());
     await new Promise<void>((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done));
     this.port = (server.address() as { port: number }).port;
     this.server = server;

@@ -34,6 +34,8 @@ export class Egress {
   async start(): Promise<void> {
     if (this.server) return;
     const server = createServer((req, res) => {
+      req.on('error', () => res.destroy());
+      res.on('error', () => req.destroy());
       // plain http: the address is whole in the request line
       let url: URL;
       try {
@@ -50,10 +52,12 @@ export class Egress {
         res.writeHead(r.statusCode ?? 502, r.headers);
         r.pipe(res);
       });
-      up.on('error', () => res.writeHead(502).end());
+      up.on('error', () => (res.headersSent ? res.destroy() : res.writeHead(502).end()));
       req.pipe(up);
     });
     server.on('connect', (req: IncomingMessage, sock: Socket, head: Buffer) => {
+      // a client that hangs up (a refused one often does) must not take Drydock down with it
+      sock.on('error', () => sock.destroy());
       const [host, port] = splitHost(req.url ?? '');
       const why = this.refuse(req, host);
       if (why) return void sock.end(`HTTP/1.1 ${why.status} ${why.text}\r\n${Object.entries(why.headers).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`);
@@ -66,6 +70,8 @@ export class Egress {
       up.on('error', () => sock.destroy());
       sock.on('error', () => up.destroy());
     });
+    // a malformed request or a reset before one was read: drop that connection, nothing more
+    server.on('clientError', (_e, sock) => sock.destroy());
     await new Promise<void>((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done));
     this.port = (server.address() as { port: number }).port;
     this.server = server;
