@@ -11,7 +11,7 @@ import { screenshotTextProblems, type CopyCheck } from './ported/limits.js';
 import { plainness } from './ported/story.js';
 import { shotTarget, validateShot, type ShotTarget } from './ported/sizes.js';
 import { STORY_DESIGNS, storyFrameHtml, type StoryDesign } from './ported/story-designs.js';
-import { parseFrames, type ReleaseProps } from './release.js';
+import { INTRO_ID, parseFrames, parseIntro, type ReleaseProps } from './release.js';
 
 const FONTS = join(import.meta.dirname, '..', 'fonts');
 export const CHROME_MAC = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -172,9 +172,45 @@ export async function screenshotJobs(host: RenderHost, ws: string, r: ReleasePro
   }
   const icon = iconPng ? dataUrl(iconPng) : undefined;
   const jobs: Job[] = [];
+  const intro = parseIntro(r.intro);
+  const first = intro?.on ? 1 : 0;
   for (const tid of r.targets) {
     const t = shotTarget(tid);
     if (!t) continue;
+    if (intro?.on) {
+      const rel = `renders/${tid}/${INTRO_ID}.png`;
+      const shot0 = shots.get(frames[0].file!)!;
+      jobs.push({
+        rel,
+        label: `${t.label}: intro`,
+        run: async () => {
+          const play = t.store === 'play';
+          const html = storyFrameHtml({
+            design: (r.design || 'edit') as StoryDesign,
+            width: t.width,
+            height: t.height,
+            store: play ? 'play' : 'apple',
+            tablet: /ipad|tablet/.test(tid),
+            kind: 'intro',
+            index: 0,
+            storyIndex: 0,
+            storyCount: frames.length,
+            headline: intro.headline,
+            screenshot: shot0.url,
+            aspect: shot0.aspect,
+            callout: null,
+            appName: r.appName || '',
+            icon,
+            brand: r.brand,
+            fontCss: css,
+            intro: { tags: intro.tags, screens: frames.slice(0, 3).map((f) => shots.get(f.file!)!.url) },
+          });
+          const { png, textShare } = await shoot(host, ws, play ? measured(html) : html, rel, t.width, t.height);
+          const words = screenshotTextProblems(`${intro.headline} ${intro.tags.join(' ')}`.replace(/\*/g, ''), play ? 'play' : 'apple');
+          return { problems: [...validateShot(png, t), ...words.problems], warnings: [...words.warnings, ...(play ? textShareWarning(textShare) : [])] };
+        },
+      });
+    }
     frames.forEach((f, i) => {
       const shot = shots.get(f.file!)!;
       const rel = `renders/${tid}/${f.id}.png`;
@@ -190,7 +226,7 @@ export async function screenshotJobs(host: RenderHost, ws: string, r: ReleasePro
             store: t.store === 'play' ? 'play' : 'apple',
             tablet: /ipad|tablet/.test(tid),
             kind: 'story',
-            index: i,
+            index: i + first,
             storyIndex: i,
             storyCount: frames.length,
             headline: f.headline,
@@ -198,7 +234,7 @@ export async function screenshotJobs(host: RenderHost, ws: string, r: ReleasePro
             note: f.note,
             screenshot: shot.url,
             aspect: shot.aspect,
-            callout: null,
+            callout: f.callout ?? null,
             appName: r.appName || '',
             icon,
             brand: r.brand,

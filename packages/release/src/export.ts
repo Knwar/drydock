@@ -3,7 +3,7 @@
 // Nothing is sent anywhere. Layouts read in fastlane's source on 8 Dec 2026 (deliver's upload_metadata.rb,
 // supply.rb).
 import { DEMO, type CopyKind } from './ported/limits.js';
-import { isFirst, parseFrames, type ReleaseProps } from './release.js';
+import { isFirst, shotIds, type ReleaseProps } from './release.js';
 import type { KitReviewer } from './kit.js';
 import type { RenderHost } from './render.js';
 
@@ -34,7 +34,7 @@ export async function buildFastlane(host: Host, ws: string, r: ReleaseProps, wor
     if (out.code === 0) written.push(dst);
     return out.code === 0;
   };
-  const frames = parseFrames(r.frames);
+  const ids = shotIds(r);
   const account = !!r.signIn && r.signIn !== 'none';
 
   if (r.platforms.includes('ios')) {
@@ -60,7 +60,7 @@ export async function buildFastlane(host: Host, ws: string, r: ReleaseProps, wor
       }
     }
     // deliver tells the display from the pixel size; the name only orders them
-    for (const t of r.targets.filter((x) => x.startsWith('apple-'))) for (const [i, f] of frames.entries()) await copy(`renders/${t}/${f.id}.png`, `screenshots/${LOCALE}/${String(i + 1).padStart(2, '0')}_${t}_${f.id}.png`);
+    for (const t of r.targets.filter((x) => x.startsWith('apple-'))) for (const [i, id] of ids.entries()) await copy(`renders/${t}/${id}.png`, `screenshots/${LOCALE}/${String(i + 1).padStart(2, '0')}_${t}_${id}.png`);
     for (const f of forms) {
       if (f.path === 'App Store/app_rating_config.json') await text('app_rating_config.json', f.text, 'age rating');
       if (f.path === 'App Store/app_privacy_details.json') await text('app_privacy_details.json', f.text, 'privacy answers');
@@ -72,7 +72,7 @@ export async function buildFastlane(host: Host, ws: string, r: ReleaseProps, wor
     if (words['play-notes']) await text(`${m}/changelogs/default.txt`, words['play-notes'], 'release notes');
     if (!(await copy('images/play-icon.png', `${m}/images/icon.png`))) missing.push('Play icon');
     if (!(await copy('images/play-feature.png', `${m}/images/featureGraphic.png`))) missing.push('feature graphic');
-    for (const t of r.targets.filter((x) => PLAY_SHOTS[x])) for (const [i, f] of frames.entries()) await copy(`renders/${t}/${f.id}.png`, `${m}/images/${PLAY_SHOTS[t]}/${String(i + 1).padStart(2, '0')}_${LOCALE}.png`);
+    for (const t of r.targets.filter((x) => PLAY_SHOTS[x])) for (const [i, id] of ids.entries()) await copy(`renders/${t}/${id}.png`, `${m}/images/${PLAY_SHOTS[t]}/${String(i + 1).padStart(2, '0')}_${LOCALE}.png`);
   }
   const readme = [
     `fastlane metadata for ${r.appName || 'the app'} ${r.version}, from Release's approved content.`,

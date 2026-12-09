@@ -6,7 +6,7 @@
 // entity.save.after handler does the work (as Visual brief does), saying how far it got on the record.
 import { kindDef, checkCopy, PASSWORD, PASSWORD_MESSAGE, RULES_CHECKED, type CopyKind } from './ported/limits.js';
 import { checkStory, type Frame } from './ported/story.js';
-import { STORY_DESIGNS } from './ported/story-designs.js';
+import { STORY_DESIGNS, USES_CALLOUT } from './ported/story-designs.js';
 import { SHOT_TARGETS } from './ported/sizes.js';
 import { imageInfo } from './ported/png.js';
 import { COPY, DESIGNS, RELEASES, REVIEWER, SCREENSHOT_TARGETS, SETTINGS, copyContext, gatedOf, isStore, type ReviewerState, defaultTargets, storyWarnings, imageTargets, isCopyKind, isFirst, kindInfo, missingDetails, newRelease, nextStep, parseChecks, parseFrames, steps, wordKinds, type Platform, type ReleaseProps, type StoryFrame } from './release.js';
@@ -15,6 +15,8 @@ import { writeStoryline } from './storyline.js';
 import { blankWarning, chromePath, iconProblems, imageJobs, PLAIN_WARN, plainOf, RenderError, screenshotJobs, type Job } from './render.js';
 import { buildKit, kitFields } from './kit.js';
 import { buildFastlane } from './export.js';
+import { calloutOf, parseIntro, shotIds, type Intro } from './release.js';
+import { HEADLINE_MAX, INTRO_TAG_MAX, headlineMarks } from './ported/story.js';
 import { attachShots, captureBrief, captureTargets, captureView, fitWarnings } from './capture.js';
 import { parseShotName } from './ported/story.js';
 import { crossChecks, FORMS, formsFacts, formsFiles, formsOf, INVENTORY, inventoryApprove, inventoryOf, inventorySet, inventoryTool, inventoryView, isApproved, ratingSet, ratingTool, scan, writeRating, type Inventory } from './formstep.js';
@@ -177,7 +179,7 @@ async function state(ctx: any, ws: string) {
   return {
     workspace: ws,
     name: w?.props.name ?? ws,
-    release: { ...r, frames, checks: undefined, warnings: undefined },
+    release: { ...r, frames, intro: parseIntro(r.intro), checks: undefined, warnings: undefined },
     hash: rec.hash,
     steps: list,
     next: nextStep(list, facts),
@@ -201,7 +203,7 @@ async function state(ctx: any, ws: string) {
     storyProblems: story.problems,
     storyWarnings: story.warnings,
     rulesChecked: RULES_CHECKED,
-    designs: STORY_DESIGNS.map((d) => ({ id: d.id, name: d.name, blurb: d.blurb })),
+    designs: STORY_DESIGNS.map((d) => ({ id: d.id, name: d.name, blurb: d.blurb, callout: USES_CALLOUT.includes(d.id) })),
     targets: SCREENSHOT_TARGETS.map((t) => ({ id: t.id, store: t.store, label: t.label, width: t.width, height: t.height, required: Boolean(t.required), note: t.note ?? null })),
     imageTargets: imageTargets(r).map((id) => {
       const t = SHOT_TARGETS.find((x) => x.id === id)!;
@@ -323,7 +325,7 @@ async function render(ctx: any, ws: string) {
     const jobs: Job[] = [];
     if (what !== 'images') {
       // a size no longer picked, or a frame no longer in the storyline: its old images go
-      const keep = new Set(r.targets.flatMap((t) => parseFrames(r.frames).map((f) => `renders/${t}/${f.id}.png`)));
+      const keep = new Set(r.targets.flatMap((t) => shotIds(r).map((id) => `renders/${t}/${id}.png`)));
       for (const f of await files(ctx, ws, 'renders')) if (!keep.has(f.path)) await ctx.host.own.remove(ws, f.path);
       for (const k of Object.keys(checks)) if (k.startsWith('renders/')) delete checks[k];
       for (const k of Object.keys(warnings)) if (k.startsWith('renders/')) delete warnings[k];
@@ -511,7 +513,9 @@ export default {
     /** Change the storyline's frames (headlines, the screen each shows, their order). */
     async frames(args: any, ctx: any) {
       const ws = workspaceOf(args, ctx);
-      const list: StoryFrame[] = Array.isArray(args?.frames) ? args.frames : fail('frames: the whole list');
+      const cur = await releaseOrFail(ctx, ws);
+      if (!Array.isArray(args?.frames) && !args?.intro) fail('frames: the whole list (or intro)');
+      const list: StoryFrame[] = Array.isArray(args?.frames) ? args.frames : parseFrames(cur.props.frames);
       const shots = new Set((await files(ctx, ws, 'screens')).map((f) => f.path));
       const frames = list.slice(0, 10).map((f, i) => ({
         id: typeof f.id === 'string' && /^\d{2}-[a-z0-9-]+$/.test(f.id) ? f.id : `${String(i + 1).padStart(2, '0')}-frame`,
@@ -523,8 +527,22 @@ export default {
         note: f.note ? String(f.note).slice(0, 60) : undefined,
         allow: f.allow ? String(f.allow).slice(0, 200) : undefined,
         file: f.file && shots.has(f.file) ? f.file : undefined,
+        callout: calloutOf(f.callout) ?? undefined,
       }));
-      const saved = await patch(ctx, ws, { frames: JSON.stringify(frames), storyStatus: 'ready' });
+      let intro: Intro | null = parseIntro(cur.props.intro);
+      if (args?.intro && typeof args.intro === 'object') {
+        const headline = typeof args.intro.headline === 'string' ? args.intro.headline.trim() : intro?.headline ?? '';
+        const tags: string[] = Array.isArray(args.intro.tags) ? args.intro.tags.map((t: unknown) => String(t).trim()).filter(Boolean) : intro?.tags ?? [];
+        const on = typeof args.intro.on === 'boolean' ? args.intro.on : intro?.on ?? true;
+        if (on && !headline) fail('intro: a headline, the app’s promise in one line');
+        if (headlineMarks(headline).length > HEADLINE_MAX) fail(`intro: the headline is over ${HEADLINE_MAX} characters`);
+        if (tags.length > 3) fail('intro: up to three tags');
+        const long = tags.find((t) => t.length > INTRO_TAG_MAX);
+        if (long) fail(`intro: “${long}” is over ${INTRO_TAG_MAX} characters`);
+        if (on && frames.length >= 10) fail('intro: the App Store takes up to 10 screenshots and the storyline has 10 already: drop a frame first');
+        intro = { on, headline, tags };
+      }
+      const saved = await patch(ctx, ws, { frames: JSON.stringify(frames), storyStatus: 'ready', ...(intro ? { intro: JSON.stringify(intro) } : {}) });
       return { frames, problems: checkStory(frames as unknown as Frame[]), warnings: storyWarnings(saved.props as ReleaseProps, frames) };
     },
 

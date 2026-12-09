@@ -118,6 +118,73 @@ function captureCard() {
       } }, c.status === 'none' ? 'Ask an agent to capture them' : 'Ask again'))));
 }
 
+/** A frame's callout: what it points at, and the editor to draw it (on the designs that show one). */
+function calloutLine(f, i, setFrame) {
+  const shows = s.designs.find((d) => d.id === s.release.design)?.callout;
+  const shot = f.file && s.screens.find((x) => x.path === f.file);
+  if (!shot) return null;
+  const c = f.callout;
+  return el('div', { class: 'row small', style: 'gap:8px' },
+    el('button', { class: 'btn small', disabled: busy, onclick: () => pointAt(shot, c, (box) => setFrame(i, 'callout', box)) }, c ? 'Change what it points at' : 'Point at something'),
+    c ? el('button', { class: 'btn small', disabled: busy, onclick: () => setFrame(i, 'callout', undefined) }, 'Remove') : null,
+    c && !shows ? el('span', { class: 'muted' }, 'This design doesn’t enlarge a part of the screen: Edit, Mesh and Note do.') : null);
+}
+
+/** Draw a box on the screen: what the design enlarges beside it. */
+function pointAt(shot, current, save) {
+  let box = current ? { ...current } : null;
+  const mark = el('div', { class: 'mark', style: 'position:absolute;border:3px solid var(--accent, #3b82f6);background:rgba(59,130,246,.15);pointer-events:none;display:none' });
+  const img = thumb(ws, shot, 'point-img');
+  img.style.cssText = 'display:block;max-height:70vh;max-width:100%;user-select:none;-webkit-user-drag:none';
+  img.draggable = false;
+  const stage = el('div', { style: 'position:relative;display:inline-block;cursor:crosshair;touch-action:none' }, img, mark);
+  const area = el('span', { class: 'small muted' });
+  const draw = () => {
+    if (!box) return void (mark.style.display = 'none', (area.textContent = 'Drag over the part to enlarge.'));
+    Object.assign(mark.style, { display: 'block', left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` });
+    const a = box.w * box.h;
+    area.textContent = `${Math.round(a * 100)}% of the screen${a < 0.03 ? ': too small to read once enlarged' : a > 0.6 ? ': so large that enlarging it shows little more' : ''}`;
+  };
+  let start = null;
+  const at = (e) => {
+    const r = img.getBoundingClientRect();
+    return { x: Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), y: Math.min(Math.max((e.clientY - r.top) / r.height, 0), 1) };
+  };
+  stage.addEventListener('pointerdown', (e) => { start = at(e); stage.setPointerCapture(e.pointerId); });
+  stage.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const p = at(e);
+    box = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+    draw();
+  });
+  stage.addEventListener('pointerup', () => { start = null; if (box && (box.w < 0.01 || box.h < 0.01)) box = null; draw(); });
+  const close = () => dlg.remove();
+  const dlg = el('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Point at something', style: 'position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50', onkeydown: (e) => e.key === 'Escape' && close() },
+    el('div', { class: 'card', style: 'max-width:min(720px,92vw);padding:16px;display:flex;flex-direction:column;gap:10px' },
+      el('h3', {}, 'Point at something'),
+      el('p', { class: 'small muted', style: 'margin:0' }, 'Drag a box over the part of the screen the frame is about. The design shows it enlarged beside the screen.'),
+      el('div', { style: 'text-align:center' }, stage),
+      area,
+      el('div', { class: 'row' }, el('span', { class: 'spacer' }), el('button', { class: 'btn', onclick: close }, 'Cancel'), el('button', { class: 'btn primary', onclick: () => { if (box) save(box); close(); } }, 'Save'))));
+  document.body.append(dlg);
+  draw();
+  dlg.querySelector('button.primary').focus();
+}
+
+/** The optional first image: the app's promise and up to three tags. */
+function introCard() {
+  const r = s.release;
+  if (!r.frames.length) return null;
+  const i = r.intro ?? { on: false, headline: '', tags: [] };
+  const headline = el('input', { value: i.headline, maxlength: 60, placeholder: 'The app’s promise, in one line', 'aria-label': 'Intro headline' });
+  const tags = el('input', { value: i.tags.join(', '), placeholder: 'Up to three short tags, with commas: Offline, No ads', 'aria-label': 'Intro tags' });
+  const save = (on) => act(() => tool('frames', { workspace: ws, intro: { on, headline: headline.value.trim(), tags: tags.value.split(',').map((t) => t.trim()).filter(Boolean) } }), on ? 'The intro is the first image now: render to see it.' : 'The intro is off.');
+  return el('div', { class: 'card', style: 'margin-top:12px' },
+    el('div', { class: 'head' }, el('h3', {}, 'Intro image'), el('span', { class: 'small muted' }, i.on ? 'On: the first image of the set, before the storyline.' : 'Off. An optional first image: the app’s icon, its promise and a few tags over three of its screens.')),
+    el('div', { class: 'body', style: 'display:flex;flex-direction:column;gap:8px' }, headline, tags,
+      el('div', { class: 'row' }, el('button', { class: 'btn primary', disabled: busy, onclick: () => save(true) }, i.on ? 'Save' : 'Add the intro'), i.on ? el('button', { class: 'btn', disabled: busy, onclick: () => save(false) }, 'Turn it off') : null)));
+}
+
 async function act(fn, ok) {
   busy = true;
   render();
@@ -426,9 +493,11 @@ const views = {
             el('input', { value: f.headline, 'aria-label': `Headline of ${f.id}`, maxlength: 60, onchange: (e) => setFrame(i, 'headline', e.target.value) }),
             el('input', { value: f.sub ?? '', placeholder: 'Sub-line (optional)', 'aria-label': `Sub-line of ${f.id}`, onchange: (e) => setFrame(i, 'sub', e.target.value) }),
             el('div', { class: 'small muted' }, f.screen),
+            calloutLine(f, i, setFrame),
             el('select', { 'aria-label': `Screen of ${f.id}`, onchange: (e) => setFrame(i, 'file', e.target.value) }, el('option', { value: '' }, files.length ? 'Pick the screen it shows…' : 'Add the app’s screens first'), files.map((p) => { const o = el('option', { value: p }, p.replace(/^screens\//, '')); o.selected = p === f.file; return o; }))))))
           : el('div', { class: 'body muted' }, story ? 'Writing…' : 'No storyline yet.'),
         s.storyProblems.length || s.storyWarnings.length ? el('div', { class: 'body checks' }, s.storyProblems.map((p) => el('div', { class: 'p' }, p)), s.storyWarnings.map((p) => el('div', { class: 'w' }, p))) : null),
+      introCard(),
       el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Design'), textHeavy() ? el('span', { class: 'small', style: 'color:var(--a-fg)' }, textHeavy()) : null), el('div', { class: 'body' }, picker)),
       el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Sizes')), sizes),
       r.targets.map((t) => {

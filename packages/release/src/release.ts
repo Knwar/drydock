@@ -124,6 +124,8 @@ export interface ReleaseProps {
   captureStatus?: 'none' | 'asked' | 'arrived' | 'failed';
   captureAskedAt?: string;
   captureNote?: string;
+  /** the intro image (JSON: on, headline, tags) */
+  intro?: string;
 }
 
 /** A new workspace's release: its name from the workspace, the store sizes its platforms need. */
@@ -209,7 +211,15 @@ export const PLAY_RECOMMENDED_SHOTS = 4;
 
 /** What to look at in a storyline (it can still render). */
 export function storyWarnings(r: ReleaseProps, frames: unknown[]): string[] {
-  return r.platforms.includes('android') && frames.length && frames.length < PLAY_RECOMMENDED_SHOTS ? [`Google Play needs at least 4 screenshots to show an app in its recommendations; this storyline has ${frames.length}`] : [];
+  const out = r.platforms.includes('android') && frames.length && frames.length < PLAY_RECOMMENDED_SHOTS ? [`Google Play needs at least 4 screenshots to show an app in its recommendations; this storyline has ${frames.length}`] : [];
+  for (const f of frames as StoryFrame[]) {
+    const c = f?.callout;
+    if (!c) continue;
+    const area = c.w * c.h;
+    if (area < 0.03) out.push(`Frame ${f.id}: the part pointed at is under 3% of the screen, too small to read once enlarged`);
+    else if (area > 0.6) out.push(`Frame ${f.id}: the part pointed at is over 60% of the screen, so enlarging it shows little more`);
+  }
+  return out;
 }
 
 /** The six steps, each with whether it is ready and a line on where it stands. */
@@ -223,8 +233,9 @@ export function steps(f: Facts): Step[] {
   const writing = f.copy.filter((c) => c.status === 'queued' || c.status === 'writing').length;
   const frames = parseFrames(r.frames);
   const busy = r.renderStatus === 'queued' || r.renderStatus === 'rendering';
-  const shotsWanted = frames.length * r.targets.length;
-  const shotsMade = frames.length ? r.targets.reduce((n, t) => n + frames.filter((fr) => f.renders.includes(`renders/${t}/${fr.id}.png`)).length, 0) : 0;
+  const ids = shotIds(r);
+  const shotsWanted = ids.length * r.targets.length;
+  const shotsMade = ids.length ? r.targets.reduce((n, t) => n + ids.filter((id) => f.renders.includes(`renders/${t}/${id}.png`)).length, 0) : 0;
   const shotProblems = Object.entries(f.checks).filter(([p, x]) => p.startsWith('renders/') && x.length).length;
   const imgs = imageTargets(r);
   const imgsMade = imgs.filter((t) => f.images.includes(`images/${t}.png`)).length;
@@ -336,6 +347,41 @@ export interface StoryFrame {
   allow?: string;
   /** the screen file (screens/…) the frame shows */
   file?: string;
+  /** the part of the screen the design zooms in on, as fractions of the screen (designs in USES_CALLOUT) */
+  callout?: Callout;
+}
+
+export interface Callout { x: number; y: number; w: number; h: number }
+
+/** A callout as given, clamped to the screen; null when it isn't one. */
+export function calloutOf(v: unknown): Callout | null {
+  const c = v as Partial<Callout> | null;
+  if (!c || ![c.x, c.y, c.w, c.h].every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+  const x = Math.min(Math.max(c.x!, 0), 1), y = Math.min(Math.max(c.y!, 0), 1);
+  const w = Math.min(Math.max(c.w!, 0), 1 - x), h = Math.min(Math.max(c.h!, 0), 1 - y);
+  const r = (n: number) => Math.round(n * 10000) / 10000;
+  return w > 0 && h > 0 ? { x: r(x), y: r(y), w: r(w), h: r(h) } : null;
+}
+
+/** The optional opening image: the app's promise in one line and up to three short tags; off by default. */
+export interface Intro { on: boolean; headline: string; tags: string[] }
+export const INTRO_ID = '00-intro';
+
+export function parseIntro(json: string | undefined): Intro | null {
+  if (!json) return null;
+  try {
+    const v = JSON.parse(json);
+    return v && typeof v.headline === 'string' ? { on: v.on === true, headline: v.headline, tags: Array.isArray(v.tags) ? v.tags.map(String) : [] } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The images of the screenshot set, in order: the intro first when it is on, then the storyline's frames. */
+export function shotIds(r: ReleaseProps): string[] {
+  const frames = parseFrames(r.frames);
+  if (!frames.length) return [];
+  return [...(parseIntro(r.intro)?.on ? [INTRO_ID] : []), ...frames.map((f) => f.id)];
 }
 
 export function parseFrames(json: string | undefined): StoryFrame[] {

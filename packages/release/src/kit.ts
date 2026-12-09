@@ -3,7 +3,7 @@
 // personal's kit.ts (the Store kit), without the live-listing comparison or tracked links.
 import { checkCopy, DEMO, kindDef, RULES_CHECKED, type CopyKind } from './ported/limits.js';
 import { SHOT_TARGETS } from './ported/sizes.js';
-import { copyContext, gatedOf, needsAppAccess, parseFrames, isFirst, type ReleaseProps } from './release.js';
+import { copyContext, gatedOf, needsAppAccess, isFirst, shotIds, type ReleaseProps } from './release.js';
 import type { RenderHost } from './render.js';
 
 export interface KitField {
@@ -140,7 +140,6 @@ export async function buildKit(host: RenderHost & { own: { list(ws: string, pref
   const readme: string[] = [`${r.appName || 'App'} ${r.version}: the release kit`, '', 'Drydock never sends anything to the stores. Paste each field into the store’s console, and upload the images from the folders here.', `Store rules last checked ${dayOf(RULES_CHECKED)}.`, ''];
   const cc = copyContext(r);
   const files = new Set((await host.own.list(ws, '')).map((f) => f.path));
-  const frames = parseFrames(r.frames);
   let images = 0;
   for (const s of stores) {
     readme.push(`== ${s.title}${s.console ? ` (${s.console})` : ''} ==`, '');
@@ -157,7 +156,7 @@ export async function buildKit(host: RenderHost & { own: { list(ws: string, pref
     for (const t of s.targets) {
       const target = SHOT_TARGETS.find((x) => x.id === t);
       if (!target) continue;
-      const shots = t.startsWith('apple-iphone') || t.startsWith('apple-ipad') || ['play-phone', 'play-tablet-7', 'play-tablet-10'].includes(t) ? frames.map((f, i) => [`renders/${t}/${f.id}.png`, `${String(i + 1).padStart(2, '0')}.png`]) : [[`images/${t}.png`, `${fileName(target.label)}.png`]];
+      const shots = t.startsWith('apple-iphone') || t.startsWith('apple-ipad') || ['play-phone', 'play-tablet-7', 'play-tablet-10'].includes(t) ? shotIds(r).map((id, i) => [`renders/${t}/${id}.png`, `${String(i + 1).padStart(2, '0')}.png`]) : [[`images/${t}.png`, `${fileName(target.label)}.png`]];
       const have = shots.filter(([src]) => files.has(src));
       if (!have.length) continue;
       const to = `${dir.relative}/kit/${name}/${s.title}/${fileName(target.label)} ${target.width}x${target.height}`;

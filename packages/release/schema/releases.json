@@ -1,7 +1,7 @@
 {
   "name": "releases",
   "title": "Releases",
-  "version": 2,
+  "version": 3,
   "fields": {
     "workspace": {
       "type": "relation",
@@ -204,6 +204,10 @@
     },
     "captureNote": {
       "type": "text"
+    },
+    "intro": {
+      "type": "text",
+      "description": "The optional first image: JSON {on, headline, tags}"
     }
   }
 }

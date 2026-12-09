@@ -19,7 +19,8 @@ import { dullBackground } from '../packages/release/src/render.js';
 import { checkCopy } from '../packages/release/src/ported/limits.js';
 import { applePrivacy, applePrivacyJson, BUNDLED_TEMPLATE, dataSafety } from '../packages/release/src/forms.js';
 import { parseFile, rowsOf, type Row } from '../packages/release/src/inventory.js';
-import { steps as stepsOf, newRelease } from '../packages/release/src/release.js';
+import { steps as stepsOf, newRelease, storyWarnings } from '../packages/release/src/release.js';
+import { storyFrameHtml } from '../packages/release/src/ported/story-designs.js';
 
 const box = new Sandbox();
 const TSX = createRequire(import.meta.url).resolve('tsx');
@@ -641,5 +642,42 @@ describe('Release: automated capture (round 4)', () => {
   });
   it('asks only with a storyline, and for the release’s own store sizes', async () => {
     await assert.rejects(tool('capture', { targets: ['web-og'] }), /none of those sizes/);
+  });
+});
+
+describe('Release: callouts and the intro image (round 4)', () => {
+  it('a callout is kept on its frame, clamped to the screen, and checked for size', async () => {
+    let s = await tool('state');
+    const frames = s.release.frames.map((f: any, i: number) => (i === 1 ? { ...f, callout: { x: 0.1, y: 0.3, w: 1, h: 0.9 } } : f));
+    const r = await tool('frames', { frames });
+    assert.deepEqual(r.frames[1].callout, { x: 0.1, y: 0.3, w: 0.9, h: 0.7 }, 'clamped to the screen');
+    assert.match(r.warnings.join(' '), /over 60% of the screen/);
+    const tiny = storyWarnings({ ...newRelease('w', 'App', ['ios']) }, [{ id: '01-a', callout: { x: 0, y: 0, w: 0.1, h: 0.1 } }]);
+    assert.match(tiny.join(' '), /under 3% of the screen/);
+    s = await tool('state');
+    assert.ok(s.designs.find((d: any) => d.id === 'edit').callout);
+    // the designs that use one draw the marked part enlarged
+    const html = storyFrameHtml({ design: 'edit', width: 1320, height: 2868, store: 'apple', tablet: false, kind: 'story', index: 1, storyIndex: 1, storyCount: 3, headline: 'Plan *together*', screenshot: 'data:image/png;base64,AA==', aspect: 0.46, callout: { x: 0.1, y: 0.3, w: 0.5, h: 0.2 }, appName: 'Tripsy' });
+    assert.match(html, /background-size:200% auto/);
+  });
+  it('the intro is off until added; then it is the first image, rendered, in the kit and the export', async () => {
+    await assert.rejects(tool('frames', { intro: { on: true, headline: 'Trips', tags: ['one', 'two', 'three', 'four'] } }), /up to three tags/);
+    await assert.rejects(tool('frames', { intro: { on: true, headline: 'Trips', tags: ['a tag that is far too long'] } }), /over 18 characters/);
+    await tool('frames', { intro: { on: true, headline: 'Group trips, *planned*', tags: ['Shared', 'Offline'] } });
+    let s = await tool('state');
+    assert.deepEqual(s.release.intro, { on: true, headline: 'Group trips, *planned*', tags: ['Shared', 'Offline'] });
+    await tool('render', { what: 'screenshots' });
+    s = await until(async () => {
+      const x = await tool('state');
+      return x.release.renderStatus === 'done' ? x : x.release.renderStatus === 'failed' ? assert.fail(x.release.renderError) : null;
+    }, 60_000, 'the screenshots with the intro');
+    const frames = s.release.frames.length;
+    assert.equal(s.release.renderTotal, (frames + 1) * s.release.targets.length, 'one more image a size');
+    assert.ok(existsSync(own('renders', 'apple-iphone-69', '00-intro.png')));
+    const x = await tool('export');
+    assert.ok(existsSync(join(x.folder, 'screenshots', 'en-US', '01_apple-iphone-69_00-intro.png')), 'first in the export');
+    await tool('frames', { intro: { on: false } });
+    s = await tool('state');
+    assert.equal(s.release.intro.on, false);
   });
 });
