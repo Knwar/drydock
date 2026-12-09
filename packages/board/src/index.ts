@@ -138,6 +138,76 @@ export default {
   },
 
   tools: {
+    /** The board as its tab shows it, for a client with no Board page (a phone). Reads only. */
+    async list(args: any, ctx: any) {
+      // an agent's own project unless it names another (by id or name: Drydock makes a name its id)
+      const asked = String(args?.workspace ?? '') || String(ctx.caller?.workspace ?? '');
+      const ws = asked ? await ctx.host.get('workspaces', asked).catch(() => null) : null;
+      if (!ws) throw new Error(asked ? `there is no workspace "${asked}": give its id or its name` : 'say which workspace, by its id or its name');
+      const [cards, sessions, sets, phases, profiles] = await Promise.all([
+        ctx.host.query('cards', { workspace: ws.id }, { limit: 1000 }),
+        ctx.host.query('sessions', {}, { limit: 1000 }),
+        ctx.host.query('changesets', { workspace: `workspaces/${ws.id}` }, { limit: 1000 }),
+        ctx.host.query('phases', { workspace: ws.id }, { limit: 200 }),
+        ctx.host.query('agent_profiles', {}, { limit: 500 }),
+      ]);
+      const now = Date.now();
+      const since = (c: any) => Date.parse(c.props.laneSince ?? '') || c.updatedAt;
+      const phaseOf = new Map<string, any>(phases.map((p: any) => [p.id, p]));
+      const nameOf = new Map<string, string>(profiles.map((p: any) => [p.id, String(p.props.name)]));
+      // as the Board tab: the active phases' cards (and every done one), unless all are asked for
+      const shown = phases.filter((p: any) => p.props.status === 'active' || p.props.status === 'review').map((p: any) => p.id);
+      const visible = (c: any) => args?.all === true || !shown.length || !c.props.phase || shown.includes(c.props.phase) || c.props.lane === 'done';
+      // a card's change, and its run: the live one, else the last
+      const changes = new Map<string, any>(sets.filter((s: any) => String(s.props.scope).startsWith('cards/')).map((s: any) => [String(s.props.scope).slice(6), s]));
+      const LIVE = ['starting', 'running', 'waiting'];
+      const runs = new Map<string, any>();
+      for (const s of sessions.filter((s: any) => String(s.props.scope ?? '').startsWith('cards/')).sort((a: any, b: any) => a.updatedAt - b.updatedAt)) {
+        const id = String(s.props.scope).slice(6);
+        const had = runs.get(id);
+        if (!had || !LIVE.includes(had.props.status) || LIVE.includes(s.props.status)) runs.set(id, s);
+      }
+      const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null);
+      const card = (c: any) => {
+        const crit = criteriaOf(c.props.criteria);
+        const at = since(c);
+        const run = runs.get(c.id);
+        const set = changes.get(c.id);
+        const phase = c.props.phase ? phaseOf.get(String(c.props.phase)) : null;
+        return {
+          id: c.id,
+          title: String(c.props.title),
+          kind: c.props.kind ?? 'feature',
+          size: c.props.size ?? null,
+          vertical: c.props.vertical ?? null,
+          phase: phase ? { id: phase.id, name: String(phase.props.name ?? ''), status: String(phase.props.status ?? '') } : null,
+          description: text(c.props.description),
+          what: text(c.props.what),
+          where: text(c.props.where),
+          verify: text(c.props.verify),
+          done: text(c.props.done),
+          criteria: crit,
+          progress: progress(crit) ?? null,
+          blocked: c.props.blocked === true,
+          parent: c.props.parent ?? null,
+          repro: c.props.repro?.command ? String(c.props.repro.command) : null,
+          laneSince: new Date(at).toISOString(),
+          inLane: days(now - at),
+          stuck: c.props.lane in STUCK_H && now - at > STUCK_H[c.props.lane] * 3600_000,
+          agent: run ? { session: run.id, name: nameOf.get(String(run.props.profile)) ?? String(run.props.label ?? '').split(' · ')[0], status: String(run.props.status), live: LIVE.includes(run.props.status) } : null,
+          change: set ? { id: set.id, status: String(set.props.status) } : null,
+        };
+      };
+      const LANES: [string, string][] = [['backlog', 'Backlog'], ['queued', 'Queued'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['done', 'Done']];
+      const keep = Math.max(0, Math.min(200, Number.isInteger(args?.done) ? args.done : 20));
+      const lanes = LANES.map(([id, name]) => {
+        const all = cards.filter((c: any) => c.props.lane === id && visible(c));
+        const sorted = id === 'done' ? all.sort((a: any, b: any) => since(b) - since(a)).slice(0, keep) : all.sort((a: any, b: any) => (a.props.order ?? 0) - (b.props.order ?? 0));
+        return { id, name, total: all.length, cards: sorted.map(card) };
+      });
+      return { workspace: ws.id, name: String(ws.props.name), phases: phases.sort((a: any, b: any) => (a.props.order ?? 0) - (b.props.order ?? 0)).map((p: any) => ({ id: p.id, name: String(p.props.name ?? ''), status: String(p.props.status ?? '') })), lanes };
+    },
+
     async move(args: any, ctx: any) {
       const card = await ctx.host.get('cards', String(args?.id ?? ''));
       if (!card) throw new Error('there is no such card');

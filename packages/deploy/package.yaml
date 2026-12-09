@@ -95,7 +95,7 @@ tools:
     ask: false
     description: The attached accounts and servers, the environments using each, and their last check. Never a key.
   - name: deploy.add_connection
-    description: "Attach an account or server of a provider (the user only, in Settings › Deployment providers)."
+    description: "Attach an account or server of a provider (the user only, in Settings › Deploy targets)."
   - name: deploy.update_connection
     description: Change a connection's label, values, how its key is held, or which workspaces may use it (the user only).
   - name: deploy.remove_connection
@@ -164,7 +164,7 @@ ui:
     view: { kind: iframe, source: ui/env.html }
   - slot: shell.settings
     id: providers
-    label: Deployment providers
+    label: Deploy targets
     order: 40
     view: { kind: iframe, source: ui/providers.html }
   - slot: workspace.tabs

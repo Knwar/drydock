@@ -121,7 +121,7 @@ export function AgentWidget({ on }: { on: boolean }) {
   if (!u) return <div className="agent-widget aw-loading" aria-busy="true"><div className="aw-skel" /><div className="aw-skel short" /></div>;
   if (!u.option) {
     return (
-      <a className="agent-widget" href={href('settings', 'providers')}>
+      <a className="agent-widget" href={href('settings', 'ai')}>
         <div className="aw-head"><span className="aw-dot off" /><b>No agent yet</b></div>
         <div className="aw-note">Sign in to Claude Code, Codex or Gemini CLI, or add an API key.</div>
       </a>

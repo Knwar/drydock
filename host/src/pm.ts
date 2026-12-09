@@ -10,9 +10,12 @@
 //
 // The Brief is Markdown in <folder>/.drydock/brief.md (in the library's
 // private data for a workspace with no folder).
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { StatusItem, type ActivityRun, type Caller, type Entity, type MemberCard, type Phase, type ProposedMember, type WorkspaceActivity, type WorkspaceState } from '@drydock/sdk';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { sayCheck } from './say.js';
+import { actionOf, StatusItem, stepWords, type ActivityRun, type Caller, type Entity, type MemberCard, type Phase, type ProposedMember, type WorkspaceActivity, type WorkspaceState } from '@drydock/sdk';
 import type { Agents } from './agents.js';
 import type { HookBus } from './hook-bus.js';
 import { newId, writeAtomic } from './files.js';
@@ -21,6 +24,7 @@ import type { Packages } from './packages.js';
 import { levelOf, type Profiles } from './profiles.js';
 import type { Scopes } from './scopes.js';
 import type { Store } from './store.js';
+import { hostOf } from './workspaces.js';
 
 export class PmError extends Error {
   constructor(
@@ -89,6 +93,8 @@ export interface PmDeps {
   agents: () => Agents;
   packages: Packages;
   bus: HookBus;
+  /** deliver queued events now */
+  kick?: () => void;
   log: (msg: string, data?: object) => void;
   /** an item with an agent and no run on it for this long has stalled */
   stallMs: number;
@@ -100,17 +106,13 @@ const LIVE = ['starting', 'running', 'waiting'];
 /** The keeper wakes the PM for a stalled item this many times, then says it needs the user. */
 const NUDGE_MAX = 3;
 
-/** A transcript step in words: what a run is doing now. */
+/** A transcript step in words: what a run is doing now (the exact step is the run's to show). */
 export function stepOf(e: { kind: string; text?: string } | undefined): string | null {
-  if (!e) return null;
-  if (e.kind === 'thought') return 'Thinking';
-  if (e.kind === 'text') return 'Writing its answer';
-  if (e.kind !== 'tool' || !e.text) return null;
-  const mcp = /^mcp__[^_]+__(.+)$/.exec(e.text);
-  if (mcp) return `Using ${mcp[1].replace('_', '.')}`;
-  if (/^(Read|Write|Edit|Grep|Glob|ToolSearch|Search|Fetch)\b/.test(e.text)) return e.text.slice(0, 120);
-  return `Running ${e.text.replace(/\s+/g, ' ').slice(0, 100)}`;
+  return e ? (stepWords(e)?.say ?? null) : null;
 }
+
+/** What a run waiting on the user asks, in words: "Waits for you to allow it to run a command". */
+export const askOf = (p: { title: string; kind?: string | null }) => `Waits for you to allow it to ${actionOf(p)}`;
 
 export class Pm {
   constructor(private d: PmDeps) {}
@@ -174,13 +176,27 @@ export class Pm {
     return existsSync(f) ? readFileSync(f, 'utf8') : '';
   }
 
-  setBrief(wsId: string, text: string): void {
+  /** The Brief with what a package needs to tell whether it changed (workspaces.brief). */
+  briefOf(wsId: string): { workspace: string; name: string; phase: string; text: string; hash: string; changedAt: string | null } {
+    const w = this.ws(wsId);
+    const text = this.brief(wsId);
+    return { workspace: wsId, name: String(w.props.name), phase: this.phaseOf(w), text, hash: createHash('sha256').update(text).digest('hex').slice(0, 16), changedAt: typeof w.props.briefAt === 'string' ? w.props.briefAt : null };
+  }
+
+  /** Tell packages the Brief changed (workspace.brief.after). */
+  private briefChanged(wsId: string, change: 'written' | 'submitted' | 'approved', caller: Caller): void {
+    this.d.store.index.appendEvent('workspace.brief.after', { workspace: wsId, change, caller });
+    this.d.kick?.();
+  }
+
+  setBrief(wsId: string, text: string, caller: Caller = { kind: 'user' }): void {
     const w = this.ws(wsId);
     const f = this.briefFile(w);
     mkdirSync(dirname(f), { recursive: true });
     writeAtomic(f, text.endsWith('\n') ? text : `${text}\n`);
     // the workspace changes with it, so whoever shows it hears
     this.d.store.write('workspaces', wsId, { ...w.props, briefAt: new Date().toISOString() }, null, DAEMON);
+    this.briefChanged(wsId, 'written', caller);
   }
 
   state(wsId: string): WorkspaceState {
@@ -220,7 +236,7 @@ export class Pm {
       if (live) {
         try {
           const t = agents.transcript(s.id, 0);
-          doing = t.pending[0] ? `Asks you: ${t.pending[0].title}` : (stepOf([...t.entries].reverse().find((e) => ['tool', 'text', 'thought'].includes(e.kind))) ?? 'Starting');
+          doing = t.pending[0] ? askOf(t.pending[0]) : (stepOf([...t.entries].reverse().find((e) => ['tool', 'text', 'thought'].includes(e.kind))) ?? 'Starting');
         } catch {
           doing = null;
         }
@@ -270,6 +286,10 @@ export class Pm {
       const d = (p.props.card as { data?: { name?: string; status?: string } }).data;
       if (d?.status === 'proposed') items.push({ text: `A proposed vertical, ${d.name}, waits for you`, waiting: 'you', href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at ?? ''), source: 'core' });
     }
+    for (const p of cards('access')) {
+      const d = (p.props.card as { data?: AccessCard }).data;
+      if (d?.status === 'asked') items.push({ text: `${p.props.authorName} asks to ${d.folder ? `change files in ${basename(d.folder)}` : `connect to ${d.domain}`}`, waiting: 'you', href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at ?? ''), source: 'core' });
+    }
     // what an agent asked on a card (ask_user) waits on the user until it is answered there, or in words after it
     const lastSaid = posts.filter((p) => p.props.author === 'user' && p.props.kind === 'text').map((p) => String(p.props.at)).sort().at(-1) ?? '';
     const questions = cards('question').filter((p) => (p.props.card as { data?: { status?: string } }).data?.status === 'open' && String(p.props.at) > lastSaid);
@@ -283,7 +303,7 @@ export class Pm {
       items.push({ text: `${pmName} proposes the first team for the approved Brief`, waiting: 'agent', agent: pmName, scope: home, ...(approved ? { since: String(approved.props.at) } : {}), source: 'core' });
     }
     // nothing verifies agents' changes until the workspace has checks: the user sets them up (or saves none, for work that has nothing to run)
-    if (phase === 'active' && typeof w.props.folder === 'string' && (w.props.git as { checks?: unknown } | undefined)?.checks === undefined) items.push({ text: 'No checks are set up, so nothing verifies the agents’ changes: set them up in Code (Drydock suggests them from the project), or save none', waiting: 'you', href: `workspaces/${wsId}/code`, source: 'core' });
+    if (phase === 'active' && typeof w.props.folder === 'string' && (w.props.git as { checks?: unknown } | undefined)?.checks === undefined) items.push({ text: 'Choose how agents’ changes are tested: the checks Drydock suggests from the project, or none', waiting: 'you', href: `workspaces/${wsId}/checks`, source: 'core' });
     for (const c of this.d.store.index.query('changesets', { workspace: home }, 500)) {
       const card = scopes.title(String(c.props.scope));
       if (c.props.status === 'ready') items.push({ text: `Changes on “${card}” are ready for your review`, waiting: 'you', href: `pr/${c.id}`, since: new Date(c.updatedAt).toISOString(), source: 'core' });
@@ -293,7 +313,7 @@ export class Pm {
     // a permission names the run that asks: the shell answers it in its permission tray
     for (const r of working.filter((r) => r.status === 'waiting')) {
       const s = sessions.find((x) => x.id === r.session);
-      items.push({ text: `${r.agent} asks your permission: ${r.doing?.replace(/^Asks you: /, '') ?? 'a tool'}`, waiting: 'you', href: `agents/${r.session}`, ...(s ? { since: new Date(s.updatedAt).toISOString() } : {}), source: 'core' });
+      items.push({ text: `${r.agent} asks your permission to ${r.doing?.replace(/^Waits for you to allow it to /, '') ?? 'take its next step'}`, waiting: 'you', href: `agents/${r.session}`, ...(s ? { since: new Date(s.updatedAt).toISOString() } : {}), source: 'core' });
     }
 
     // and what packages know (a spec with its architect, a plan to approve)
@@ -347,13 +367,15 @@ export class Pm {
         continue;
       }
       if (a.working.length) continue;
+      // a question to the user is open: what is stuck waits on their answer, and waking the PM only has it ask again
+      if (this.asking(w.id)) continue;
       for (const i of a.items.filter((x) => x.stalled)) {
         const key = `${w.id}|${i.text}`;
         const n = this.nudges.get(key) ?? { count: 0, at: 0 };
         if (Date.now() - n.at < this.d.nudgeGapMs) continue;
         if (n.count >= NUDGE_MAX) {
           if (n.count === NUDGE_MAX) {
-            this.d.home().post(`workspaces/${w.id}`, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `Drydock woke ${pm.props.name} ${NUDGE_MAX} times for “${i.text}”, and it has not moved: it needs you. Tell ${pm.props.name} in Chat what to do with it.` });
+            this.d.home().post(`workspaces/${w.id}`, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `Drydock woke ${pm.props.name} ${NUDGE_MAX} times for “${i.text}”, and it has not moved: it needs you. Tell ${pm.props.name} in Chat what to do with it.`, attention: 'needs-you' });
             this.nudges.set(key, { count: n.count + 1, at: Date.now() });
           }
           continue;
@@ -362,6 +384,16 @@ export class Pm {
         this.d.scopes().wake(pm.id, `workspaces/${w.id}`, `Stalled: ${i.text}${i.since ? ` (nobody has worked on it since ${i.since})` : ''}. Move it on now: hand it to whoever has it with delegate, or do it yourself.`, true);
       }
     }
+  }
+
+  /** Does a question an agent put to the user here wait for them: open, and asked after they last wrote (if they wrote since, they may have answered in their own words)? */
+  private asking(wsId: string): boolean {
+    const posts = this.d.store.index.query('posts', { scope: `workspaces/${wsId}` }, 500);
+    const last = posts.filter((p) => p.props.author === 'user').reduce((m, p) => (String(p.props.at) > m ? String(p.props.at) : m), '');
+    return posts.some((p) => {
+      const card = p.props.card as { kind?: string; data?: { status?: string } } | undefined;
+      return card?.kind === 'question' && card.data?.status === 'open' && String(p.props.at) > last;
+    });
   }
 
   /** How many times the keeper woke the PM for an item. */
@@ -405,6 +437,13 @@ export class Pm {
       .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
       .slice(-16)
       .map((p) => `- ${p.props.authorName}: ${String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' ').slice(0, 300)}`);
+    // what the user said lately, in full: the details and decisions they gave (an address, a yes) outlive the short thread above
+    const said = this.d.store.index
+      .query('posts', { scope }, 500)
+      .filter((p) => p.props.author === 'user')
+      .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
+      .slice(-12)
+      .map((p) => `- (${String(p.props.at).slice(0, 16).replace('T', ' ')}) ${String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' ').slice(0, 1200)}`);
     const brief = this.brief(wsId).trim();
     const phase = this.phaseOf(w);
     const from = phase !== 'active' && typeof w.props.startedFrom === 'string' ? `What the user already settled before this workspace started (from their talk with the main agent; build on it, do not ask it again):\n${w.props.startedFrom.slice(0, 8000)}` : '';
@@ -417,6 +456,7 @@ export class Pm {
       `Verticals: ${verticals.length ? verticals.join(', ') : 'none yet'}`,
       `Team:\n${team.length ? team.join('\n') : '- nobody yet'}`,
       recent.length ? `Recent in this workspace:\n${recent.join('\n')}` : '',
+      said.length ? `What the user told you lately, in their words (decisions and details they gave: act on them, never ask for them again):\n${said.join('\n')}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -475,20 +515,22 @@ export class Pm {
     return { ws: this.ws(String(pm.props.pm)), pm, session };
   }
 
-  private postAs(c: { ws: Entity; pm: Entity; session: Entity }, post: { summary: string; card: { kind: string; data: unknown }; text?: string }): string {
-    return this.d.home().post(`workspaces/${c.ws.id}`, { author: `agent:${c.pm.id}`, authorName: String(c.pm.props.name), kind: 'card', summary: post.summary, card: { package: null, kind: post.card.kind, data: post.card.data }, session: c.session.id });
+  private postAs(c: { ws: Entity; pm: Entity; session: Entity }, post: { summary: string; card: { kind: string; data: unknown }; text?: string; detail?: string }): string {
+    return this.d.home().post(`workspaces/${c.ws.id}`, { author: `agent:${c.pm.id}`, authorName: String(c.pm.props.name), kind: 'card', summary: post.summary, ...(post.detail ? { detail: post.detail } : {}), card: { package: null, kind: post.card.kind, data: post.card.data }, session: c.session.id });
   }
 
   writeBrief(caller: Caller, text: string): void {
     const c = this.mine(caller);
-    this.setBrief(c.ws.id, text);
+    this.setBrief(c.ws.id, text, caller);
   }
 
   submitBrief(caller: Caller, summary: string): string {
     const c = this.mine(caller);
     if (!this.brief(c.ws.id).trim()) throw new PmError('write the Brief first (write_brief)');
     if (this.phaseOf(c.ws) === 'active') throw new PmError('the Brief is approved already; keep it current with write_brief');
-    return this.postAs(c, { summary: `The Brief for ${c.ws.props.name} is ready for your approval${summary ? `: ${summary}` : ''}`, card: { kind: 'brief', data: { workspace: c.ws.id, summary } } });
+    const post = this.postAs(c, { summary: `The Brief for ${c.ws.props.name} is ready for your approval${summary ? `: ${summary}` : ''}`, card: { kind: 'brief', data: { workspace: c.ws.id, summary } } });
+    this.briefChanged(c.ws.id, 'submitted', caller);
+    return post;
   }
 
   async approveBrief(wsId: string): Promise<WorkspaceState> {
@@ -497,6 +539,7 @@ export class Pm {
     if (this.phaseOf(w) !== 'active') {
       this.d.store.write('workspaces', wsId, { ...w.props, phase: 'active' }, null, { kind: 'user' });
       this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: 'Approved the Brief' });
+      this.briefChanged(wsId, 'approved', { kind: 'user' });
       await this.prompt(wsId, 'The user approved the Brief. Now propose the first team for it with `propose_members` (a few members, each with its role and why), and the verticals you see with `propose_vertical`. Then say in a few lines what happens next.', 'Proposes the team').catch((e) => this.d.log('the PM could not be woken', { workspace: wsId, error: String(e) }));
     }
     return this.state(wsId);
@@ -660,7 +703,7 @@ export class Pm {
     const c = this.mine(caller);
     const has = ((c.ws.props.verticals as string[] | undefined) ?? []).some((v) => v.toLowerCase() === name.trim().toLowerCase());
     if (has) throw new PmError(`${name} is a vertical already`, 'conflict');
-    return this.postAs(c, { summary: `${c.pm.props.name} proposes a new vertical: ${name.trim()}${why ? ` (${why})` : ''}`, card: { kind: 'vertical', data: { workspace: c.ws.id, name: name.trim(), why, status: 'proposed' } } });
+    return this.postAs(c, { summary: `${c.pm.props.name} proposes a new part of the project, “${name.trim()}”, with its own team. Add it?`, ...(why ? { detail: why } : {}), card: { kind: 'vertical', data: { workspace: c.ws.id, name: name.trim(), why, status: 'proposed' } } });
   }
 
   decideVertical(postId: string, add: boolean): { verticals: string[] } {
@@ -686,4 +729,114 @@ export class Pm {
     this.d.store.write('workspaces', wsId, { ...w.props, verticals: clean }, null, { kind: 'user' });
     return { verticals: clean };
   }
+
+  // ── access the sandbox refused ──
+
+  /**
+   * An agent asks the user for what its sandbox refused: a folder to write
+   * outside its own, or a site to reach. It goes on a card in the workspace's
+   * Chat; nothing changes until the user allows it there.
+   */
+  requestAccess(caller: Caller, ask: { folder?: string; domain?: string; why: string; say?: string }): { post: string | null; note: string } {
+    const m = caller.kind === 'agent' ? /^session:(.+)$/.exec(caller.id) : null;
+    const session = m ? this.d.store.index.get('sessions', m[1]) : null;
+    const agent = session?.props.profile ? this.d.store.index.get('agent_profiles', String(session.props.profile)) : null;
+    const wsId = session && typeof session.props.scope === 'string' ? this.d.scopes().workspaceOf(session.props.scope) : null;
+    if (!session || !agent || !wsId) throw new PmError('only an agent working in a workspace asks for access', 'forbidden');
+    const w = this.ws(wsId);
+    if (!ask.folder === !ask.domain) throw new PmError('ask for one thing: a folder, or a domain');
+    const why = ask.why.trim();
+    if (!why) throw new PmError('say why: what you were doing when the sandbox refused it');
+    let folder: string | null = null;
+    let domain: string | null = null;
+    const list = (k: string) => ((w.props[k] as string[] | undefined) ?? []);
+    if (ask.folder) {
+      const given = ask.folder.trim().replace(/^~(?=$|\/)/, homedir());
+      if (!isAbsolute(given)) throw new PmError('give the folder’s full path');
+      folder = resolve(given);
+      const why = privateFolder(folder);
+      if (why) throw new PmError(`${folder} is ${why}: Drydock does not ask the user for it. Work around it, or tell the user in Chat what you need and why.`, 'forbidden');
+      try {
+        if (!statSync(folder).isDirectory()) throw new Error();
+      } catch {
+        throw new PmError(`${folder} is not a folder on this computer: ask for the folder that exists (its parent, if the tool makes it)`);
+      }
+      if (list('sandboxFolders').some((f) => folder === f || folder!.startsWith(f + sep))) return { post: null, note: `${folder} is allowed already. A folder applies to sessions that start after it was allowed: end your turn and say the work needs a new run.` };
+    } else {
+      domain = hostOf(ask.domain!);
+      if (!domain) throw new PmError(`${ask.domain} is not a domain or an IP address`);
+      if (list('sandboxDomains').includes(domain)) return { post: null, note: `${domain} is allowed already: try it again.` };
+    }
+    const open = this.d.store.index.query('posts', { scope: `workspaces/${wsId}` }, 2000).find((p) => {
+      const c = p.props.card as { kind?: string; data?: AccessCard } | undefined;
+      return c?.kind === 'access' && c.data?.status === 'asked' && c.data.folder === folder && c.data.domain === domain;
+    });
+    if (open) return { post: open.id, note: 'You asked for it already; it waits for the user. End your turn: you are told when they decide.' };
+    // what it is for, in the user's words: checked to be plain, once sent back (say.ts)
+    const say = ask.say?.trim() || null;
+    let rough = false;
+    if (say) {
+      const c = sayCheck.check(session.id, 'say', say, 'why');
+      if (!c.ok) throw new PmError(c.message);
+      rough = c.rough;
+    }
+    const what = folder ? `write in ${folder}` : `reach ${domain}`;
+    const plain = folder ? `change files in ${basename(folder)}` : `connect to ${domain}`;
+    const post = this.d.home().post(`workspaces/${wsId}`, {
+      author: `agent:${agent.id}`,
+      authorName: String(agent.props.name),
+      kind: 'card',
+      summary: `${agent.props.name} asks to ${plain}${say ? `: ${say}` : ''}`,
+      card: { package: null, kind: 'access', data: { workspace: wsId, folder, domain, why, ...(say ? { say } : {}), ...(rough ? { rough } : {}), status: 'asked', agent: agent.id, scope: String(session.props.scope) } satisfies AccessCard },
+      session: session.id,
+      attention: 'needs-you',
+      detail: `${what}\n${why}`,
+    });
+    return { post, note: `Asked the user to let this workspace's agents ${what}. End your turn and say what waits on it: ${folder ? 'a folder applies to runs that start after it is allowed, so the work is started again then' : 'a domain works at once once allowed, and you (or the PM) are told'}.` };
+  }
+
+  /** The user allows what an agent asked for (it joins the workspace's sandbox list), or refuses it; the PM is told either way. */
+  decideAccess(postId: string, allow: boolean, setSandbox: (ws: string, domains: string[], folders: string[]) => void): { status: string } {
+    const post = this.d.store.index.get('posts', postId);
+    const card = post?.props.card as { kind?: string; data?: AccessCard } | undefined;
+    if (!post || card?.kind !== 'access' || !card.data) throw new PmError('that is not an access card', 'not-found');
+    const d = card.data;
+    if (d.status !== 'asked') return { status: d.status };
+    const what = d.folder ? `write in ${d.folder}` : `reach ${d.domain}`;
+    if (allow) {
+      const w = this.ws(d.workspace);
+      const list = (k: string) => ((w.props[k] as string[] | undefined) ?? []);
+      setSandbox(d.workspace, d.domain ? [...list('sandboxDomains'), d.domain] : list('sandboxDomains'), d.folder ? [...list('sandboxFolders'), d.folder] : list('sandboxFolders'));
+    }
+    this.d.store.write('posts', post.id, { ...post.props, card: { ...card, data: { ...d, status: allow ? 'allowed' : 'refused' } } }, null, DAEMON);
+    this.d.home().post(`workspaces/${d.workspace}`, { author: 'user', authorName: 'You', kind: 'line', text: `${allow ? 'Allowed' : 'Refused'}: ${post.props.authorName} may ${allow ? '' : 'not '}${what}` });
+    this.tellPm(d.workspace, allow
+      ? `The user allowed ${post.props.authorName} to ${what} (it is on the workspace's sandbox list now). ${d.folder ? 'A folder applies to runs that start from now: start the work that needed it again (delegate it again, on its card).' : 'A domain works at once: the work that needed it can go on (wake whoever needs it, if it ended its turn).'}`
+      : `The user refused to let ${post.props.authorName} ${what}. Find another way, without it, or ask the user in Chat what they would rather do.`);
+    return { status: allow ? 'allowed' : 'refused' };
+  }
+}
+
+/** An agent's ask for what its sandbox refused (requestAccess). */
+export interface AccessCard {
+  workspace: string;
+  folder: string | null;
+  domain: string | null;
+  /** the technical record: what the agent was doing, what was refused */
+  why: string;
+  /** what it is for, in plain words (checked; `rough` when it still failed the check) */
+  say?: string;
+  rough?: boolean;
+  status: 'asked' | 'allowed' | 'refused';
+  agent: string;
+  scope: string;
+}
+
+/** What no agent may ask to write: the user's home itself, and where their keys and Drydock's own records are. */
+function privateFolder(folder: string): string | null {
+  const home = homedir();
+  if (folder === '/' || folder === home) return 'the whole computer or your home folder';
+  const under = (p: string) => folder === join(home, p) || folder.startsWith(join(home, p) + sep) || join(home, p).startsWith(folder + sep);
+  for (const p of ['.ssh', '.gnupg', '.aws', '.config/gh', '.kube', '.docker', '.netrc', 'Library/Keychains', 'Library/Cookies', '.drydock', 'Library/Application Support/Google/Chrome', 'Library/Safari', 'Library/Mail', 'Library/Messages']) if (under(p)) return `where your keys, sign-ins or private records are (~/${p})`;
+  return null;
 }

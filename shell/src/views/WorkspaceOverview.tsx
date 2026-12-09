@@ -6,10 +6,12 @@
 // that asks; a permission opens the permission tray on it); who is at work; and a line each for what changed
 // today, the team and packages' summaries (workspace.widgets). The PM is docked
 // beside it.
+import { Termed } from '../components/Term';
 import type { ActivityRun, Entity, Post, ScopeInfo, StatusItem, WorkspaceActivity, WorkspaceState } from '@drydock/sdk';
 import { useState, type ReactNode } from 'react';
 import { View } from '../components/Catalog';
 import { LiveReplies, useLiveRuns } from '../components/LiveReply';
+import { Conversation } from '../components/Conversation';
 import { api, message, useQuery } from '../lib/api';
 import { useFeed } from '../lib/feed';
 import { grouped, healthOf, isBrief, ranked, starterSteps, stepOf } from '../lib/overview';
@@ -21,8 +23,9 @@ import { SessionView } from './AgentsView';
 import { Composer, Older, PostView } from './HomeView';
 import { PackagePage } from './PackagePage';
 import { ReviewSheet } from './ReviewSheet';
-import { BriefView } from './WorkspacesView';
+import { BriefView } from './BriefView';
 import { ago } from '../lib/when';
+import { AlsoRunning, Counters, DoneCarousel, HappeningNow, UpNext } from './OverviewLive';
 
 const none = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[]);
 const DAY = 86_400_000;
@@ -71,7 +74,7 @@ export function WorkspaceOverview({ ws, pick }: { ws: Entity; pick?: string }) {
       <div className="ov-main">
         {ready ? (
           <>
-            <Standing ws={id} phase={st.phase} a={a} you={you} pm={pm} team={team.data!} posts={posts.data!} />
+            <Standing ws={id} phase={st.phase} a={a} you={you} pm={pm} team={team.data!} posts={posts.data!} counters={<Counters cards={cards.data ?? []} a={a} waiting={you.length} />} />
             <NextStep ws={id} next={you[0]} pm={pm} working={a.working.length > 0} on={!!open && !!you[0] && keyOf(open) === keyOf(you[0])} onError={setError} />
           </>
         ) : (
@@ -96,16 +99,13 @@ export function WorkspaceOverview({ ws, pick }: { ws: Entity; pick?: string }) {
           </section>
         )}
 
-        {a && a.working.length > 0 && (
-          <section className="card ov-list" aria-labelledby="ov-work">
-            <div className="ov-head"><h2 id="ov-work">Working now</h2><span className="pill g"><span className="dot-live" aria-hidden /> {a.working.length}</span></div>
-            {a.working.map((r) => <Run key={r.session} r={r} />)}
-          </section>
-        )}
+        {a && <HappeningNow runs={a.working} cards={cards.data ?? []} />}
+        {a && <AlsoRunning ws={id} />}
+        {a && <UpNext ws={id} />}
+        {a && <DoneCarousel ws={id} />}
 
         {a && (
           <section className="card ov-list" aria-label="More about the project">
-            {a.working.length === 0 && <div className="ov-fold"><b>Working now</b><span className="muted">Nobody right now.</span></div>}
             <Fold title="Changed today" line={today.length ? today.join(' · ') : 'Nothing yet today.'}>
               {a.recent.length === 0 && <div className="muted ov-empty">No runs ended in the last day.</div>}
               {a.recent.map((r) => (
@@ -170,7 +170,7 @@ const short = (s: string) => {
 };
 
 /** Where things stand: a health mark, and the PM's last report on the workspace (or, before it reports, what the phase means), with who said it and when. */
-function Standing({ ws, phase, a, you, pm, team, posts }: { ws: string; phase: WorkspaceState['phase']; a: WorkspaceActivity; you: StatusItem[]; pm: string; team: ScopeInfo; posts: Post[] }) {
+function Standing({ ws, phase, a, you, pm, team, posts, counters }: { ws: string; phase: WorkspaceState['phase']; a: WorkspaceActivity; you: StatusItem[]; pm: string; team: ScopeInfo; posts: Post[]; counters?: ReactNode }) {
   const h = healthOf({ phase, you, ws, working: a.working.length, recent: a.recent.length, lastAt: posts.at(-1)?.at ?? null, now: Date.now() });
   const lead = team.assignments.find((x) => x.role === 'lead');
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
@@ -191,7 +191,8 @@ function Standing({ ws, phase, a, you, pm, team, posts }: { ws: string; phase: W
         <span className={`pill ${h.tone}`}>{h.label}</span>
         <span className="muted ov-by">{by}</span>
       </div>
-      <p className="ov-stand-text">{words}</p>
+      <p className="ov-stand-text"><Termed text={words} /></p>
+      {counters}
     </section>
   );
 }
@@ -263,6 +264,7 @@ export function Detail({ item, ws, pm }: { item: StatusItem; ws: Entity; pm: { i
   if (isPermission(item)) return <PermissionPointer key={item.href} item={item} />;
   if (to[0] === 'agents' && to[1]) return <SessionView key={to[1]} id={to[1]} />;
   if (to[0] === 'workspaces' && to[2] === 'brief') return <div className="ib-pad"><BriefView id={ws.id} /></div>;
+  if (to[0] === 'workspaces' && (to[2] === 'checks' || to[2] === 'code') && /checks/i.test(item.text)) return <ChecksChoice key={ws.id} ws={ws.id} />;
   if (to[0] === 'workspaces' && to[2] === 'chat') return <>{to[3] && <PostDetail key={to[3]} ws={ws.id} id={to[3]} />}<PmDock ws={ws} pm={pm} /></>;
   return (
     <div className="ib-pad">
@@ -272,21 +274,49 @@ export function Detail({ item, ws, pm }: { item: StatusItem; ws: Entity; pm: { i
   );
 }
 
+/** How the workspace's changes are tested, settled in one step: what Drydock suggests from the project, or none. Either clears the item; Workspace settings edits them later. */
+function ChecksChoice({ ws }: { ws: string }) {
+  const suggested = useQuery(() => api.call('workspaces.suggestChecks', { id: ws }), [ws]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const decide = (use: boolean) => (setBusy(true), setError(null), api.call('workspaces.decideChecks', { id: ws, use }).then((c) => setDone(c.checks.length ? `Saved: every version an agent submits runs ${c.checks.map((x) => x.name).join(', ')}.` : 'Saved: no checks. You review changes without them.'), (e) => setError(message(e))).finally(() => setBusy(false)));
+  const s = suggested.data;
+  return (
+    <div className="ib-pad stack">
+      <h3 style={{ margin: 0 }}>How should agents’ changes be tested?</h3>
+      <p className="muted" style={{ margin: 0 }}>Checks run each time an agent submits a change, in its own copy of the project, before it reaches you. A failure sends the change back to the agent with the output, so you only review work that passes.</p>
+      {!s && !suggested.error && <span className="muted">Looking at the project…</span>}
+      {suggested.error && <span className="error">{suggested.error}</span>}
+      {s && (s.checks.length ? (
+        <div className="card stack">
+          <b>Drydock suggests, from the project</b>
+          {s.setup && <div className="row"><span className="muted" style={{ width: 90 }}>Setup, once</span><span className="mono">{s.setup}</span></div>}
+          {s.checks.map((c) => <div key={c.name} className="row"><span style={{ width: 90 }}>{c.name}</span><span className="mono">{c.command}</span></div>)}
+        </div>
+      ) : (
+        <p style={{ margin: 0 }}>The project has nothing Drydock can suggest yet (no test script, Makefile or the like). Choose none for now; add your own any time in Workspace settings.</p>
+      ))}
+      {done ? (
+        <span className="pill g">{done}</span>
+      ) : (
+        <div className="row">
+          {s && s.checks.length > 0 && <button className="btn primary" disabled={busy} onClick={() => void decide(true)}>Use these</button>}
+          <button className="btn" disabled={busy || !s} onClick={() => void decide(false)}>No checks</button>
+          <span className="spacer" />
+          <a className="btn quiet" href={href('workspaces', ws, 'settings')}>Edit in settings</a>
+        </div>
+      )}
+      {error && <span className="error">{error}</span>}
+    </div>
+  );
+}
+
 /** A post in the workspace's chat that waits on you (a question, a proposed team), shown on its own with its buttons. */
 function PostDetail({ ws, id }: { ws: string; id: string }) {
   const post = useQuery(() => api.call('home.feed', { scope: `workspaces/${ws}`, from: id, limit: 1 }).then((r) => r.find((p) => p.id === id) ?? null), [ws, id], ['posts']).data;
   if (!post) return null;
   return <div className="ib-pad ov-post"><PostView post={post} open={() => {}} working={false} /></div>;
-}
-
-function Run({ r }: { r: ActivityRun }) {
-  const asks = r.status === 'waiting';
-  return (
-    <a className="ov-row" href={href('agents', r.session)} title="Watch it live">
-      <span className={`dot-live${asks ? ' asks' : ''}`} aria-hidden />
-      <span className="ov-text"><span><b>{r.agent}</b> · {r.where === 'Chat' ? r.title : r.where}</span><span className="muted ov-sub">{asks ? 'Waits for your answer' : (r.doing ?? 'Working')}{r.started ? ` · ${ago(r.started)}` : ''}</span></span>
-    </a>
-  );
 }
 
 /** The workspace's team, opened from its line: who is on it and whom each reports to, the verticals' own teams, members proposed, and the verticals. */
@@ -358,7 +388,7 @@ export function PmDock({ ws, pm }: { ws: Entity; pm: { id: string; name: string 
       <section ref={feed.box} className="hm-feed ov-dock-feed" aria-label="Conversation" aria-live="polite">
         <Older feed={feed} />
         {feed.posts && posts.length === 0 && <div className="muted hm-empty">{pm ? `Talk to ${pm.name}: what you want, decisions, questions.` : 'This workspace has no PM.'}</div>}
-        {posts.map((p) => <PostView key={p.id} post={p} open={() => {}} working={false} />)}
+        <Conversation posts={posts} mode="readable" draw={(p) => <PostView post={p} open={() => {}} working={false} />} />
         <LiveReplies live={live} posts={posts} />
       </section>
       <Composer workspace={ws.id} pm={pm?.id ?? null} />

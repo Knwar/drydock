@@ -19,7 +19,7 @@ const q = (s: string) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 function remote(c: any) {
   const v = c?.values ?? {};
   if (!v.host || !v.user) fail('the connection needs a host and a user');
-  if (!v.knownHost) fail(`accept ${v.host}'s host key first (Settings › Deployment providers)`);
+  if (!v.knownHost) fail(`accept ${v.host}'s host key first (Settings › Deploy targets)`);
   return { host: String(v.host), port: Number(v.port || 22), user: String(v.user), knownHost: String(v.knownHost), ...(c.heldBy !== 'agent' && c.secrets?.key ? { key: c.secrets.key } : {}) };
 }
 

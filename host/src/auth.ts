@@ -282,5 +282,7 @@ export function canSpawnAgents(p: Principal): boolean {
 
 /** Only a package or agent whose grant names the secret may read it: not the owner, and never through '*'. */
 export function canReadSecret(p: Principal, name: string): boolean {
+  // an agent's sign-in (model-gate.ts) is the daemon's to use, whatever a grant says
+  if (name.startsWith('agent-token:')) return false;
   return (p.kind === 'package' || p.kind === 'agent') && (p.grant.secrets ?? []).includes(name);
 }

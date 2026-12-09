@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
 import type { StatusItem, WaitingPermission } from '@drydock/sdk';
-import { clip, fullOf, isDangerous, isLong, ordered, phraseOf, pillOf, recordOf, requestFor, shownWhole, titleWith, whatOf, whereOf, type ApprovalData } from './permissions';
+import { clip, fullOf, isDangerous, isLong, optionLabel, ordered, phraseOf, pillOf, recordOf, requestFor, shownWhole, titleWith, whatOf, whereOf, type ApprovalData } from './permissions';
 
 const options = [
   { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -30,12 +30,12 @@ describe('which permissions the tray shows', () => {
 describe('what a request says', () => {
   it('names Drydock’s own tools by what they do, and another server’s tools with where they come from', () => {
     assert.equal(whatOf({ title: 'mcp__drydock__delegate' }), 'hand work to another agent');
-    assert.equal(whatOf({ title: 'mcp__drydock__board_move' }), 'use Drydock’s board move');
-    assert.equal(whatOf({ title: 'mcp.drydock.write_note' }), 'use Drydock’s write note');
-    assert.equal(whatOf({ title: 'mcp__github__create_issue' }), 'use create issue from github, a tool from outside Drydock');
+    assert.equal(whatOf({ title: 'mcp__drydock__board_move' }), 'use one of Drydock’s tools (board move)');
+    assert.equal(whatOf({ title: 'mcp.drydock.write_note' }), 'use one of Drydock’s tools (write note)');
+    assert.equal(whatOf({ title: 'mcp__github__create_issue' }), 'use “create issue”, a tool from github (outside Drydock)');
     assert.equal(whatOf({ title: 'npm install', kind: 'execute' }), 'run a command');
     assert.equal(whatOf({ title: 'Edit plan.md', kind: 'edit' }), 'change a file');
-    assert.equal(whatOf({ title: 'Something' }), 'go on', 'a post from before kinds were kept');
+    assert.equal(whatOf({ title: 'Something' }), 'take its next step', 'a post from before kinds were kept');
   });
 
   it('says where it is asked', () => {
@@ -87,17 +87,31 @@ describe('what the chat keeps', () => {
   });
   it('decided: who decided what, and when', () => {
     assert.deepEqual(recordOf({ ...asked, answer: { optionId: 'allow', name: 'Allow', kind: 'allow_once', by: 'you', at } }, 'Architect', false), { state: 'allowed', text: 'You allowed Architect to run python3 build.py --all', at });
-    assert.equal(recordOf({ ...asked, answer: { optionId: 'always', name: 'Always allow', kind: 'allow_always', by: 'you', at } }, 'Architect', false).text, 'You always allowed Architect to run python3 build.py --all');
+    assert.equal(recordOf({ ...asked, answer: { optionId: 'always', name: 'Always allow', kind: 'allow_always', by: 'you', at } }, 'Architect', false).text, 'You allowed Architect to run python3 build.py --all, always, in this project');
     assert.deepEqual(recordOf({ ...asked, answer: { optionId: 'reject', name: 'Reject', kind: 'reject_once', by: 'you', at } }, 'Architect', false), { state: 'refused', text: 'You refused to let Architect run python3 build.py --all', at });
     assert.equal(recordOf({ ...asked, answer: { optionId: null, name: null, kind: null, by: 'you', at } }, 'Architect', false).state, 'refused');
   });
   it('the run ended first; or an old post with nothing recorded', () => {
-    assert.equal(recordOf({ ...asked, answer: { optionId: null, name: null, kind: null, by: 'stopped', at } }, 'Architect', false).text, 'Architect asked to run python3 build.py --all; the run ended before you answered');
-    assert.equal(recordOf({ request: 'r0', title: 'Edit plan.md' }, 'Dev', false).text, 'Dev asked to go on (Edit plan.md); it no longer waits');
+    assert.equal(recordOf({ ...asked, answer: { optionId: null, name: null, kind: null, by: 'stopped', at } }, 'Architect', false).text, 'Architect asked to run python3 build.py --all; it stopped working before you answered');
+    assert.equal(recordOf({ request: 'r0', title: 'Edit plan.md' }, 'Dev', false).text, 'Dev asked to take its next step (Edit plan.md); it no longer needs an answer');
   });
   it('words a long command short, and tools by what they do', () => {
     assert.equal(phraseOf({ title: 'x', detail: `rm -r ${'d/'.repeat(60)}`, kind: 'execute' }), `run rm -r ${'d/'.repeat(26)} …`);
     assert.equal(phraseOf({ title: 'mcp__drydock__delegate', detail: 'agent: Quill', kind: 'other' }), 'hand work to another agent');
     assert.equal(phraseOf({ title: 'Edit plan.md', detail: 'file_path: plan.md', kind: 'edit' }), 'change a file (Edit plan.md)');
+  });
+});
+
+describe('the answers to a permission, in Drydock’s words', () => {
+  it('says what each does and for how long, never the engine’s “bypass permissions”', () => {
+    const o = (optionId: string, name: string, kind: string) => optionLabel({ optionId, name, kind });
+    assert.equal(o('allow-once', 'Yes', 'allow_once'), 'Allow');
+    assert.equal(o('reject', 'No', 'reject_once'), 'Refuse');
+    assert.equal(o('allow-with-updates', "Yes, and don't ask again for npm:* commands", 'allow_always'), 'Always allow npm commands in this project');
+    assert.equal(o('allow-with-updates', "Yes, and don't ask again for docs.flutter.dev", 'allow_always'), 'Always allow docs.flutter.dev in this project');
+    assert.equal(o('exit-plan-bypass', 'Yes, and bypass permissions', 'allow_always'), 'Start building without asking me anything');
+    assert.equal(o('exit-plan-auto', 'Yes, and use auto mode', 'allow_always'), 'Start building: ask me only when it is risky');
+    assert.equal(o('exit-plan-clear-auto', 'Yes, clear context (40% used) and use auto mode', 'allow_always'), 'Start fresh from the plan, without asking me');
+    assert.equal(o('reject', 'No, keep planning', 'reject_once'), 'Keep planning');
   });
 });

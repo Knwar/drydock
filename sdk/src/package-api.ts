@@ -11,6 +11,8 @@ export interface ReadApi {
   list(collection: string, opts?: { limit?: number; offset?: number }): Promise<Entity[]>;
   query(collection: string, where: Record<string, unknown>, opts?: { limit?: number }): Promise<Entity[]>;
   search(q: string, opts?: { limit?: number }): Promise<Result<'search'>>;
+  /** A workspace's Brief, with a hash of its text (a package that reads workspaces). */
+  brief(workspace: string): Promise<Result<'workspaces.brief'>>;
   /** A secret's value, by a name its capabilities list (capabilities.secrets): a filter may need one to decide (a token to ask a service). */
   secret(name: string): Promise<string>;
 }
@@ -63,6 +65,15 @@ export interface HostApi extends ReadApi {
   files: {
     list(workspace: string, path?: string): Promise<Result<'workspaces.files'>>;
     read(workspace: string, path: string): Promise<Result<'workspaces.readFile'>>;
+  };
+  /** Its own files in a workspace's folder, <folder>/.drydock/files/<package>/ (capability files). A path is relative to that folder; `data` is bytes or base64. */
+  own: {
+    write(workspace: string, path: string, data: Uint8Array | string): Promise<Result<'packageFiles.write'>>;
+    read(workspace: string, path: string): Promise<Uint8Array>;
+    list(workspace: string, prefix?: string): Promise<Result<'packageFiles.list'>>;
+    remove(workspace: string, path: string): Promise<boolean>;
+    /** the folder, absolute and relative to the workspace's (a command's cwd) */
+    path(workspace: string): Promise<Result<'packageFiles.path'>>;
   };
   /** Show what listens on a loopback port at http://<workspace>.localhost:<port>/ (capability processes). */
   previews: {

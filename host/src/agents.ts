@@ -14,11 +14,12 @@
 // signs in by itself; Drydock never touches its credentials.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { attempt, run } from './git.js';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { readOnlyCommand, staysInside } from './command-check.js';
 import { guard, keyReadRules } from './command-guard.js';
+import { onDisk } from './on-disk.js';
 import { homedir } from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
@@ -28,7 +29,9 @@ import { claudePlanUsage, type PlanUsage } from './claude-usage.js';
 import { codexPlanUsage } from './codex-usage.js';
 import { searchDirs } from './clis.js';
 import { AGENT_DOMAINS, DEFAULT_DOMAINS, type Egress } from './egress.js';
+import { CLAUDE_TOKEN, type ModelGate } from './model-gate.js';
 import { real, sandboxHere, sessionPolicy, toolchainDirs, wrap, type SandboxMode } from './sandbox.js';
+import { tempMatch, toolEnv, type FlutterCopies } from './toolchains.js';
 import { newId } from './files.js';
 import type { HookBus } from './hook-bus.js';
 import { keyName, openrouterBase } from './providers.js';
@@ -68,6 +71,17 @@ const INTERRUPTED = 'Drydock stopped while it was working';
 const RETRYABLE = ['home', 'wake'];
 /** Plan usage is read again after this long, or after a run on that plan. */
 const PLAN_USAGE_TTL_MS = 5 * 60_000;
+
+/** What a sandboxed agent is told about its sandbox (toolchains.ts): where it writes, its tools, and how it asks for more. */
+export function sandboxNote(network: boolean, flutter: string | null): string {
+  return [
+    'Your sandbox: you run inside an operating-system sandbox. You write only in your working folder, your home folder (HOME) and what this workspace adds; elsewhere writes fail with "Operation not permitted". Tools keep their caches and global installs in your home (npm install -g, go install, cargo install, pub global): use them as usual.',
+    ...(network ? ['The network reaches package registries, build tool downloads and your model provider; other sites are refused. Servers on this machine (localhost) are reachable: run a dev server and test it there.'] : []),
+    ...(flutter ? [`Flutter: this workspace has its own Flutter SDK at ${flutter} (on your PATH, FLUTTER_ROOT), which you may write; never point to another one or copy one into your home. It is at the version the workspace asks for (Workspace settings › Flutter, else the project's .fvmrc or .tool-versions, else the one installed): when the project needs another release, add a .fvmrc with it ({"flutter": "3.44.9"}) and say so; Drydock makes the copy at that release, engine included, when an agent next starts. Build and test on the iOS simulator (flutter build ios --simulator, xcrun simctl install/launch, screenshots with xcrun simctl io <device> screenshot) and in tests. A real phone is not reachable from the sandbox: when the work is ready to try on a phone, say so; the user runs it from Workspace settings › Run on a device.`] : []),
+    'Browsers: launch them headless with --no-sandbox (the sandbox holds them; Playwright does this by default) and test pages served on localhost.',
+    'When the sandbox refuses something the work truly needs, do not work around it (no copies of whole toolchains, no other paths in): ask with `request_access` for one folder or one domain, say why, and end your turn.',
+  ].join('\n');
+}
 
 const CLAUDE_PLAN_NOTICE = 'Runs use your Claude plan’s usage limits, the same as using Claude Code yourself (Anthropic help center, 7 Oct 2026).';
 
@@ -282,7 +296,7 @@ export const REFLECT = 'Before you finish: something in this task went wrong (an
  * Handing work to other agents (delegate) is bounded by scopes and budgets.
  * Writing still asks, but in a worktree held for review (see `unattended`).
  */
-const SAFE_DRYDOCK_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember|post|show_card|ask_user|answer|catalog|read_brief|report_of|report|submit|changes_of|review_changes|search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|hook_points|package_guide|skill|write_brief|submit_brief|propose_members|propose_vertical|propose_team|propose_workspace|delegate)\b/;
+const SAFE_DRYDOCK_TOOL = /\b(mcp__drydock__|mcp\.drydock\.|drydock[.:/])(learn|remember|post|show_card|ask_user|answer|catalog|read_brief|report_of|report|submit|changes_of|review_changes|search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|hook_points|package_guide|skill|write_brief|submit_brief|propose_members|propose_vertical|propose_team|propose_workspace|delegate|request_access)\b/;
 
 /**
  * An answer that is the engine's own error, not a reply: it could not run (a
@@ -324,6 +338,8 @@ export interface AgentDeps {
   /** must agents be sandboxed? (config.json; DRYDOCK_SANDBOX overrides it) */
   sandbox: () => SandboxMode;
   egress: Egress;
+  /** where a sandboxed Claude Code's placeholder becomes the token Drydock keeps (model-gate.ts) */
+  gate: ModelGate;
   /** what no session reads unless it is its own: every workspace's folder, and where new ones are made */
   keep: () => string[];
   /** the daemon's address, for a session's MCP server (it cannot read ~/.drydock from inside the sandbox) */
@@ -339,7 +355,9 @@ export interface AgentDeps {
   /** the started packages' tools that agents on a workspace use without asking when the call is about it (ask: outside), and the arguments that name a record, with its collection */
   insideTools?: () => { name: string; records: Record<string, string> }[];
   /** the workspace a scope is in, with its folder, its auto mode and the commands its guard lets run without asking */
-  workspaceOf?: (scope: string) => { id: string; name?: string; folder?: string | null; auto: boolean; allow: string[]; domains?: string[]; folders?: string[] } | null;
+  workspaceOf?: (scope: string) => { id: string; name?: string; folder?: string | null; auto: boolean; allow: string[]; domains?: string[]; folders?: string[]; flutter?: string | null } | null;
+  /** each workspace's own copy of the user's Flutter, for its sandboxed agents (toolchains.ts) */
+  flutter?: FlutterCopies;
 }
 
 export class Agents {
@@ -360,8 +378,9 @@ export class Agents {
     if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') {
       const file = [input.file_path, input.path, input.notebook_path].find((x) => typeof x === 'string') as string | undefined;
       if (!file || !inTree) return false;
-      const at = resolve(cwd, file);
-      return at === cwd || at.startsWith(cwd + sep);
+      const at = onDisk(resolve(cwd, file));
+      const here = onDisk(cwd);
+      return at === here || at.startsWith(here + sep);
     }
     return false;
   }
@@ -383,10 +402,11 @@ export class Agents {
     if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') {
       const file = [args.file_path, args.path, args.notebook_path].find((x) => typeof x === 'string') as string | undefined;
       if (!file || !ws.folder) return false;
-      // an agent that works in the folder (not one in a worktree, whose work is held for review there)
-      const folder = resolve(ws.folder);
+      // an agent that works in the folder (not one in a worktree, whose work is held for review there);
+      // compared as the disk spells them, so Projects and projects are one folder on a Mac
+      const folder = onDisk(resolve(ws.folder));
       const within = (p: string) => p === folder || p.startsWith(folder + sep);
-      return within(resolve(cwd)) && within(resolve(cwd, file));
+      return within(onDisk(resolve(cwd))) && within(onDisk(resolve(cwd, file)));
     }
     const m = /^(?:mcp__drydock__|mcp\.drydock\.)(\S+)$/.exec(call.title ?? '');
     const tool = m && (this.d.insideTools?.() ?? []).find((t) => t.name === m[1] || t.name.replace(/\./g, '_') === m[1]);
@@ -623,7 +643,19 @@ export class Agents {
 
   /** The home a CLI is asked from when Drydock asks it something itself (its models, its plan's usage): the agents', once it is signed in there. */
   private askEnv(agent: AgentKind): Record<string, string | null> {
+    if (agent === 'claude' && this.d.secrets.has(CLAUDE_TOKEN)) {
+      // Drydock's own questions go through the gate too: the token is in no process but the daemon
+      this.ownGate ??= this.d.gate.open(() => this.d.secrets.get(CLAUDE_TOKEN));
+      return { HOME: this.agentHome(), CLAUDE_CONFIG_DIR: null, ...this.gateEnv(this.ownGate) };
+    }
     return this.d.clis().find((c) => c.id === agent)?.forAgents?.signedIn === true ? { HOME: this.agentHome(), CLAUDE_CONFIG_DIR: null, CODEX_HOME: null } : {};
+  }
+
+  private ownGate: { placeholder: string; base: string } | null = null;
+
+  /** Claude Code on the model gate: a placeholder for a token, and the gate for Anthropic's API. */
+  private gateEnv(g: { placeholder: string; base: string }): Record<string, string | null> {
+    return { CLAUDE_CODE_OAUTH_TOKEN: g.placeholder, ANTHROPIC_BASE_URL: g.base, ANTHROPIC_API_KEY: null, ANTHROPIC_AUTH_TOKEN: null };
   }
 
   /** Is this option's own CLI signed in at the agents' home? An API key, and a stand-in agent (tests), need no sign-in. */
@@ -637,15 +669,15 @@ export class Agents {
    * wall, the session is refused, or (when the user lets agents run without
    * one) runs as before and says so.
    */
-  private box(id: string, option: AgentOption, cwd: string, scope: string, launch: Launch): { launch: Launch; state: 'on' | 'partial' | 'off'; note: string | null; undo: () => void; onDenied: (fn: (host: string) => void) => void } {
+  private box(id: string, option: AgentOption, cwd: string, scope: string, launch: Launch, flutter: string | null = null): { launch: Launch; state: 'on' | 'partial' | 'off'; note: string | null; undo: () => void; onDenied: (fn: (host: string) => void) => void } {
     const mode = this.d.sandbox();
     const none = (note: string) => ({ launch, state: 'off' as const, note, undo: () => {}, onDenied: () => {} });
-    if (mode === 'off') return none('The sandbox is switched off (Settings › Providers and secrets).');
+    if (mode === 'off') return none('The safety box is switched off (Settings › Safety).');
     const here = sandboxHere(this.d.env);
     const name = specOf(option.agent).name;
-    const why = !here.kind ? here.reason : !this.signedInForAgents(option) ? `${name} is not signed in for agents yet (Settings › Providers and secrets): sandboxed agents use a sign-in of their own, kept apart from yours` : null;
+    const why = !here.kind ? here.reason : !this.signedInForAgents(option) ? `${name} is not signed in for agents yet (Settings › AI accounts): sandboxed agents use a sign-in of their own, kept apart from yours` : null;
     if (why || !here.kind) {
-      if (mode === 'required') throw new AgentError(`${option.label} cannot run: agents run sandboxed, and ${why}. To let agents run without a sandbox, change it in Settings › Providers and secrets.`);
+      if (mode === 'required') throw new AgentError(`${option.label} cannot start: Drydock keeps agents to their folder with your computer’s own app sandbox, and here it cannot (${why}). Fix that, or let agents run without it in Settings › AI accounts › “When an agent cannot be sandboxed”.`);
       return none(`Not sandboxed: ${why}.`);
     }
     const home = this.d.env.HOME ?? homedir();
@@ -670,7 +702,8 @@ export class Agents {
       toolchains: [...toolchainDirs(this.d.env, home), ...runs],
       install: INSTALL,
       keep: [lib.root, this.d.home, ...this.d.keep()],
-      extraWrite: ws?.folders ?? [],
+      extraWrite: [...(ws?.folders ?? []), ...(flutter ? [flutter] : [])],
+      writeMatch: tempMatch(),
     });
     const wrapped = wrap(here, policy, launch, tmp);
     const listeners: ((host: string) => void)[] = [];
@@ -689,8 +722,15 @@ export class Agents {
             },
           )
         : null;
+    // Claude Code on its own sign-in, with the token Drydock keeps: a placeholder, swapped at the gate
+    const gate = option.agent === 'claude' && !option.profile && this.d.secrets.has(CLAUDE_TOKEN) ? this.d.gate.open(() => this.d.secrets.get(CLAUDE_TOKEN)) : null;
+    // tools keep their state in the agents' home, and each workspace runs its own Flutter (toolchains.ts)
+    const tools = toolEnv(this.d.env, agentHome, home);
+    if (flutter) Object.assign(tools, { FLUTTER_ROOT: flutter, PATH: [join(flutter, 'bin'), tools.PATH].join(delimiter) });
     const env: Record<string, string | null> = {
       ...launch.env,
+      ...tools,
+      ...(gate ? this.gateEnv(gate) : {}),
       HOME: agentHome,
       TMPDIR: tmp,
       CLAUDE_CODE_TMPDIR: tmp,
@@ -709,6 +749,7 @@ export class Agents {
       note: proxy ? null : 'Files are walled in; the network is not (on Linux the sandbox cannot yet limit it to a list of domains).',
       undo: () => {
         this.d.egress.close(id);
+        gate?.close();
         rmSync(tmp, { recursive: true, force: true });
       },
       onDenied: (fn) => void listeners.push(fn),
@@ -734,7 +775,7 @@ export class Agents {
       const gateway = this.gatewayOf(option);
       if (gateway) {
         const m = model || gateway.model;
-        if (!m) throw new AgentError(`${option.label} has no model yet: choose the default model of ${gateway.name} in Settings › Providers and secrets, or the agent's own in Settings › Agents`);
+        if (!m) throw new AgentError(`${option.label} has no model yet: choose the default model of ${gateway.name} in Settings › AI accounts, or the agent's own in Settings › Agents`);
         Object.assign(env, spec.gateway!(key, m, openrouterBase(this.d.env)), { DRYDOCK_MODEL: m });
       } else env[spec.keyEnv] = key;
     } else {
@@ -827,17 +868,18 @@ export class Agents {
     input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean },
     caller: Caller,
     owner: boolean,
-    automatedAllowed: boolean,
+    /** why an automated run may not start now (providers.ts), or null */
+    automatedRefused: string | null,
     opts: { tools?: boolean; title?: string; props?: Record<string, unknown>; delegates?: boolean } = {},
   ): Promise<{ session: string; option: string }> {
     const tools = opts.tools ?? true;
-    if (!owner && !automatedAllowed) throw new AgentError('automated runs need two separate providers (Settings › Providers and secrets); with one, Drydock is interactive only', 'forbidden');
+    if (!owner && automatedRefused) throw new AgentError(automatedRefused, 'forbidden');
     let profile = input.profile ? this.d.profile(input.profile, opts.props?.fresh === true, typeof opts.props?.scope === 'string' ? opts.props.scope : undefined) : null;
     if (input.profile && !profile) throw new AgentError(`no agent ${input.profile}`, 'not-found');
     const options = this.options();
     const pick = input.option ?? profile?.engine ?? undefined;
     const wanted = pick ? this.option(pick) : this.defaultOption();
-    if (!wanted) throw new AgentError(pick ? `no agent option ${pick}` : 'no agent can run: sign in to Claude Code, Codex or Gemini CLI, or add an API key in Settings › Providers and secrets', 'not-found');
+    if (!wanted) throw new AgentError(pick ? `no agent option ${pick}` : 'no agent can run: sign in to Claude Code, Codex or Gemini CLI, or add an API key in Settings › AI accounts', 'not-found');
     if (!wanted.available) throw new AgentError(`${wanted.label} cannot run: ${wanted.reason}`);
     const candidates = options.filter((o) => o.available).map((o) => ({ id: o.id, provider: o.vendor }));
     const sel = await this.d.bus.filter('agent.select', { task: { kind: 'prompt', text: input.prompt, meta: {} }, candidates, chosen: wanted.id });
@@ -851,8 +893,11 @@ export class Agents {
     if (routedModel) option = { ...option, agent: this.harness(routedModel) };
 
     const id = newId();
-    let cwd = input.cwd ?? profile?.folder ?? this.d.store.lib.root;
+    // where it works: the folder asked for, its agent's own, its workspace's (a task handed out there works on the project), else the library
+    const wsFolder = typeof opts.props?.scope === 'string' ? (this.d.workspaceOf?.(opts.props.scope)?.folder ?? null) : null;
+    let cwd = input.cwd ?? profile?.folder ?? (wsFolder && existsSync(wsFolder) ? wsFolder : null) ?? this.d.store.lib.root;
     if (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) throw new AgentError(`${cwd} is not a folder (give an absolute path)`);
+    cwd = onDisk(cwd);
     let branch: string | null = null;
     if (input.worktree) {
       const top = attempt(cwd, ['rev-parse', '--show-toplevel']);
@@ -865,13 +910,19 @@ export class Agents {
 
     const scope = typeof opts.props?.scope === 'string' ? opts.props.scope : 'home';
     let box: ReturnType<Agents['box']>;
+    let flutter: string | null = null;
     try {
-      box = this.box(id, option, cwd, scope, this.launchFor(option, model));
+      // a Flutter project's agents run a copy of the user's Flutter they may write (made the first time, and when the user's changes version)
+      const ws = this.d.sandbox() !== 'off' ? (this.d.workspaceOf?.(scope) ?? null) : null;
+      flutter = ws && this.d.flutter ? await this.d.flutter.ready(ws.id, ws.folder ?? cwd, ws.flutter ?? null) : null;
+      box = this.box(id, option, cwd, scope, this.launchFor(option, model), flutter);
     } catch (e) {
       if (branch) attempt(input.cwd ?? cwd, ['worktree', 'remove', '--force', cwd]);
       throw e;
     }
     const launch = box.launch;
+    // an agent in the sandbox is told what it is like there, so it does not fight it
+    if (profile && box.state !== 'off') profile = { ...profile, instructions: `${profile.instructions}\n\n${sandboxNote(box.state === 'on', flutter)}` };
     this.record(id, {
       title: opts.title ?? input.prompt.replace(/\s+/g, ' ').slice(0, 80),
       option: option.id,
@@ -892,14 +943,14 @@ export class Agents {
     });
 
     // the session's own token: it may read and write the library and call package tools, nothing more
-    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates || opts.delegates), secrets: [], post: false, ask: false, push: false, processes: false } }, { ttlMs: TOKEN_TTL_MS });
+    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates || opts.delegates), secrets: [], post: false, ask: false, push: false, processes: false, files: false } }, { ttlMs: TOKEN_TTL_MS });
     const env = agentEnv(this.d.env, launch.env);
     const proc = spawn(launch.command, launch.args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     proc.stderr!.on('data', (b) => (stderr = (stderr + b).slice(-4000)));
 
     const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {}, profile, preamble: null, signals: new Set(), reflecting: false, turnStart: 0, unbox: box.undo } as unknown as Live;
-    box.onDenied((host) => this.add(l, { kind: 'status', text: `Network: ${host} is not on this workspace’s list of allowed domains, so the sandbox refused it.` }));
+    box.onDenied((host) => this.add(l, { kind: 'status', text: `Blocked a connection to ${host}: it is not one of the sites agents here may reach. The agent can ask you for it; you can also add it in Workspace settings › What agents can reach.` }));
     const app = client({ name: 'drydock' })
       .onNotification(methods.client.session.update, ({ params }) => this.onUpdate_(l, params.update))
       .onRequest(methods.client.session.requestPermission, ({ params }) => this.permission(l, params, { tools, profile, cwd }));
@@ -1076,8 +1127,15 @@ export class Agents {
   private turnEnded = new Map<string, () => void>();
 
   /** One prompt, no tools: the agent's answer as text. The session is closed after; its record stays. */
-  async ask(option: string | undefined, prompt: string, title: string, cwd: string, timeoutMs = 5 * 60_000): Promise<{ text: string; option: AgentOption }> {
-    const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false }, { kind: 'daemon' }, true, true, { tools: false, title });
+  async ask(option: string | undefined, prompt: string, title: string, timeoutMs = 5 * 60_000): Promise<{ text: string; option: AgentOption }> {
+    // an empty folder of its own in the agents' home: it has no tools, but its CLI must be able to start
+    // there, and the sandbox hides the library's data (where these runs used to start, and could not)
+    mkdirSync(join(this.agentHome(), 'asks'), { recursive: true });
+    const cwd = mkdtempSync(join(this.agentHome(), 'asks', 'run-'));
+    const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false }, { kind: 'daemon' }, true, null, { tools: false, title }).catch((e) => {
+      rmSync(cwd, { recursive: true, force: true });
+      throw e;
+    });
     const l = this.live.get(session);
     try {
       if (l?.busy) {
@@ -1096,6 +1154,7 @@ export class Agents {
     } finally {
       this.turnEnded.delete(session);
       if (this.live.has(session)) this.end(this.live.get(session)!, 'closed');
+      rmSync(cwd, { recursive: true, force: true });
     }
   }
 
@@ -1235,7 +1294,7 @@ export class Agents {
     if (!first?.text) throw new AgentError('that run has no prompt to run again');
     const props: Record<string, unknown> = {};
     for (const k of ['scope', 'origin', 'role', 'delegatedBy']) if (s.props[k] !== undefined) props[k] = s.props[k];
-    const out = await this.run({ prompt: first.text, ...(s.props.profile ? { profile: String(s.props.profile) } : { option: String(s.props.option) }), cwd: String(s.props.cwd), worktree: false }, caller, true, true, { title: String(s.props.title), props, ...(s.props.role === 'lead' ? { delegates: true } : {}) });
+    const out = await this.run({ prompt: first.text, ...(s.props.profile ? { profile: String(s.props.profile) } : { option: String(s.props.option) }), cwd: String(s.props.cwd), worktree: false }, caller, true, null, { title: String(s.props.title), props, ...(s.props.role === 'lead' ? { delegates: true } : {}) });
     this.record(id, { retried: out.session });
     return out.session;
   }

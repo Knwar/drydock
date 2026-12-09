@@ -75,9 +75,9 @@ export function gateOf(i: StatusItem, ws: string, pm: string): string {
   if (ws && isBrief(i, ws)) return 'Approve the Brief';
   switch (kindOf(i)) {
     case 'Review': return 'Review the change';
-    case 'Approve': return /tech spec/i.test(i.text) ? 'Approve the spec' : /\bplan\b/i.test(i.text) ? 'Approve the plan' : 'Approve it';
-    case 'Permission': return 'Allow a step';
-    case 'Stuck': return 'Unblock stuck cards';
+    case 'Approve': return /tech spec/i.test(i.text) ? 'Approve the spec' : /\bplan\b/i.test(i.text) ? 'Approve the plan' : 'Read and approve';
+    case 'Permission': return 'Allow or refuse';
+    case 'Stuck': return 'Unblock stuck tasks';
     case 'Answer': {
       const more = Number(/\(and (\d+) more\)/.exec(i.text)?.[1] ?? 0);
       if (more) return `Answer ${more + 1} questions`;
@@ -85,14 +85,15 @@ export function gateOf(i: StatusItem, ws: string, pm: string): string {
       return `Answer ${who ?? pm}`;
     }
     default:
+      if (/asks to (connect to|change files in) /i.test(i.text)) return 'Allow access';
       if (/team member/i.test(i.text)) return 'Decide on the team';
-      if (/vertical/i.test(i.text)) return 'Decide on a vertical';
-      if (/checks/i.test(i.text)) return 'Set up checks';
-      if (/remember/i.test(i.text)) return 'Keep or turn down memories';
+      if (/vertical/i.test(i.text)) return 'Decide on a new part';
+      if (/checks/i.test(i.text)) return 'Choose how changes are tested';
+      if (/remember/i.test(i.text)) return 'Review what agents learned';
       if (/changes wait/i.test(i.text)) return 'Review the changes';
       if (/start it/i.test(i.text)) return 'Start it';
       if (/\bis down\b|deploy/i.test(i.text)) return 'See the deploy';
-      return 'Decide';
+      return 'Take a look';
   }
 }
 
@@ -184,7 +185,7 @@ export function summary(lines: Line[], projects: Set<string>): { desk: string; w
   const stopped = lines.filter((l) => l.state === 'stopped' && projects.has(l.id)).length;
   const working = lines.filter((l) => projects.has(l.id) && l.busy > 0).length;
   return {
-    desk: total ? `${n(total, 'decision', 'decisions')} at your desk${stopped ? `, stopping ${n(stopped, 'project', 'projects')}` : ''}` : 'Nothing is stopped at your desk',
+    desk: total ? `${n(total, 'decision', 'decisions')} waiting on you${stopped ? `, holding up ${n(stopped, 'project', 'projects')}` : ''}` : 'Nothing is waiting on you',
     work: working ? `${n(working, 'project has', 'projects have')} an agent working` : 'No agent is working',
   };
 }

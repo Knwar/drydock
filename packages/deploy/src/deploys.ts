@@ -47,7 +47,7 @@ export const tools = {
     if (!p) fail(`${provider} is not an installed provider`);
     if (p.connection) {
       const c = await ctx.host.get('deploy_connections', str(args?.connection, 'connection'));
-      if (!c || c.props.provider !== provider) fail('pick a connection of that provider (Settings › Deployment providers)');
+      if (!c || c.props.provider !== provider) fail('pick a connection of that provider (Settings › Deploy targets)');
       const allowed = c.props.workspaces;
       if (Array.isArray(allowed) && allowed.length && !allowed.includes(w.id)) fail(`${c.props.label} is not for this workspace`);
     }

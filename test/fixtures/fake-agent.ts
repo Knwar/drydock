@@ -54,7 +54,8 @@ agent({ name: 'fake' })
     const texts = params.prompt.map((b) => (b.type === 'text' ? b.text : ''));
     const prompt = texts.at(-1)!;
     // cues come from what the user said, not from a digest of earlier posts around it
-    const said = prompt.includes('The user says:') ? prompt.slice(prompt.lastIndexOf('The user says:')) : prompt.includes('Ideaboard: the user answered') ? prompt.slice(prompt.indexOf('Ideaboard: the user answered')) : prompt;
+    // a wake carries the workspace's thread first: its cue is what follows "Since you last looked:"
+    const said = prompt.includes('The user says:') ? prompt.slice(prompt.lastIndexOf('The user says:')) : prompt.includes('Since you last looked:') ? prompt.slice(prompt.lastIndexOf('Since you last looked:')) : prompt.includes('Ideaboard: the user answered') ? prompt.slice(prompt.indexOf('Ideaboard: the user answered')) : prompt;
     // compacting an agent's memory: one merged lesson, the first fact
     if (prompt.includes('BEGIN LEARNINGS')) {
       const facts = prompt.slice(prompt.indexOf('BEGIN MEMORY'), prompt.indexOf('END MEMORY')).split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2));
@@ -65,6 +66,15 @@ agent({ name: 'fake' })
     if (prompt.startsWith('Before you finish')) {
       const r = await drydock('profiles.propose', { kind: 'learning', text: 'When the build tool fails, run it again with --verbose before guessing.', why: 'the build failed' });
       await say(`Reflected: ${r.error ?? r.status}`);
+      return { stopReason: 'end_turn' };
+    }
+    // Visual brief: a diagram of the Brief. The first drawing has two boxes overlapping, a script and a Google
+    // Fonts link (removed on the way in); the fix moves the box. A Brief saying DIAGRAM-FAILS gets no diagram.
+    if (prompt.startsWith('You are drawing one diagram') || prompt.includes('has layout problems a check found')) {
+      const fix = prompt.includes('has layout problems a check found');
+      if (prompt.includes('DIAGRAM-FAILS')) await say('I cannot draw this.');
+      else
+        await say(`<!DOCTYPE html><html><head><title>Diagram</title><link href="https://fonts.googleapis.com/css2?family=Geist" rel="stylesheet"><style>body{background:#f5f5f5}</style></head><body><div class="frame"><p class="eyebrow">Architecture</p><h1>How it is built</h1><svg viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="d-title d-desc"><title id="d-title">How it is built${fix ? ' (fixed)' : ''} mcp=${mcp ? 'drydock' : 'none'}</title><desc id="d-desc">Two parts.</desc><rect x="20" y="20" width="120" height="60" fill="#f5f5f5" stroke="#2d3142"/><text x="80" y="55" text-anchor="middle">App</text><rect x="${fix ? 200 : 100}" y="40" width="120" height="60" fill="#f5f5f5" stroke="#bf4520" onclick="alert(1)"/><text x="${fix ? 260 : 160}" y="75" text-anchor="middle">Database</text></svg><script>fetch('https://example.com')</script></div></body></html>`);
       return { stopReason: 'end_turn' };
     }
     // Tech spec's fresh reading: the spec alone, said back; a spec saying READER-FAILS gets no answer, READER-REFUSED the engine's own error, as Codex sends it
@@ -203,9 +213,11 @@ agent({ name: 'fake' })
       return { stopReason: 'end_turn' };
     }
     // woken to act on reports: roll the first one up
-    const woken = /^You are the (lead|senior|reviewer|worker) of ([^.]+)\. Since you last looked:/.exec(prompt);
-    if (woken && !/(delegate-card:|report:|touch-|make-note|run-command:|use-tool:|edit-file:)/.test(prompt)) {
-      const first = /reports: ([^(\n]+)/.exec(prompt)?.[1]?.trim() ?? /The user says in [^:]+: (.+)/.exec(prompt)?.[1] ?? 'nothing';
+    // (a wake in a workspace carries its thread first: the wake itself is what follows it)
+    const wake = prompt.slice(Math.max(0, prompt.lastIndexOf('\nYou are the ') + 1));
+    const woken = /^You are the (lead|senior|reviewer|worker) of ([^.]+)\. Since you last looked:/.exec(wake);
+    if (woken && !/(delegate-card:|report:|touch-|make-note|run-command:|use-tool:|edit-file:)/.test(wake)) {
+      const first = /reports: ([^(\n]+)/.exec(wake)?.[1]?.trim() ?? /The user says in [^:]+: (.+)/.exec(wake)?.[1] ?? 'nothing';
       const r = await drydock('scopes.report', { headline: `Rolled up: ${first}`, summary: `As ${woken[1]} of ${woken[2]}.` });
       await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);
       return { stopReason: 'end_turn' };
@@ -230,6 +242,18 @@ agent({ name: 'fake' })
     }
     // Tech spec: spec-start:<note|full>, spec-text:<good|thin>, spec-decide, spec-submit, spec-confirm (submit, checked), spec-review:<approve|changes|changes-long|nits>,
     // spec-drift:<n>, spec-context (what Tech spec told it), memory-check, read-brief, delegate-to:<Agent>:<scope> <task> (delegate-fresh-to: without its memory)
+    // post-progress: an update with its technical detail, and something to read later (R1)
+    if (said.includes('post-progress')) {
+      await drydock('home.post', { text: 'Packages resolved', line: true, detail: 'pub get: 142 resolved' });
+      await drydock('home.post', { text: 'Push notifications plan drafted', fyi: true });
+    }
+    // post-jargon: a progress line that is not plain, twice: sent back once, then taken (R4)
+    if (said.includes('post-jargon')) {
+      for (let i = 0; i < 2; i++) {
+        const r = await drydock('home.post', { text: 'Merged the branch into the worktree', line: true, detail: 'git merge main' });
+        await say(`\nPost ${i + 1}: ${r.error ?? 'posted'}`);
+      }
+    }
     if (/(spec-start:|spec-text:|spec-decide|spec-submit|spec-confirm|spec-review:|spec-drift:|spec-context|memory-check|delegate-(fresh-)?to:|read-brief)/.test(said)) {
       const tool = (t: string, args: object) => drydock('tools.call', { tool: t, args });
       const out = (label: string, r: any) => say(`\n${label}: ${r.error ?? JSON.stringify(r.result ?? r)}`);
@@ -392,6 +416,15 @@ agent({ name: 'fake' })
       const r = await drydock('home.ask', { questions: [{ question: 'Which database?', options: ['Postgres', 'SQLite'] }, { question: 'Who signs off?', options: ['Me', 'The client'], multiple: true }] });
       await say(`\nAsked: ${r.error ?? r.post}`);
     }
+    // request-access: <JSON>: ask the user for what the sandbox refused (request_access)
+    const access = /request-access: (\{.*\})/.exec(said);
+    if (access) {
+      const r = await drydock('workspaces.requestAccess', JSON.parse(access[1]));
+      await say(`\nAccess: ${r.error ?? `${r.post ?? 'none'} ${r.note}`}`);
+    }
+    // instructions-has: <text>: is it in what the agent was told (its system prompt, or the preamble before the first prompt)?
+    const toldCue = /instructions-has: (.+)/.exec(said);
+    if (toldCue) await say(`\nTold: ${[system ?? '', ...texts.slice(0, -1)].some((t) => t.includes(toldCue[1].trim())) ? 'yes' : 'no'}`);
     // ask-up:<plan>: the same two questions, the first carrying a plan for those it reaches (see above)
     if (prompt.includes('The user says:') && said.includes('ask-up:')) {
       const plan = said.slice(said.lastIndexOf('ask-up:') + 7).split(/\s/)[0];

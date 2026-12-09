@@ -138,6 +138,18 @@ async function core(api: Client, name: string, a: Record<string, any>): Promise<
   throw new Error(`no tool ${name}`);
 }
 
+/** A report's issue as an agent wrote it, its `needs` and `severity` taken from near misses ("the user's call", "High") rather than refused. */
+const issueOf = (i: any): any => {
+  if (!i || typeof i !== 'object') return i;
+  const x = { ...(i as Record<string, unknown>) };
+  const n = typeof x.needs === 'string' ? x.needs.toLowerCase() : null;
+  if (n !== null && !['decision', 'work', 'user'].includes(n)) x.needs = /\b(user|you|human|owner)\b/.test(n) ? 'user' : /\b(work|fix|build|do|task)\b/.test(n) ? 'work' : 'decision';
+  else if (n) x.needs = n;
+  const sv = typeof x.severity === 'string' ? x.severity.toLowerCase() : null;
+  if (sv !== null) x.severity = ['low', 'medium', 'high'].includes(sv) ? sv : /crit|block|urgent|major/.test(sv) ? 'high' : /minor|trivial/.test(sv) ? 'low' : 'medium';
+  return x;
+};
+
 /** For a session that runs as an agent: keeping its memory. */
 const MEMORY_TOOLS: Tool[] = [
   {
@@ -154,7 +166,11 @@ const MEMORY_TOOLS: Tool[] = [
 
 /** For a session that runs as an agent: posting in its scope, cards, what exists, reports; handing work on when it may. */
 const HOME_TOOLS: Tool[] = [
-  { name: 'post', description: 'Post in your own scope (the main agent: Home). Your final answer is posted for you; use this for progress worth telling now. line: a one-line update.', inputSchema: object({ text: str('Markdown'), line: { type: 'boolean', description: 'a one-line update' } }, ['text']) },
+  {
+    name: 'post',
+    description: 'Post in your own scope (the main agent: Home). Your final answer is posted for you; use this for progress worth telling now, in plain words for the user (what it means for them, not the command). line: a one-line update, which the overview shows as the commentary on your work. It is folded with other updates in the user’s chat; fyi: true marks something ready to read when they like (a plan drafted, a summary). Put the technical record (commands, paths, versions, errors) in detail, not in text. To ask the user something, use ask_user, not a post.',
+    inputSchema: object({ text: str('Markdown, in plain words'), line: { type: 'boolean', description: 'a one-line update' }, fyi: { type: 'boolean', description: 'ready to read when the user likes' }, detail: str('optional: the technical record behind it') }, ['text']),
+  },
   {
     name: 'show_card',
     description: 'Show a card in your scope: a widget with a plain-text summary. kind "text" with data {title, body} for a highlighted note; kind "workspace" with data {workspace: its id} for a workspace, live; a package’s kind (see catalog) with its data.',
@@ -179,6 +195,11 @@ const HOME_TOOLS: Tool[] = [
   { name: 'catalog', description: 'What exists: the packages (their tools and card kinds) and the agents (their roles, engines and skills).', inputSchema: object({}) },
   { name: 'read_brief', description: 'The Brief of the workspace you work in (or of the one named): what it is for, who it is for, what is decided and what is open. Read it before designing or planning its work.', inputSchema: object({ workspace: str('optional: a workspace id') }) },
   { name: 'report_of', description: 'A session’s report: headline (one line), summary (its last answer and what it did) or full (the transcript). Ask for more only when you need it.', inputSchema: object({ session: str('the session id'), depth: str('headline, summary or full') }, ['session']) },
+  {
+    name: 'request_access',
+    description: 'You run in a sandbox. When it refuses what the work truly needs (a write outside your workspace and your home: "Operation not permitted"; a site the network refused), ask the user for it here: one folder to write in, or one domain to reach, what it is for in plain words (say), and the technical why. It waits on a card in the workspace’s Chat; end your turn after asking. Do not ask for your home folder, keys or sign-ins, and do not work around the sandbox instead: copy what you need into the workspace, or use what your home already has.',
+    inputSchema: object({ folder: str('optional: the folder to write in, its full path'), domain: str('optional: the domain to reach, e.g. dl.example.com'), say: str('what it is for, in plain words for the user, who is not an engineer: one sentence, no paths, commands or tool names (e.g. "to download the Android tools Google publishes, so it can build the Android app")'), why: str('the technical record: what you were doing, and what was refused') }, ['say', 'why']),
+  },
 ];
 const DELEGATE_TOOL: Tool = {
   name: 'delegate',
@@ -197,7 +218,7 @@ const REPORT_TOOL: Tool = {
     {
       headline: str('one line'),
       summary: str('a few sentences: what was done, decisions made'),
-      issues: { type: 'array', description: 'what needs someone', items: { type: 'object', properties: { text: str('the issue'), severity: str('low, medium or high'), blocking: { type: 'boolean', description: 'work stops until it is resolved' }, needs: str('decision, work or user') }, required: ['text'] } },
+      issues: { type: 'array', description: 'what needs someone', items: { type: 'object', properties: { text: str('the issue'), severity: { type: 'string', enum: ['low', 'medium', 'high'] }, blocking: { type: 'boolean', description: 'work stops until it is resolved' }, needs: { type: 'string', enum: ['decision', 'work', 'user'], description: 'a decision from above, more work from someone, or the user' } }, required: ['text'] } },
     },
     ['headline'],
   ),
@@ -291,7 +312,7 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
       if (homeTools.some((t) => t.name === name)) {
         switch (name) {
           case 'post':
-            return ok(await api.call('home.post', { text: String(args.text ?? ''), line: Boolean(args.line) }));
+            return ok(await api.call('home.post', { text: String(args.text ?? ''), line: Boolean(args.line), fyi: Boolean(args.fyi), ...(args.detail ? { detail: String(args.detail) } : {}) }));
           case 'show_card':
             return ok(await api.call('home.showCard', { kind: String(args.kind), package: args.package ? String(args.package) : null, data: args.data ?? {}, summary: String(args.summary ?? ''), ...(args.follows ? { follows: String(args.follows) } : {}) }));
           case 'ask_user':
@@ -336,15 +357,17 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
             const mode = f && ['new', 'existing', 'clone'].includes(String(f.mode)) ? (String(f.mode) as 'new') : null;
             return ok(await api.call('home.proposeWorkspace', { name: String(args.name ?? ''), description: String(args.description ?? ''), context: String(args.context ?? ''), ...(mode ? { folder: { mode, ...(f!.path ? { path: String(f!.path) } : {}), ...(f!.url ? { url: String(f!.url) } : {}) } } : {}) }));
           }
+          case 'request_access':
+            return ok(await api.call('workspaces.requestAccess', { ...(args.folder ? { folder: String(args.folder) } : {}), ...(args.domain ? { domain: String(args.domain) } : {}), why: String(args.why ?? ''), ...(args.say ? { say: String(args.say) } : {}) }));
           case 'propose_vertical':
             return ok(await api.call('pm.proposeVertical', { name: String(args.name ?? ''), why: String(args.why ?? '') }));
           case 'report':
-            return ok(await api.call('scopes.report', { headline: String(args.headline), ...(args.summary ? { summary: String(args.summary) } : {}), issues: Array.isArray(args.issues) ? args.issues : [] }));
+            return ok(await api.call('scopes.report', { headline: String(args.headline), ...(args.summary ? { summary: String(args.summary) } : {}), issues: Array.isArray(args.issues) ? args.issues.map(issueOf) : [] }));
         }
       }
       if (memoryTools.some((t) => t.name === name)) {
         const r = await api.call('profiles.propose', { kind: name === 'remember' ? 'memory' : 'learning', text: String(args.text ?? ''), ...(args.why ? { why: String(args.why) } : {}) });
-        return ok(r.status === 'approved' ? 'Kept.' : 'Proposed: the user will approve it before it is kept.');
+        return ok(r.status === 'approved' ? 'Kept.' : r.status === 'duplicate' ? `Not proposed: it says the same as one you have already${r.id ? ', waiting for the user' : ''}: "${r.like}"` : 'Proposed: the user will approve it before it is kept.');
       }
       if (packageTools.some((t) => t.name === name)) return ok((await api.call('tools.call', { tool: name, args })).result);
       return fail(`there is no tool ${name}`);

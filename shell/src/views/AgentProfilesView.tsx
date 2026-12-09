@@ -107,7 +107,7 @@ function ProfileForm({ initial, soul, done, cancel }: { initial?: Profile; soul?
           <select id="pf-level" className="input" value={f.level} onChange={set('level')}>
             {Object.entries(LEVELS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
-          <span className="muted">how strong a model it needs; each provider’s model for it is in Settings › Providers</span>
+          <span className="muted">how strong a model it needs; each provider’s model for it is in Settings › AI accounts</span>
         </div>
         <span>Runs on</span>
         <div className="stack" style={{ gap: 4 }}>

@@ -496,7 +496,8 @@ export class Changes {
     const del = code.reduce((n, i) => n + (i.deletions ?? 0), 0);
     const counts = [code.length ? `${code.length} code file${code.length > 1 ? 's' : ''} +${add} −${del}` : '', items.filter((i) => i.kind === 'note').length ? `${items.filter((i) => i.kind === 'note').length} note(s)` : '', items.filter((i) => i.kind === 'record').length ? `${items.filter((i) => i.kind === 'record').length} record(s)` : '', items.filter((i) => i.kind === 'media').length ? `${items.filter((i) => i.kind === 'media').length} image(s)` : ''].filter(Boolean).join(' · ');
     const where = workspace ? scopes.title(workspace) : '';
-    this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Ready for review: ${title}${where ? ` · ${where}` : ''} (${counts})`, card: { package: null, kind: 'review', data: { ids, title, workspace: workspace ?? null, phase, counts } } });
+    // in its project's chat (the project's line on Home asks for the review); Home for a change in no project
+    this.d.home().post(workspace ? (this.d.home().workspaceOf(workspace) ?? 'home') : 'home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Ready for review: ${title}${where ? ` · ${where}` : ''} (${counts})`, card: { package: null, kind: 'review', data: { ids, title, workspace: workspace ?? null, phase, counts } } });
   }
 
   private phaseField(collection: string): string | null {
@@ -816,7 +817,8 @@ export class Changes {
         } else this.d.store.write(h.collection, h.id, h.props, h.body, { kind: 'user' });
       }
       this.save(cs, { status: 'applied', undo, appliedAt: new Date().toISOString() });
-      this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Applied: ${this.titleOf(cs)} v${cs.props.version}`, card: { package: null, kind: 'applied', data: { changeset: id } } });
+      const ws = typeof cs.props.workspace === 'string' ? this.d.home().workspaceOf(cs.props.workspace) : null;
+      this.d.home().post(ws ?? 'home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Applied: ${this.titleOf(cs)} v${cs.props.version}`, card: { package: null, kind: 'applied', data: { changeset: id } } });
       done.push(id);
     }
   }

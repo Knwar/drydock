@@ -5,10 +5,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CliAgent, ProviderKind, ProviderPolicy, ProviderProfile } from '@drydock/sdk';
+import { readConfig } from './library.js';
 import type { Secrets } from './secrets.js';
-
-/** Automated runs need this many separate providers (the plan's rule). */
-export const PROVIDERS_NEEDED = 2;
 
 const BASE: Record<Exclude<ProviderKind, 'compatible'>, string> = {
   anthropic: 'https://api.anthropic.com/v1',
@@ -28,9 +26,22 @@ export const keyName = (profile: string) => `provider:${profile}`;
 export const vendorOf = (p: Pick<ProviderProfile, 'kind' | 'baseUrl'>) => (p.kind === 'compatible' ? `compatible:${new URL(p.baseUrl!).hostname}` : p.kind);
 
 /** Separate providers: API-key profiles by vendor, plus each signed-in agent CLI's vendor (a Claude subscription through Claude Code is anthropic). */
-export function policyOf(profiles: ProviderProfile[], clis: CliAgent[] = []): ProviderPolicy {
+// Automated runs (an agent or package starting another) run on whatever provider is there. A second one, when
+// there is one, is used as intended: Tech spec's fresh reader and packages.ask's `avoid` take another provider
+// than the author's, and one provider going down does not stop the work. The user may require two
+// (config.json requireTwoProviders, Settings › AI accounts): then with fewer, Drydock is interactive only.
+export function policyOf(profiles: ProviderProfile[], clis: CliAgent[] = [], requireTwo = false): ProviderPolicy {
   const providers = [...new Set([...profiles.map(vendorOf), ...clis.filter((c) => c.signedIn || c.forAgents?.signedIn).map((c) => c.vendor)])].sort();
-  return { providers, needed: PROVIDERS_NEEDED, automated: providers.length >= PROVIDERS_NEEDED };
+  const needed = requireTwo ? 2 : 1;
+  return { providers, needed, automated: providers.length >= needed, requireTwo };
+}
+
+/** Why an automated run may not start, or null when it may. */
+export function automatedRefusal(policy: ProviderPolicy): string | null {
+  if (policy.automated) return null;
+  return policy.requireTwo
+    ? 'automated runs need two separate providers, as set in Settings › AI accounts (add a second, or stop requiring two there)'
+    : 'automated runs need a provider: sign an agent in, or add an API key (Settings › AI accounts)';
 }
 
 export class Providers {
@@ -39,8 +50,14 @@ export class Providers {
   constructor(
     home: string,
     private secrets: Secrets,
+    private env: NodeJS.ProcessEnv = process.env,
   ) {
     this.file = join(home, 'providers.json');
+  }
+
+  /** The policy now, with the user's choice of requiring two providers. */
+  policy(clis: CliAgent[]): ProviderPolicy {
+    return policyOf(this.list(), clis, readConfig(this.env).requireTwoProviders === true);
   }
 
   list(): ProviderProfile[] {

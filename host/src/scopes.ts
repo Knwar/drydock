@@ -13,6 +13,7 @@ import { newId } from './files.js';
 import type { Packages } from './packages.js';
 import { MAIN } from './profiles.js';
 import type { Changes } from './changes.js';
+import { sayCheck } from './say.js';
 import type { Store } from './store.js';
 
 export class ScopeError extends Error {
@@ -30,8 +31,10 @@ export interface ScopesDeps {
   packages: Packages;
   agents: Agents;
   home: () => Home;
-  /** may automated runs start (the two-provider rule) */
-  automated: () => boolean;
+  /** why automated runs may not start now, or null when they may (providers.ts) */
+  automated: () => string | null;
+  /** what an agent in a workspace is told before anything else (the Brief, the team, the recent thread, what the user said): pm.ts */
+  context?: (wsId: string, profile: string) => string;
   env: NodeJS.ProcessEnv;
   log: (msg: string, data?: object) => void;
 }
@@ -238,14 +241,15 @@ export class Scopes {
     if (!a) throw new ScopeError(`${this.nameOf(profile)} is not assigned to ${this.title(scope)}`, 'not-found');
     const b = this.budget(scope);
     if (b && b.used >= b.limit) {
-      this.d.home().post('home', { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.title(b.scope)} has used its ${b.limit} agent runs for today; ${this.nameOf(profile)} waits until tomorrow, or raise the budget on its lead.` });
+      this.d.home().post(this.d.home().workspaceOf(b.scope) ?? 'home', { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.title(b.scope)} has used its ${b.limit} agent runs for today; ${this.nameOf(profile)} waits until tomorrow, or raise the budget on its lead.` });
       throw new ScopeError(`${this.title(b.scope)} has used its ${b.limit} agent runs for today`, 'forbidden');
     }
-    if (!this.d.automated()) throw new ScopeError('automated runs need two separate providers (Settings › Providers and secrets)', 'forbidden');
+    const refused = this.d.automated();
+    if (refused) throw new ScopeError(refused, 'forbidden');
     const role = a.props.role as Role;
     // on a card of a workspace whose folder is a git repository: the card's own branch, in its own worktree
     const cwd = this.d.changes().workdir(scope, profile) ?? undefined;
-    const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}) }, caller, false, true, {
+    const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}) }, caller, false, null, {
       title,
       delegates: role === 'lead' || role === 'senior',
       props: { scope, role, origin, startedAt: new Date().toISOString(), ...extra },
@@ -282,7 +286,15 @@ export class Scopes {
     if (!a) return;
     const role = a.props.role as Role;
     const to = this.reportsTo(scope, role);
-    const prompt = `You are the ${role} of ${this.title(scope)}. Since you last looked:\n${w.reasons.map((r) => `- ${r}`).join('\n')}\n\nDecide what to do next. ${role === 'lead' || role === 'senior' ? 'Hand out follow-up work with `delegate` (an agent, on a card below you), ' : ''}Answer in your scope with \`post\` if needed, and report up to ${this.nameOf(to.profile)} with \`report\`: one headline, and only the issues they must handle.`;
+    // a woken agent starts fresh: without the workspace's thread it asks the user again what they already answered
+    const ws = this.workspaceOf(scope);
+    let context = '';
+    try {
+      context = ws && this.d.context ? this.d.context(ws, profile) : '';
+    } catch (e) {
+      this.d.log('wake: no context', { profile, scope, error: String(e) });
+    }
+    const prompt = `${context ? `${context}\n\n` : ''}You are the ${role} of ${this.title(scope)}. Since you last looked:\n${w.reasons.map((r) => `- ${r}`).join('\n')}\n\nDecide what to do next. ${role === 'lead' || role === 'senior' ? 'Hand out follow-up work with `delegate` (an agent, on a card below you), ' : ''}Answer in your scope with \`post\` if needed, and report up to ${this.nameOf(to.profile)} with \`report\`: one headline, and only the issues they must handle. Never ask the user again for what they already told you above, or for a decision they already made: act on it. If something still waits on the user and you have asked already, do not ask again: say it waits on them in one line.`;
     try {
       await this.run(scope, profile, prompt, 'wake', { kind: 'daemon' }, `${this.nameOf(profile)} catches up`);
     } catch (e) {
@@ -302,6 +314,9 @@ export class Scopes {
   /** An agent reports up: kept on its scope, sent to whom it reports to, blocking issues straight to Home. */
   report(caller: Caller, headline: string, summary: string | undefined, issues: Issue[]): { post: string; to: string } {
     const s = this.sessionOf(caller);
+    // the headline is what the user reads (Home, the overview): plain; the summary keeps the record (say.ts)
+    const said = sayCheck.check(s.id, 'headline', headline, 'summary');
+    if (!said.ok) throw new ScopeError(said.message);
     const scope = String(s.props.scope);
     const profile = String(s.props.profile);
     const name = this.nameOf(profile);
@@ -313,17 +328,24 @@ export class Scopes {
     const to = this.reportsTo(scope, role);
     const where = this.title(scope);
     const issueLine = issues.length ? ` (${issues.map((i) => `${i.blocking ? 'blocking: ' : ''}${i.text}`).join('; ')})` : '';
-    if (to.profile === MAIN) home.post('home', { author: `agent:${profile}`, authorName: name, kind: 'line', text: `${where}: ${headline}`, session: s.id });
+    // the project's own chat holds what its agents report; Home holds only the main agent's own work
+    const project = home.workspaceOf(scope);
+    const there = project ?? 'home';
+    if (to.profile === MAIN) {
+      // a report on the project itself is its card above; one on a part of it is a line in the project
+      if (there !== scope) home.post(there, { author: `agent:${profile}`, authorName: name, kind: 'line', text: `${where}: ${headline}`, session: s.id });
+    }
     else {
       home.post(to.scope, { author: `agent:${profile}`, authorName: name, kind: 'line', text: `${name}${to.scope === scope ? '' : ` (${where})`}: ${headline}`, session: s.id });
       this.wake(to.profile, to.scope, `${name}, ${role} on ${where}, reports: ${headline}${issueLine}${summary ? ` (summary on ${where})` : ''}`, issues.some((i) => i.blocking));
     }
-    // what blocks, or needs the user, reaches Home at once, whatever the chain
+    // what blocks, or needs the user, is said at once in the project's chat (its line on Home shows it), whatever the chain
     const urgent = issues.filter((i) => i.blocking || i.needs === 'user');
+    const attention = urgent.some((i) => i.needs === 'user') ? ('needs-you' as const) : ('update' as const);
     if (urgent.length && to.profile !== MAIN)
-      home.post('home', { author: `agent:${profile}`, authorName: name, kind: 'card', summary: `${where}: ${urgent.length} issue${urgent.length > 1 ? 's' : ''} need${urgent.length > 1 ? '' : 's'} attention`, card: { package: null, kind: 'findings', data: { title: `${where}: needs attention`, items: urgent.map((i) => ({ severity: i.blocking ? 'high' : i.severity, text: i.text, where: `${name} · ${i.needs === 'user' ? 'needs you' : `needs ${i.needs}`}` })) } }, session: s.id });
+      home.post(there, { author: `agent:${profile}`, authorName: name, kind: 'card', attention, summary: `${where}: ${urgent.length} issue${urgent.length > 1 ? 's' : ''} need${urgent.length > 1 ? '' : 's'} attention`, card: { package: null, kind: 'findings', data: { title: `${where}: needs attention`, items: urgent.map((i) => ({ severity: i.blocking ? 'high' : i.severity, text: i.text, where: `${name} · ${i.needs === 'user' ? 'needs you' : `needs ${i.needs}`}` })) } }, session: s.id });
     if (urgent.length && to.profile === MAIN)
-      home.post('home', { author: `agent:${profile}`, authorName: name, kind: 'card', summary: `${where}: needs attention`, card: { package: null, kind: 'findings', data: { title: `${where}: needs attention`, items: urgent.map((i) => ({ severity: i.blocking ? 'high' : i.severity, text: i.text, where: name })) } }, session: s.id });
+      home.post(there, { author: `agent:${profile}`, authorName: name, kind: 'card', attention, summary: `${where}: needs attention`, card: { package: null, kind: 'findings', data: { title: `${where}: needs attention`, items: urgent.map((i) => ({ severity: i.blocking ? 'high' : i.severity, text: i.text, where: name })) } }, session: s.id });
     return { post, to: `${this.nameOf(to.profile)}${to.scope === 'home' ? '' : ` (${this.title(to.scope)})`}` };
   }
 

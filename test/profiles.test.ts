@@ -52,7 +52,7 @@ describe('making an agent', () => {
 
   it('shows what its instructions cost, part by part', async () => {
     const { context } = await d.client.call('profiles.get', { id: reviewer });
-    assert.deepEqual(context.parts.map((x) => x.part), ['soul', 'skill', 'memory', 'learnings', 'guide']);
+    assert.deepEqual(context.parts.map((x) => x.part), ['soul', 'skill', 'writing', 'memory', 'learnings', 'guide']);
     assert.match(context.text, /^You are Reviewer, an agent in Drydock\./);
     assert.match(context.text, /## Your skill: code-review\nFollow it whenever it applies: Reviews a diff/);
     assert.match(context.text, /<skill name="code-review">\nRead the diff, then the code around it\.\n<\/skill>/, 'a short skill is in its instructions whole');
@@ -138,9 +138,12 @@ describe('a skill too long to paste', () => {
 describe('learning from mistakes', () => {
   it('trouble in a turn makes the agent reflect; its lesson waits for the user', async () => {
     const { session } = await d.client.call('agents.run', { prompt: 'please break the build', profile: reviewer });
-    await until(async () => (await said(session)).includes('Reflected: proposed') || null, 30_000, 'the reflection');
-    const [p] = await proposals();
-    assert.deepEqual([p.props.kind, p.props.text, p.props.risk, p.props.session], ['learning', 'When the build tool fails, run it again with --verbose before guessing.', 'none', session]);
+    // an earlier run may have proposed the same lesson already: it is not proposed twice
+    await until(async () => /Reflected: (proposed|duplicate)/.test(await said(session)) || null, 30_000, 'the reflection');
+    const all = (await proposals()).filter((x) => x.props.text === 'When the build tool fails, run it again with --verbose before guessing.');
+    assert.equal(all.length, 1, 'one proposal, however often the lesson comes up');
+    const [p] = all;
+    assert.deepEqual([p.props.kind, p.props.risk], ['learning', 'none']);
     assert.equal(await note('Agents/Reviewer/Learnings'), '# Learnings\n\n', 'nothing is kept before the user approves');
     await d.client.call('profiles.decide', { proposal: p.id, approve: true });
     assert.match((await note('Agents/Reviewer/Learnings'))!, /^- When the build tool fails, run it again with --verbose before guessing\.$/m);
@@ -158,6 +161,20 @@ describe('learning from mistakes', () => {
     assert.equal(risky.props.risk, 'high');
     await d.client.call('profiles.decide', { proposal: risky.id, approve: false });
     assert.doesNotMatch((await note('Agents/Trusting/Memory'))!, /id_rsa/);
+    await d.client.call('agents.close', { session });
+  });
+
+  it('the same thing in other words is not proposed twice, and the agent is told what waits', async () => {
+    const p = await d.client.call('profiles.save', { name: 'Repeater', soul: 'Keeps notes.' });
+    const { session } = await d.client.call('agents.run', { prompt: 'remember: board tools take the workspace id, not the workspace name', profile: p.id });
+    await until(async () => (await said(session)).includes('Remembered: proposed') || null, 30_000, 'the first proposal');
+    await d.client.call('agents.prompt', { session, prompt: 'remember: when calling board tools pass the workspace id rather than the workspace name' });
+    await until(async () => (await said(session)).includes('Remembered: duplicate') || null, 30_000, 'the copy refused');
+    assert.equal((await proposals()).filter((x) => x.props.profile === p.id).length, 1);
+    const ctx = (await d.client.call('profiles.get', { id: p.id })).context.text;
+    assert.match(ctx, /### Waiting for the user\n.*Do not propose them again.*\n- board tools take the workspace id, not the workspace name/);
+    await d.client.call('agents.prompt', { session, prompt: 'remember: the user ships on Fridays' });
+    await until(async () => ((await said(session)).match(/Remembered: proposed/g) ?? []).length === 2 || null, 30_000, 'a different fact proposed');
     await d.client.call('agents.close', { session });
   });
 

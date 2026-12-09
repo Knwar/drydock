@@ -30,7 +30,7 @@ export function stepOf(i: StatusItem, ws: string, pm: string): { title: string; 
   const who = /^(.+?) (asks|asked) you\b/.exec(i.text)?.[1];
   switch (isBrief(i, ws) ? 'Brief' : kindOf(i)) {
     case 'Brief': return { title: 'Read and approve the Brief', why: `Approving it lets ${pm} propose the team and start the work. If something in it is wrong, say so and ${pm} rewrites it.`, button: 'Read the Brief' };
-    case 'Review': return { title: `Review the change${named ? `: ${named}` : ''}`, why: 'Approving it lands the change on your project. If it is not right, send it back with what to fix.', button: 'Review' };
+    case 'Review': return { title: `Review the change${named ? `: ${named}` : ''}`, why: 'Approving it adds the change to your project. If it is not right, send it back with what to fix.', button: 'Review' };
     case 'Approve': return { title: `Read and approve ${named ? `“${named}”` : 'it'}`, why: i.text, button: 'Open' };
     case 'Permission': return { title: 'Allow or refuse a step', why: `${i.text}. It waits until you answer.`, button: 'Open' };
     case 'Answer': {

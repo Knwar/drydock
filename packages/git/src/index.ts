@@ -236,7 +236,7 @@ export default {
       const g = await global(ctx);
       const gh = await hasSecret(ctx, 'github-token');
       const gt = await hasSecret(ctx, 'gitea-token');
-      const why = (label: string) => `add the ${label} token under Settings › Providers and secrets › Git integration`;
+      const why = (label: string) => `add the ${label} token under Settings › Code hosting`;
       return [
         { id: 'github', label: 'GitHub', ready: gh, ...(gh ? {} : { reason: why('GitHub') }) },
         ...g.giteaServers.map((s) => ({ id: `gitea:${s}`, label: `Gitea · ${hostOf(s)}`, ready: gt, ...(gt ? {} : { reason: why('Gitea') }) })),

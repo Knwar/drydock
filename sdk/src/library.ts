@@ -24,6 +24,8 @@ export const LibraryFile = z.object({
     .default({}),
   /** the theme package in use, if any */
   theme: z.string().nullable().default(null),
+  /** how Drydock looks (themes.ts): left out until the user changes it, then it holds the theme too */
+  appearance: z.record(z.string(), z.unknown()).optional(),
   /** schema version per collection, after migrations */
   schemaVersions: z.record(z.string(), z.number().int()).default({}),
   /** the library backed up to a remote of the user's (with the machine's git sign-in): where, whether daily, and how the last one went */

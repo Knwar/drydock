@@ -8,13 +8,15 @@
 //   drydock service install|uninstall  start it with the computer and keep it running
 //   drydock mcp add <name> [--read-only] | list | remove <name>   connect outside agents
 //   drydock mcp [--connection <name>]  the MCP server an agent runs (stdio)
-//   drydock remote add <host> | remove <host> | list | pair | devices | revoke <id>   reach it from your phone
+//   drydock remote add <host[:port]> | remove <host> | list | pair | devices | revoke <id>   reach it from your phone
+//   drydock words                    how plain the chat reads: what fails the plain-words check, what is folded
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createClient } from '@drydock/sdk';
+import { auditWords } from './word-audit.js';
 import { installBundled } from './bundled.js';
 import { DEFAULT_PORT, runFile } from './daemon.js';
 import { installService, serviceInstalled, uninstallService } from './service.js';
@@ -224,6 +226,29 @@ async function mcp(args: string[]): Promise<void> {
   fail('drydock mcp add <name> [--read-only] | list | remove <name>');
 }
 
+/** How plain Drydock's chat reads (docs/plain-language-plan.md, R6): Home and every workspace, from their history. */
+async function words(): Promise<void> {
+  const api = createClient(daemonUrl(), token());
+  let list: { id: string; props: Record<string, unknown> }[];
+  try {
+    list = await api.call('entities.list', { collection: 'workspaces', limit: 500 }) as typeof list;
+  } catch (e) {
+    if (e instanceof TypeError) fail('Drydock is not running. Start it first: drydock start');
+    throw e;
+  }
+  const scopes = [{ scope: 'home', name: 'Home' }, ...list.map((w) => ({ scope: `workspaces/${w.id}`, name: String(w.props.name ?? w.id) }))];
+  const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '–');
+  for (const s of scopes) {
+    const a = auditWords(await api.call('home.feed', { scope: s.scope, limit: 500 }));
+    if (!a.posts) continue;
+    console.log(`\n  ${bold(s.name)}  ${a.posts} messages: ${a.open} shown open, ${a.folded} folded (${pct(a.folded, a.posts)})`);
+    console.log(`  Agents' open messages failing the plain-words check: ${a.failing} of ${a.agentOpen} (${pct(a.failing, a.agentOpen)})`);
+    if (a.top.length) console.log(`  ${dim('Most often:')} ${a.top.map((t) => `${t.problem} ×${t.count}`).join(', ')}`);
+    for (const x of a.examples) console.log(`  ${dim('·')} ${x}`);
+  }
+  console.log(`\n  ${dim('The rest of the check is with people: docs/plain-language-plan.md, R6.')}\n`);
+}
+
 /** Remote access (docs/remote-plan.md): the hostnames a tunnel reaches Drydock at, and the devices paired with it. */
 async function remote(args: string[]): Promise<void> {
   const [sub, arg] = args;
@@ -239,7 +264,7 @@ async function remote(args: string[]): Promise<void> {
   const hosts = (list: string[]) => console.log(list.length ? list.map((h) => `  ${bold(h)}  ${dim(`https://${h}/`)}`).join('\n') : 'No remote hostnames: Drydock answers on this computer only.');
   if (sub === 'list' || sub === undefined) return hosts((await reach(() => api.call('remote.hosts'))).hosts);
   if (sub === 'add') {
-    if (!arg) fail('Which hostname? e.g. drydock remote add mac.tailnet.ts.net');
+    if (!arg) fail('Which hostname? e.g. drydock remote add mac.tailnet.ts.net (or mac.tailnet.ts.net:8240 when the tunnel serves on a port)');
     hosts((await reach(() => api.call('remote.addHost', { host: arg }))).hosts);
     return console.log(`\n  ${dim('The tunnel in front must end HTTPS and pass the Host header on. Pair a phone with')} drydock remote pair`);
   }
@@ -336,6 +361,7 @@ async function main(): Promise<void> {
   if (cmd === 'mcp') return mcp(args);
   if (cmd === 'remote') return remote(args);
   if (cmd === 'hooks') return hooks(args);
+  if (cmd === 'words') return words();
   if (cmd === 'service') {
     if (args[0] === 'install') {
       if (!readConfig().library) fail('No library yet. Make one first: drydock init ~/Documents/Drydock');

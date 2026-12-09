@@ -7,6 +7,9 @@ import { join } from 'node:path';
 import { spacesOf, type Services } from './api.js';
 import { Agents, agentHomeOf } from './agents.js';
 import { Egress } from './egress.js';
+import { FlutterCopies } from './toolchains.js';
+import { DeviceRuns } from './devices.js';
+import { anthropicBase, CLAUDE_TOKEN, ModelGate } from './model-gate.js';
 import { sandboxHere, sandboxMode, selfTest } from './sandbox.js';
 import { AgentSignIn } from './agent-signin.js';
 import { DEFAULT_DOMAINS } from './egress.js';
@@ -29,13 +32,14 @@ import { Home } from './home.js';
 import { Scopes } from './scopes.js';
 import { Backup } from './backup.js';
 import { Changes } from './changes.js';
-import { policyOf } from './providers.js';
+import { automatedRefusal } from './providers.js';
 import { ApiServer } from './server.js';
 import { Store } from './store.js';
 import { Watcher } from './watcher.js';
 import { Workspaces } from './workspaces.js';
 import { Pm } from './pm.js';
 import { Processes } from './processes.js';
+import { PackageFiles } from './package-files.js';
 import { Previews } from './previews.js';
 import { Net } from './net.js';
 import { Passwords } from './passwords.js';
@@ -79,11 +83,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
 
   const auth = new Auth(drydockHome(env), env);
   const secrets = new Secrets(drydockHome(env), env);
-  const providers = new Providers(drydockHome(env), secrets);
-  const clis = new CliScanner(drydockHome(env), env, undefined, agentHomeOf(drydockHome(env)));
+  const providers = new Providers(drydockHome(env), secrets, env);
+  const clis = new CliScanner(drydockHome(env), env, undefined, agentHomeOf(drydockHome(env)), (id) => id === 'claude' && secrets.has(CLAUDE_TOKEN));
   const egress = new Egress();
+  const flutter = new FlutterCopies({ root: join(drydockHome(env), 'toolchains'), env, agentHome: () => agentHomeOf(drydockHome(env)), log });
+  const gate = new ModelGate(() => anthropicBase(env));
   const index = new Index(lib.index);
   const store = new Store(lib, index);
+  const devices = new DeviceRuns({ store, env, log });
   let url = '';
   let packages: Packages;
   const ext = new ExtensionHost((p) => packages.active(p), auth, () => url, log);
@@ -114,6 +121,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     env,
     sandbox: () => sandboxMode(env, readConfig(env).sandbox),
     egress,
+    gate,
+    flutter,
     keep: () => [readConfig(env).projects, ...store.index.list('workspaces', 1000, 0).map((w) => w.props.folder)].filter((f): f is string => typeof f === 'string' && f.length > 0),
     url: () => `http://127.0.0.1:${port}`,
     kick,
@@ -131,7 +140,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       }
       const w = ref ? store.index.get('workspaces', ref.slice('workspaces/'.length)) : null;
       const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
-      return w ? { id: w.id, name: String(w.props.name ?? ''), folder: typeof w.props.folder === 'string' ? w.props.folder : null, auto: w.props.auto === true, allow: list(w.props.guardAllow), domains: list(w.props.sandboxDomains), folders: list(w.props.sandboxFolders) } : null;
+      return w ? { id: w.id, name: String(w.props.name ?? ''), folder: typeof w.props.folder === 'string' ? w.props.folder : null, auto: w.props.auto === true, allow: list(w.props.guardAllow), domains: list(w.props.sandboxDomains), folders: list(w.props.sandboxFolders), flutter: typeof w.props.flutterVersion === 'string' ? w.props.flutterVersion : null } : null;
     },
   });
   const profiles: Profiles = new Profiles({
@@ -148,9 +157,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     },
     onProposed: (id) => home.proposed(id),
   });
-  const automated = () => policyOf(providers.list(), clis.list().clis).automated;
+  const automated = () => automatedRefusal(providers.policy(clis.list().clis));
   const home: Home = new Home({ store, agents, profiles, packages, automated, log, scopes: () => scopes });
-  const scopes: Scopes = new Scopes({ store, packages, agents, home: () => home, automated, env, log, changes: () => changes });
+  const scopes: Scopes = new Scopes({ store, packages, agents, home: () => home, automated, env, log, changes: () => changes, context: (ws, profile) => pm.context(ws, profile) });
   const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log });
   const skills = new Skills({
     store,
@@ -162,7 +171,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   });
   const manager = new PackageManager(lib, store, packages, bus, ext, kick, skills);
   let watcher: Watcher | null = null;
-  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, packages, bus, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 10 * 60_000) });
+  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, packages, bus, kick, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 10 * 60_000) });
   const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
   // the library backed up to the user's remote, daily when they ask
   const backup = new Backup(lib, log);
@@ -192,6 +201,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   async function keyFor(pkg: string, name: string): Promise<string | null | undefined> {
     // a value kept from an answer (a registry login): its package's only
     if (name.startsWith('tmp:')) return net.captured(pkg, name);
+    if (name.startsWith('agent-token:')) return null; // an agent's sign-in: the model gate's alone
     if (!spacesOf(pkg, services).some((sp) => name.startsWith(`${sp}:`))) return null;
     const v = secrets.get(name);
     if (v === null) return undefined;
@@ -221,9 +231,11 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       return sandbox.status();
     },
   };
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, packageFiles: new PackageFiles((id) => { const f = store.index.get('workspaces', id)?.props.folder; return typeof f === 'string' ? f : null; }), previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), flutter, devices, live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
 
   packages.load();
+  // after packages: a task's or spec's project is known only from its package's scopes
+  profiles.backfillProjects();
   const caughtUp = store.reconcileAll();
   store.onChange(kick);
   watcher = new Watcher(store, 75, (e) => log('watcher error', { error: String(e) }));
@@ -243,6 +255,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
 
   const server = new ApiServer(auth, services, join(lib.data, 'log'), log, opts.webPort);
   await egress.start();
+  await gate.start();
   port = await server.listen(opts.port ?? readConfig(env).port ?? DEFAULT_PORT);
   url = `http://127.0.0.1:${port}`;
   writeFileSync(runFile(env), JSON.stringify({ pid: process.pid, port, url, library: lib.root, startedAt: new Date().toISOString() }, null, 2) + '\n');
@@ -313,7 +326,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         clearInterval(keeper);
         backup.stop();
         agents.stopAll();
+        devices.stopAll();
         egress.stop();
+        gate.stop();
         signIn.stop();
         await processes.stopAll();
         passwords.lock();

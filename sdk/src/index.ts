@@ -16,3 +16,5 @@ export * from './catalog.js';
 export * from './changes.js';
 export * from './workspaces.js';
 export * from './remote.js';
+export * from './words.js';
+export * from './themes.js';

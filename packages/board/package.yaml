@@ -1,6 +1,6 @@
 # Board: a kanban board inside every workspace, with the lanes from the previous Drydock.
 name: board
-version: 0.14.0
+version: 0.15.0
 description: A kanban board for each workspace (backlog → queued → in progress → in review → done).
 hostApi: ">=0.1 <1"
 
@@ -12,6 +12,11 @@ capabilities:
   collections: { read: [cards, workspaces, changesets, sessions, phases, agent_profiles], write: [cards] }
 
 tools:
+  # reading the board changes nothing: a paired phone may call it too (docs/remote-plan.md)
+  - name: board.list
+    ask: false
+    schema: schema/tools/list.json
+    description: "A workspace's board, as its Board tab shows it: each lane with its cards, in order (the active phases' cards, and the last done), each with its description, acceptance criteria and their evidence, size, kind, vertical, phase, how long it has been in its lane and whether that is stuck, who works on it, and its change. Changes nothing."
   # moving a card is workflow, not content (see provides.review): agents do it without asking
   - name: board.move
     ask: false

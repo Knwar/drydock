@@ -100,7 +100,7 @@ The machine-readable list, with every parameter and result, is `sdk/schemas/meth
 | `skills.deepScan` / `.review` | owner | Cisco's skill-scanner on a skill; an AI review by an agent run without tools |
 | `themes.list` / `themes.use` | granted / owner | theme packages, and which one is in use |
 | `connections.list` / `.create` / `.revoke` | owner | outside agents connected over MCP; create returns the token once |
-| `providers.list` / `.save` / `.delete` | owner | model providers (anthropic, openai, google, openrouter, compatible URL) and the two-provider policy; `save` takes the key, nothing returns it |
+| `providers.list` / `.save` / `.delete` | owner | model providers (anthropic, openai, google, openrouter, compatible URL) and the provider policy (`providers.setPolicy`: require two for automated runs, off by default); `save` takes the key, nothing returns it |
 | `providers.check` | owner | ask the provider to list its models with the stored key |
 | `providers.scan` | owner | look for agent CLIs (Claude Code, Codex, Gemini CLI, Copilot CLI, Cursor Agent) and whether they are signed in; also on start and every 15 minutes. `providers.list` returns the last result |
 | `agents.options` / `agents.setDefault` | owner | every agent × sign-in, which can run, and the default |

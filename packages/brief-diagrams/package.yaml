@@ -1,0 +1,51 @@
+# Visual brief: a diagram at the top of each workspace's Brief
+# (docs/visual-brief.md). Drawn once, when the PM first submits the Brief for
+# approval (the end of Kickoff or Discovery), and after that only when you
+# ask: the Redraw button on it, or your PM. A Brief that changed since its
+# diagram was drawn says so on the diagram. Without this package, the Brief
+# is its text alone.
+#
+# Drawn with Drydock's copy of Diagram Design (MIT, Cathryn Lavery;
+# skills/diagram-design, ported by tools/port-diagram-design.py): one question
+# to a model with no tools, the answer made safe (no scripts, nothing remote)
+# and its layout checked. Shown in your theme, in a frame that runs no script
+# and reaches nothing.
+name: brief-diagrams
+version: 0.1.0
+description: A diagram at the top of each project's Brief, drawn once the Brief is ready and again when you ask.
+hostApi: ">=0.1 <1"
+
+collections:
+  - schema/brief_diagrams.json
+
+capabilities:
+  collections:
+    read: [brief_diagrams, workspaces]
+    write: [brief_diagrams]
+  # drawing: one question to a model with no tools
+  ask: true
+
+skills:
+  - skills/diagram-design
+
+hooks:
+  # the Brief submitted (or approved) the first time: draw it
+  - point: workspace.brief.after
+  # a queued drawing is drawn
+  - point: entity.save.after
+
+tools:
+  - name: brief-diagrams.draw
+    ask: false
+    schema: schema/tools/draw.json
+    description: "Only when the user asks for it: draw the diagram of a workspace's Brief again, from the Brief as it is now (yours when no workspace is given). It takes a minute or two and shows at the top of the Brief. Never on your own: a changed Brief does not need a new drawing until the user asks."
+
+ui:
+  - slot: workspace.brief
+    id: brief
+    label: Diagram
+    view: { kind: iframe, source: ui/brief.html }
+  - slot: shell.pages
+    id: diagram
+    label: Brief diagram
+    view: { kind: iframe, source: ui/diagram.html }

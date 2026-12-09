@@ -1,0 +1,42 @@
+{
+  "access": "owner",
+  "description": "Sign Claude Code in for agents with a token from `claude setup-token`. Drydock keeps it in its secrets; sandboxed sessions get a stand-in, and Drydock adds the token on the way to Anthropic, so no agent ever holds it. Replaces any token kept before.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "agent": {
+        "type": "string",
+        "enum": [
+          "claude"
+        ]
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4000
+      }
+    },
+    "required": [
+      "agent",
+      "token"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "signedIn": {
+        "type": "boolean"
+      },
+      "message": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "signedIn",
+      "message"
+    ],
+    "additionalProperties": false
+  }
+}

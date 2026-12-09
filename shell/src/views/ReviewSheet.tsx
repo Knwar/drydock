@@ -19,7 +19,7 @@ import { inSlot, useUi, type Ui } from '../lib/ui';
 import { ago } from '../lib/when';
 import { CopyButton, editorLink } from './WorkspaceCode';
 
-const STATUS: Record<string, [string, string]> = { open: ['', 'open'], checking: ['', 'being checked'], in_review: ['', 'with the reviewer'], changes_requested: ['a', 'changes asked'], ready: ['a', 'waiting for you'], applied: ['g', 'landed'], rejected: ['', 'turned down'], reverted: ['', 'undone'] };
+const STATUS: Record<string, [string, string]> = { open: ['', 'open'], checking: ['', 'being checked'], in_review: ['', 'with the reviewer'], changes_requested: ['a', 'changes asked'], ready: ['a', 'waiting for you'], applied: ['g', 'added to your project'], rejected: ['', 'turned down'], reverted: ['', 'undone'] };
 
 /** The page a scope (cards/<id>, specs/<id>) opens on: a package page whose conversation is that scope, else the record itself. */
 function scopePage(ui: Ui | undefined, scope: string): { href: string; kind: string } | null {
@@ -64,8 +64,8 @@ function PrHead({ s }: { s: Info }) {
       </div>
       {p.branch ? (
         <div className="row muted" style={{ fontSize: 13 }}>
-          <span>On <span className="mono">{String(p.branch)}</span>, landing on <span className="mono">{target}</span></span>
-          {fresh && (fresh.conflicts.length ? <span className="pill r">conflicts in {fresh.conflicts.join(', ')}</span> : fresh.behind ? <span className="pill">{fresh.behind} behind</span> : <span className="pill g">up to date</span>)}
+          <span>Changes on <span className="mono">{String(p.branch)}</span>, to go into <span className="mono">{target}</span></span>
+          {fresh && (fresh.conflicts.length ? <span className="pill r" title="Someone else changed the same parts of these files">clashes in {fresh.conflicts.join(', ')}</span> : fresh.behind ? <span className="pill" title={`${target} has ${fresh.behind} newer change${fresh.behind === 1 ? '' : 's'} this does not have yet`}>{fresh.behind} newer change{fresh.behind === 1 ? '' : 's'} to catch up on</span> : <span className="pill g">up to date</span>)}
           <span style={{ flex: 1 }} />
           {where && editorLink(where) && <a className="btn quiet" href={editorLink(where)!}>Open in editor</a>}
           <CopyButton text={`git switch ${p.branch}`} label="Copy checkout" />
@@ -112,14 +112,14 @@ function guidance(s: Info): { text: string; bad: boolean } | null {
   const where = files.length > 3 ? `${files.slice(0, 3).join(', ')} and ${files.length - 3} more` : files.join(', ');
   const unsubmitted = !p.pr && Number(p.version) === 0;
   if (files.length) {
-    if (p.pr) return { bad: true, text: `Your branch conflicts with ${target} in ${where}. Merge ${target} into it (git merge ${target}), resolve the conflicts and commit: the next version shows here.` };
-    if (unsubmitted) return { bad: true, text: `Its branch already conflicts with ${target} in ${where}. Its agent merges ${target} in before it submits; nothing to do yet.` };
-    if (st === 'changes_requested') return { bad: true, text: `It conflicts with ${target} in ${where}. Drydock sent it back to its agent to merge ${target} in and resolve them; it comes back to you when it is submitted again. If it is no longer wanted, turn it down.` };
-    return { bad: true, text: `It conflicts with ${target} in ${where}, so it cannot land as it is. Request changes (its agent merges ${target} in and resolves them), or turn it down.` };
+    if (p.pr) return { bad: true, text: `Someone else changed the same parts of ${where} in ${target}. Bring ${target} into your branch (git merge ${target}), settle the clashes and save: the next version shows here.` };
+    if (unsubmitted) return { bad: true, text: `Someone else already changed the same parts of ${where}. Its agent sorts that out before it hands the work in; nothing to do yet.` };
+    if (st === 'changes_requested') return { bad: true, text: `It clashes with other changes to ${where}. Drydock sent it back to its agent to sort out; it comes back to you when it is handed in again. If it is no longer wanted, turn it down.` };
+    return { bad: true, text: `Someone else changed the same parts of ${where}, so this can’t be added to your project yet. Ask for changes (its agent sorts it out), or turn it down.` };
   }
   if (unsubmitted) return null;
-  if (!s.items.length && p.pr) return { bad: false, text: `Its branch has nothing ${target} does not already have, so there is nothing to land. Commit to ${p.branch} and the next version shows here, or turn it down.` };
-  if (!s.items.length) return { bad: false, text: 'This version changes nothing: it was submitted with no files, notes or records. Request changes to ask for the work, or turn it down.' };
+  if (!s.items.length && p.pr) return { bad: false, text: `Its branch has nothing new compared with ${target}, so there is nothing to add. Save changes on ${p.branch} and the next version shows here, or turn it down.` };
+  if (!s.items.length) return { bad: false, text: 'This version changes nothing: it was handed in with no files, notes or records. Ask for changes to get the work, or turn it down.' };
   return null;
 }
 
@@ -180,9 +180,9 @@ const live = (s: Info) => !s.changeset.props.pr && !CLOSED.includes(String(s.cha
 function nothingYet(s: Info, w: ChangeProgress): string {
   const p = s.changeset.props;
   const who = s.worker ?? 'Its agent';
-  if (w.gone) return 'Its worktree is gone (the work was closed or turned down), so there is nothing left to show.';
-  if (!w.worktree) return `${who} has not started on its own branch yet: nothing is there to show.`;
-  if (w.from === 'base') return `Nothing changed yet: its branch ${p.branch ?? ''} is still where it started from ${p.target ?? 'its target'}${w.fromCommit ? ` (${w.fromCommit.slice(0, 7)})` : ''}, and ${who} has not changed a file.`;
+  if (w.gone) return 'The agent’s copy of the project is gone (the work was closed or turned down), so there is nothing left to show.';
+  if (!w.worktree) return `${who} has not started yet: there is nothing to show.`;
+  if (w.from === 'base') return `Nothing changed yet: ${who} has not changed a file.`;
   return '';
 }
 
@@ -291,11 +291,11 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
                 {s.versions.at(-1) && <div className="muted rv-sum">{s.versions.at(-1)!.summary}</div>}
                 {w && w.files.length > 0 && (
                   <>
-                    <div className="rv-grp rv-wip"><span>Not submitted yet{v ? ` (after v${v})` : ''}</span></div>
+                    <div className="rv-grp rv-wip"><span>Not handed in yet{v ? ` (after v${v})` : ''}</span></div>
                     {w.files.map((f) => {
                       const on = !!current?.wip && current.set === s.changeset.id && current.path === f.path;
                       return (
-                        <button key={`wip:${f.path}`} className={`rv-it${on ? ' on' : ''}`} aria-current={on} onClick={() => setSel({ set: s.changeset.id, path: f.path, wip: true })} title={f.committed ? 'Committed on its branch, not submitted' : 'Only in its worktree, not committed yet'}>
+                        <button key={`wip:${f.path}`} className={`rv-it${on ? ' on' : ''}`} aria-current={on} onClick={() => setSel({ set: s.changeset.id, path: f.path, wip: true })} title={f.committed ? 'Saved in its copy, not handed in' : 'Only in its copy, not saved yet'}>
                           <span className="rv-dot rv-dot-wip" />
                           <span className="mono" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.path}</span>
                           <span className="muted">{f.additions !== null ? `+${f.additions} −${f.deletions}` : f.status}</span>
@@ -312,9 +312,9 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
         <div className="rv-view">
           {curSet && curWip ? (
             <>
-              <div className="pr-note">Not submitted yet: this can still change. {curWip.committed ? 'Committed on its branch' : 'Only in its worktree, not committed'}; {wipOf(curSet.changeset.id)?.from === 'base' ? 'shown against where its branch started' : `shown against ${wipOf(curSet.changeset.id)?.from}, the last version submitted`}.</div>
+              <div className="pr-note">Not handed in yet: this can still change. {curWip.committed ? 'Saved in its copy' : 'Not saved yet'}; {wipOf(curSet.changeset.id)?.from === 'base' ? 'shown against where it started' : `shown against ${wipOf(curSet.changeset.id)?.from}, the last version handed in`}.</div>
               <div className="row"><span className="mono">{curWip.path}</span></div>
-              {curWip.diff.trim() ? <DiffText diff={curWip.diff} /> : <div className="muted">{progress.data && wipOf(curSet.changeset.id)?.truncated ? 'Too much changed to show this file’s diff here: open the worktree in your editor.' : 'No change to its text: only its mode changed, or it is a binary file.'}</div>}
+              {curWip.diff.trim() ? <DiffText diff={curWip.diff} /> : <div className="muted">{progress.data && wipOf(curSet.changeset.id)?.truncated ? 'Too much changed to show this file here: open the agent’s copy in your editor.' : 'Its text did not change: only its file settings did, or it is not a text file.'}</div>}
             </>
           ) : curSet && curItem ? (
             <>
@@ -362,13 +362,13 @@ export function ReviewSheet({ ids, title }: { ids: string[]; title: string }) {
           {error && <span className="error" style={{ margin: 0 }}>{error}</span>}
           {confirm ? (
             <>
-              <span className="rv-confirm">Turn this work down? Its worktree is removed with everything not submitted in it (its branch is kept for a week). {runs.length ? 'Stop the run first, or it goes on working without a worktree. ' : ''}This cannot be undone.</span>
+              <span className="rv-confirm">Throw this work away? Anything the agent hasn’t handed in is deleted. What it handed in is kept for a week, in case you change your mind. {runs.length ? 'Stop the agent first, or it keeps working with nowhere to save. ' : ''}This cannot be undone.</span>
               <button className="btn" onClick={() => setConfirm(false)}>Keep it</button>
               <button className="btn danger" disabled={busy} autoFocus onClick={() => act(() => api.call('changes.reject', { ids })).then(() => setConfirm(false))}>Turn it down</button>
             </>
           ) : (
             <>
-              {runs.length > 0 && <button className="btn" disabled={busy} title="Stops what the agent is doing now; its session stays, and its work is kept" onClick={() => act(() => Promise.all(runs.map((session) => api.call('agents.cancel', { session }))))}>Stop the run</button>}
+              {runs.length > 0 && <button className="btn" disabled={busy} title="Stops what the agent is doing now; what it has done is kept" onClick={() => act(() => Promise.all(runs.map((session) => api.call('agents.cancel', { session }))))}>Stop the agent</button>}
               <button className="btn danger" disabled={busy} onClick={() => setConfirm(true)}>Turn down…</button>
             </>
           )}

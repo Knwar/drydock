@@ -25,7 +25,7 @@ capabilities:
   push: true
 
 provides:
-  # its section on Settings › Providers and secrets, after API keys: pick GitHub or Gitea, enter its token
+  # its section on Settings › AI accounts, after API keys: pick GitHub or Gitea, enter its token
   credentials:
     - id: git
       title: Git integration

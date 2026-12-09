@@ -104,6 +104,7 @@ function apis(client: Client): { read: ReadApi; full: HostApi; client: Client } 
     list: (collection, opts = {}) => client.call('entities.list', { collection, ...opts }),
     query: (collection, where, opts = {}) => client.call('entities.query', { collection, where, ...opts }),
     search: (q, opts = {}) => client.call('search', { q, ...opts }),
+    brief: (workspace) => client.call('workspaces.brief', { id: workspace }),
     secret: async (name) => (await client.call('secrets.get', { name })).value,
   };
   // a separate object, not a spread of `read`: a filter's host has no write methods at all
@@ -120,6 +121,13 @@ function apis(client: Client): { read: ReadApi; full: HostApi; client: Client } 
     files: {
       list: (workspace, path = '') => client.call('workspaces.files', { id: workspace, path }),
       read: (workspace, path) => client.call('workspaces.readFile', { id: workspace, path }),
+    },
+    own: {
+      write: (workspace, path, data) => client.call('packageFiles.write', { workspace, path, data: typeof data === 'string' ? data : Buffer.from(data).toString('base64') }),
+      read: async (workspace, path) => Buffer.from((await client.call('packageFiles.read', { workspace, path })).data, 'base64'),
+      list: (workspace, prefix = '') => client.call('packageFiles.list', { workspace, prefix }),
+      remove: async (workspace, path) => (await client.call('packageFiles.remove', { workspace, path })).removed,
+      path: (workspace) => client.call('packageFiles.path', { workspace }),
     },
     previews: {
       set: (workspace, port) => client.call('previews.set', { workspace, port }),

@@ -90,6 +90,7 @@ export function grantOf(m: Manifest): Grant {
     ask: m.capabilities.ask,
     push: m.capabilities.push,
     processes: m.capabilities.processes,
+    files: m.capabilities.files,
   };
 }
 
@@ -101,6 +102,7 @@ export const CORE_SLOTS: Slot[] = [
   { id: 'shell.settings', accepts: 'view', description: 'A section on the Settings page', provider: null },
   { id: 'workspace.tabs', accepts: 'view', description: 'A page of a workspace, under "More from packages" in its sidebar; with place (board, docs, code), a view of that place instead. The view gets context.workspace, the workspace’s id.', provider: null },
   { id: 'workspace.widgets', accepts: 'view', description: 'A summary on a workspace’s Overview, labelled with the package. The view gets context.workspace.', provider: null },
+  { id: 'workspace.brief', accepts: 'view', description: 'Shown on a workspace’s Brief, above its text (a diagram of it). The view gets context.workspace. With none placed, the Brief is its text alone.', provider: null },
   { id: 'workspace.settings', accepts: 'view', description: 'A section of a workspace’s settings (git’s go with Code, the rest with how work gets done). The view gets context.workspace.', provider: null },
   { id: 'workspace.overview.cards', accepts: 'view', description: 'The old name of workspace.settings: a section of a workspace’s settings.', provider: null },
   { id: 'review.panels', accepts: 'view', description: 'A panel on a pull request’s page (a change set), under its header. The view gets context.changeset, its id.', provider: null },

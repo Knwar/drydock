@@ -4,7 +4,7 @@
 // to the user with its reason, and auto mode runs the rest without asking.
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { Post } from '@drydock/sdk';
@@ -16,7 +16,9 @@ let d: Proc;
 let ws: string;
 
 const feed = async () => (await d.client.call('home.feed', { scope: `workspaces/${ws}`, limit: 300 })) as Post[];
-const idle = () => until(async () => ((await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).every((s) => ['closed', 'failed', 'ready'].includes(String(s.props.status))) ? true : null), 30_000, 'agents idle');
+const quiet = async () => (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).every((s) => ['closed', 'failed', 'ready'].includes(String(s.props.status)));
+// idle twice, apart: a run is ready for a moment before it reflects on a refusal (agents.ts), and that moment is not idle
+const idle = () => until(async () => ((await quiet()) && (await new Promise((r) => setTimeout(r, 500))) === undefined && (await quiet()) ? true : null), 30_000, 'agents idle');
 /** Ask the PM to run a command; what the fake agent says came back (allow, reject), or the card that asks the user. */
 async function run(command: string): Promise<{ said: string } | { card: Post }> {
   const before = (await feed()).length;
@@ -76,7 +78,8 @@ describe('the command guard', () => {
     const out = await run('git push --force origin main');
     assert.ok('card' in out, 'asked');
     assert.match(String((out.card.card!.data as { guard?: string }).guard), /force-pushes/);
-    assert.match(out.card.summary ?? '', /command guard: it force-pushes/);
+    assert.match(out.card.summary ?? '', /asks your permission to run a command\. Drydock’s safety check: it force-pushes/);
+    assert.match(out.card.detail ?? '', /git push --force origin main/, 'the exact command is in the detail');
     await reject(out.card);
   });
 });
@@ -178,6 +181,21 @@ describe('inside its own workspace an agent does not ask; outside it, it does', 
     assert.equal(await attempt('edit-file: notes/todo.md'), 'allow', 'relative to where it works');
     assert.equal(await attempt(`edit-file: ${join(box.dir, 'pier', 'README.md')}`), 'asked');
     assert.equal(await attempt(`edit-file: ${join(folder, '..', 'elsewhere.md')}`), 'asked');
+  });
+
+  it('the folder spelled with other capitals is still its folder, where the disk ignores case', async (t) => {
+    if (!existsSync(join(box.dir, 'DOCK'))) return t.skip('this disk minds case');
+    assert.equal(await attempt(`edit-file: ${join(box.dir, 'DOCK', 'README.md')}`), 'allow');
+  });
+
+  it('a task the PM hands on works in the workspace’s folder, not the library', async () => {
+    await d.client.call('profiles.save', { name: 'Helper', soul: 'Does small jobs.', autonomy: 'ask' });
+    const before = (await dockFeed()).length;
+    await d.client.call('workspaces.send', { id: dock, text: 'delegate: check the README' });
+    const card = await until(async () => (await dockFeed()).slice(before).find((p) => p.card?.kind === 'task') ?? null, 20_000, 'the task card');
+    const rec = (await d.client.call('entities.get', { collection: 'sessions', id: card.follows!.slice('sessions/'.length) }))!.props;
+    assert.equal(realpathSync(String(rec.cwd)), realpathSync(folder));
+    await idle();
   });
 
   it('another MCP server’s tool still asks, whatever its arguments', async () => {

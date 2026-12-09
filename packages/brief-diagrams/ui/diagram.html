@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Brief diagram</title>
+<link rel="stylesheet" href="common.css" />
+<style>body { padding: 16px; }</style>
+</head>
+<body>
+<main id="root"></main>
+<script src="common.js"></script>
+<script>
+// A Brief diagram on a page of its own, as large as the window allows, with its title.
+let rec = null;
+let error = null;
+async function load(id) {
+  try {
+    rec = await call('entities.get', { collection: 'brief_diagrams', id });
+    error = rec ? null : 'This diagram is not there any more.';
+  } catch (e) {
+    error = e.message;
+  }
+  render();
+}
+function render() {
+  const root = document.getElementById('root');
+  if (error || !rec?.props.html) return root.replaceChildren(el('div', { class: 'card' }, el('div', { class: 'note r', role: 'alert' }, error || 'It has not been drawn yet.')));
+  const box = el('div', { class: 'drawing' });
+  root.replaceChildren(el('section', { class: 'card' },
+    el('div', { class: 'head' }, el('h3', {}, rec.props.title || 'Brief diagram'), rec.props.drawnAt ? el('span', { class: 'meta' }, `drawn ${day(rec.props.drawnAt)}${rec.props.drawnBy ? ` by ${rec.props.drawnBy}` : ''}`) : null),
+    box));
+  showDiagram(box, rec.props.html, { inline: false, label: rec.props.title || 'Brief diagram' });
+}
+let id = null;
+window.onInit = (params) => {
+  id = params[0];
+  load(id);
+};
+window.onChanged = (c) => (!c.collection || c.collection === 'brief_diagrams') && id && load(id);
+window.onTheme = render;
+</script>
+</body>
+</html>

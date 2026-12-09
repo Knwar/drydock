@@ -7,7 +7,7 @@ import { api, useQuery } from '../lib/api';
 import { go, href } from '../lib/router';
 import { inSlot, useUi } from '../lib/ui';
 import { PackagePage } from './PackagePage';
-import { BriefView } from './WorkspacesView';
+import { BriefView } from './BriefView';
 
 const SPEC_STATUS: Record<string, [string, string]> = {
   draft: ['Draft', ''], checking: ['Being read', ''], checked: ['Read', ''], in_review: ['In review', ''], changes: ['Changes asked', 'a'],

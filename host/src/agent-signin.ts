@@ -2,8 +2,11 @@
 // Phase B): sandboxed agents never use the user's own sign-in, which on a Mac
 // sits in the Keychain beside everything else they keep there. The CLI's own
 // login command runs with HOME set to the agents' home; Drydock passes along
-// the link it prints and, for Claude Code, the code the user pastes back. It
-// never keeps the code and never reads what the CLI stores.
+// the link it prints and never reads what the CLI stores.
+// Claude Code is not signed in here: on a Mac its login wants a Keychain, and
+// the agents' home has none (macOS asks the user to make one). It signs in
+// with a `claude setup-token` token instead, kept by the model gate
+// (model-gate.ts, agents.setToken).
 // Nothing is opened on this machine: Drydock may run on another computer than
 // the browser, so the user opens the link themselves.
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -19,8 +22,6 @@ export interface SignInStart {
   url: string;
   /** a code to type on that page (Codex), when the CLI gives one */
   code: string | null;
-  /** the page shows a code to paste back here (Claude Code) */
-  paste: boolean;
 }
 
 interface Flow {
@@ -33,9 +34,8 @@ const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 const URL_RE = /https:\/\/[^\s"'<>]+/g;
 
 /** How each CLI signs in without a browser on this machine. */
-const LOGIN: Partial<Record<CliAgent['id'], { args: string[]; paste: boolean; code: RegExp | null }>> = {
-  claude: { args: ['auth', 'login'], paste: true, code: null },
-  codex: { args: ['login', '--device-auth'], paste: false, code: /\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/ },
+const LOGIN: Partial<Record<CliAgent['id'], { args: string[]; code: RegExp | null }>> = {
+  codex: { args: ['login', '--device-auth'], code: /\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/ },
 };
 
 export class AgentSignIn {
@@ -69,6 +69,7 @@ export class AgentSignIn {
   async start(agent: string): Promise<SignInStart> {
     const how = LOGIN[agent as CliAgent['id']];
     const cli = this.d.clis().find((c) => c.id === agent);
+    if (agent === 'claude') throw new SignInError('Claude Code signs in for agents with a token: run claude setup-token and paste what it prints (agents.setToken)');
     if (!how) throw new SignInError(`Drydock cannot sign ${agent} in for agents yet`);
     if (!cli?.installed || !cli.path) throw new SignInError(`${cli?.name ?? agent} is not installed on the computer Drydock runs on`);
     this.cancel(agent);
@@ -87,8 +88,7 @@ export class AgentSignIn {
     for (;;) {
       const urls = flow.out.match(URL_RE) ?? [];
       const code = how.code ? (flow.out.match(how.code)?.[0] ?? null) : null;
-      // the last link: Claude Code prints the one to open by hand after "visit:"
-      if (urls.length && (!how.code || code) && flow.out === settled) return { url: urls.at(-1)!, code, paste: how.paste };
+      if (urls.length && (!how.code || code) && flow.out === settled) return { url: urls.at(-1)!, code };
       settled = flow.out;
       if (proc.exitCode !== null || Date.now() > end) {
         this.cancel(agent);
@@ -98,27 +98,7 @@ export class AgentSignIn {
     }
   }
 
-  /** The code the sign-in page showed (Claude Code): handed to the CLI, which finishes by itself. Not kept. */
-  async code(agent: string, code: string): Promise<{ signedIn: boolean; message: string }> {
-    const flow = this.flows.get(agent);
-    if (!flow || flow.proc.exitCode !== null) throw new SignInError('that sign-in is over: start it again');
-    const before = flow.out.length;
-    flow.proc.stdin!.write(code.trim() + '\n');
-    // it finishes by itself (signed in), or says what is wrong with the code and waits for another
-    const end = Date.now() + 60_000;
-    let seen = -1;
-    while (flow.proc.exitCode === null && Date.now() < end) {
-      const said = flow.out.slice(before).trim();
-      if (said && flow.out.length === seen) return { signedIn: false, message: said.split('\n').at(-1)!.slice(0, 300) };
-      seen = flow.out.length;
-      await new Promise((r) => setTimeout(r, 1500));
-    }
-    const ok = flow.proc.exitCode === 0;
-    this.cancel(agent);
-    return this.settle(agent, ok, flow.out.slice(before));
-  }
-
-  /** Has a sign-in that needs no code here (Codex) finished? */
+  /** Has a sign-in (Codex) finished? */
   async check(agent: string): Promise<{ signedIn: boolean; message: string; waiting: boolean }> {
     const flow = this.flows.get(agent);
     if (flow && flow.proc.exitCode === null) return { signedIn: false, message: 'Waiting for you to finish on the sign-in page.', waiting: true };

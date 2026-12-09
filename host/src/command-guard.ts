@@ -8,6 +8,7 @@
 // docs/agent-safety-plan.md is the wall for that).
 import { posix } from 'node:path';
 import { partsOf, substitutions, unquoted, words } from './command-check.js';
+import { onDisk } from './on-disk.js';
 
 export interface Verdict {
   level: 'refuse' | 'ask';
@@ -52,14 +53,22 @@ function pathOf(word: string, at: string, home: string): string {
 
 /** Where a path sits: a secret folder or shell profile, outside the agent's folder, or fine. */
 function placeOf(abs: string, c: GuardContext): 'secret' | 'profile' | 'outside' | 'inside' {
-  if (SECRET_DIRS.some((d) => under(abs, posix.join(c.home, d)))) return 'secret';
-  if (PROFILES.some((f) => abs === posix.join(c.home, f))) return 'profile';
-  if (under(abs, c.cwd) || TEMP.some((t) => under(abs, t))) return 'inside';
+  // as written and as the disk spells it (case, symlinks): a key folder either way is a key folder
+  const real = onDisk(abs);
+  const homes = [c.home, onDisk(c.home)];
+  const either = (test: (p: string, home: string) => boolean) => [abs, real].some((p) => homes.some((h) => test(p, h)));
+  if (either((p, h) => SECRET_DIRS.some((d) => under(p, posix.join(h, d))))) return 'secret';
+  if (either((p, h) => PROFILES.some((f) => p === posix.join(h, f)))) return 'profile';
+  // inside only as the disk has it, so a symlink out of the folder is not inside
+  if (under(real, onDisk(c.cwd)) || TEMP.some((t) => under(abs, t) || under(real, t))) return 'inside';
   return 'outside';
 }
 
 /** A file with keys: in KEY_FILES, or named like one anywhere (.env, *.pem, id_rsa, credentials.json). */
-const isKeyFile = (abs: string, c: GuardContext) => KEY_FILES.some((f) => under(abs, posix.join(c.home, f))) || SECRET_FILE.test(abs);
+const isKeyFile = (abs: string, c: GuardContext) => {
+  const real = onDisk(abs);
+  return [abs, real].some((p) => [c.home, onDisk(c.home)].some((h) => KEY_FILES.some((f) => under(p, posix.join(h, f)))) || SECRET_FILE.test(p));
+};
 
 /**
  * The same files as Claude Code's own deny rules, given to each session
@@ -182,13 +191,17 @@ function checkProgram(prog: string, args: string[], c: GuardContext, at: string,
     const recursive = prog === 'rm' && (has('r') || has('R') || flags.includes('--recursive'));
     for (const t of paths(operands)) {
       const glob = /(^|\/)\*$/.test(t.word) ? posix.dirname(t.abs) : t.abs;
-      if (glob === '/' || glob === c.home || under(c.home, glob)) return refuse('delete-home', `it deletes ${t.word}: the whole disk or your home folder`);
-      if (recursive && under(c.cwd, glob) && glob !== c.cwd) return refuse('delete-above', `it deletes ${t.word}, a folder above the one it works in`);
+      // compared as the disk spells them: Projects and projects are one folder on a Mac
+      const g = onDisk(glob);
+      const home = onDisk(c.home);
+      const cwd = onDisk(c.cwd);
+      if (glob === '/' || glob === c.home || under(c.home, glob) || g === '/' || g === home || under(home, g)) return refuse('delete-home', `it deletes ${t.word}: the whole disk or your home folder`);
+      if (recursive && ((under(c.cwd, glob) && glob !== c.cwd) || (under(cwd, g) && g !== cwd))) return refuse('delete-above', `it deletes ${t.word}, a folder above the one it works in`);
       const where = placeOf(glob, c);
       if (where === 'secret' || where === 'profile') return refuse('secret-write', `it deletes ${t.word}, where keys, sign-ins or your shell's settings live`);
       if (where === 'outside') return ask('delete-outside', `it deletes ${t.word}, outside the folder it works in`);
       // the whole folder it works in: your project, unless it is a worktree Drydock made
-      if (recursive && glob === c.cwd) return c.worktree ? ask('delete-folder', 'it deletes the whole worktree it works in') : refuse('delete-folder', 'it deletes the whole folder it works in: your project');
+      if (recursive && (glob === c.cwd || g === cwd)) return c.worktree ? ask('delete-folder', 'it deletes the whole worktree it works in') : refuse('delete-folder', 'it deletes the whole folder it works in: your project');
     }
     return null;
   }

@@ -4,6 +4,8 @@
 // is a message box at the foot; its conversation (Chat) and what agents report
 // (Activity) open in a dock beside the lines. A card opened from a link opens
 // in a sheet there instead.
+import { HomeWorking } from './HomeWorking';
+import { GlossaryLink } from '../components/Term';
 import { looksLikeKey } from '../lib/keys';
 import { ArrowUp, ChevronDown, ChevronRight, FileText, Paperclip, X } from 'lucide-react';
 import type { AgentUsage, Entity, Post, Question, QuestionAnswer, StatusItem } from '@drydock/sdk';
@@ -16,16 +18,17 @@ import { finishedToday, gateOf, lineOf, ordered, short, summary, trail, waitOf, 
 import { stepOf } from '../lib/overview';
 import { fullOf, isPermission, recordOf, type ApprovalData } from '../lib/permissions';
 import { PermissionPointer, usePermissions } from '../components/PermissionTray';
-import { routeOf } from '../lib/when';
+import { routeOf, when } from '../lib/when';
+import { workOf } from '../lib/fold';
 import { LiveReplies, useLiveRuns } from '../components/LiveReply';
+import { Conversation } from '../components/Conversation';
 import { go, href } from '../lib/router';
 import { useUi } from '../lib/ui';
 import { SessionView } from './AgentsView';
 import { ReviewSheet } from './ReviewSheet';
 import { Detail, keyOf } from './WorkspaceOverview';
-import { BriefCard, TeamCard, VerticalCard, WorkspaceCard, WorkspaceProposalCard } from './WorkspacesView';
+import { AccessCard, BriefCard, TeamCard, VerticalCard, WorkspaceCard, WorkspaceProposalCard } from './WorkspacesView';
 
-const when = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const STATUS: Record<string, [string, string]> = { starting: ['run', 'starting'], running: ['run', 'working'], waiting: ['wait', 'needs you'], ready: ['ok', 'ready'], closed: ['ok', 'done'], failed: ['bad', 'failed'] };
 const greeting = () => {
   const h = new Date().getHours();
@@ -78,7 +81,7 @@ function PermissionRecord({ post }: { post: Post }) {
       {open && (
         <div className="pt-rec-full">
           <div className="mono hm-cmd" style={{ whiteSpace: 'pre-wrap' }}>{fullOf(data)}</div>
-          {data.guard && <div className="guard-note"><b>Command guard:</b> {data.guard}.</div>}
+          {data.guard && <div className="guard-note"><b>Drydock’s safety check:</b> {data.guard}.</div>}
         </div>
       )}
     </div>
@@ -214,8 +217,8 @@ function ChangeCard({ post, open }: { post: Post; open: () => void }) {
       )}
       <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
         {checks && checks.version === cs?.props.version && <span className={`pill ${checks.status === 'passed' ? 'g' : checks.status === 'failed' ? 'r' : ''}`} title={checks.results.map((r) => `${r.ok ? '✓' : '✕'} ${r.name}`).join('\n')}>checks {checks.status === 'running' ? 'running' : checks.status}</span>}
-        {!checks && code.length > 0 && <span className="pill a" title="This workspace has no checks set up: nothing ran its tests on this change. Set them up in Code.">nothing checks this change</span>}
-        {fresh?.conflicts?.length ? <span className="pill r">conflicts with its target</span> : null}
+        {!checks && code.length > 0 && <span className="pill a" title="This workspace has no tests set up to run on agents’ changes. Choose them on its Overview, or in Workspace settings.">not tested</span>}
+        {fresh?.conflicts?.length ? <span className="pill r" title="Someone else changed the same parts of these files">clashes with other changes</span> : null}
         <span style={{ flex: 1 }} />
         <button className="btn" onClick={() => go('pr', id)}>Open pull request</button>
       </div>
@@ -313,6 +316,22 @@ function PackageCard({ post, open, expanded }: { post: Post; open?: () => void; 
   );
 }
 
+/** The technical record behind a plain message, folded under it. */
+export function TechDetail({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="post-detail">
+      <button className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide the technical details' : 'Technical details'}</button>
+      {open && (
+        <>
+          <pre>{text}</pre>
+          <GlossaryLink />
+        </>
+      )}
+    </div>
+  );
+}
+
 export function PostView({ post, open, working }: { post: Post; open: () => void; working: boolean }) {
   if (post.author === 'user') {
     return (
@@ -322,12 +341,15 @@ export function PostView({ post, open, working }: { post: Post; open: () => void
       </div>
     );
   }
-  if (post.kind === 'line') return <div className="row muted hm-line"><Avatar name={post.authorName} /> {post.text} <span style={{ fontSize: 12 }}>· {when(post.at)}</span></div>;
+  if (post.kind === 'line') return <div className="muted hm-line-wrap"><div className="row hm-line"><Avatar name={post.authorName} /> {post.text} <span style={{ fontSize: 12 }}>· {when(post.at)}</span></div>{post.detail && <TechDetail text={post.detail} />}</div>;
   if (post.kind === 'text') {
+    const work = workOf(post);
     return (
       <div>
         <div className="hm-who"><Avatar name={post.authorName} dark={post.author === 'agent:main'} /><b>{post.authorName}</b><span>{when(post.at)}</span></div>
+        {work && post.session && <a className="post-work" href={href('agents', post.session)} title="See every step it took">{work}</a>}
         <Markdown text={post.text ?? ''} />
+        {post.detail && <TechDetail text={post.detail} />}
       </div>
     );
   }
@@ -345,6 +367,7 @@ export function PostView({ post, open, working }: { post: Post; open: () => void
   if (c.kind === 'brief') return <BriefCard post={post} />;
   if (c.kind === 'team') return <TeamCard post={post} />;
   if (c.kind === 'vertical') return <VerticalCard post={post} />;
+  if (c.kind === 'access') return <AccessCard post={post} />;
   if (c.kind === 'new-workspace') return <WorkspaceProposalCard post={post} />;
   if (c.kind === 'change') return <ChangeCard post={post} open={open} />;
   if (c.kind === 'review') return <ReviewCard post={post} open={open} />;
@@ -507,7 +530,7 @@ export function ScopeChat({ scope }: { scope: string }) {
         {feed.error && <div className="error">{feed.error}</div>}
         <Older feed={feed} />
         {feed.posts && posts.length === 0 && <div className="muted hm-empty">{lead.data ? `Talk it through with ${lead.data.name}. What you discuss goes on the board.` : ''}</div>}
-        {posts.map((p) => <PostView key={p.id} post={p} open={() => {}} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session) && !live.runs.some((r) => r.id === p.session)} />)}
+        <Conversation posts={posts} mode="readable" draw={(p) => <PostView post={p} open={() => {}} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session) && !live.runs.some((r) => r.id === p.session)} />} />
         <LiveReplies live={live} posts={posts} />
       </section>
       <Composer scope={scope} lead={lead.data?.profile ?? null} />
@@ -562,6 +585,9 @@ function Learnings({ list }: { list: Entity[] }) {
 
 const none = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[]);
 const LEARNINGS = 'learnings';
+/** The project a proposal came from (before `project` was kept: the workspace its memory is for). */
+const projectOf = (pr: Entity) => String(pr.props.project ?? pr.props.workspace ?? '');
+const isLearnings = (i: StatusItem) => i.href === LEARNINGS || !!i.href?.startsWith(`${LEARNINGS}/`);
 
 /**
  * Everything Home's lines are drawn from: each project's live panel
@@ -617,6 +643,12 @@ function useLines() {
       queued: (queued.data ?? []).filter((c) => c.props.workspace === w.id).map((c) => String(c.props.title)),
     };
   });
+  // what a project's agents want to remember is that project's to decide
+  const learn = proposals.data ?? [];
+  for (const l of lines) {
+    const n = learn.filter((pr) => projectOf(pr) === l.ws).length;
+    if (n) l.items = [...l.items, { text: `Agents want to remember ${n} thing${n === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: `${LEARNINGS}/${l.ws}`, source: 'core' }];
+  }
 
   // what waits on the user outside any project: a run asking that no project lists, the main agent's questions, reviews of changes in no project, memories
   const inProjects = new Set(Object.values(per.data ?? {}).flatMap((p) => p.activity?.working.map((r) => r.session) ?? []));
@@ -628,9 +660,11 @@ function useLines() {
     const r = p.card?.kind === 'review' ? (p.card.data as { ids: string[]; title: string }) : null;
     if (r && r.ids.length && r.ids.every((id) => readyIds.has(id))) mine.push({ text: `Changes on “${r.title}” are ready for your review`, waiting: 'you', href: `pr/${r.ids.join(',')}`, since: p.at, source: 'core' });
   }
-  for (const s of all.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(s.props.label).split(' · ')[0]} asks your permission: ${String(s.props.title)}`, waiting: 'you', href: `agents/${s.id}`, since: new Date(s.updatedAt).toISOString(), source: 'core' });
-  const learn = proposals.data ?? [];
-  if (learn.length) mine.push({ text: `Agents want to remember ${learn.length} thing${learn.length === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
+  for (const s of all.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(s.props.label).split(' · ')[0]} asks your permission for “${String(s.props.title)}”`, waiting: 'you', href: `agents/${s.id}`, since: new Date(s.updatedAt).toISOString(), source: 'core' });
+  const projectIds = new Set(list.map((w) => w.id));
+  const outside = learn.filter((pr) => !projectIds.has(projectOf(pr))).length;
+  if (outside) mine.push({ text: `Agents want to remember ${outside} thing${outside === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
+  const mainId = profiles.data?.find((p) => p.props.main)?.id;
   const home: LineIn = {
     id: 'home',
     name: main,
@@ -639,7 +673,8 @@ function useLines() {
     items: mine,
     working: all.filter((s) => s.props.scope === 'home' && ['starting', 'running', 'waiting'].includes(String(s.props.status))).map(runOf),
     recent: [],
-    posts: (feed.data ?? []).slice(-4),
+    // only the main agent's own work, the user's and Drydock's: a project's agents post in their project
+    posts: (feed.data ?? []).filter((p) => p.author === 'user' || p.author === 'daemon' || (mainId !== undefined && p.author === `agent:${mainId}`)).slice(-4),
     starter: null,
     queued: [],
   };
@@ -662,8 +697,8 @@ function useLines() {
 /** Where a decision is made, opened under its line: the real thing, with its buttons (a review, a spec, the Brief, the card that asks, the memories); a permission opens the permission tray on it. */
 function Decision({ item, ws, pm, posts, learnings }: { item: StatusItem; ws: Entity | null; pm: { id: string; name: string } | null; posts: Post[]; learnings: Entity[] }) {
   const to = (item.href ?? '').split('/');
+  if (isLearnings(item)) return <Learnings list={learnings} />;
   if (ws) return <Detail item={item} ws={ws} pm={pm} />;
-  if (item.href === LEARNINGS) return <Learnings list={learnings} />;
   if (to[0] === 'home') {
     const post = posts.find((p) => p.id === to[1]);
     return post ? <div className="ov-post"><PostView post={post} open={() => go('home', post.id)} working={false} /></div> : null;
@@ -679,9 +714,9 @@ function Decision({ item, ws, pm, posts, learnings }: { item: StatusItem; ws: En
 function Opened({ l, item, pick, d }: { l: Line; item: StatusItem; pick: (key: string) => void; d: ReturnType<typeof useLines> }) {
   const ws = d.workspaces.find((w) => w.id === l.id) ?? null;
   const pm = ws ? d.pms[ws.id] : null;
-  const s = item.href === LEARNINGS ? { title: 'Keep or turn down what agents want to remember', why: 'Agents keep only what you approve. Each is shown with why the agent wants it.' } : stepOf(item, ws?.id ?? '', pm?.name ?? 'the PM');
+  const s = isLearnings(item) ? { title: 'Keep or turn down what agents want to remember', why: 'Agents keep only what you approve. Each is shown with why the agent wants it.' } : stepOf(item, ws?.id ?? '', pm?.name ?? 'the PM');
   const waited = waitOf(item, d.now);
-  const open = ws ? href('workspaces', ws.id, 'overview', keyOf(item)) : item.href === LEARNINGS ? href('settings', 'agents') : item.href ? routeOf(item.href) : null;
+  const open = isLearnings(item) ? href('settings', 'agents') : ws ? href('workspaces', ws.id, 'overview', keyOf(item)) : item.href ? routeOf(item.href) : null;
   return (
     <section className="hl-open" aria-label={`${l.name}: ${s.title}`}>
       <div className="hl-open-head">
@@ -699,7 +734,7 @@ function Opened({ l, item, pick, d }: { l: Line; item: StatusItem; pick: (key: s
         </div>
       </div>
       <div className="hl-detail">
-        <Decision key={keyOf(item)} item={item} ws={ws} pm={pm} posts={d.posts} learnings={d.learnings} />
+        <Decision key={keyOf(item)} item={item} ws={ws} pm={pm} posts={d.posts} learnings={d.learnings.filter((pr) => (ws ? projectOf(pr) === ws.id : !d.projects.has(projectOf(pr))))} />
       </div>
     </section>
   );
@@ -868,7 +903,7 @@ export function HomeView({ open }: { open?: string }) {
             <span className="muted" aria-live="polite"><span className={sum.desk.startsWith('Nothing') ? '' : 'hl-you'}>{sum.desk}</span> · {sum.work}</span>
           </div>
           <h1 className="hl-title">Work runs until it reaches you.</h1>
-          <p className="hl-lede">Each project is a line. Agents carry it forward, and it stops at your desk only when you must decide.</p>
+          <p className="hl-lede">Each project is a line. Agents carry it forward, and it waits on you only when you must decide.</p>
         </header>
 
         {!d.loaded ? (
@@ -902,6 +937,8 @@ export function HomeView({ open }: { open?: string }) {
             <div className="hl-lane hl-cap" aria-hidden><div /><div /><div className="hl-desk hl-desk-bottom" /><div /></div>
           </div>
         )}
+
+        {d.loaded && d.workspaces.length > 0 && <HomeWorking />}
 
         {d.loaded && d.lines.length > 0 && (
           <div className="hl-legend">

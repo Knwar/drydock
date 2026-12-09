@@ -5,13 +5,13 @@
 // shell/src/lib/home.ts and the parts of shell/src/lib/overview.ts it uses
 // (what counts as waiting, the order, the desk button's words). The web Home
 // still assembles its own from the same calls; keep the two in step.
-import { ITEM_KINDS, type Entity, type HomeItem, type HomeLine, type HomeSummary, type ItemAction, type Post, type Question, type QuestionAnswer, type StatusItem, type WaitItem, type WaitKind, type WorkspaceActivity, type WorkspaceState } from '@drydock/sdk';
+import { accessWords, actionOf, ITEM_KINDS, type Entity, type HomeItem, type HomeLine, type HomeSummary, type ItemAction, type MemberCard, type Post, type Question, type QuestionAnswer, type StatusItem, type WaitItem, type WaitKind, type WorkspaceActivity, type WorkspaceState } from '@drydock/sdk';
 import { createHash } from 'node:crypto';
 import type { Services } from './api.js';
 import { HomeError } from './home.js';
-import { stepOf } from './pm.js';
+import { askOf, stepOf } from './pm.js';
 
-type S = Pick<Services, 'store' | 'pm' | 'home' | 'agents' | 'scopes' | 'changes' | 'live'>;
+type S = Pick<Services, 'store' | 'pm' | 'home' | 'agents' | 'scopes' | 'changes' | 'live' | 'workspaces'>;
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -69,9 +69,9 @@ export function gateOf(i: StatusItem, ws: string, pm: string): string {
   if (ws && isBrief(i, ws)) return 'Approve the Brief';
   switch (kindOf(i)) {
     case 'Review': return 'Review the change';
-    case 'Approve': return /tech spec/i.test(i.text) ? 'Approve the spec' : /\bplan\b/i.test(i.text) ? 'Approve the plan' : 'Approve it';
-    case 'Permission': return 'Allow a step';
-    case 'Stuck': return 'Unblock stuck cards';
+    case 'Approve': return /tech spec/i.test(i.text) ? 'Approve the spec' : /\bplan\b/i.test(i.text) ? 'Approve the plan' : 'Read and approve';
+    case 'Permission': return 'Allow or refuse';
+    case 'Stuck': return 'Unblock stuck tasks';
     case 'Answer': {
       const more = Number(/\(and (\d+) more\)/.exec(i.text)?.[1] ?? 0);
       if (more) return `Answer ${more + 1} questions`;
@@ -79,14 +79,15 @@ export function gateOf(i: StatusItem, ws: string, pm: string): string {
       return `Answer ${who ?? pm}`;
     }
     default:
+      if (/asks to (connect to|change files in) /i.test(i.text)) return 'Allow access';
       if (/team member/i.test(i.text)) return 'Decide on the team';
-      if (/vertical/i.test(i.text)) return 'Decide on a vertical';
-      if (/checks/i.test(i.text)) return 'Set up checks';
-      if (/remember/i.test(i.text)) return 'Keep or turn down memories';
+      if (/vertical/i.test(i.text)) return 'Decide on a new part';
+      if (/checks/i.test(i.text)) return 'Choose how changes are tested';
+      if (/remember/i.test(i.text)) return 'Review what agents learned';
       if (/changes wait/i.test(i.text)) return 'Review the changes';
       if (/start it/i.test(i.text)) return 'Start it';
       if (/\bis down\b|deploy/i.test(i.text)) return 'See the deploy';
-      return 'Decide';
+      return 'Take a look';
   }
 }
 
@@ -170,7 +171,7 @@ function headline(lines: Line[], projects: Set<string>): { desk: string; work: s
   const stopped = lines.filter((l) => l.state === 'stopped' && projects.has(l.id)).length;
   const working = lines.filter((l) => projects.has(l.id) && l.busy > 0).length;
   return {
-    desk: total ? `${n(total, 'decision', 'decisions')} at your desk${stopped ? `, stopping ${n(stopped, 'project', 'projects')}` : ''}` : 'Nothing is stopped at your desk',
+    desk: total ? `${n(total, 'decision', 'decisions')} waiting on you${stopped ? `, holding up ${n(stopped, 'project', 'projects')}` : ''}` : 'Nothing is waiting on you',
     work: working ? `${n(working, 'project has', 'projects have')} an agent working` : 'No agent is working',
   };
 }
@@ -184,6 +185,19 @@ function finishedToday(cards: { updatedAt: number }[], now: number): number {
 // ── what each waiting thing is, for home.item ──
 
 const LEARNINGS = 'learnings';
+/** The project a proposal came from (before `project` was kept: the workspace its memory is for). */
+const projectOf = (pr: Entity) => String(pr.props.project ?? pr.props.workspace ?? '');
+
+/**
+ * What Home's own line shows as having happened: the main agent's work, the
+ * user's, and Drydock's notices in no project. A project's agents post in their
+ * project (older posts of theirs on Home are left out too), so the main agent's
+ * line never seems to say what they did.
+ */
+export function ownPosts(feed: Post[], ix: S['store']['index']): Post[] {
+  const main = ix.list('agent_profiles', 500, 0).find((p) => p.props.main)?.id;
+  return feed.filter((p) => p.author === 'user' || p.author === 'daemon' || (main !== undefined && p.author === `agent:${main}`));
+}
 
 /** A waiting item's kind and an id that stays the same while it waits. */
 function keyOf(s: S, i: StatusItem, ws: string): { kind: WaitKind; id: string } {
@@ -192,11 +206,11 @@ function keyOf(s: S, i: StatusItem, ws: string): { kind: WaitKind; id: string } 
   if (ws && isBrief(i, ws)) return { kind: 'brief', id: ws };
   if ((m = /^pr\/(.+)$/.exec(h))) return { kind: 'change', id: m[1] };
   if ((m = /^agents\/(.+)$/.exec(h)) && /permission/i.test(i.text)) return { kind: 'permission', id: m[1] };
-  if ((m = /^(?:workspaces\/[^/]+\/chat|home)\/(.+)$/.exec(h))) return { kind: /asks you/.test(i.text) ? 'question' : /team member/i.test(i.text) ? 'team' : /vertical/i.test(i.text) ? 'vertical' : 'other', id: m[1] };
+  if ((m = /^(?:workspaces\/[^/]+\/chat|home)\/(.+)$/.exec(h))) return { kind: /asks you/.test(i.text) ? 'question' : /asks to (connect to|change files in) /.test(i.text) ? 'access' : /team member/i.test(i.text) ? 'team' : /vertical/i.test(i.text) ? 'vertical' : 'other', id: m[1] };
   if (/^workspaces\/[^/]+\/chat$/.test(h)) return { kind: 'chat', id: ws };
-  if (/^workspaces\/[^/]+\/code$/.test(h)) return { kind: 'checks', id: ws };
+  if (/^workspaces\/[^/]+\/(code|checks)$/.test(h)) return { kind: 'checks', id: ws };
   if ((m = /^p\/techspec\/spec\/(.+)$/.exec(h))) return { kind: 'spec', id: m[1] };
-  if (h === LEARNINGS) return { kind: 'memories', id: LEARNINGS };
+  if ((m = /^learnings(?:\/(.+))?$/.exec(h))) return { kind: 'memories', id: m[1] ?? LEARNINGS };
   if (i.source === 'board') return { kind: 'stuck', id: ws };
   if (i.source === 'plan' && ws) {
     const title = /plan “(.+)” waits for your approval/.exec(i.text)?.[1];
@@ -247,10 +261,20 @@ const whereOf = (s: S, scope: string) => {
 };
 
 /** A run's last step in words: the permission it asks for, else what it did last. */
+/** What a waiting run asks, in words, for its line: " to run a command"; empty when it cannot be read. */
+function permissionOf(s: S, session: string): string {
+  try {
+    const p = s.agents.transcript(session, 0).pending[0];
+    return p ? ` to ${actionOf(p)}` : '';
+  } catch {
+    return '';
+  }
+}
+
 function doingOf(s: S, session: string): string | null {
   try {
     const t = s.agents.transcript(session, 0);
-    return t.pending[0] ? `Asks you: ${t.pending[0].title}` : stepOf([...t.entries].reverse().find((e) => ['tool', 'text', 'thought'].includes(e.kind)));
+    return t.pending[0] ? askOf(t.pending[0]) : stepOf([...t.entries].reverse().find((e) => ['tool', 'text', 'thought'].includes(e.kind)));
   } catch {
     return null;
   }
@@ -291,6 +315,11 @@ export async function homeSummary(s: S, now = Date.now()): Promise<HomeSummary> 
       queued: queued.filter((c) => c.props.workspace === w.id).map((c) => String(c.props.title)),
     };
   });
+  // what a project's agents want to remember is that project's to decide
+  for (const l of inputs) {
+    const n = learn.filter((pr) => projectOf(pr) === l.ws).length;
+    if (n) l.items = [...l.items, { text: `Agents want to remember ${n} thing${n === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: `${LEARNINGS}/${l.ws}`, source: 'core' }];
+  }
 
   // what waits on the user outside any project: the main agent's questions, reviews of changes in no project, a run asking that no project lists, memories
   const inProjects = new Set([...per.values()].flatMap((p) => p.activity?.working.map((r) => r.session) ?? []));
@@ -302,9 +331,11 @@ export async function homeSummary(s: S, now = Date.now()): Promise<HomeSummary> 
     const r = p.card?.kind === 'review' ? (p.card.data as { ids: string[]; title: string }) : null;
     if (r && r.ids.length && r.ids.every((id) => readyIds.has(id))) mine.push({ text: `Changes on “${r.title}” are ready for your review`, waiting: 'you', href: `pr/${r.ids.join(',')}`, since: p.at, source: 'core' });
   }
-  for (const x of sessions.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(x.props.label).split(' · ')[0]} asks your permission: ${String(x.props.title)}`, waiting: 'you', href: `agents/${x.id}`, since: new Date(x.updatedAt).toISOString(), source: 'core' });
-  if (learn.length) mine.push({ text: `Agents want to remember ${learn.length} thing${learn.length === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
-  const homeIn: LineIn = { id: 'home', name: main, pm: main, ws: '', items: mine, working: sessions.filter((x) => x.props.scope === 'home' && LIVE.includes(String(x.props.status))).map(runOf), recent: [], posts: feed.slice(-4), starter: null, queued: [] };
+  for (const x of sessions.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(x.props.label).split(' · ')[0]} asks your permission${permissionOf(s, x.id)}`, waiting: 'you', href: `agents/${x.id}`, since: new Date(x.updatedAt).toISOString(), source: 'core' });
+  const projectIds = new Set(list.map((w) => w.id));
+  const outside = learn.filter((pr) => !projectIds.has(projectOf(pr))).length;
+  if (outside) mine.push({ text: `Agents want to remember ${outside} thing${outside === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
+  const homeIn: LineIn = { id: 'home', name: main, pm: main, ws: '', items: mine, working: sessions.filter((x) => x.props.scope === 'home' && LIVE.includes(String(x.props.status))).map(runOf), recent: [], posts: ownPosts(feed, ix).slice(-4), starter: null, queued: [] };
 
   const projects = new Set(list.map((w) => w.id));
   const homeLine = lineOf(homeIn, now);
@@ -343,7 +374,7 @@ export async function homeSummary(s: S, now = Date.now()): Promise<HomeSummary> 
             .feed(`workspaces/${li.ws}`, 40)
             .filter((x) => x.author === `agent:${pmId}` && x.kind === 'text' && x.text)
             .slice(-3)
-            .map((x) => ({ at: x.at, text: cut(x.text!, 600) }))
+            .map((x) => ({ at: x.at, text: cut(x.text!, 600), attention: x.attention }))
         : [],
     };
   });
@@ -513,7 +544,112 @@ export function homeItem(s: S, kind: string, id: string): HomeItem {
         actions: live ? [{ label: 'Stop this turn', method: 'agents.cancel', params: { session: id }, fill: [] }, { label: 'End the run', method: 'agents.close', params: { session: id }, fill: [] }] : [],
       };
     }
+    case 'team': {
+      const post = ix.get('posts', id);
+      const card = post?.props.card as { kind?: string; data?: { workspace: string; vertical?: string; team?: string; why?: string; members: MemberCard[] } } | undefined;
+      if (!post || card?.kind !== 'team' || !card.data) throw new HomeError('that is not a team card', 'not-found');
+      const { data } = card;
+      const decide = (label: string, add: boolean, index?: number): ItemAction => ({ label, method: 'workspaces.decideMember', params: { post: id, ...(index === undefined ? {} : { index }), add }, fill: [] });
+      const open = data.members.flatMap((m, i) => (m.status === 'proposed' ? [i] : []));
+      return {
+        kind,
+        id,
+        workspace: data.workspace,
+        by: post.props.authorName ? String(post.props.authorName) : null,
+        vertical: data.vertical ?? null,
+        team: data.team ?? null,
+        why: data.why || null,
+        members: data.members.map((m) => ({ name: m.name, role: m.role, reportsTo: m.reportsTo, soul: m.soul, why: m.why ?? '', status: m.status })),
+        actions: [...open.flatMap((i) => [decide(`Add ${data.members[i].name}`, true, i), decide(`Turn down ${data.members[i].name}`, false, i)]), ...(open.length > 1 ? [decide('Add all', true)] : [])],
+      };
+    }
+    case 'vertical': {
+      const post = ix.get('posts', id);
+      const card = post?.props.card as { kind?: string; data?: { workspace: string; name: string; why?: string; status: string } } | undefined;
+      if (!post || card?.kind !== 'vertical' || !card.data) throw new HomeError('that is not a vertical card', 'not-found');
+      const { data } = card;
+      const decide = (label: string, add: boolean): ItemAction => ({ label, method: 'workspaces.decideVertical', params: { post: id, add }, fill: [] });
+      return {
+        kind,
+        id,
+        workspace: data.workspace,
+        by: post.props.authorName ? String(post.props.authorName) : null,
+        name: data.name,
+        why: data.why || null,
+        status: data.status,
+        actions: data.status === 'proposed' ? [decide(`Add ${data.name}`, true), decide('Turn down', false)] : [],
+      };
+    }
+    case 'access': {
+      const post = ix.get('posts', id);
+      const card = post?.props.card as { kind?: string; data?: { workspace: string; folder: string | null; domain: string | null; why: string; say?: string; status: string } } | undefined;
+      if (!post || card?.kind !== 'access' || !card.data) throw new HomeError('that is not an access card', 'not-found');
+      const { data } = card;
+      const decide = (label: string, allow: boolean): ItemAction => ({ label, method: 'workspaces.decideAccess', params: { post: id, allow }, fill: [] });
+      return { kind, id, workspace: data.workspace, by: post.props.authorName ? String(post.props.authorName) : null, folder: data.folder, domain: data.domain, why: data.why, ...accessWords({ agent: post.props.authorName ? String(post.props.authorName) : 'The agent', folder: data.folder, domain: data.domain, say: data.say ?? null, why: data.why }), status: data.status, actions: data.status === 'asked' ? [decide('Allow', true), decide('Refuse', false)] : [] };
+    }
+    case 'brief': {
+      const w = ix.get('workspaces', id);
+      if (!w) throw new HomeError('no such workspace', 'not-found');
+      const st = s.pm.state(id);
+      // approving the Brief is what makes a workspace active (pm.approveBrief)
+      const approved = st.phase === 'active';
+      return {
+        kind,
+        id,
+        workspace: id,
+        name: String(w.props.name),
+        by: st.pm?.name ?? null,
+        text: st.brief,
+        approved,
+        actions:
+          approved || !st.brief.trim()
+            ? []
+            : [
+                { label: 'Approve', method: 'workspaces.approveBrief', params: { id }, fill: [] },
+                // changes are asked of the PM, who writes the Brief: the client fills the message
+                { label: 'Ask for changes', method: 'workspaces.send', params: { id }, fill: ['text'] },
+              ],
+      };
+    }
+    case 'checks': {
+      const w = ix.get('workspaces', id);
+      if (!w) throw new HomeError('no such workspace', 'not-found');
+      const saved = (w.props.git as { checks?: unknown } | undefined)?.checks !== undefined;
+      const suggested = s.workspaces.suggestChecks(id);
+      const decide = (label: string, use: boolean): ItemAction => ({ label, method: 'workspaces.decideChecks', params: { id, use }, fill: [] });
+      return {
+        kind,
+        id,
+        workspace: id,
+        name: String(w.props.name),
+        decided: saved,
+        suggested,
+        actions: saved ? [] : [...(suggested.checks.length ? [decide('Use these', true)] : []), decide('No checks', false)],
+      };
+    }
+    case 'memories': {
+      // one project's (id is its workspace), or those in no project (learnings)
+      const projectIds = new Set(ix.query('workspaces', { status: 'active' }, 100).map((w) => w.id));
+      const proposals = ix.query('agent_proposals', { status: 'proposed' }, 200).filter((pr) => (id === LEARNINGS ? !projectIds.has(projectOf(pr)) : projectOf(pr) === id)).map((pr) => {
+        const decide = (label: string, approve: boolean): ItemAction => ({ label, method: 'profiles.decide', params: { proposal: pr.id, approve }, fill: [] });
+        const ws = typeof pr.props.workspace === 'string' ? pr.props.workspace : null;
+        return {
+          id: pr.id,
+          agent: String(ix.get('agent_profiles', String(pr.props.profile))?.props.name ?? 'An agent'),
+          kind: pr.props.kind === 'learning' ? ('learning' as const) : ('memory' as const),
+          text: String(pr.props.text),
+          why: typeof pr.props.why === 'string' ? pr.props.why : null,
+          workspace: ws ? String(ix.get('workspaces', ws)?.props.name ?? ws) : null,
+          risk: String(pr.props.risk ?? 'none'),
+          findings: Array.isArray(pr.props.findings) ? pr.props.findings.map(String) : [],
+          at: new Date(pr.updatedAt).toISOString(),
+          actions: [decide('Keep', true), decide('Turn down', false)],
+        };
+      });
+      return { kind, id, proposals, actions: [] };
+    }
     default:
-      throw new HomeError(`home.item explains ${ITEM_KINDS.join(', ')}; ${kind} is not one of them${['brief', 'chat', 'team', 'vertical', 'checks', 'stuck', 'phase', 'memories', 'other'].includes(kind) ? ' (decide it on your computer, or answer in Chat)' : ''}`);
+      throw new HomeError(`home.item explains ${ITEM_KINDS.join(', ')}; ${kind} is not one of them${['chat', 'stuck', 'phase', 'other'].includes(kind) ? ' (decide it on your computer, or answer in Chat)' : ''}`);
   }
 }

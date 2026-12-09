@@ -194,6 +194,7 @@
                     "enum": [
                       "permission",
                       "question",
+                      "access",
                       "change",
                       "plan",
                       "spec",
@@ -355,11 +356,21 @@
                   },
                   "text": {
                     "type": "string"
+                  },
+                  "attention": {
+                    "type": "string",
+                    "enum": [
+                      "needs-you",
+                      "conversation",
+                      "update",
+                      "fyi"
+                    ]
                   }
                 },
                 "required": [
                   "at",
-                  "text"
+                  "text",
+                  "attention"
                 ],
                 "additionalProperties": false
               }
@@ -398,6 +409,7 @@
               "enum": [
                 "permission",
                 "question",
+                "access",
                 "change",
                 "plan",
                 "spec",

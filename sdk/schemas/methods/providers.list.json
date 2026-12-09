@@ -205,12 +205,16 @@
           },
           "automated": {
             "type": "boolean"
+          },
+          "requireTwo": {
+            "type": "boolean"
           }
         },
         "required": [
           "providers",
           "needed",
-          "automated"
+          "automated",
+          "requireTwo"
         ],
         "additionalProperties": false
       }

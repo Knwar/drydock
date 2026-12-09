@@ -34,17 +34,20 @@ describe('providers and secrets over the API', () => {
     assert.equal(saved.keyHint, '9876');
     const { profiles, policy } = await d.client.call('providers.list');
     assert.deepEqual(profiles.map((p) => p.name), ['anthropic']);
-    assert.deepEqual(policy, { providers: ['anthropic'], needed: 2, automated: false });
+    assert.deepEqual(policy, { providers: ['anthropic'], needed: 1, automated: true, requireTwo: false }, 'one provider is enough unless two are required');
     assert.ok(!JSON.stringify(profiles).includes(KEY));
     await assert.rejects(d.client.call('secrets.get', { name: 'provider:anthropic' }), /may not read the secret/, 'not even the owner reads a value back');
     await assert.rejects(d.client.call('secrets.set', { name: 'provider:anthropic', value: 'x' }), /providers.save/);
   });
 
-  it('a second, separate provider turns on automated runs', async () => {
+  it('requiring two: then a second, separate provider turns on automated runs', async () => {
+    assert.deepEqual(await d.client.call('providers.setPolicy', { requireTwo: true }), { providers: ['anthropic'], needed: 2, automated: false, requireTwo: true });
     await d.client.call('providers.save', { name: 'openrouter', kind: 'openrouter', key: 'sk-or-v1-0000000000' });
     assert.equal((await d.client.call('providers.list')).policy.automated, true);
     await d.client.call('providers.delete', { name: 'openrouter' });
     assert.equal((await d.client.call('providers.list')).policy.automated, false);
+    assert.deepEqual((await d.client.call('providers.setPolicy', { requireTwo: false })).automated, true);
+    assert.equal((await d.client.call('providers.list')).policy.requireTwo, false);
   });
 
   it('a signed-in agent CLI is picked up as a provider, with no key', async () => {
@@ -56,7 +59,7 @@ describe('providers and secrets over the API', () => {
     assert.equal(clis.find((c) => c.id === 'codex')!.detail, 'ChatGPT subscription');
     const listed = await d.client.call('providers.list');
     assert.ok(listed.scannedAt);
-    assert.deepEqual(listed.policy, { providers: ['anthropic', 'openai'], needed: 2, automated: true }, 'the Anthropic key and the ChatGPT subscription');
+    assert.deepEqual(listed.policy, { providers: ['anthropic', 'openai'], needed: 1, automated: true, requireTwo: false }, 'the Anthropic key and the ChatGPT subscription');
   });
 
   it('a package reads only the secret its capabilities name', async () => {

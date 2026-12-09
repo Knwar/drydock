@@ -1,0 +1,84 @@
+{
+  "access": "owner",
+  "description": "Run the workspace’s device command for a device, as you, outside the sandbox. One run at a time per workspace.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?(?:\\/[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f](?:[^/\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f]{0,126}[^\\s./\\\\:*?\"<>|#^\\[\\]\\u0000-\\u001f])?){0,15}$"
+      },
+      "device": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 300
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "device"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "running": {
+        "type": "boolean"
+      },
+      "command": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "device": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "startedAt": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "endedAt": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "exitCode": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "lines": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "running",
+      "command",
+      "device",
+      "startedAt",
+      "endedAt",
+      "exitCode",
+      "lines"
+    ],
+    "additionalProperties": false
+  }
+}

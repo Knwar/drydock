@@ -18,8 +18,8 @@ describe('the desk button', () => {
     assert.equal(gateOf(you('kusic PM asks you: How is it shipped? (and 2 more)', 'workspaces/w1/chat/p1'), 'w1', 'PM'), 'Answer 3 questions');
     assert.equal(gateOf(you('kusic PM asked you something in Chat and waits for your answer', 'workspaces/w1/chat'), 'w1', 'PM'), 'Answer kusic PM');
     assert.equal(gateOf(you('Kickoff: answer Garage PM in Chat; it writes the Brief from what you say', 'workspaces/w1/chat'), 'w1', 'PM'), 'Answer Garage PM');
-    assert.equal(gateOf(you('Dev asks your permission: Running npm install', 'agents/s1'), 'w1', 'PM'), 'Allow a step');
-    assert.equal(gateOf(you('No checks are set up, so nothing verifies the agents’ changes', 'workspaces/w1/code'), 'w1', 'PM'), 'Set up checks');
+    assert.equal(gateOf(you('Dev asks your permission: Running npm install', 'agents/s1'), 'w1', 'PM'), 'Allow or refuse');
+    assert.equal(gateOf(you('Choose how agents’ changes are tested: the checks Drydock suggests from the project, or none', 'workspaces/w1/checks'), 'w1', 'PM'), 'Choose how changes are tested');
     assert.equal(gateOf(you('2 proposed team members wait for you to add or turn down'), 'w1', 'PM'), 'Decide on the team');
     assert.equal(gateOf(you('Staging is down: connection refused'), 'w1', 'PM'), 'See the deploy');
     assert.equal(gateOf(you('Phase 1 is ready: start it from its card on the plan'), 'w1', 'PM'), 'Start it');
@@ -95,8 +95,8 @@ describe('the page', () => {
 
   it('counts decisions and the projects they stop, and the projects at work', () => {
     const lines = [stopped('a', 1, 3), stopped('home', 1), lineOf({ ...base, id: 'b', working: [run('Dev', 'Login')] }, now)];
-    assert.deepEqual(summary(lines, new Set(['a', 'b'])), { desk: '4 decisions at your desk, stopping 1 project', work: '1 project has an agent working' });
-    assert.deepEqual(summary([lineOf(base, now)], new Set(['w1'])), { desk: 'Nothing is stopped at your desk', work: 'No agent is working' });
+    assert.deepEqual(summary(lines, new Set(['a', 'b'])), { desk: '4 decisions waiting on you, holding up 1 project', work: '1 project has an agent working' });
+    assert.deepEqual(summary([lineOf(base, now)], new Set(['w1'])), { desk: 'Nothing is waiting on you', work: 'No agent is working' });
   });
 
   it('says waits in words and draws them wider as they grow', () => {

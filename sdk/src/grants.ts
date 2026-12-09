@@ -15,6 +15,8 @@ export const Grant = z.object({
   push: z.boolean().default(false),
   /** run commands in workspaces' folders, through the command guard, and register previews (packages that ask for it) */
   processes: z.boolean().default(false),
+  /** keep its own files in each workspace's folder (packages that ask for it) */
+  files: z.boolean().default(false),
 });
 export type Grant = z.infer<typeof Grant>;
 

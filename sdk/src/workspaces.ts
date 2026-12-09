@@ -122,6 +122,99 @@ export const ActivityRun = z.object({
 });
 export type ActivityRun = z.infer<typeof ActivityRun>;
 
+/**
+ * Something Drydock is doing for a workspace that is not a task on its board
+ * (docs/plain-language-plan.md, R2): an agent at other work (the PM, a review),
+ * tests running on a change, a toolchain being made ready, a run on a device, a
+ * request waiting on the user. `say` is in plain words; `detail` keeps the
+ * exact record.
+ */
+export const Process = z.object({
+  id: z.string(),
+  kind: z.enum(['agent', 'checks', 'toolchain', 'device', 'access']),
+  /** what it is, in a few words: "Flutter 3.44.9 for this workspace" */
+  title: z.string(),
+  state: z.enum(['running', 'waiting', 'done', 'failed', 'idle']),
+  /** the one line it says now, plain: "Getting it ready; only once for this workspace" */
+  say: z.string(),
+  /** the big figure, when there is one: "3 of 4 pass" */
+  figure: z.string().nullable(),
+  /** done of total, when it is counted */
+  progress: z.object({ done: z.number(), total: z.number() }).nullable(),
+  detail: z.string().nullable(),
+  since: z.string().nullable(),
+  /** where it opens, as a route: agents/<session>, workspaces/<id>/chat/<post>, pr/<id> */
+  href: z.string().nullable(),
+});
+export type Process = z.infer<typeof Process>;
+
+/** A task an agent is doing now: on Home (every project) and in its workspace. */
+export const TaskNow = z.object({
+  workspace: z.string(),
+  project: z.string(),
+  session: z.string(),
+  agent: z.string(),
+  /** the task's title, or where the agent works when it is not on a task */
+  title: z.string(),
+  /** the board card it works on, when it is one */
+  card: z.string().nullable(),
+  /** why it matters: the task's first sentence */
+  why: z.string().nullable(),
+  doing: z.string().nullable(),
+  waiting: z.boolean(),
+  started: z.string().nullable(),
+  /** its checklist: met of all, and the next one not met */
+  criteria: z.object({ done: z.number(), total: z.number(), next: z.string().nullable() }).nullable(),
+  /** the agent's latest update on it, plain */
+  said: z.object({ text: z.string(), at: z.string() }).nullable(),
+});
+export type TaskNow = z.infer<typeof TaskNow>;
+
+/**
+ * What is being worked on across every project now, for Home (docs/plain-language-plan.md,
+ * R2 on Home): the tasks agents are doing, and other work under way or waiting on
+ * the user. Nothing that ended and nothing queued: those are each workspace's
+ * (workspaces.tasks).
+ */
+export const WorkingNow = z.object({
+  tasks: z.array(TaskNow),
+  /** other work running or waiting on the user, from each project's Also running */
+  others: z.array(Process.extend({ workspace: z.string(), project: z.string() })),
+});
+export type WorkingNow = z.infer<typeof WorkingNow>;
+
+/** A task on a workspace's board, as its overview (and a phone's widget) shows it. */
+export const TaskLine = z.object({
+  card: z.string(),
+  title: z.string(),
+  /** its first sentence */
+  why: z.string().nullable(),
+  size: z.string().nullable(),
+  /** its checklist, each with whether it is met */
+  criteria: z.array(z.object({ text: z.string(), done: z.boolean() })),
+  /** when it moved to done (finished tasks only) */
+  finished: z.string().nullable(),
+  /** the changes that made it, newest last (finished tasks only) */
+  changes: z.array(z.object({ id: z.string(), version: z.number().nullable(), status: z.string() })),
+});
+export type TaskLine = z.infer<typeof TaskLine>;
+
+/**
+ * A workspace's tasks in one call, for its overview and a phone's widget: what
+ * agents do now, the queue in order, and what finished, newest first, a page at a
+ * time (`before` is the last `finished` seen).
+ */
+export const WorkspaceTasks = z.object({
+  now: z.array(TaskNow),
+  next: z.array(TaskLine),
+  done: z.array(TaskLine),
+  /** finished tasks in all, for "1 of 4" */
+  doneTotal: z.number(),
+  /** finished in the last seven days */
+  doneThisWeek: z.number(),
+});
+export type WorkspaceTasks = z.infer<typeof WorkspaceTasks>;
+
 /** What is going on in a workspace right now: who works on what, what waits on you or on an agent, and what just ran. */
 export const WorkspaceActivity = z.object({
   working: z.array(ActivityRun),

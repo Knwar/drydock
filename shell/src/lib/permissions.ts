@@ -3,7 +3,7 @@
 // card): which wait and in what order, what each asks in plain words, whether
 // the command guard marked it dangerous, the tab's title while any waits, and
 // the one line a decided request leaves in the chat.
-import type { StatusItem, WaitingPermission } from '@drydock/sdk';
+import { actionOf, type StatusItem, type WaitingPermission } from '@drydock/sdk';
 import { kindOf } from './overview';
 
 /** An approval post's card data: the request as it was asked, and once it stopped waiting, how (the daemon writes `answer`). */
@@ -24,14 +24,47 @@ type Asked = { title: string; detail?: string | null; kind?: string | null };
 export const ordered = (list: WaitingPermission[]): WaitingPermission[] =>
   list.map((p, n) => ({ p, n })).sort((a, b) => a.p.at.localeCompare(b.p.at) || a.n - b.n).map((x) => x.p);
 
-/** What an agent asks to do, in words: Drydock's own tools as what they do ("hand work to another agent", not mcp__drydock__delegate), another MCP server's tools with where they come from. */
-export function whatOf(a: Asked): string {
-  const tool = /^(mcp__drydock__|mcp\.drydock\.)(.+)$/.exec(a.title);
-  if (tool) return tool[2] === 'delegate' ? 'hand work to another agent' : `use Drydock’s ${tool[2].replace(/_/g, ' ')}`;
-  const other = /^mcp__(.+?)__(.+)$/.exec(a.title);
-  if (other) return `use ${other[2].replace(/_/g, ' ')} from ${other[1]}, a tool from outside Drydock`;
-  const kinds: Record<string, string> = { execute: 'run a command', edit: 'change a file', delete: 'delete a file', move: 'move a file', fetch: 'fetch from the web' };
-  return kinds[a.kind ?? ''] ?? 'go on';
+/** What an agent asks to do, in words (the SDK's `actionOf`, shared with the daemon and the phone). */
+export const whatOf = (a: Asked): string => actionOf(a);
+
+/** What the exact text behind a request is called, for the button that shows it. */
+export const fullNameOf = (a: Asked): string => (a.kind === 'execute' ? 'command' : a.kind === 'edit' ? 'change' : 'request');
+
+type Option = { optionId: string; name: string; kind: string };
+
+/**
+ * A permission's answers in Drydock's words, not the agent engine's ("Yes, and
+ * bypass permissions"): what each does, and for how long. "Don't ask again"
+ * from Claude Code is kept in the project folder's own settings, so it lasts
+ * for this project, not just this run.
+ */
+export function optionLabel(o: Option): string {
+  const always = /don't ask again for (.+?)( commands)?$/i.exec(o.name);
+  if (always) {
+    const thing = always[1].replace(/:\*$/, '');
+    return `Always allow ${always[2] ? `${thing} commands` : thing} in this project`;
+  }
+  switch (o.optionId) {
+    case 'exit-plan-default':
+      return 'Start building, asking me before each change';
+    case 'exit-plan-accept-edits':
+      return 'Start building: change files without asking me';
+    case 'exit-plan-auto':
+      return 'Start building: ask me only when it is risky';
+    case 'exit-plan-bypass':
+      return 'Start building without asking me anything';
+    case 'exit-plan-clear-accept-edits':
+    case 'exit-plan-clear-auto':
+    case 'exit-plan-clear-bypass':
+      return 'Start fresh from the plan, without asking me';
+  }
+  if (/enter plan mode/i.test(o.name)) return 'Let it plan first';
+  if (/start implementing now/i.test(o.name)) return 'No, start building now';
+  if (/keep planning/i.test(o.name)) return 'Keep planning';
+  if (o.kind === 'allow_once') return 'Allow';
+  if (o.kind === 'allow_always') return 'Always allow this in this project';
+  if (o.kind.startsWith('reject')) return 'Refuse';
+  return o.name;
 }
 
 /** The exact thing asked for, in full: the command or the tool's input, else its title. */
@@ -84,9 +117,9 @@ export function recordOf(d: ApprovalData, agent: string, waiting: boolean): { st
   const phrase = phraseOf(d);
   const a = d.answer;
   if (waiting && !a) return { state: 'waiting', text: `${agent} asks your permission to ${phrase}`, at: null };
-  if (!a) return { state: 'gone', text: `${agent} asked to ${phrase}; it no longer waits`, at: null };
-  if (a.by === 'stopped') return { state: 'ended', text: `${agent} asked to ${phrase}; the run ended before you answered`, at: a.at };
-  if (a.optionId && a.kind?.startsWith('allow')) return { state: 'allowed', text: `You ${a.kind === 'allow_always' ? 'always allowed' : 'allowed'} ${agent} to ${phrase}`, at: a.at };
+  if (!a) return { state: 'gone', text: `${agent} asked to ${phrase}; it no longer needs an answer`, at: null };
+  if (a.by === 'stopped') return { state: 'ended', text: `${agent} asked to ${phrase}; it stopped working before you answered`, at: a.at };
+  if (a.optionId && a.kind?.startsWith('allow')) return { state: 'allowed', text: `You allowed ${agent} to ${phrase}${a.kind === 'allow_always' ? ', always, in this project' : ''}`, at: a.at };
   return { state: 'refused', text: `You refused to let ${agent} ${phrase}`, at: a.at };
 }
 

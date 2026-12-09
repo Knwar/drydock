@@ -146,6 +146,8 @@ export class CliScanner {
     private dirs: () => string[] = () => searchDirs(env),
     /** the agents' own home (agent-home.ts): each CLI is asked about its sign-in there too */
     private agentHome: string | null = null,
+    /** does Drydock hold this CLI's token for agents (model-gate.ts)? Then that is its sign-in for agents */
+    private hasToken: (id: CliAgent['id']) => boolean = () => false,
   ) {
     this.file = join(home, 'clis.json');
     try {
@@ -161,7 +163,9 @@ export class CliScanner {
 
   async scan(now = new Date()): Promise<{ clis: CliAgent[]; scannedAt: string }> {
     const dirs = this.dirs();
-    const clis = await Promise.all(SPECS.map((s) => scanOne(s, dirs, this.env, this.agentHome)));
+    const clis = (await Promise.all(SPECS.map((s) => scanOne(s, dirs, this.env, this.agentHome)))).map((c) =>
+      c.installed && this.hasToken(c.id) ? { ...c, forAgents: { signedIn: true, auth: 'subscription' as const, detail: 'Claude subscription, by a token Drydock keeps' } } : c,
+    );
     const result = { clis, scannedAt: now.toISOString() };
     this.last = result;
     writeFileSync(this.file, JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });

@@ -129,7 +129,7 @@ export const Manifest = z.object({
         )
         .default([]),
       /**
-       * a section on Settings › Providers and secrets where the user enters the secrets
+       * a section on Settings › AI accounts where the user enters the secrets
        * it reads (each named in capabilities.secrets): drawn by the shell, so a value goes
        * straight to the encrypted store, never through the package's own code
        */
@@ -191,6 +191,8 @@ export const Manifest = z.object({
       push: z.boolean().default(false),
       /** run commands in a workspace's folder (ctx.host.processes), each one checked by the command guard, and show a running app at <workspace>.localhost (ctx.host.previews) */
       processes: z.boolean().default(false),
+      /** keep its own files in each workspace's folder, <folder>/.drydock/files/<package>/ (ctx.host.own): what it makes there and what the user gives it */
+      files: z.boolean().default(false),
       /**
        * secrets it keeps without reading them: names under <space>: that the user sets in its views
        * (secrets.put) and that its commands and requests use ({{secret:<name>}}), as do the packages
@@ -200,7 +202,7 @@ export const Manifest = z.object({
       /** where its requests through Drydock (ctx.host.request) may go with keys: hosts, or *.suffix for any under it */
       domains: z.array(z.string().regex(/^(\*\.)?[a-z0-9.-]+$/)).default([]),
     })
-    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false, domains: [] }),
+    .default({ collections: { read: [], write: [] }, network: 'none', connectors: [], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false, files: false, domains: [] }),
   activation: z.array(Activation).default([]),
   /** its tools the daemon runs on a schedule (watching what it keeps): each every `every_s` seconds, at least 15, called by the daemon itself, never as the user */
   schedule: z.array(z.object({ tool: ToolName, every_s: z.number().int().min(15).max(86_400) })).default([]),

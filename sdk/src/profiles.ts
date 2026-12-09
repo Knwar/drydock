@@ -71,7 +71,7 @@ export const PROPOSALS_SCHEMA: CollectionSchema = {
   name: 'agent_proposals',
   title: 'Agent memory proposals',
   owner: 'core',
-  version: 2,
+  version: 3,
   views: [],
   fields: {
     profile: { type: 'text', required: true, multiple: false, description: 'The agent (an agent_profiles id)' },
@@ -80,6 +80,7 @@ export const PROPOSALS_SCHEMA: CollectionSchema = {
     why: { type: 'text', required: false, multiple: false, description: 'What happened that taught it' },
     session: { type: 'text', required: false, multiple: false, description: 'The session it came from' },
     workspace: { type: 'text', required: false, multiple: false, description: 'A fact kept on a workspace: the workspace it is about (told to the agent only there)' },
+    project: { type: 'text', required: false, multiple: false, description: 'The workspace it was proposed in: where the user is asked about it (none: on Home)' },
     status: { type: 'select', required: true, options: ['proposed', 'approved', 'rejected'], multiple: false, description: 'Waiting, kept, or turned down' },
     risk: { type: 'select', required: true, options: ['none', 'low', 'medium', 'high', 'critical'], multiple: false, description: 'What the danger checks found in it' },
     findings: { type: 'text', required: false, multiple: true, description: 'What the danger checks flagged' },
@@ -88,7 +89,7 @@ export const PROPOSALS_SCHEMA: CollectionSchema = {
 
 /** What goes into an agent's instructions in every session, and what each part costs. */
 export const ProfileContext = z.object({
-  parts: z.array(z.object({ part: z.enum(['soul', 'skill', 'memory', 'learnings', 'guide']), tokens: z.number().int() })),
+  parts: z.array(z.object({ part: z.enum(['soul', 'skill', 'writing', 'memory', 'learnings', 'guide']), tokens: z.number().int() })),
   total: z.number().int(),
   /** memory and learnings, which the budget bounds */
   remembered: z.number().int(),

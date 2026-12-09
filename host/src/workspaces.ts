@@ -7,6 +7,8 @@
 //
 // A folder comes from disk, is made new, or is cloned from a git link. Git is
 // set up by default; a remote can be added at any time. Drydock never pushes.
+import { onDisk } from './on-disk.js';
+import { isIP } from 'node:net';
 import { execFile, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -20,6 +22,7 @@ import type { HookBus } from './hook-bus.js';
 import { isInside } from './library.js';
 import type { PackageManager } from './package-manager.js';
 import type { Pm } from './pm.js';
+import { FLUTTER_VERSION } from './toolchains.js';
 import type { Scopes } from './scopes.js';
 import type { Store } from './store.js';
 import type { Watcher } from './watcher.js';
@@ -30,6 +33,24 @@ const DAEMON: Caller = { kind: 'daemon' };
 const LIBRARY_ONLY = new Set(['workspaces', 'sessions', 'agent_profiles', 'agent_proposals', 'skills']);
 /** the core collections whose `scope` named a project before workspaces */
 const SCOPED = ['posts', 'assignments', 'changesets', 'sessions'];
+
+/**
+ * The host in an entry of a workspace's sandbox list: a domain (*.example.com for every name under
+ * it) or an IPv4 address, also when pasted as an address (https://host:8080/path keeps the host:
+ * the proxy goes by host, on any port). null when it is neither.
+ */
+export function hostOf(entry: string): string | null {
+  const x = entry
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/^[^@]*@/, '')
+    .replace(/:\d{1,5}$/, '');
+  if (isIP(x) === 4) return x;
+  if (/^[\d.]+$/.test(x)) return null; // numbers that are no address
+  return /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(x) ? x : null;
+}
 
 export class WorkspaceError extends Error {
   constructor(
@@ -306,15 +327,25 @@ export class Workspaces {
   /** What the sandbox adds for this workspace's agents: domains they may reach, and folders outside it they may write. */
   setSandbox(id: string, domains: string[], folders: string[]): Entity {
     const w = this.get(id);
-    const names = [...new Set(domains.map((x) => x.trim().toLowerCase()).filter(Boolean))];
-    const bad = names.find((x) => !/^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(x));
-    if (bad) throw new WorkspaceError(`${bad} is not a domain (use example.com, or *.example.com for every name under it)`);
+    const given = domains.map((x) => x.trim()).filter(Boolean);
+    const bad = given.find((x) => !hostOf(x));
+    if (bad) throw new WorkspaceError(`${bad} is not a domain or an IP address (use example.com, *.example.com for every name under it, or an address such as 100.64.0.5)`);
+    const names = [...new Set(given.map((x) => hostOf(x)!))];
     const dirs = [...new Set(folders.map((f) => f.trim()).filter(Boolean).map(expand))];
     for (const dir of dirs) {
       if (dir === '/' || dir === resolve(homedir())) throw new WorkspaceError('a folder of its own, not / or your home folder');
       if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new WorkspaceError(`${dir} is not a folder on the computer Drydock runs on`);
     }
     return this.d.store.write('workspaces', w.id, { ...w.props, sandboxDomains: names, sandboxFolders: dirs }, w.body ?? null, { kind: 'user' });
+  }
+
+  /** The Flutter version this workspace's agents run (toolchains.ts), or null to follow the project's pin and the one installed. */
+  setFlutter(id: string, version: string | null): { setting: string | null } {
+    const w = this.get(id);
+    const v = version?.trim() || null;
+    if (v && !FLUTTER_VERSION.test(v)) throw new WorkspaceError(`${v} is not a Flutter release: give one such as 3.44.9`);
+    this.d.store.write('workspaces', w.id, { ...w.props, flutterVersion: v }, w.body ?? null, { kind: 'user' });
+    return { setting: v };
   }
 
   /** The commands the command guard lets run here without asking (each a command's start). */
@@ -528,7 +559,7 @@ export class Workspaces {
   private place(choice: FolderChoice, name: string): FolderChoice & { path: string } {
     if (choice.path) return choice as FolderChoice & { path: string };
     const planned = this.planFolder(name, choice.mode === 'existing' ? undefined : choice.folderName, choice.mode === 'clone' ? choice.url : undefined);
-    if (!planned.path) throw new WorkspaceError('choose where workspaces go first (the workspaces folder, at onboarding or in Settings › Library)', 'conflict');
+    if (!planned.path) throw new WorkspaceError('choose where workspaces go first (the workspaces folder, at onboarding or in Settings › Storage and backup)', 'conflict');
     // (a name already taken there gets -2, -3: the form shows the path before it starts)
     return { ...choice, path: planned.path };
   }
@@ -543,7 +574,8 @@ export class Workspaces {
     const { id: _ignored, folder: _f, ...fields } = out.value.workspace;
     let folder: string | null = null;
     if (input.folder) {
-      folder = await this.prepare(input.folder);
+      // kept as the disk spells it (Projects and projects are one folder on a Mac)
+      folder = onDisk(await this.prepare(input.folder));
       this.setupGit(folder, input.git);
     }
     const again = folder ? this.stamped(folder) : null;

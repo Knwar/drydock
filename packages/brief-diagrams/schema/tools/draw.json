@@ -1,0 +1,7 @@
+{
+  "type": "object",
+  "properties": {
+    "workspace": { "type": "string", "description": "optional: a workspace's id (yours when left out)" },
+    "kind": { "type": "string", "enum": ["built", "journey"], "description": "optional: which diagram: built (how it is built) or journey (what it does, and for whom). Left out: the ones it has, or the first for its phase" }
+  }
+}

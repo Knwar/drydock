@@ -101,6 +101,33 @@
             "null"
           ]
         },
+        "attention": {
+          "type": "string",
+          "enum": [
+            "needs-you",
+            "conversation",
+            "update",
+            "fyi"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "took": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "steps": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "at": {
           "type": "string"
         }
@@ -116,6 +143,10 @@
         "card",
         "follows",
         "session",
+        "attention",
+        "detail",
+        "took",
+        "steps",
         "at"
       ],
       "additionalProperties": false

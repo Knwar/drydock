@@ -58,11 +58,11 @@ export function gatePolicy(port: number, webPort?: number, remote: string[] = []
   const hosts = new Set(LOOPBACK);
   const origins = new Set<string>();
   for (const h of hosts) for (const p of new Set([port, webPort ?? port])) origins.add(`http://${h}:${p}`);
-  for (const h of remote) {
-    hosts.add(h);
-    origins.add(`https://${h}`);
-  }
-  return { hosts, origins, remote: new Set(remote) };
+  // a remote host may carry its tunnel's port: the Host header is matched by name, a browser's origin with the port
+  const names = remote.map((h) => h.replace(/:\d+$/, ''));
+  for (const n of names) hosts.add(n);
+  for (const h of remote) origins.add(`https://${h}`);
+  return { hosts, origins, remote: new Set(names) };
 }
 
 /** The headers a forwarding proxy or tunnel adds. */
@@ -84,7 +84,7 @@ export function checkRequest(r: GateRequest, policy: GatePolicy): string | null 
   if (policy.remote.has(hostName(r.host))) {
     // the tunnel ends HTTPS; one that says it came over plain http is refused
     if (r.forwardedProto !== undefined && r.forwardedProto.split(',')[0].trim().toLowerCase() !== 'https') return 'remote access is over https only';
-  } else if (r.proxied) return 'came through a proxy under this machine’s own name: add the name it is reached at in Settings › Remote access';
+  } else if (r.proxied) return 'came through a proxy under this machine’s own name: add the name it is reached at in Settings › Phones and remote access';
   const browser = Boolean(r.origin) || Boolean(r.secFetchSite);
   if (!browser) return null;
   // opening the app from a link elsewhere is a plain page load: it changes nothing and reads nothing back to the other site

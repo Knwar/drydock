@@ -2,15 +2,19 @@
 // result schemas); this is the daemon's implementation. dispatch() checks the
 // caller's access, validates the params, runs the method and validates the
 // result, so nothing the schemas do not allow leaves the daemon.
+import type { FlutterCopies } from './toolchains.js';
+import { processesOf, workingNow, workspaceTasks } from './also-running.js';
+import { DeviceError, type DeviceRuns } from './devices.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest, type SandboxStatus, type ToolCaller } from '@drydock/sdk';
+import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, Appearance, BUILTIN_THEMES, packageTheme, type ThemeInfo, type Caller, type Entity, type Method, type RpcRequest, type SandboxStatus, type ToolCaller } from '@drydock/sdk';
 import { allowed, canCallTool, canRead, canReadSecret, canSpawnAgents, canWrite, type Auth, type Principal } from './auth.js';
 import type { Live } from './live.js';
 import { RemoteError, type Remote } from './remote.js';
 import { homeItem, homeSummary } from './summary.js';
 import type { Dispatcher } from './dispatcher.js';
 import { ProcessError, type Processes } from './processes.js';
+import { PackageFilesError, type PackageFiles } from './package-files.js';
 import { NetError, type Net } from './net.js';
 import { isReference, PasswordsError, type Passwords } from './passwords.js';
 import { PresenceError, type Presence } from './presence.js';
@@ -24,6 +28,7 @@ import type { Packages } from './packages.js';
 import { AgentError, type Agents } from './agents.js';
 import type { CliScanner } from './clis.js';
 import { SignInError, type AgentSignIn } from './agent-signin.js';
+import { checkClaudeToken, CLAUDE_TOKEN } from './model-gate.js';
 import { blockedReason, checkDir, improvedFiles, SkillError, type Skills } from './skills.js';
 import { ProfileError, type Profiles } from './profiles.js';
 import { HomeError, type Home } from './home.js';
@@ -31,7 +36,7 @@ import { ScopeError, type Scopes } from './scopes.js';
 import { ChangeError, type Changes } from './changes.js';
 import { listDirs, makeDir, pickFolder, WorkspaceError, type Workspaces } from './workspaces.js';
 import { PmError, type Pm } from './pm.js';
-import { policyOf, ProviderError, type Providers } from './providers.js';
+import { automatedRefusal, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
 import { readLibraryFile, writeConfig, writeLibraryFile } from './library.js';
@@ -40,6 +45,10 @@ import { availableBundled } from './bundled.js';
 
 export interface Services {
   store: Store;
+  /** each workspace's own Flutter, for its sandboxed agents */
+  flutter?: FlutterCopies;
+  /** a workspace's app run on a device, by the user */
+  devices: DeviceRuns;
   bus: HookBus;
   dispatcher: Dispatcher;
   packages: Packages;
@@ -61,6 +70,7 @@ export interface Services {
   pm: Pm;
   backup: Backup;
   processes: Processes;
+  packageFiles: PackageFiles;
   previews: Previews;
   net: Net;
   passwords: Passwords;
@@ -152,6 +162,45 @@ function userOnly(p: Principal, what: string): void {
   if (!userish(p)) throw new Fault(ErrorCode.Forbidden, `only you ${what}`);
 }
 
+/**
+ * A tool's `workspace` argument as agents write it: a project's name ("Pikachat"),
+ * its folder's name, or workspaces/<id>, made its id when exactly one project
+ * answers to it. An id passes as it is; anything else is left for the tool to refuse.
+ */
+export function withWorkspaceId(args: unknown, s: Pick<Services, 'store'>): unknown {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+  const given = (args as Record<string, unknown>).workspace;
+  if (typeof given !== 'string' || !given.trim() || s.store.index.get('workspaces', given)) return args;
+  const want = given.trim().replace(/^workspaces\//, '').toLowerCase();
+  const base = (f: unknown) => (typeof f === 'string' ? (f.replace(/\/+$/, '').split('/').pop() ?? '').toLowerCase() : '');
+  const all = s.store.index.query('workspaces', {}, 1000);
+  const hits = all.filter((w) => w.id.toLowerCase() === want || String(w.props.name ?? '').trim().toLowerCase() === want);
+  const found = hits.length ? hits : all.filter((w) => base(w.props.folder) === want);
+  return found.length === 1 ? { ...(args as Record<string, unknown>), workspace: found[0].id } : args;
+}
+
+/** The enabled packages' themes (theme/tokens.json), parsed, or why not. */
+function packageThemes(s: Services): ThemeInfo[] {
+  return s.packages
+    .list()
+    .filter((x) => x.enabled && !x.error && existsSync(join(x.dir, 'theme', 'tokens.json')))
+    .map((x) => {
+      try {
+        const parsed = ThemeTokens.safeParse(JSON.parse(readFileSync(join(x.dir, 'theme', 'tokens.json'), 'utf8')));
+        return parsed.success ? packageTheme(x.name, x.manifest?.description ?? '', parsed.data, null) : packageTheme(x.name, x.manifest?.description ?? '', null, parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      } catch (e) {
+        return packageTheme(x.name, x.manifest?.description ?? '', null, (e as Error).message);
+      }
+    });
+}
+const allThemes = (s: Services): ThemeInfo[] => [...BUILTIN_THEMES, ...packageThemes(s).filter((t) => !BUILTIN_THEMES.some((b) => b.id === t.id))];
+/** The user's choices, from before there were any (a theme package, or none) too. */
+function appearanceOf(s: Services): Appearance {
+  const file = readLibraryFile(s.store.lib);
+  const r = Appearance.safeParse({ theme: file.theme ?? 'drydock', ...(file.appearance ?? {}) });
+  return r.success ? r.data : Appearance.parse({ theme: file.theme ?? 'drydock' });
+}
+
 export function callerOf(p: Principal): Caller {
   if (p.kind === 'package' || p.kind === 'agent') return { kind: p.kind, id: p.id };
   if (p.kind === 'user' || p.kind === 'local') return { kind: p.kind };
@@ -220,6 +269,21 @@ async function signInCall<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** A package with the files capability (its own folder in a workspace), or a refusal. */
+function filer(p: Principal): string {
+  if (p.kind !== 'package' || !p.grant.files) throw new Fault(ErrorCode.Forbidden, 'only a package with the files capability keeps files in a workspace');
+  return p.id;
+}
+
+function filesCall<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    if (e instanceof PackageFilesError) throw new Fault(e.kind === 'not-found' ? ErrorCode.NotFound : ErrorCode.InvalidParams, e.message);
+    throw e;
+  }
+}
+
 function workspaceCall<T>(fn: () => T): T {
   const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict, vetoed: ErrorCode.Vetoed, forbidden: ErrorCode.Forbidden };
   const fault = (e: unknown) => (e instanceof WorkspaceError ? new Fault(code[e.kind], e.message) : e);
@@ -249,6 +313,18 @@ function toolCaller(p: Principal, s: Services): ToolCaller {
   const scope = typeof session?.props.scope === 'string' ? session.props.scope : null;
   const workspace = scope ? s.scopes.workspaceOf(scope) : null;
   return { kind: 'agent', ...(prof ? { profile: prof.id, name: String(prof.props.name) } : {}), ...(scope ? { scope } : {}), role: typeof session?.props.role === 'string' ? session.props.role : null, workspace, pm: Boolean(workspace && prof?.props.pm === workspace), ...(typeof session?.props.option === 'string' ? { option: session.props.option } : {}) };
+}
+
+/** Run a device call; its errors are the caller's to see. */
+function deviceCall<T>(fn: () => T): T {
+  const code = { invalid: ErrorCode.InvalidParams, 'not-found': ErrorCode.NotFound, conflict: ErrorCode.Conflict };
+  const fault = (e: unknown) => (e instanceof DeviceError ? new Fault(code[e.kind], e.message) : e);
+  try {
+    const out = fn();
+    return (out instanceof Promise ? out.catch((e) => Promise.reject(fault(e))) : out) as T;
+  } catch (e) {
+    throw fault(e);
+  }
 }
 
 /** Run a PM call; its errors are the caller's to see. */
@@ -505,7 +581,8 @@ const HANDLERS: Handlers = {
     return 'veto' in out ? { allow: false, reason: out.veto.message, package: out.veto.package } : { allow: true, reason: null, package: null };
   },
 
-  'tools.call': async ({ tool, args, call, parent, presence, standing }, p, s) => {
+  'tools.call': async ({ tool, args: given, call, parent, presence, standing }, p, s) => {
+    let args = given;
     const owner = s.packages.list().find((x) => s.packages.active(x.name)?.manifest.tools.some((t) => t.name === tool));
     if (!owner) throw new Fault(ErrorCode.NotFound, `no started package has a tool ${tool}`);
     const decl = s.packages.active(owner.name)!.manifest.tools.find((t) => t.name === tool)!;
@@ -515,6 +592,7 @@ const HANDLERS: Handlers = {
     if (parent && (!from || p.kind !== 'package' || from.pkg !== p.id)) throw new Fault(ErrorCode.InvalidParams, `no call ${parent} of yours is running`);
     if (!canCallTool(p, tool) && !fillsSlotOf(p, owner.name, s)) throw new Fault(ErrorCode.Forbidden, `may not call ${tool}`);
     const caller = callerOf(p);
+    args = withWorkspaceId(args, s);
     const out = await s.bus.filter('tool.call.before', { tool, args, caller });
     if ('veto' in out) throw new Fault(ErrorCode.Vetoed, out.veto.message, out.veto);
     try {
@@ -600,6 +678,15 @@ const HANDLERS: Handlers = {
     return { running: Boolean(c && !c.cancelled && (p.kind !== 'package' || c.pkg === p.id)) };
   },
 
+  'packageFiles.write': ({ workspace, path, data }, p, s) => filesCall(() => s.packageFiles.write(workspace, filer(p), path, data)),
+  'packageFiles.read': ({ workspace, path }, p, s) => filesCall(() => s.packageFiles.read(workspace, filer(p), path)),
+  'packageFiles.list': ({ workspace, prefix }, p, s) => filesCall(() => s.packageFiles.list(workspace, filer(p), prefix)),
+  'packageFiles.remove': ({ workspace, path }, p, s) => filesCall(() => ({ removed: s.packageFiles.remove(workspace, filer(p), path) })),
+  'packageFiles.path': ({ workspace }, p, s) =>
+    filesCall(() => {
+      const dir = s.packageFiles.dir(workspace, filer(p));
+      return { path: dir, relative: `.drydock/files/${filer(p)}` };
+    }),
   'processes.start': (input, p, s) => processCall(() => s.processes.start(runner(p), input)),
   'processes.read': ({ id, from }, p, s) => processCall(() => s.processes.read(runner(p), id, from)),
   'processes.stop': ({ id }, p, s) => processCall(() => ({ stopped: s.processes.stop(runner(p), id) })),
@@ -671,7 +758,7 @@ const HANDLERS: Handlers = {
 
   'connections.create': ({ name, readOnly }, _p, s) => {
     // an outside agent may read and write the library and call package tools, never manage packages or connections
-    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false };
+    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false, files: false };
     try {
       return { name, token: s.auth.addConnection(name, grant), grant };
     } catch (e) {
@@ -685,33 +772,51 @@ const HANDLERS: Handlers = {
 
   'secrets.set': ({ name, value }, _p, s) => {
     if (name.startsWith('provider:')) throw new Fault(ErrorCode.InvalidParams, 'provider keys are set with providers.save');
+    if (name.startsWith('agent-token:')) throw new Fault(ErrorCode.InvalidParams, 'an agent’s sign-in is set with agents.setToken');
     secretsCall(() => s.secrets.set(name, value));
     return { name };
   },
 
   'secrets.delete': ({ name }, _p, s) => {
     if (name.startsWith('provider:')) throw new Fault(ErrorCode.InvalidParams, 'provider keys are removed with providers.delete');
+    if (name.startsWith('agent-token:')) throw new Fault(ErrorCode.InvalidParams, 'an agent’s sign-in is removed with agents.clearToken');
     return { deleted: s.secrets.delete(name) };
   },
 
   'secrets.get': ({ name }, p, s) => {
     if (!canReadSecret(p, name)) throw new Fault(ErrorCode.Forbidden, `may not read the secret ${name}`);
     const value = secretsCall(() => s.secrets.get(name));
-    if (value === null) throw new Fault(ErrorCode.NotFound, `the secret ${name} is not set: the user sets it in Settings › Providers and secrets`);
+    if (value === null) throw new Fault(ErrorCode.NotFound, `the secret ${name} is not set: the user sets it in Settings › Saved keys`);
     return { value };
   },
 
   'providers.list': (_params, _p, s) => {
     const profiles = s.providers.list();
     const { clis, scannedAt } = s.clis.list();
-    return { profiles, clis, scannedAt, policy: policyOf(profiles, clis) };
+    return { profiles, clis, scannedAt, policy: s.providers.policy(clis) };
   },
   'providers.scan': (_params, _p, s) => s.clis.scan(),
+  'providers.setPolicy': ({ requireTwo }, _p, s) => {
+    writeConfig({ requireTwoProviders: requireTwo });
+    return s.providers.policy(s.clis.list().clis);
+  },
   'sandbox.status': (_params, _p, s) => s.sandbox.status(),
   'sandbox.setMode': ({ mode }, _p, s) => s.sandbox.setMode(mode),
   'sandbox.test': (_params, _p, s) => s.sandbox.test(),
   'agents.signIn': ({ agent }, _p, s) => signInCall(() => s.signIn.start(agent)),
-  'agents.signInCode': ({ agent, code }, _p, s) => signInCall(() => s.signIn.code(agent, code)),
+  'agents.setToken': async ({ token }, _p, s) => {
+    const t = token.trim();
+    const wrong = checkClaudeToken(t);
+    if (wrong) throw new Fault(ErrorCode.InvalidParams, wrong);
+    secretsCall(() => s.secrets.set(CLAUDE_TOKEN, t));
+    await s.clis.scan();
+    return { signedIn: true, message: 'Claude Code is signed in for agents. They get a stand-in; Drydock adds the token on the way to Anthropic.' };
+  },
+  'agents.clearToken': async (_params, _p, s) => {
+    const deleted = s.secrets.delete(CLAUDE_TOKEN);
+    await s.clis.scan();
+    return { deleted };
+  },
   'agents.signInCheck': ({ agent }, _p, s) => signInCall(() => s.signIn.check(agent)),
   'providers.save': (input, _p, s) => secretsCall(() => s.providers.save(input)),
   'providers.delete': ({ name }, _p, s) => ({ deleted: s.providers.delete(name) }),
@@ -733,8 +838,8 @@ const HANDLERS: Handlers = {
   'agents.run': (input, p, s) => {
     const owner = allowed('owner', p);
     if (!owner && !canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not start agents (capabilities.spawnAgents)');
-    const automated = policyOf(s.providers.list(), s.clis.list().clis).automated;
-    return agentCall(() => s.agents.run(input, callerOf(p), owner, automated));
+    const refused = automatedRefusal(s.providers.policy(s.clis.list().clis));
+    return agentCall(() => s.agents.run(input, callerOf(p), owner, refused));
   },
 
   'agents.prompt': ({ session, prompt }, p, s) => agentCall(() => (s.agents.prompt(session, prompt, callerOf(p), allowed('owner', p)), { ok: true as const })),
@@ -786,9 +891,7 @@ END SKILL
 
 Answer with one JSON object and nothing else:
 {"verdict": "safe" | "caution" | "dangerous", "summary": "two or three sentences: what the skill does, and the risk if any", "concerns": ["one short sentence per concern; empty if none"]}`;
-    const tmp = join(s.store.lib.data, 'review');
-    mkdirSync(tmp, { recursive: true });
-    const { text, option: used } = await agentCall(() => s.agents.ask(option, prompt, `Skill review: ${skill.name}`, tmp));
+    const { text, option: used } = await agentCall(() => s.agents.ask(option, prompt, `Skill review: ${skill.name}`));
     const json = /\{[\s\S]*\}/.exec(text)?.[0];
     let parsed: { verdict?: unknown; summary?: unknown; concerns?: unknown } = {};
     try {
@@ -834,9 +937,7 @@ Answer with the files and nothing else, each as:
 ===== NEW FILE: <path in the skill folder, e.g. SKILL.md or references/api.md> =====
 <the file's full content>
 ===== END FILE =====`;
-    const tmp = join(s.store.lib.data, 'review');
-    mkdirSync(tmp, { recursive: true });
-    const { text, option: used } = await agentCall(() => s.agents.ask(option, prompt, `Skill improvement: ${skill.name}`, tmp, 10 * 60_000));
+    const { text, option: used } = await agentCall(() => s.agents.ask(option, prompt, `Skill improvement: ${skill.name}`, 10 * 60_000));
     return skillCall(async () => {
       const { folder, files } = improvedFiles(text, skill.name);
       const st = await s.skills.stageFiles(folder, files, `an improved version of ${skill.name} written by ${used.label}`);
@@ -896,16 +997,15 @@ Answer with the files and nothing else, each as:
   },
   'packages.ask': async ({ prompt, title, avoid }, p, s) => {
     if (p.kind !== 'package' || !p.grant.ask) throw new Fault(ErrorCode.Forbidden, 'only a package with the ask capability asks a model');
-    if (!policyOf(s.providers.list(), s.clis.list().clis).automated) throw new Fault(ErrorCode.Forbidden, 'automated runs need two separate providers (Settings › Providers and secrets)');
+    const refused = automatedRefusal(s.providers.policy(s.clis.list().clis));
+    if (refused) throw new Fault(ErrorCode.Forbidden, refused);
     // another provider than the one avoided, when one can run
     const avoided = avoid ? s.agents.option(avoid) : null;
     const other = avoided ? s.agents.options().find((o) => o.available && o.vendor !== avoided.vendor) : null;
-    const dir = join(s.store.lib.data, 'asks');
-    mkdirSync(dir, { recursive: true });
-    const r = await agentCall(() => s.agents.ask(other?.id, prompt, `${p.id}: ${title}`, dir, 4 * 60_000));
+    const r = await agentCall(() => s.agents.ask(other?.id, prompt, `${p.id}: ${title}`, 4 * 60_000));
     return { text: r.text, option: r.option.id, label: r.option.label };
   },
-  'home.post': ({ text, line }, p, s) => ({ post: homeCall(() => s.home.agentPost(callerOf(p), text, line)) }),
+  'home.post': ({ text, line, fyi, detail }, p, s) => ({ post: homeCall(() => s.home.agentPost(callerOf(p), text, line, { fyi, ...(detail ? { detail } : {}) })) }),
   'home.showCard': (c, p, s) => ({ post: homeCall(() => s.home.showCard(callerOf(p), c)) }),
   'home.ask': ({ questions, summary }, p, s) => ({ post: homeCall(() => s.home.ask(callerOf(p), questions, summary)) }),
   'home.reply': ({ text }, p, s) => ({ post: homeCall(() => s.home.reply(callerOf(p), text)) }),
@@ -925,7 +1025,7 @@ Answer with the files and nothing else, each as:
   'workspaces.create': (input, p, s) => workspaceCall(() => s.workspaces.create(input, callerOf(p))),
   'workspaces.update': ({ id, name, description }, p, s) => workspaceCall(() => s.workspaces.update(id, { name, description }, callerOf(p))),
   'workspaces.archive': ({ id }, p, s) => workspaceCall(() => s.workspaces.archive(id, callerOf(p))),
-  'workspaces.remove': ({ id }, _p, s) => workspaceCall(() => s.workspaces.remove(id)),
+  'workspaces.remove': ({ id }, _p, s) => workspaceCall(() => { const out = s.workspaces.remove(id); s.flutter?.forget(id); return out; }),
   'workspaces.folder': ({ id }, _p, s) => workspaceCall(() => s.workspaces.folderInfo(id)),
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
@@ -962,6 +1062,12 @@ Answer with the files and nothing else, each as:
   'workspaces.checks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.checks(id)),
   'workspaces.setChecks': ({ id, ...c }, _p, s) => workspaceCall(() => s.workspaces.setChecks(id, c)),
   'workspaces.suggestChecks': ({ id }, _p, s) => workspaceCall(() => s.workspaces.suggestChecks(id)),
+  'workspaces.decideChecks': ({ id, use }, _p, s) =>
+    workspaceCall(() => {
+      const suggested = s.workspaces.suggestChecks(id);
+      if (use && !suggested.checks.length) throw new WorkspaceError('the project suggests no checks: choose none, or add your own in Workspace settings');
+      return s.workspaces.setChecks(id, use ? { ...suggested, gate: 'block' } : { setup: null, checks: [], gate: 'block' });
+    }),
   'workspaces.files': ({ id, path }, p, s) => (filesReader(p, path), workspaceCall(() => s.workspaces.files(id, path))),
   'workspaces.readFile': ({ id, path }, p, s) => (filesReader(p, path), workspaceCall(() => s.workspaces.readFile(id, path))),
   // your folder, as in an IDE: the owner only (dispatch refuses agents and packages), never an agent's session
@@ -983,9 +1089,8 @@ Answer with the files and nothing else, each as:
     const session = p.kind === 'agent' && p.id.startsWith('session:') ? s.store.index.get('sessions', p.id.slice('session:'.length)) : null;
     const ws = id ?? (session?.props.scope ? s.scopes.workspaceOf(String(session.props.scope)) : null);
     if (!ws) throw new Fault(ErrorCode.InvalidParams, 'which workspace? (you do not work in one)');
-    const w = s.store.index.get('workspaces', ws);
-    if (!w) throw new Fault(ErrorCode.NotFound, `no workspace ${ws}`);
-    return { workspace: ws, name: String(w.props.name), text: pmCall(() => s.pm.brief(ws)) };
+    if (!s.store.index.get('workspaces', ws)) throw new Fault(ErrorCode.NotFound, `no workspace ${ws}`);
+    return pmCall(() => s.pm.briefOf(ws));
   },
   'workspaces.state': ({ id }, _p, s) => pmCall(() => s.pm.state(id)),
   'workspaces.activity': ({ id }, _p, s) => pmCall(() => s.pm.activity(id)),
@@ -995,6 +1100,30 @@ Answer with the files and nothing else, each as:
   'workspaces.approveBrief': ({ id }, _p, s) => pmCall(() => s.pm.approveBrief(id)),
   'workspaces.decideMember': ({ post, index, add }, _p, s) => pmCall(() => s.pm.decideMember(post, index, add)),
   'workspaces.decideVertical': ({ post, add }, _p, s) => pmCall(() => s.pm.decideVertical(post, add)),
+  'workspaces.requestAccess': ({ folder, domain, why, say }, p, s) => pmCall(() => s.pm.requestAccess(callerOf(p), { ...(folder ? { folder } : {}), ...(domain ? { domain } : {}), why, ...(say ? { say } : {}) })),
+  'workspaces.flutter': ({ id }, _p, s) => workspaceCall(() => {
+    const w = s.store.index.get('workspaces', id);
+    if (!w) throw new WorkspaceError(`there is no workspace ${id}`, 'not-found');
+    return s.flutter ? s.flutter.state(id, typeof w.props.folder === 'string' ? w.props.folder : null, typeof w.props.flutterVersion === 'string' ? w.props.flutterVersion : null) : { project: false, installed: null, pinned: null, setting: null, copy: null, error: null };
+  }),
+  'workspaces.setFlutter': ({ id, version }, _p, s) => workspaceCall(() => s.workspaces.setFlutter(id, version)),
+  'home.working': (_params, _p, s) => workingNow({ store: s.store, pm: s.pm, agents: s.agents, devices: s.devices, ...(s.flutter ? { flutter: s.flutter, toolchains: s.flutter.root } : {}) }),
+  'workspaces.tasks': ({ id, next, done, before }, _p, s) =>
+    workspaceCall(() => {
+      if (!s.store.index.get('workspaces', id)) throw new WorkspaceError(`there is no workspace ${id}`, 'not-found');
+      return workspaceTasks({ store: s.store, pm: s.pm, agents: s.agents, devices: s.devices }, id, { next, done, ...(before ? { before } : {}) });
+    }),
+  'workspaces.processes': ({ id }, _p, s) =>
+    workspaceCall(() => {
+      if (!s.store.index.get('workspaces', id)) throw new WorkspaceError(`there is no workspace ${id}`, 'not-found');
+      return processesOf({ store: s.store, pm: s.pm, agents: s.agents, devices: s.devices, ...(s.flutter ? { flutter: s.flutter, toolchains: s.flutter.root } : {}) }, id);
+    }),
+  'workspaces.device': ({ id }, _p, s) => deviceCall(() => ({ ...s.devices.settings(id), run: s.devices.status(id) })),
+  'workspaces.setDeviceCommand': ({ id, command }, _p, s) => deviceCall(() => s.devices.setCommand(id, command)),
+  'workspaces.devices': ({ id }, _p, s) => deviceCall(() => s.devices.devices(id)),
+  'workspaces.runOnDevice': ({ id, device }, _p, s) => deviceCall(() => s.devices.run(id, device)),
+  'workspaces.stopDevice': ({ id }, _p, s) => deviceCall(() => s.devices.stop(id)),
+  'workspaces.decideAccess': ({ post, allow }, _p, s) => pmCall(() => s.pm.decideAccess(post, allow, (ws, domains, folders) => workspaceCall(() => s.workspaces.setSandbox(ws, domains, folders)))),
   'workspaces.setVerticals': ({ id, verticals }, _p, s) => pmCall(() => s.pm.setVerticals(id, verticals)),
   'workspaces.startProposed': ({ post, name, description, folder, git }, p, s) => workspaceCall(() => s.workspaces.startProposed(post, { name, description, folder, git }, callerOf(p))),
   'workspaces.declineProposed': ({ post }, _p, s) => workspaceCall(() => (s.workspaces.declineProposed(post), { ok: true as const })),
@@ -1035,6 +1164,21 @@ Answer with the files and nothing else, each as:
   'scopes.report': ({ headline, summary, issues }, p, s) => scopeCall(() => s.scopes.report(callerOf(p), headline, summary, issues)),
   'home.reportOf': ({ session, depth }, p, s) => (readable(p, 'sessions'), homeCall(() => agentCall(() => s.home.reportOf(session, depth)))),
 
+  'appearance.get': (_params, _p, s) => ({ appearance: appearanceOf(s), themes: allThemes(s) }),
+  'appearance.set': (patch, _p, s) => {
+    const next = Appearance.parse({ ...appearanceOf(s), ...patch });
+    if (patch.theme !== undefined) {
+      const t = allThemes(s).find((x) => x.id === next.theme);
+      if (!t) throw new Fault(ErrorCode.NotFound, `there is no theme ${next.theme}: pick a built-in one or turn its package on`);
+      if (!t.tokens) throw new Fault(ErrorCode.InvalidParams, `the theme ${t.name} cannot be used: ${t.error}`);
+    }
+    const file = readLibraryFile(s.store.lib);
+    const pkg = BUILTIN_THEMES.some((t) => t.id === next.theme) ? null : next.theme;
+    writeLibraryFile(s.store.lib, { ...file, theme: pkg, appearance: next });
+    s.store.libraryChanged(); // tells clients to reload what they show
+    return { appearance: next };
+  },
+
   'themes.list': (_params, _p, s) => {
     const themes = s.packages
       .list()
@@ -1054,7 +1198,7 @@ Answer with the files and nothing else, each as:
   'themes.use': ({ package: pkg }, _p, s) => {
     const file = readLibraryFile(s.store.lib);
     if (pkg !== null && !s.packages.active(pkg)) throw new Fault(ErrorCode.NotFound, `no enabled package ${pkg}`);
-    writeLibraryFile(s.store.lib, { ...file, theme: pkg });
+    writeLibraryFile(s.store.lib, { ...file, theme: pkg, appearance: { ...appearanceOf(s), theme: pkg ?? 'drydock' } });
     s.store.libraryChanged(); // tells clients to reload what they show
     return { active: pkg };
   },
@@ -1086,7 +1230,7 @@ Answer with the files and nothing else, each as:
 };
 
 /** The plan and tech-spec decisions a user makes from Home: the only tools a device may call. */
-export const DEVICE_TOOLS = ['plan.approve', 'plan.send_back', 'techspec.approve', 'techspec.send_back'];
+export const DEVICE_TOOLS = ['plan.approve', 'plan.send_back', 'techspec.approve', 'techspec.send_back', 'board.list'];
 const noFiles = (x: { attachments?: string[] }) => (x.attachments?.length ? 'attach files on your computer' : null);
 
 /**
@@ -1117,6 +1261,24 @@ export const DEVICE_METHODS: Partial<Record<Method, true | ((params: any) => str
   'changes.approve': true,
   'changes.reject': true,
   'changes.comment': true,
+  // a PM's proposed team: add or turn down its members (on Home as a team item, home.item)
+  'workspaces.decideMember': true,
+  // a vertical the PM proposes, and the Brief (asking for changes to it is workspaces.send, to the PM)
+  'workspaces.decideVertical': true,
+  'workspaces.decideAccess': true,
+  'workspaces.device': true,
+  'workspaces.processes': true,
+  'home.working': true,
+  'workspaces.tasks': true,
+  'appearance.get': true,
+  'workspaces.devices': true,
+  'workspaces.runOnDevice': true,
+  'workspaces.stopDevice': true,
+  // how a workspace's changes are tested: Drydock's own suggestions, or none (never a command the phone wrote)
+  'workspaces.decideChecks': true,
+  'workspaces.approveBrief': true,
+  // what an agent wants to remember or learn: keep it (as worded, or reworded) or turn it down
+  'profiles.decide': true,
   // a passkey cannot be shown from a device, and no tool here asks for one: a device's call never carries one
   'tools.call': (x) => (!DEVICE_TOOLS.includes(x.tool) ? `a device may call ${DEVICE_TOOLS.join(', ')} only: do this on your computer` : x.presence || x.standing || x.parent ? 'a device’s tool call carries no passkey, standing approval or parent call' : null),
 };

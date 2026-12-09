@@ -7,9 +7,11 @@
 //                  { drydock: 'result', id, result } | { drydock: 'error', id, error }
 //   frame → shell  { drydock: 'call', id, method, params }
 //                  { drydock: 'navigate', page, params }
+//                  { drydock: 'navigate', tab, params }  one of its own workspace tabs, in the frame's workspace (params[0] → context.open)
 //                  { drydock: 'height', px }           fit the frame to the content
 //                  { drydock: 'newWorkspace', draft, then }  open the new-workspace form filled in; then call the tool with its id
 //                  { drydock: 'open', url }            open a web address (http or https) in a new tab: a preview, a deployed site
+//                  { drydock: 'download', name, data, type }  save a file it made (base64, up to 50 MB) through the browser's download
 //                  { drydock: 'presence', id }         prove the user is here with their passkey → { drydock: 'presence', id, token | error } (token null: none set up)
 //                  { drydock: 'passkey', id, name }    add a passkey → { drydock: 'passkey', id, ok | error }
 import { useEffect, useRef, useState } from 'react';
@@ -17,10 +19,11 @@ import { onChange } from '../lib/api';
 import { addPasskey, provePresence } from '../lib/passkey';
 import { setPendingWorkspace } from '../lib/pending';
 import { go } from '../lib/router';
-import { clientFor, findPage, pageRoute, useUi } from '../lib/ui';
+import { useAppearance } from '../lib/appearance';
+import { clientFor, findPage, inSlot, pageRoute, useUi } from '../lib/ui';
 
 /** The design tokens a frame gets, so it can look like the shell. */
-const TOKENS = ['bg', 'side', 'surface', 'border', 'border2', 'text', 'text2', 'muted', 'accent', 'accent-ink', 'hover', 'ring', 'link', 'shadow', 'g-fg', 'g-bg', 'a-fg', 'a-bg', 'r-fg', 'r-bg', 'font', 'mono', 'radius'];
+const TOKENS = ['bg', 'side', 'surface', 'border', 'border2', 'text', 'text2', 'muted', 'accent', 'accent-ink', 'hover', 'ring', 'link', 'shadow', 'g-fg', 'g-bg', 'a-fg', 'a-bg', 'r-fg', 'r-bg', 'font', 'mono', 'radius', 'switch-on'];
 
 function theme(): Record<string, string> {
   const style = getComputedStyle(document.documentElement);
@@ -35,6 +38,12 @@ export function Frame({ pkg, source, params, context, fill = false }: { pkg: str
   const [height, setHeight] = useState(480);
   const init = useRef({ params, context });
   init.current = { params, context };
+  const look = useAppearance();
+  const lookKey = `${look.scheme}:${JSON.stringify(look.tokens)}:${look.corners}`;
+  // a new look (theme, light or dark, accent): pages that listen redraw in it
+  useEffect(() => {
+    ref.current?.contentWindow?.postMessage({ drydock: 'theme', scheme: document.documentElement.dataset.theme ?? 'dark', theme: theme() }, '*');
+  }, [lookKey]);
 
   useEffect(() => {
     const frame = ref.current!;
@@ -50,6 +59,11 @@ export function Frame({ pkg, source, params, context, fill = false }: { pkg: str
         } catch (err: any) {
           post({ drydock: 'error', id: m.id, error: { code: err?.code ?? -32603, message: String(err?.message ?? err), data: err?.data } });
         }
+      } else if (m.drydock === 'navigate' && typeof m.tab === 'string' && typeof init.current.context.workspace === 'string') {
+        // one of the package's own workspace tabs, in the frame's workspace; its first param reaches the tab as context.open
+        const tab = inSlot(uiRef.current, 'workspace.tabs').find((i) => i.package === pkg && i.id === m.tab);
+        const open = Array.isArray(m.params) && typeof m.params[0] === 'string' ? [m.params[0]] : [];
+        if (tab) go('workspaces', init.current.context.workspace, `${pkg}.${tab.id}`, ...open);
       } else if (m.drydock === 'navigate' && typeof m.page === 'string') {
         const page = findPage(uiRef.current, m.page, pkg);
         if (page) go(...pageRoute(page.package, page.id, Array.isArray(m.params) ? m.params.map(String) : []));
@@ -59,6 +73,20 @@ export function Frame({ pkg, source, params, context, fill = false }: { pkg: str
           else post({ drydock: 'passkey', id: m.id, ok: (await addPasskey(String(m.name ?? 'Passkey').slice(0, 80)), true) });
         } catch (err: any) {
           post({ drydock: m.drydock, id: m.id, error: String(err?.message ?? err) });
+        }
+      } else if (m.drydock === 'download' && typeof m.name === 'string' && typeof m.data === 'string' && m.data.length <= 70_000_000) {
+        // a package page can't download from its sandboxed frame: the shell saves what it hands over, under a plain name
+        try {
+          const bytes = Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0));
+          const type = typeof m.type === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(m.type) ? m.type : 'application/octet-stream';
+          const url = URL.createObjectURL(new Blob([bytes], { type }));
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = m.name.replace(/[^\w .@+-]+/g, '_').replace(/^\.+/, '').slice(0, 120) || 'download';
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        } catch {
+          // not base64: nothing to save
         }
       } else if (m.drydock === 'open' && typeof m.url === 'string' && /^https?:\/\/[^\s]+$/.test(m.url)) {
         window.open(m.url, '_blank', 'noopener,noreferrer');

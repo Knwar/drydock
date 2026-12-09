@@ -96,7 +96,7 @@ export class Passwords {
   /** The value a reference points to. In memory for the caller's use only. */
   async resolve(ref: string): Promise<string> {
     if (ref.startsWith('bw://')) {
-      if (!this.session) throw new PasswordsError('Bitwarden is locked: unlock it to deploy (Settings › Deployment providers)');
+      if (!this.session) throw new PasswordsError('Bitwarden is locked: unlock it to deploy (Settings › Deploy targets)');
       this.touch();
       const [, id, field] = /^bw:\/\/([^/]+)\/(.+)$/.exec(ref) ?? [];
       const item = JSON.parse(await this.run('bw', ['get', 'item', id], { BW_SESSION: this.session }));
@@ -106,7 +106,7 @@ export class Passwords {
     }
     if (ref.startsWith('bws://')) {
       const token = this.d.secrets.get(TOKEN.bws);
-      if (!token) throw new PasswordsError('Bitwarden Secrets Manager is not connected (Settings › Deployment providers)');
+      if (!token) throw new PasswordsError('Bitwarden Secrets Manager is not connected (Settings › Deploy targets)');
       const out = JSON.parse(await this.run('bws', ['secret', 'get', ref.slice('bws://'.length), '--output', 'json'], { BWS_ACCESS_TOKEN: token }));
       if (typeof out.value !== 'string') throw new PasswordsError(`${ref} has no value`);
       return out.value;

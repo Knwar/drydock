@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "For an agent session: post a message or a one-line update in the session’s own scope.",
+  "description": "For an agent session: post a message or a one-line update in the session’s own scope. It is an update, folded with the others in the user’s chat; `fyi` marks something ready to read when they like. `detail` keeps the technical record (commands, paths, errors) behind the plain text.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -13,6 +13,14 @@
       "line": {
         "default": false,
         "type": "boolean"
+      },
+      "fyi": {
+        "default": false,
+        "type": "boolean"
+      },
+      "detail": {
+        "type": "string",
+        "maxLength": 20000
       }
     },
     "required": [

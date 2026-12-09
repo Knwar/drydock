@@ -412,7 +412,7 @@ export class Skills {
     const r = this.record(id);
     if (!r.props.toggleable)
       throw new SkillError(
-        r.props.scope === 'plugin' ? 'a plugin’s skills go on and off with the plugin: use /plugin in Claude Code' : r.props.scope === 'package' ? `a package’s skills go on and off with the package: turn ${r.props.package} off in Settings › Packages` : `Drydock does not turn ${r.props.scope} skills off: they belong to their agent`,
+        r.props.scope === 'plugin' ? 'a plugin’s skills go on and off with the plugin: use /plugin in Claude Code' : r.props.scope === 'package' ? `a package’s skills go on and off with the package: turn ${r.props.package} off in Settings › Add-ons` : `Drydock does not turn ${r.props.scope} skills off: they belong to their agent`,
       );
     if (Boolean(r.props.active) === enabled) return;
     const off = join(this.d.paths.drydock, 'skills-off');

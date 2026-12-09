@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "required": [
+    "why"
+  ],
+  "properties": {
+    "spec": {
+      "type": "string",
+      "description": "optional: the spec's id (the workspace's latest when left out)"
+    },
+    "why": {
+      "type": "string",
+      "description": "What the spec should now say, and why: a decision the user made since, or something the work found"
+    }
+  }
+}
