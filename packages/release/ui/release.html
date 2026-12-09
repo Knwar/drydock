@@ -52,12 +52,18 @@ h2 { margin: 0 0 4px; font-size: 18px; }
 .inv td { padding: 8px; border-top: 1px solid var(--border); vertical-align: top; }
 .inv tr.gone td { opacity: .55; text-decoration: line-through; }
 .inv select { width: auto; padding: 2px 4px; font-size: 12px; }
+.inv .datum { margin-bottom: 8px; }
+.inv .flags { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
+.inv .flags label { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.inv td.what { width: 26%; } .inv td.found { width: 20%; } .inv td.acts { width: 1%; white-space: nowrap; }
 .chip { display: inline-block; padding: 1px 7px; border-radius: 99px; background: var(--hover); font-size: 12px; margin: 0 4px 4px 0; }
 .chip.q { background: var(--a-bg, #fff3cd); color: var(--a-fg); }
 .q-row { display: grid; grid-template-columns: 1fr 260px; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--border); align-items: start; }
 .q-row:first-child { border-top: 0; }
 @media (max-width: 760px) { .q-row { grid-template-columns: 1fr; } }
 .q-row .opts { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.q-row .row { flex-wrap: nowrap; }
+.q-row .row select { width: auto; min-width: 170px; }
 </style>
 </head>
 <body>
@@ -175,7 +181,8 @@ function inventoryCard(inv) {
     el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('inventory', { workspace: ws, scan: true }), 'Scanned.') }, 'Scan the project')));
   const label = (id) => inv.dataTypes.find((d) => d.id === id)?.label ?? id;
   const purposeLabel = (id) => inv.purposes.find((p) => p.id === id)?.label ?? id;
-  const approved = inv.status === 'approved' && !inv.stale;
+  // approved: read-only until the user asks to edit (any change takes the approval back)
+  const approved = inv.status === 'approved' && !inv.stale && !edited.invEdit;
   // edits wait here until saved; each row's data as the user changed it
   const draft = (edited.inv ??= {});
   const dataOf = (r) => draft[r.id] ?? r.data;
@@ -183,20 +190,22 @@ function inventoryCard(inv) {
   const save = (r, extra = {}) => act(() => tool('inventory_set', { workspace: ws, rows: [{ id: r.id, ...(draft[r.id] ? { data: draft[r.id] } : {}), ...extra }] }).then(() => { delete draft[r.id]; }), null);
   const live = inv.rows.filter((r) => r.state !== 'removed');
   const row = (r) => el('tr', { class: r.gone ? 'gone' : '' },
-    el('td', {}, el('b', {}, r.name), r.vendor ? el('div', { class: 'small muted' }, r.vendor) : null,
+    el('td', { class: 'what' }, el('b', {}, r.name), r.vendor ? el('div', { class: 'small muted' }, r.vendor) : null,
       r.state === 'confirmed' ? el('div', {}, pill('g', 'Kept')) : r.state === 'disputed' ? el('div', {}, pill('a', 'Questioned')) : null,
       r.by.startsWith('agent:') ? el('div', { class: 'small muted' }, `Suggested by ${r.by.slice(6)}`) : null,
       !r.sure && r.source === 'sdk' ? el('div', { class: 'small' }, 'Check this against the SDK’s own page', r.docs ? [' · ', el('a', { href: '#', onclick: (e) => { e.preventDefault(); parent.postMessage({ drydock: 'open', url: r.docs }, '*'); } }, 'open it')] : null) : null,
       r.note ? el('div', { class: 'small muted' }, r.note) : null, r.why ? el('div', { class: 'small muted' }, r.why) : null,
       r.gone ? el('div', { class: 'small' }, 'No longer found: remove?') : null),
-    el('td', { class: 'small muted' }, r.evidence.slice(0, 3).map((e) => el('div', {}, `${e.file}${e.line ? `, line ${e.line}` : ''}`))),
-    el('td', {}, dataOf(r).length ? dataOf(r).map((d, i) => el('div', { style: 'margin-bottom:6px' },
-      el('span', { class: 'chip' }, label(d.type)), ' ',
-      el('span', { class: 'small muted' }, 'Leaves the device '), tri(d.collected, (v) => setDatum(r, i, 'collected', v)),
-      d.collected ? [' ', el('span', { class: 'small muted' }, 'Linked '), tri(d.linked, (v) => setDatum(r, i, 'linked', v)), ' ', el('span', { class: 'small muted' }, 'Tracking '), tri(d.tracking, (v) => setDatum(r, i, 'tracking', v)), ' ', el('span', { class: 'small muted' }, 'Shared '), tri(d.shared, (v) => setDatum(r, i, 'shared', v)), ' ', el('span', { class: 'small muted' }, 'Optional '), tri(d.optional, (v) => setDatum(r, i, 'optional', v)),
-        el('div', {}, d.purposes.length ? d.purposes.map((p) => el('span', { class: 'chip' }, purposeLabel(p))) : el('span', { class: 'chip q' }, 'What is it for?'))] : null))
+    el('td', { class: 'small muted found' }, r.evidence.slice(0, 3).map((e) => el('div', {}, `${e.file}${e.line ? `, line ${e.line}` : ''}`))),
+    el('td', {}, dataOf(r).length ? dataOf(r).map((d, i) => el('div', { class: 'datum' },
+      el('div', {}, el('b', { class: 'small' }, label(d.type)), ' ', d.collected ? (d.purposes.length ? d.purposes.map((p) => el('span', { class: 'chip' }, purposeLabel(p))) : el('span', { class: 'chip q' }, 'What is it for?')) : null),
+      el('div', { class: 'flags' },
+        approved
+          ? el('span', { class: 'small muted' }, d.collected ? `Leaves the device · Linked: ${d.linked ? 'Yes' : 'No'} · Tracking: ${d.tracking ? 'Yes' : 'No'} · Shared: ${d.shared ? 'Yes' : 'No'} · ${d.optional ? 'Optional' : 'Required'}` : 'Stays on the device')
+          : [el('label', {}, 'Leaves the device', tri(d.collected, (v) => setDatum(r, i, 'collected', v))),
+            d.collected ? [['linked', 'Linked to the person'], ['tracking', 'Tracking'], ['shared', 'Shared'], ['optional', 'Optional']].map(([k, t]) => el('label', {}, t, tri(d[k], (v) => setDatum(r, i, k, v)))) : null])))
       : el('span', { class: 'small muted' }, r.source === 'permission' ? 'No data type' : 'What does it store?')),
-    el('td', { style: 'white-space:nowrap' }, approved ? null : [
+    el('td', { class: 'acts' }, approved ? null : [
       el('button', { class: 'btn small', disabled: busy, onclick: () => save(r, { keep: true }) }, draft[r.id] ? 'Save and keep' : 'Keep'), ' ',
       el('button', { class: 'btn small', disabled: busy, onclick: () => save(r, { remove: true }) }, 'Not in the app')]));
   const answers = (edited.answers ??= {});
@@ -206,11 +215,12 @@ function inventoryCard(inv) {
     const ctrl = q.text ? el('input', { value: cur ?? '', oninput: (e) => set(e.target.value), placeholder: q.id === 'deletionUrl' ? 'https://' : '' })
       : q.multi ? el('div', { class: 'opts' }, q.options.map(([v, t]) => el('label', { class: 'checkline' }, el('input', { type: 'checkbox', checked: (cur ?? []).includes(v), onchange: (e) => set(e.target.checked ? [...(answers[q.id] ?? cur ?? []).filter((x) => x !== 'none' || v === 'none'), v].filter((x) => v !== 'none' || x === 'none') : (answers[q.id] ?? cur ?? []).filter((x) => x !== v)) }), t)))
       : el('select', { onchange: (e) => set(e.target.value) }, el('option', { value: '' }, 'Choose…'), q.options.map(([v, t]) => el('option', { value: v, selected: cur === v }, t)));
-    return el('div', { class: 'q-row' }, el('div', {}, q.question, q.suggestion ? el('div', { class: 'small muted' }, `Suggested by ${String(q.suggestion.by).replace(/^agent:/, '')}: ${JSON.stringify(q.suggestion.value)}${q.suggestion.reason ? `, because ${q.suggestion.reason}` : ''}`) : null, cur === 'unsure' ? el('div', { class: 'small', style: 'color:var(--a-fg)' }, 'Find out before approving: an agent can check the code.') : null), approved ? el('div', {}, JSON.stringify(cur)) : ctrl);
+    return el('div', { class: 'q-row' }, el('div', {}, q.question, q.suggestion ? el('div', { class: 'small muted' }, `Suggested by ${String(q.suggestion.by).replace(/^agent:/, '')}: ${JSON.stringify(q.suggestion.value)}${q.suggestion.reason ? `, because ${q.suggestion.reason}` : ''}`) : null, cur === 'unsure' ? el('div', { class: 'small', style: 'color:var(--a-fg)' }, 'Find out before approving: an agent can check the code.') : null), approved ? el('div', {}, q.text ? cur : [].concat(cur ?? []).map((v) => q.options.find(([k]) => k === v)?.[1] ?? v).join(', ')) : ctrl);
   };
   return el('div', { class: 'card' },
     el('div', { class: 'head' }, el('h3', {}, 'What data the app handles'), el('span', { class: 'spacer' }),
-      approved ? pill('g', `Approved ${day(inv.approvedAt.slice(0, 10))}`) : inv.stale ? pill('a', 'The project changed') : pill('a', `${inv.counts.toCheck} to check`),
+      inv.status === 'approved' && !inv.stale ? pill('g', `Approved ${day(inv.approvedAt.slice(0, 10))}`) : inv.stale ? pill('a', 'The project changed') : pill('a', `${inv.counts.toCheck} to check`),
+      approved ? el('button', { class: 'btn small', style: 'margin-left:8px', onclick: () => { edited.invEdit = true; render(); } }, 'Edit') : null,
       el('button', { class: 'btn small', disabled: busy, style: 'margin-left:8px', onclick: () => act(() => tool('inventory', { workspace: ws, scan: true }), 'Scanned again.') }, 'Scan again')),
     inv.stale ? el('div', { class: 'note a', style: 'margin:10px 14px' }, `The project changed since you approved this${inv.added.length ? `: ${inv.added.join(', ')} added` : ''}${inv.gone.length ? `; ${inv.gone.join(', ')} gone` : ''}. Review it and approve again.`) : null,
     el('div', { class: 'body', style: 'overflow:auto' }, el('table', { class: 'inv' }, el('tr', {}, el('th', {}, 'What'), el('th', {}, 'Found in'), el('th', {}, 'Data'), el('th', {}, '')), live.map(row)),
@@ -221,7 +231,7 @@ function inventoryCard(inv) {
     el('div', {}, inv.questions.map(question)),
     approved ? null : el('div', { class: 'body row' },
       el('button', { class: 'btn', disabled: busy, onclick: () => act(() => tool('inventory_set', { workspace: ws, answers: Object.fromEntries(Object.entries(answers).filter(([, v]) => v !== '' && v !== undefined)) }).then(() => { edited.answers = {}; }), 'Answers saved.') }, 'Save answers'),
-      el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('inventory_approve', { workspace: ws }), 'Approved. The privacy forms are made from it.') }, 'Approve the inventory'),
+      el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('inventory_approve', { workspace: ws }).then(() => { edited.invEdit = false; }), 'Approved. The privacy forms are made from it.') }, 'Approve the inventory'),
       el('span', { class: 'small muted' }, 'You are saying this is what the app does. The privacy forms and the policy are made from it.')));
 }
 
@@ -268,6 +278,11 @@ function ratingCard() {
   };
   const groups = [...new Set(r.questions.map((q) => q.group))];
   const easy = r.questions.filter((q) => !q.confirmed && !q.disagree && (q.value === false || q.value === 'NONE'));
+  if (r.status === 'none' && !edited.rateSelf) return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Age rating')), el('div', { class: 'body' },
+    el('p', { class: 'muted' }, 'Apple asks 26 questions about what the app shows and lets people do; the rating follows from the answers. Play asks its own, similar ones.'),
+    el('div', { class: 'row' }, el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('rating', { workspace: ws }), 'The models are suggesting answers; you confirm each one.') }, 'Suggest answers'),
+      el('button', { class: 'btn', onclick: () => { edited.rateSelf = true; render(); } }, 'Answer myself')),
+    el('p', { class: 'small muted' }, 'Some US states now have app-store age laws. Release does not advise on them.')));
   return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Age rating'), el('span', { class: 'spacer' }),
       r.status === 'confirmed' ? pill('g', `Confirmed ${day(String(r.confirmedAt).slice(0, 10))} · ${r.rating}`) : busyR ? pill('b', 'Suggesting answers') : r.status !== 'none' ? pill('a', `${r.toConfirm} to confirm`) : null,
       el('button', { class: 'btn small', style: 'margin-left:8px', disabled: busy || busyR, onclick: () => act(() => tool('rating', { workspace: ws }), 'The models are suggesting answers; you confirm each one.') }, r.status === 'none' ? 'Suggest answers' : 'Suggest again')),
@@ -524,7 +539,7 @@ window.onInit = (params, context) => {
   load();
 };
 window.onChanged = (c) => {
-  if (!c.collection || ['releases', 'release_copy'].includes(c.collection)) load();
+  if (!c.collection || ['releases', 'release_copy', 'release_inventory', 'release_forms', 'release_settings'].includes(c.collection)) load();
 };
 window.onTheme = render;
 </script>
