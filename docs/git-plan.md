@@ -65,10 +65,9 @@ Agreed with the user on 16 Nov 2026; all six steps built the same day. Drydock a
 
 ### Reviewed work lands on the reviewer's approval (built, 8 Dec 2026)
 
-A reviewer always reads with fresh eyes (9 Dec 2026): any run of an agent assigned as reviewer, on the card or on the workspace above it, gets its soul and skill only, not its memory or learnings, whoever woke or delegated it. Before, a card review was a plain wake that carried its memory, and spec reviews were fresh only when the PM remembered to ask (6 of 12 were).
-
 - [x] A card's reviewer is its own reviewer or senior, else the nearest one above it (the workspace's team), else the workspace's lead; never its worker. One from the team is put on the card as its reviewer (an agent runs only where it is assigned). Before this, only a reviewer on the card counted, and the PM assigns the team to the workspace, so every change went straight to the user.
 - [x] Code tab › Where work lands › **Approved by**: the reviewer agent (the default: its approval lands the work, and Board moves the card to Done) or me, after the reviewer (`workspaces.setGit` `approver`). The reviewer is told it is the last to look. A package's hold (`changeset.approve.before`, such as CI set to block) still stops it: the work then waits for the user, with why. A pull request the user started always waits for the user. Undo works as before.
+- [x] A reviewer always reads with fresh eyes (9 Dec 2026): any run of an agent assigned as reviewer, on the card or on the workspace above it, gets its soul and skill only, not its memory or learnings, whoever woke or delegated it. Before, a card review was a plain wake that carried its memory, and spec reviews were fresh only when the PM remembered to ask (6 of 12 were).
 - Verified (`test/changes.test.ts`): a card with no reviewer of its own gets the team's; its approval lands the work and the card is done; nothing asks the user.
 
 ### Step 2 (G4): checks on every submit (built)
