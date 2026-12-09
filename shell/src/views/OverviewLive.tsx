@@ -115,8 +115,8 @@ export const KIND: Record<Process['kind'], string> = { agent: 'An agent', checks
 /** Everything else Drydock does for the workspace, beside the board's tasks. */
 export function AlsoRunning({ ws }: { ws: string }) {
   // what is made or downloaded says nothing while it runs: look again now and then
-  const tick = useTick(10_000);
-  const list = useQuery(() => api.call('workspaces.processes', { id: ws }), [ws, tick], ['sessions', 'posts', 'changesets', 'workspaces']).data;
+  useTick(10_000); // times like "2 min ago" move on
+  const list = useQuery(() => api.call('workspaces.processes', { id: ws }), [ws], ['sessions', 'posts', 'changesets', 'workspaces'], 10_000).data;
   const [open, setOpen] = useState<string | null>(null);
   if (!list || list.length === 0) return null;
   return (

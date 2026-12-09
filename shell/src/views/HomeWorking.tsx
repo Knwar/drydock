@@ -8,8 +8,8 @@ import { ago, routeOf, when } from '../lib/when';
 import { KIND, STATE, TONE, useTick } from './OverviewLive';
 
 export function HomeWorking() {
-  const tick = useTick(10_000);
-  const w = useQuery(() => api.call('home.working', {}), [tick], ['sessions', 'posts', 'cards', 'changesets', 'workspaces']).data as WorkingNow | undefined;
+  useTick(10_000); // times like "2 min ago" move on
+  const w = useQuery(() => api.call('home.working', {}), [], ['sessions', 'posts', 'cards', 'changesets', 'workspaces'], 10_000).data as WorkingNow | undefined;
   if (!w) return null;
   // nothing under way: no panel to say so (the header already says no agent is working)
   if (!w.tasks.length && !w.others.length) return null;
