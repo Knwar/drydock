@@ -94,7 +94,7 @@ describe('questions up the hierarchy', () => {
 
   it('a lead that fails, then a PM that stays silent: it moves up to the user, and never hangs', async () => {
     await d.client.call('chat.send', { scope: `teams/${team}`, to: 'Wes', text: 'ask-up:Mo=fail;PM=silent' });
-    await found(`workspaces/${ws}`, (p) => p.text === 'Mo did not answer, so Wes’s question goes to Garage PM:\n1. Which database? [Mo=fail;PM=silent] (one of: Postgres / SQLite)\n2. Who signs off? (one or more of: Me / The client)', 'moved past Mo');
+    await found(`workspaces/${ws}`, (p) => p.text === 'Mo failed, so Wes’s question goes to Garage PM:\n1. Which database? [Mo=fail;PM=silent] (one of: Postgres / SQLite)\n2. Who signs off? (one or more of: Me / The client)', 'moved past Mo');
     await found(`workspaces/${ws}`, (p) => p.kind === 'line' && p.text === 'Garage PM did not answer, so Wes’s question goes to you.', 'moved past the PM');
     const c = await found(`workspaces/${ws}`, (p) => p.card?.kind === 'question' && (p.card.data as { status: string }).status === 'open', 'the card');
     assert.deepEqual((c.card!.data as { via: { name: string }[] }).via.map((v) => v.name), ['Mo', 'Garage PM']);
