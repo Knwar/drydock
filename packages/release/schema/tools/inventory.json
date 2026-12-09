@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "properties": {
+    "workspace": {
+      "type": "string",
+      "description": "optional: the workspace's id (yours when left out)"
+    },
+    "scan": {
+      "type": "boolean",
+      "description": "read the project's dependency and permission files again (default: only when there is no inventory yet)"
+    }
+  }
+}

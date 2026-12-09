@@ -186,6 +186,27 @@ function capitals(text: string, ctx: { appName?: string; capsAllow?: string[] })
 /** What the reviewer needs: whether the app has accounts, paid features, and what is behind them. */
 export type ReviewerFacts = { signIn?: "none" | "optional" | "required"; hasPurchases?: "none" | "purchases" | "subscription" | "both"; gated?: { feature: string; how: string }[] };
 
+/** What a privacy policy or deletion page is checked against: the approved data inventory, in brief. */
+export type PolicyFacts = { thirdParties: string[][]; types: string[]; collects: boolean; deletion: boolean; deletionUrl?: string; tracking: boolean; children: boolean; retention?: string; contact?: string };
+
+/** C-R3-1 to 8: a policy that says less than the inventory, or the opposite of it. */
+function policyChecks(kind: string, t: string, p: PolicyFacts, problems: string[], warnings: string[]): void {
+  const lower = t.toLowerCase();
+  const has = (w: string) => lower.includes(w.toLowerCase());
+  if (kind === "privacy-policy") {
+    for (const names of p.thirdParties) if (!names.some(has)) problems.push(`Doesn't name ${names[0]}, which the data inventory lists`);
+    if (p.collects && /\b(we|this app)\s+(do(es)?\s+not|never|don['\u2019]t)\s+collect\b/i.test(t)) problems.push("Says the app collects nothing, but the inventory says it does");
+    const missed = p.types.filter((x) => !has(x.split(" ")[0]!));
+    if (missed.length) warnings.push(`Doesn't mention: ${missed.slice(0, 6).join(", ")}`);
+    if (p.tracking && /\b(we|this app)\s+(do(es)?\s+not|never|don['\u2019]t)\s+track\b/i.test(t)) problems.push("Says the app doesn't track, but the inventory says it does");
+    if (p.children && !/\bchild|\bunder 13|\bminor/i.test(t)) warnings.push("Doesn't say how children's data is handled");
+    if (p.retention && !/\b(keep|retain|retention|stored for|delete[ds]? after)/i.test(t)) warnings.push("Doesn't say how long data is kept");
+    if (p.contact && !has(p.contact)) warnings.push(`Doesn't give the contact address (${p.contact})`);
+  }
+  if (p.deletion && !/\bdelet/i.test(t)) problems.push("Doesn't say how people get their data deleted");
+  if (p.deletionUrl && !has(p.deletionUrl)) warnings.push(`Doesn't link the deletion page (${p.deletionUrl})`);
+}
+
 export const DEMO = "[DEMO ACCOUNT]";
 const REVIEWER_KINDS = ["asc-review-notes", "play-app-access"];
 /** A password written out: it belongs in the demo sign-in boxes, never in text a model or the kit's notes hold. */
@@ -194,7 +215,8 @@ export const PASSWORD_MESSAGE = "Take the password out: it goes in the demo sign
 const GAP = /\[[A-Z][A-Z0-9 '\u2019/&-]{1,40}\]/g;
 
 /** The checks every field shares: no secret references, no gaps left to fill, the demo placeholder only where it belongs. */
-function sharedChecks(kind: string, t: string, ctx: { reviewer?: ReviewerFacts }, problems: string[], warnings: string[]): void {
+function sharedChecks(kind: string, t: string, ctx: { reviewer?: ReviewerFacts; policy?: PolicyFacts }, problems: string[], warnings: string[]): void {
+  if (ctx.policy && (kind === "privacy-policy" || kind === "page-delete-account")) policyChecks(kind, t, ctx.policy, problems, warnings);
   if (/\{\{(secret|google-token):/.test(t)) problems.push('Can\'t contain "{{secret:"');
   const reviewer = REVIEWER_KINDS.includes(kind);
   if (kind !== "keyword-ideas") {
@@ -246,7 +268,7 @@ export function screenshotTextProblems(text: string, store: "apple" | "play"): C
  * Hard problems block approval (over the limit, store-banned words, leaked internals). Warnings don't: stock AI
  * phrasing, being well under the limit for short fields.
  */
-export function checkCopy(kind: string, text: string, ctx: { appName?: string; isFirstVersion?: boolean; capsAllow?: string[]; reviewer?: ReviewerFacts } = {}): CopyCheck {
+export function checkCopy(kind: string, text: string, ctx: { appName?: string; isFirstVersion?: boolean; capsAllow?: string[]; reviewer?: ReviewerFacts; policy?: PolicyFacts } = {}): CopyCheck {
   const d = kindDef(kind);
   const problems: string[] = [];
   const warnings: string[] = [];

@@ -16,6 +16,9 @@ import { Sandbox, TOKEN, until, type Proc } from './helpers.js';
 import { decodePng, encodePng } from '../packages/release/src/ported/png.js';
 import { shotTarget, validateShot } from '../packages/release/src/ported/sizes.js';
 import { dullBackground } from '../packages/release/src/render.js';
+import { applePrivacy, applePrivacyJson, BUNDLED_TEMPLATE, dataSafety } from '../packages/release/src/forms.js';
+import { parseFile, rowsOf, type Row } from '../packages/release/src/inventory.js';
+import { steps as stepsOf, newRelease } from '../packages/release/src/release.js';
 
 const box = new Sandbox();
 const TSX = createRequire(import.meta.url).resolve('tsx');
@@ -75,7 +78,7 @@ describe('Release', () => {
     const s = await tool('start', { platforms: ['ios', 'android'], version: '1.0' });
     assert.equal(s.release.appName, 'Tripsy');
     assert.deepEqual(s.release.targets, ['apple-iphone-69', 'play-phone']);
-    assert.deepEqual(s.steps.map((x: any) => x.id), ['details', 'words', 'screens', 'screenshots', 'images', 'kit']);
+    assert.deepEqual(s.steps.map((x: any) => x.id), ['details', 'words', 'screens', 'screenshots', 'images', 'forms', 'kit']);
     assert.equal(s.next.step, 'details');
     assert.ok(existsSync(join(folder, '.drydock', 'collections', 'releases', `${ws}.json`)), 'kept in the workspace’s folder');
     await assert.rejects(tool('details', { supportUrl: 'http://tripsy.example' }), /https/);
@@ -278,16 +281,16 @@ describe('Release: the stores’ rules, checked (round 1)', () => {
   });
 });
 
+const feed = async () => (await d.client.call('home.feed', { scope: `workspaces/${ws}`, limit: 300 })) as any[];
+/** An agent (the workspace's PM, the fake) calls a Release tool: what it was told back. */
+async function asAgent(tool: string, args: Record<string, unknown>): Promise<string> {
+  const before = (await feed()).length;
+  await d.client.call('workspaces.send', { id: ws, text: `call-tool: ${tool} ${JSON.stringify({ workspace: ws, ...args })}` });
+  const said = await until(async () => (await feed()).slice(before).map((p) => /Called: (.+)/.exec(p.text ?? '')?.[1]).find(Boolean) ?? null, 30_000, `the agent's call of ${tool}`);
+  await idle();
+  return said;
+}
 describe('Release: for the stores’ reviewers (round 2)', () => {
-  const feed = async () => (await d.client.call('home.feed', { scope: `workspaces/${ws}`, limit: 300 })) as any[];
-  /** An agent (the workspace's PM, the fake) calls a Release tool: what it was told back. */
-  async function asAgent(tool: string, args: Record<string, unknown>): Promise<string> {
-    const before = (await feed()).length;
-    await d.client.call('workspaces.send', { id: ws, text: `call-tool: ${tool} ${JSON.stringify({ workspace: ws, ...args })}` });
-    const said = await until(async () => (await feed()).slice(before).map((p) => /Called: (.+)/.exec(p.text ?? '')?.[1]).find(Boolean) ?? null, 30_000, `the agent's call of ${tool}`);
-    await idle();
-    return said;
-  }
   const view = () => createClient(d.url, TOKEN, { asPackage: 'release' });
 
   it('a release with sign-in needs the reviewer’s notes on both stores, and its details say so', async () => {
@@ -364,5 +367,198 @@ describe('Release: for the stores’ reviewers (round 2)', () => {
     const g = spawnSync('grep', ['-rl', 'hunter22', box.dir], { encoding: 'utf8' });
     assert.ok(g.status === 0 || g.status === 1, g.stderr);
     assert.deepEqual(g.stdout.split('\n').filter(Boolean), [], 'the last kit was an agent’s, without it');
+  });
+});
+
+/** A CSV reader of the test's own (quoted cells may hold commas, quotes and line breaks), so the package's isn't checking itself. */
+function readCsv(text: string): string[][] {
+  const out: string[][] = [];
+  const re = /("(?:[^"]|"")*"|[^,\r\n]*)(,|\r?\n|$)/g;
+  let row: string[] = [];
+  for (let m = re.exec(text); m && m.index < text.length; m = re.exec(text)) {
+    row.push(m[1]!.startsWith('"') ? m[1]!.slice(1, -1).replace(/""/g, '"') : m[1]!);
+    if (m[2] !== ',') (out.push(row), (row = []));
+  }
+  return out;
+}
+
+describe('Release: the forms, from the project’s own files (round 3)', () => {
+  const put = (path: string, text: string) => {
+    mkdirSync(join(folder, path, '..'), { recursive: true });
+    writeFileSync(join(folder, path), text);
+  };
+  const PUBSPEC = 'name: tripsy\ndependencies:\n  flutter:\n    sdk: flutter\n  firebase_analytics: ^11.3.0\n  purchases_flutter: ^8.1.0\n  geolocator: ^13.0.0\n  some_unknown_tracker: ^0.1.0\n\ndev_dependencies:\n  flutter_test:\n    sdk: flutter\n';
+  const inventory = async (args: Record<string, unknown> = {}) => tool('inventory', args);
+
+  it('reads dependencies and permissions into rows, lists what it doesn’t know, and never reads .env', async () => {
+    put('pubspec.yaml', PUBSPEC);
+    put('ios/Podfile.lock', 'PODS:\n  - Firebase/Analytics (11.3.0):\n    - FirebaseAnalytics (~> 11.3.0)\n  - FirebaseAnalytics (11.3.0)\n  - RevenueCat (5.2.0)\n\nDEPENDENCIES:\n  - Firebase/Analytics\n');
+    put('ios/Runner/Info.plist', '<plist><dict>\n<key>NSCameraUsageDescription</key>\n<string>Scan tickets</string>\n<key>NSLocationWhenInUseUsageDescription</key>\n<string>Nearby places</string>\n</dict></plist>\n');
+    put('android/app/src/main/AndroidManifest.xml', '<manifest>\n  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n  <uses-permission android:name="android.permission.CAMERA"/>\n  <uses-permission android:name="com.google.android.gms.permission.AD_ID"/>\n</manifest>\n');
+    put('.env', 'API_KEY=never-read-this\n');
+    const v = await inventory({ scan: true });
+    const ids = v.rows.map((r: Row) => r.id);
+    for (const id of ['sdk:firebase-analytics', 'sdk:revenuecat', 'perm:camera', 'perm:location', 'perm:tracking']) assert.ok(ids.includes(id), `${id} in ${ids.join(', ')}`);
+    const fa = v.rows.find((r: Row) => r.id === 'sdk:firebase-analytics');
+    assert.deepEqual([...new Set(fa.evidence.map((e: any) => e.file))].sort(), ['ios/Podfile.lock', 'pubspec.yaml']);
+    assert.ok(fa.evidence.every((e: any) => e.line > 0));
+    assert.deepEqual(v.unknown.map((u: any) => u.name), ['some_unknown_tracker']);
+    assert.ok(!v.scanned.some((f: string) => f.includes('.env')));
+    assert.equal(v.status, 'proposed');
+    const s = await tool('state');
+    assert.deepEqual(s.steps.map((x: any) => x.id), ['details', 'words', 'screens', 'screenshots', 'images', 'forms', 'kit']);
+    assert.equal(s.steps.find((x: any) => x.id === 'forms').status, 'Inventory to approve');
+    const web = stepsOf({ release: { ...newRelease(ws, 'Site', ['web']) }, copy: [], screens: [], renders: [], images: [], checks: {} });
+    assert.deepEqual(web.map((x) => x.id), ['details', 'words', 'images', 'kit'], 'a web release has no forms');
+  });
+
+  it('an agent suggests rows with evidence, can’t approve, and can’t take away what the scan found', async () => {
+    assert.match(await asAgent('release.inventory_set', { rows: [{ id: 'new:sync', name: 'Trip sync', party: 'first', data: [{ type: 'content-other', purposes: ['functionality'], collected: true }] }] }), /say where in the project/);
+    const said = await asAgent('release.inventory_set', { rows: [{ id: 'new:sync', name: 'Trip sync', party: 'first', why: 'lib/sync.dart posts trips to our server', data: [{ type: 'content-other', purposes: ['functionality'], collected: true, linked: true, tracking: false, shared: false, optional: false }] }] });
+    assert.doesNotMatch(said, /Error|refused/i);
+    const row = (await inventory()).rows.find((r: Row) => r.name === 'Trip sync');
+    assert.equal(row.state, 'proposed');
+    assert.match(row.by, /^agent:/);
+    assert.match(await asAgent('release.inventory_set', { rows: [{ id: 'sdk:revenuecat', remove: true }] }), /say why/);
+    assert.match(await asAgent('release.inventory_approve', {}), /only the user approves the data inventory/);
+    await assert.rejects(tool('draft', { kinds: ['privacy-policy'] }), /approved data inventory/);
+  });
+
+  it('the user approves only a settled inventory; the privacy forms are then made by code', async () => {
+    await assert.rejects(tool('inventory_approve'), /Keep or remove: Firebase Analytics/);
+    const v = await inventory();
+    const rows = v.rows.map((r: Row) => (r.source === 'permission' ? { id: r.id, keep: true, data: r.data.map((x) => ({ type: x.type, collected: false })) } : { id: r.id, keep: true }));
+    await tool('inventory_set', {
+      rows,
+      answers: { offDevice: 'yes', accounts: 'password', accountData: ['email', 'user-id'], content: ['none'], location: 'no', sensitive: ['none'], payments: 'stores', encrypted: 'yes', deletion: 'app', deletionUrl: 'https://tripsy.example/delete', retention: '30 days after an account is deleted', tracking: 'unsure', sold: 'no', children: 'no' },
+    });
+    await assert.rejects(tool('inventory_approve'), /Find out before approving/);
+    await tool('inventory_set', { answers: { tracking: 'no' } });
+    const a = await tool('inventory_approve');
+    assert.ok(a.approvedAt);
+    const s = await tool('state');
+    assert.equal(s.inventory.status, 'approved');
+    assert.equal(s.inventory.stale, false);
+    const device = s.forms.applePrivacy.types.find((t: any) => t.type === 'Device ID');
+    assert.ok(device.from.includes('Firebase Analytics'));
+    assert.deepEqual(device.purposes, ['Analytics']);
+    assert.equal(device.linked, false);
+    assert.ok(s.forms.applePrivacy.types.some((t: any) => t.type === 'Email Address' && t.linked), 'the account, from the answers');
+    assert.equal(s.forms.dataSafety.summary.collected, true);
+    assert.equal(s.forms.dataSafety.template, 'bundled');
+  });
+
+  it('the Data safety CSV fills Google’s template row for row', async () => {
+    const k = await tool('kit');
+    const csv = readCsv(readFileSync(join(k.folder, 'Google Play', 'Data safety.csv'), 'utf8'));
+    const tpl = readCsv(BUNDLED_TEMPLATE());
+    assert.deepEqual(csv[0], ['Question ID (machine readable)', 'Response ID (machine readable)', 'Response value', 'Answer requirement', 'Human-friendly question label']);
+    assert.equal(csv.length, tpl.length);
+    assert.deepEqual(csv.map((r) => [r[0], r[1], r[3], r[4]]), tpl.map((r) => [r[0], r[1], r[3], r[4]]), 'every column but the values, as in the template');
+    const v = (q: string, r = '') => csv.find((x) => x[0] === q && x[1] === r)?.[2];
+    assert.equal(v('PSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA'), 'TRUE');
+    assert.equal(v('PSL_DATA_TYPES_IDENTIFIERS', 'PSL_DEVICE_ID'), 'TRUE');
+    assert.equal(v('PSL_DATA_USAGE_RESPONSES:PSL_DEVICE_ID:DATA_USAGE_COLLECTION_PURPOSE', 'PSL_ANALYTICS'), 'TRUE');
+    assert.equal(v('PSL_DATA_TYPES_PERSONAL', 'PSL_EMAIL'), 'TRUE');
+    assert.equal(v('PSL_ACCOUNT_DELETION_URL'), 'https://tripsy.example/delete');
+    const single = new Map<string, number>();
+    for (const r of csv.slice(1)) if (r[3] === 'SINGLE_CHOICE' && r[2] === 'TRUE') single.set(r[0]!, (single.get(r[0]!) ?? 0) + 1);
+    assert.ok(single.size > 0);
+    for (const [q, n] of single) assert.equal(n, 1, q);
+    const apple = JSON.parse(readFileSync(join(k.folder, 'App Store', 'app_privacy_details.json'), 'utf8'));
+    assert.deepEqual(apple.find((x: any) => x.category === 'DEVICE_ID'), { category: 'DEVICE_ID', purposes: ['ANALYTICS'], data_protections: ['DATA_NOT_LINKED_TO_YOU'] });
+    assert.match(readFileSync(join(k.folder, 'App Store', 'App privacy answers.txt'), 'utf8'), /Yes, we collect data from this app/);
+  });
+
+  it('the user’s own Play export is the template when there is one; rows Release doesn’t know stay', async () => {
+    const tpl = BUNDLED_TEMPLATE();
+    mkdirSync(own('forms'), { recursive: true });
+    writeFileSync(own('forms', 'data-safety-export.csv'), `${tpl}PSL_FUTURE_QUESTION,,,OPTIONAL,A question Google added later\r\n`);
+    const k = await tool('kit');
+    const csv = readCsv(readFileSync(join(k.folder, 'Google Play', 'Data safety.csv'), 'utf8'));
+    assert.deepEqual(csv.at(-1), ['PSL_FUTURE_QUESTION', '', '', 'OPTIONAL', 'A question Google added later']);
+    assert.equal((await tool('state')).forms.dataSafety.template, 'own');
+    execFileSync('rm', [own('forms', 'data-safety-export.csv')]);
+  });
+
+  it('an app that collects nothing says so on both forms', () => {
+    const rows = rowsOf([parseFile('Info.plist', '<key>NSCameraUsageDescription</key>')]).rows.map((r) => ({ ...r, state: 'confirmed' as const, data: r.data.map((x) => ({ ...x, collected: false })) }));
+    const answers = { offDevice: { value: 'no', by: 'user' }, accounts: { value: 'no', by: 'user' } };
+    const d = dataSafety(rows, answers, BUNDLED_TEMPLATE(), 'bundled');
+    const csv = readCsv(d.csv!);
+    assert.equal(csv[1]![0], 'PSL_DATA_COLLECTION_COLLECTS_PERSONAL_DATA');
+    assert.equal(csv[1]![2], 'FALSE');
+    assert.deepEqual(csv.slice(2).filter((r) => r[2] && !(r[0] === 'PSL_SUPPORTED_ACCOUNT_CREATION_METHODS' && r[1] === 'PSL_ACM_NONE')), [], 'nothing else but how accounts are made');
+    assert.deepEqual(applePrivacyJson(applePrivacy(rows)), [{ data_protections: ['DATA_NOT_COLLECTED'] }]);
+  });
+
+  it('age rating: models suggest, nothing is confirmed, and the rating is worked out by code', async () => {
+    assert.deepEqual(await tool('rating'), { status: 'queued' });
+    const s = await until(async () => {
+      const x = await tool('state');
+      return ['suggested', 'failed'].includes(x.forms.ageRating.status) ? x : null;
+    }, 40_000, 'age rating suggestions');
+    const q = (id: string) => s.forms.ageRating.questions.find((x: any) => x.id === id);
+    assert.equal(s.forms.ageRating.status, 'suggested', s.forms.ageRating.error);
+    assert.equal(q('advertising').value, true);
+    assert.equal(q('contests').value, undefined, 'an invalid value stays unanswered');
+    assert.equal(q('userGeneratedContent').disagree.value, true);
+    assert.ok(s.forms.ageRating.questions.every((x: any) => !x.confirmed));
+    assert.equal(s.steps.find((x: any) => x.id === 'forms').done, false);
+    await idle();
+    assert.match(await asAgent('release.rating_set', { answers: { advertising: false }, confirm: true }), /only the user confirms/);
+    await assert.rejects(tool('rating_set', { answers: { contests: 'lots' } }), /"contests" takes NONE/);
+    const all = Object.fromEntries(s.forms.ageRating.questions.map((x: any) => [x.id, x.kind === 'bool' ? false : 'NONE']));
+    let r = await tool('rating_set', { answers: all, confirm: true });
+    assert.equal(r.status, 'confirmed');
+    assert.equal(r.rating, '4+');
+    assert.equal(r.toConfirm, 0);
+    assert.equal((await tool('rating_set', { answers: { unrestrictedWebAccess: true } })).rating, '16+');
+    assert.equal((await tool('rating_set', { answers: { gambling: true } })).rating, '18+');
+    r = await tool('rating_set', { answers: { unrestrictedWebAccess: false, gambling: false } });
+    assert.equal(r.rating, '4+');
+    assert.equal((await tool('state')).steps.find((x: any) => x.id === 'forms').done, true);
+  });
+
+  it('the privacy policy is written from the approved inventory, and goes stale when the project changes', async () => {
+    await tool('draft', { kinds: ['privacy-policy'] });
+    const w = await until(async () => {
+      const x = (await words()).find((c) => c.props.kind === 'privacy-policy');
+      return x && ['ready', 'failed'].includes(String(x.props.status)) ? x : null;
+    }, 40_000, 'the privacy policy');
+    assert.equal(w.props.status, 'ready', String(w.props.error));
+    const text = (w.props.options as string[])[0]!;
+    assert.match(text, /Firebase Analytics/);
+    assert.match(text, /RevenueCat/);
+    await idle();
+    await assert.rejects(tool('approve', { kind: 'privacy-policy', text: '# Privacy\n\nTripsy uses Firebase Analytics. You can delete your data in the app.' }), /Doesn't name RevenueCat/);
+    await tool('approve', { kind: 'privacy-policy', text });
+    put('pubspec.yaml', PUBSPEC.replace('  geolocator', '  mixpanel_flutter: ^2.3.0\n  geolocator'));
+    const v = await inventory({ scan: true });
+    assert.equal(v.status, 'proposed');
+    assert.ok(v.added.includes('Mixpanel'));
+    const s = await tool('state');
+    assert.equal(s.inventory.stale, true);
+    assert.equal(s.steps.find((x: any) => x.id === 'forms').status, 'Check again: the project changed');
+    assert.equal(s.words.find((x: any) => x.kind === 'privacy-policy').stale, true);
+    const k = await tool('kit');
+    assert.match(readFileSync(join(k.folder, 'Google Play', 'Data safety summary.txt'), 'utf8'), /FROM AN OLDER INVENTORY/);
+  });
+
+  it('the parsers read each file kind, including subspecs, version catalogs and Package.resolved 2', () => {
+    const pods = parseFile('ios/Podfile.lock', 'PODS:\n  - Firebase/Analytics (11.3.0):\n    - FirebaseAnalytics (= 11.3.0)\n  - "GoogleSignIn (7.1.0)"\n\nDEPENDENCIES:\n  - Firebase/Analytics\n');
+    assert.deepEqual(pods.deps.map((x) => x.name), ['Firebase/Analytics', 'GoogleSignIn']);
+    assert.deepEqual(rowsOf([pods]).rows.map((r) => r.id), ['sdk:firebase-analytics', 'sdk:google-sign-in']);
+    const toml = parseFile('gradle/libs.versions.toml', '[versions]\nsentry = "7.0"\n\n[libraries]\nsentry-android = { module = "io.sentry:sentry-android", version.ref = "sentry" }\nads = { group = "com.google.android.gms", name = "play-services-ads", version = "23.0.0" }\n\n[plugins]\nx = { id = "y" }\n');
+    assert.deepEqual(toml.deps.map((x) => x.name), ['io.sentry:sentry-android', 'com.google.android.gms:play-services-ads']);
+    assert.deepEqual(rowsOf([toml]).rows.map((r) => r.id), ['sdk:sentry', 'sdk:admob']);
+    const spm = parseFile('ios/App.xcworkspace/xcshareddata/swiftpm/Package.resolved', JSON.stringify({ pins: [{ identity: 'purchases-ios', kind: 'remoteSourceControl', location: 'https://github.com/RevenueCat/purchases-ios.git' }, { identity: 'sentry-cocoa', location: 'https://github.com/getsentry/sentry-cocoa' }], version: 2 }, null, 2));
+    assert.ok(spm.deps.some((x) => x.name === 'purchases-ios'));
+    const gradle = parseFile('android/app/build.gradle.kts', 'dependencies {\n    implementation("com.revenuecat.purchases:purchases:8.0.0")\n    implementation(platform("com.google.firebase:firebase-bom:33.0.0"))\n    api "com.facebook.android:facebook-core:17.0.0"\n}\n');
+    assert.deepEqual(rowsOf([gradle]).rows.map((r) => r.id), ['sdk:revenuecat', 'sdk:facebook-sdk']);
+    const manifest = parseFile('ios/Runner/PrivacyInfo.xcprivacy', '<dict><key>NSPrivacyCollectedDataTypes</key><array><dict><key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeEmailAddress</string><key>NSPrivacyCollectedDataTypeLinked</key><true/><key>NSPrivacyCollectedDataTypeTracking</key><false/><key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array></dict></array></dict>');
+    const m = rowsOf([manifest]).rows[0]!;
+    assert.equal(m.id, 'manifest:EmailAddress');
+    assert.deepEqual(m.data[0], { type: 'email', purposes: ['functionality'], collected: true, linked: true, tracking: false, shared: null, optional: null, ephemeral: null });
   });
 });

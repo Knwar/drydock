@@ -1,0 +1,64 @@
+{
+  "name": "release_inventory",
+  "title": "Release data inventory",
+  "version": 1,
+  "fields": {
+    "workspace": {
+      "type": "relation",
+      "collection": "workspaces",
+      "required": true
+    },
+    "scope": {
+      "type": "text"
+    },
+    "status": {
+      "type": "select",
+      "options": [
+        "proposed",
+        "approved"
+      ],
+      "required": true
+    },
+    "rows": {
+      "type": "text",
+      "description": "JSON: what the app handles, one row per SDK, permission, manifest entry or own data"
+    },
+    "answers": {
+      "type": "text",
+      "description": "JSON: the developer's answers about their own code"
+    },
+    "unknown": {
+      "type": "text",
+      "description": "JSON: dependencies not recognised whose names suggest data"
+    },
+    "scanned": {
+      "type": "text",
+      "description": "JSON: the files read"
+    },
+    "skipped": {
+      "type": "text",
+      "description": "JSON: files that could not be read, and why"
+    },
+    "added": {
+      "type": "text"
+    },
+    "gone": {
+      "type": "text"
+    },
+    "webview": {
+      "type": "boolean"
+    },
+    "tracksIos": {
+      "type": "boolean"
+    },
+    "scannedAt": {
+      "type": "date"
+    },
+    "approvedAt": {
+      "type": "date"
+    },
+    "approvedHash": {
+      "type": "text"
+    }
+  }
+}

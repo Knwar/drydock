@@ -121,7 +121,7 @@ function reviewerFiles(r: ReleaseProps, words: Partial<Record<CopyKind, string>>
 /** 8 Dec 2026, as people read it. */
 const dayOf = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-export async function buildKit(host: RenderHost & { own: { list(ws: string, prefix?: string): Promise<{ path: string; size?: number }[]> } }, ws: string, r: ReleaseProps, words: Partial<Record<CopyKind, string>>, warnings: Record<string, string[]> = {}, rv: KitReviewer = { signIn: null, contact: {}, saved: false }) {
+export async function buildKit(host: RenderHost & { own: { list(ws: string, prefix?: string): Promise<{ path: string; size?: number }[]> } }, ws: string, r: ReleaseProps, words: Partial<Record<CopyKind, string>>, warnings: Record<string, string[]> = {}, rv: KitReviewer = { signIn: null, contact: {}, saved: false }, forms: { path: string; text: string }[] = []) {
   const name = `${slug(r.appName || 'app')}-${slug(r.version)}-kit`;
   const dir = await host.own.path(ws);
   await host.own.remove(ws, `kit/${name}`).catch(() => false);
@@ -173,6 +173,9 @@ export async function buildKit(host: RenderHost & { own: { list(ws: string, pref
     } else await host.own.write(ws, `kit/${name}/${store}/${file}`, Buffer.from(text, 'utf8'));
   }
   if (review.apple || review.play) readme.push('== For the reviewers ==', '', `${[review.apple ? 'App Store/Review information.txt' : '', review.play ? 'Google Play/Sign-in details.txt' : ''].filter(Boolean).join(' and ')}: what to fill in on the store's review and app access pages.`, rv.signIn && account ? 'These files hold the demo user name and password as plain text. Remove the kit (or build it again without the sign-in) when you have submitted.' : account ? 'The demo sign-in is not in this kit: type it from where you keep it, or build the kit with it from Release › Kit.' : '', ...review.warnings.map((w) => `- ${w}`), '');
+  // the privacy forms and the age rating, made from the approved inventory
+  for (const f of forms) await host.own.write(ws, `kit/${name}/${f.path}`, Buffer.from(f.text, 'utf8'));
+  if (forms.length) readme.push('== Forms ==', '', ...forms.map((f) => `- ${f.path}`), 'App Store Connect has no import for App Privacy: type it in from App privacy answers.txt. Play Console imports Data safety.csv (App content › Data safety › Import from CSV), which replaces every answer there.', '');
   if (files.has('images/icon.png')) {
     await host.processes.run({ workspace: ws, command: ['cp', `${dir.relative}/images/icon.png`, `${dir.relative}/kit/${name}/App icon 1024x1024.png`] });
     images++;

@@ -80,9 +80,21 @@ agent({ name: 'fake' })
     // Release: the words for a field (three options; the editor's first pass leaves one too long, so a fix pass
     // runs) and the screenshots' storyline (each frame on the first screen captured). A Brief saying
     // RELEASE-FAILS gets no answer.
-    if (prompt.startsWith('You write the ') || prompt.startsWith("You are the editor of a developer's ") || prompt.startsWith('You plan App Store')) {
+    if (prompt.startsWith('You write the ') || prompt.startsWith("You are the editor of a developer's ") || prompt.startsWith('You plan App Store') || prompt.startsWith("You answer the stores' age rating") || prompt.startsWith("You check a developer's age rating")) {
       if (prompt.includes('RELEASE-FAILS')) await say('I cannot write this.');
-      else if (/^You (write the|are the editor of a developer's) (App Review notes|Play sign-in instructions)/.test(prompt)) {
+      else if (prompt.startsWith("You answer the stores' age rating questions")) {
+        // the writer: everything none or no, but advertising, and one value that isn't allowed
+        const ids = [...prompt.matchAll(/"id":"(\w+)","question":"[^"]*","group":"[^"]*","values":\[(true|")/g)].map((m) => [m[1], m[2] === 'true']);
+        const answers = Object.fromEntries(ids.map(([id, bool]) => [id, { value: id === 'advertising' ? true : id === 'contests' ? 'lots' : bool ? false : 'NONE', reason: 'From the Brief.' }]));
+        await say(JSON.stringify({ answers }));
+      } else if (prompt.startsWith("You check a developer's age rating answers")) {
+        await say(JSON.stringify({ changes: { userGeneratedContent: { value: true, reason: 'People add trip ideas others see.' } } }));
+      } else if (/^You (write the|are the editor of a developer's) Privacy policy/.test(prompt)) {
+        // a policy from the inventory's own lines: every third party named, deletion said; NO-INVENTORY if it had none
+        const parties = [...prompt.matchAll(/^- ([^:(\n]+?)(?: \([^)]*\))?: /gm)].map((m) => m[1]);
+        const policy = prompt.includes('Data inventory (approved') ? `# Privacy\n\nTripsy uses ${parties.join(', ')}. You can delete your data in the app. Questions: help@tripsy.example` : 'NO-INVENTORY';
+        await say(JSON.stringify({ options: [policy], note: 'Written from the inventory.' }));
+      } else if (/^You (write the|are the editor of a developer's) (App Review notes|Play sign-in instructions)/.test(prompt)) {
         // the reviewer's notes: steps around [DEMO ACCOUNT]; the editor says whether a secret or the contact reached it
         const leaked = ['hunter22', 'demo@tripsy.example', '+44 20 7946 0000'].filter((x) => prompt.includes(x));
         const notes = '1. Open Tripsy and tap Sign in.\n2. Sign in with [DEMO ACCOUNT].\n3. Open a trip, then Share › PDF to export it to PDF.\n4. Paid features: Settings › Subscription uses the sandbox; tap Restore to test.\nEverything else is open without an account.';

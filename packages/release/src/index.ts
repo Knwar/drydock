@@ -9,11 +9,13 @@ import { checkStory, type Frame } from './ported/story.js';
 import { STORY_DESIGNS } from './ported/story-designs.js';
 import { SHOT_TARGETS } from './ported/sizes.js';
 import { imageInfo } from './ported/png.js';
-import { COPY, DESIGNS, RELEASES, REVIEWER, SCREENSHOT_TARGETS, SETTINGS, copyContext, gatedOf, type ReviewerState, defaultTargets, storyWarnings, imageTargets, isCopyKind, isFirst, kindInfo, missingDetails, newRelease, nextStep, parseChecks, parseFrames, steps, wordKinds, type Platform, type ReleaseProps, type StoryFrame } from './release.js';
+import { COPY, DESIGNS, RELEASES, REVIEWER, SCREENSHOT_TARGETS, SETTINGS, copyContext, gatedOf, isStore, type ReviewerState, defaultTargets, storyWarnings, imageTargets, isCopyKind, isFirst, kindInfo, missingDetails, newRelease, nextStep, parseChecks, parseFrames, steps, wordKinds, type Platform, type ReleaseProps, type StoryFrame } from './release.js';
 import { writeWords } from './words.js';
 import { writeStoryline } from './storyline.js';
 import { blankWarning, chromePath, iconProblems, imageJobs, PLAIN_WARN, plainOf, RenderError, screenshotJobs, type Job } from './render.js';
 import { buildKit, kitFields } from './kit.js';
+import { crossChecks, FORMS, formsFacts, formsFiles, formsOf, INVENTORY, inventoryApprove, inventoryOf, inventorySet, inventoryTool, inventoryView, isApproved, ratingSet, ratingTool, scan, writeRating, type Inventory } from './formstep.js';
+import { inventoryText, policyFacts } from './inventory.js';
 import { existsSync } from 'node:fs';
 
 const STALE_MS = 15 * 60_000;
@@ -115,6 +117,19 @@ async function iconOf(ctx: any, ws: string): Promise<Buffer | null> {
 }
 
 /** Everything about a workspace's release: for its page, its Overview summary, and agents. */
+/** The Forms files, after a rescan so a changed project shows as stale. */
+async function kitForms(ctx: any, ws: string) {
+  let inv = inventoryOf(await ctx.host.get(INVENTORY, ws).catch(() => null));
+  if (inv) inv = await scan(ctx, ws).catch(() => inv);
+  return formsFiles(ctx, ws, inv, await ctx.host.get(FORMS, `${ws}-age-rating`).catch(() => null));
+}
+
+/** The approved inventory for a writer and the policy checks; null while it isn't approved. */
+function policyOf(inv: Inventory | null, r: ReleaseProps) {
+  return inv && isApproved(inv) ? { text: inventoryText(inv.rows, inv.answers, inv.approvedAt!), policy: policyFacts(inv.rows, inv.answers, r.contactEmail), hash: inv.approvedHash! } : null;
+}
+const POLICY_KINDS = ['privacy-policy', 'page-delete-account'];
+
 async function state(ctx: any, ws: string) {
   const rec = await release(ctx, ws);
   const w = await ctx.host.get('workspaces', ws);
@@ -133,14 +148,17 @@ async function state(ctx: any, ws: string) {
   const frames = parseFrames(r.frames);
   const story = { problems: frames.length ? checkStory(frames as unknown as Frame[]) : [], warnings: storyWarnings(r, frames) };
   const shown = wordKinds(r);
+  const fm = isStore(r.platforms) ? await formsFacts(ctx, ws, r) : null;
+  const pol = policyOf(fm?.inv ?? null, r);
   // the checks run again on what is shown, so a word the user allowed since stops being a problem
-  const cc = copyContext(r);
+  const cc = { ...copyContext(r), ...(pol ? { policy: pol.policy } : {}) };
   const wordWarnings = copy.filter((c) => c.props.status === 'approved' && c.props.text && isCopyKind(c.props.kind) && shown.includes(c.props.kind)).filter((c) => checkCopy(c.props.kind, c.props.text, cc).warnings.length).length;
   const count = (prefix: string) => Object.entries(warnings).filter(([p, x]) => p.startsWith(prefix) && x.length).length;
   const lookAt = { words: wordWarnings, screens: Object.values(info).filter((i) => i.warnings.length).length, screenshots: count('renders/') + story.warnings.length, images: count('images/') };
   const reviewer = await reviewerState(ctx, ws);
-  const facts = { release: r, copy: copy.map((c) => ({ kind: c.props.kind, status: c.props.status, text: c.props.text })), screens: screens.map((f) => f.path), renders: renders.map((f) => f.path), images: images.map((f) => f.path), checks, lookAt, reviewer };
+  const facts = { release: r, copy: copy.map((c) => ({ kind: c.props.kind, status: c.props.status, text: c.props.text })), screens: screens.map((f) => f.path), renders: renders.map((f) => f.path), images: images.map((f) => f.path), checks, lookAt, reviewer, ...(fm ? { forms: fm.facts } : {}) };
   const list = steps(facts);
+  const forms = fm ? await formsOf(ctx, ws, fm.inv) : null;
   return {
     workspace: ws,
     name: w?.props.name ?? ws,
@@ -154,7 +172,9 @@ async function state(ctx: any, ws: string) {
     words: shown.map((k) => {
       const c = copy.find((x) => x.props.kind === k);
       const options: string[] = c?.props.options ?? [];
-      return { ...kindInfo(k, r), id: c?.id ?? null, status: c?.props.status ?? 'none', text: c?.props.text ?? null, options, checks: options.map((o) => checkCopy(k, o, cc)), textChecks: c?.props.text ? checkCopy(k, c.props.text, cc) : null, note: c?.props.note ?? null, editorNote: c?.props.editorNote ?? null, by: c?.props.by ?? null, error: c?.props.error ?? null, approvedAt: c?.props.approvedAt ?? null, updatedAt: c?.props.startedAt ?? null };
+      // a page written from an older inventory than the one approved now
+      const stalePolicy = POLICY_KINDS.includes(k) && !!c?.props.inventoryHash && c.props.inventoryHash !== (fm?.inv?.approvedHash ?? null);
+      return { ...kindInfo(k, r), stale: stalePolicy || (POLICY_KINDS.includes(k) && !!fm?.facts.stale && !!c?.props.text), needsInventory: POLICY_KINDS.includes(k) && !pol, id: c?.id ?? null, status: c?.props.status ?? 'none', text: c?.props.text ?? null, options, checks: options.map((o) => checkCopy(k, o, cc)), textChecks: c?.props.text ? checkCopy(k, c.props.text, cc) : null, note: c?.props.note ?? null, editorNote: c?.props.editorNote ?? null, by: c?.props.by ?? null, error: c?.props.error ?? null, approvedAt: c?.props.approvedAt ?? null, updatedAt: c?.props.startedAt ?? null };
     }),
     screens,
     screenInfo: info,
@@ -174,6 +194,12 @@ async function state(ctx: any, ws: string) {
     kit: kitFields(r, await approvedWords(ctx, ws)),
     chrome: existsSync(chromePath()),
     first: isFirst(r),
+    ...(fm
+      ? {
+          inventory: fm.inv ? inventoryView(fm.inv) : null,
+          forms: { applePrivacy: forms?.applePrivacy ?? null, dataSafety: forms?.dataSafety ? { summary: forms.dataSafety.summary, template: forms.dataSafety.summary.template, problems: forms.dataSafety.problems, warnings: forms.dataSafety.warnings } : null, stale: forms?.stale ?? false, ageRating: fm.rating, crossChecks: crossChecks(fm.inv, Object.fromEntries((fm.rating.questions as any[]).map((q) => [q.id, q]))) },
+        }
+      : {}),
   };
 }
 
@@ -201,9 +227,11 @@ async function writeCopy(ctx: any, id: string) {
     const r = (await releaseOrFail(ctx, ws)).props as ReleaseProps;
     const brief = await ctx.host.brief(ws);
     if (!brief.text.trim()) throw new Error('the Brief is empty: the words are written from it');
-    const d = await writeWords(kind, { release: r, brief, approved: await approvedWords(ctx, ws), note: rec.props.note }, (prompt, title, avoid) => ctx.host.ask({ prompt, title, ...(avoid ? { avoid } : {}) }));
+    const pol = POLICY_KINDS.includes(kind) ? policyOf(inventoryOf(await ctx.host.get(INVENTORY, ws).catch(() => null)), r) : null;
+    if (POLICY_KINDS.includes(kind) && !pol) throw new Error('the data inventory is not approved: approve it in Release › Forms first');
+    const d = await writeWords(kind, { release: r, brief, approved: await approvedWords(ctx, ws), note: rec.props.note, ...(pol ? { inventory: { text: pol.text, policy: pol.policy } } : {}) }, (prompt, title, avoid) => ctx.host.ask({ prompt, title, ...(avoid ? { avoid } : {}) }));
     // an approved text stays approved: new options wait beside it
-    await save({ status: rec.props.text && rec.props.approvedAt ? 'approved' : 'ready', options: d.options, optionChecks: JSON.stringify(d.checks), editorNote: d.note, by: d.by, writtenAt: now() });
+    await save({ status: rec.props.text && rec.props.approvedAt ? 'approved' : 'ready', options: d.options, optionChecks: JSON.stringify(d.checks), editorNote: d.note, by: d.by, writtenAt: now(), ...(pol ? { inventoryHash: pol.hash } : {}) });
     ctx.log('wrote release words', { workspace: ws, kind });
   } catch (e) {
     await save({ status: rec.props.approvedAt ? 'approved' : 'failed', error: String((e as Error)?.message ?? e).slice(0, 500) });
@@ -334,6 +362,7 @@ export default {
     async 'entity.save.after'(event: any, ctx: any) {
       const e = event.payload.entity;
       if (e?.collection === COPY && e.props.status === 'queued') await writeCopy(ctx, e.id);
+      else if (e?.collection === FORMS && e.props.status === 'queued') await writeRating(ctx, e.id);
       else if (e?.collection === RELEASES) {
         if (e.props.storyStatus === 'queued') await writeStory(ctx, e.id);
         if (e.props.renderStatus === 'queued') await render(ctx, e.id);
@@ -355,6 +384,8 @@ export default {
       const props = { ...(cur?.props ?? newRelease(ws, String(w.props.name ?? ws), platforms)), platforms, ...(typeof args?.version === 'string' && args.version.trim() ? { version: args.version.trim().slice(0, 20) } : {}) };
       if (cur && JSON.stringify(cur.props.platforms) !== JSON.stringify(platforms)) props.targets = defaultTargets(platforms);
       await ctx.host.save({ collection: RELEASES, id: ws, props, ...(cur ? { ifHash: cur.hash } : {}) });
+      // a first look at what the app handles; a project that can't be read yet is fine
+      if (isStore(platforms) && !(await ctx.host.get(INVENTORY, ws).catch(() => null))) await scan(ctx, ws).catch((e) => ctx.log('release: no inventory yet', { workspace: ws, error: String(e?.message ?? e) }));
       return state(ctx, ws);
     },
 
@@ -420,6 +451,7 @@ export default {
       const asked: string[] = Array.isArray(args?.kinds) && args.kinds.length ? args.kinds : shown.filter((k) => !copy.some((c) => c.props.kind === k && ['approved', 'ready'].includes(c.props.status)) && !kindInfo(k, r).optional);
       const unknown = asked.filter((k) => !isCopyKind(k));
       if (unknown.length) fail(`not a field: ${unknown.join(', ')} (fields: ${shown.join(', ')})`);
+      if (asked.some((k) => POLICY_KINDS.includes(k)) && !policyOf(inventoryOf(await ctx.host.get(INVENTORY, ws).catch(() => null)), r)) fail('the privacy policy and the deletion page are written from the approved data inventory: approve it in Release › Forms first');
       const queued: string[] = [];
       for (const kind of asked as CopyKind[]) {
         const id = `${ws}-${kind}`;
@@ -438,11 +470,13 @@ export default {
       const r = (await releaseOrFail(ctx, ws)).props as ReleaseProps;
       const kind = isCopyKind(args?.kind) ? (args.kind as CopyKind) : fail('which field?');
       const text = typeof args?.text === 'string' ? args.text.trim() : '';
-      const c = checkCopy(kind, text, copyContext(r));
+      const pol = POLICY_KINDS.includes(kind) ? policyOf(inventoryOf(await ctx.host.get(INVENTORY, ws).catch(() => null)), r) : null;
+      if (POLICY_KINDS.includes(kind) && isStore(r.platforms) && !pol) fail('approve the data inventory first (Release › Forms): the policy is checked against it');
+      const c = checkCopy(kind, text, { ...copyContext(r), ...(pol ? { policy: pol.policy } : {}) });
       if (c.problems.length) fail(`it can't be approved yet: ${c.problems.join('; ')}`);
       const id = `${ws}-${kind}`;
       const cur = await ctx.host.get(COPY, id);
-      await ctx.host.save({ collection: COPY, id, props: { ...(cur?.props ?? { workspace: ws, scope: `workspaces/${ws}`, kind, options: [] }), status: 'approved', text, approvedAt: now(), error: undefined }, ...(cur ? { ifHash: cur.hash } : {}) });
+      await ctx.host.save({ collection: COPY, id, props: { ...(cur?.props ?? { workspace: ws, scope: `workspaces/${ws}`, kind, options: [] }), status: 'approved', text, approvedAt: now(), error: undefined, ...(pol ? { inventoryHash: pol.hash } : {}) }, ...(cur ? { ifHash: cur.hash } : {}) });
       return { kind, approved: text, warnings: c.warnings };
     },
 
@@ -524,6 +558,30 @@ export default {
     },
 
     /** Put the kit together: every approved field and image, by store, in one zip in the package's folder. */
+    async inventory(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      await releaseOrFail(ctx, ws);
+      return inventoryTool(args, ctx, ws);
+    },
+    async inventory_set(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      return inventorySet(args, ctx, ws, (await releaseOrFail(ctx, ws)).props);
+    },
+    async inventory_approve(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      return inventoryApprove(ctx, ws, (await releaseOrFail(ctx, ws)).props);
+    },
+    async rating(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      await releaseOrFail(ctx, ws);
+      return ratingTool(args, ctx, ws);
+    },
+    async rating_set(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      await releaseOrFail(ctx, ws);
+      return ratingSet(args, ctx, ws);
+    },
+
     async kit(args: any, ctx: any) {
       const ws = workspaceOf(args, ctx);
       const r = (await releaseOrFail(ctx, ws)).props as ReleaseProps;
@@ -534,7 +592,7 @@ export default {
         signIn: args?.signIn === true ? { user: demoSecret(ws, 'user'), password: demoSecret(ws, 'password') } : null,
         contact: await contactOf(ctx),
         saved: rv.demo.user && rv.demo.password,
-      });
+      }, isStore(r.platforms) ? await kitForms(ctx, ws) : []);
     },
   },
 };

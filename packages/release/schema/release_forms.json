@@ -1,0 +1,53 @@
+{
+  "name": "release_forms",
+  "title": "Release forms",
+  "version": 1,
+  "fields": {
+    "workspace": {
+      "type": "relation",
+      "collection": "workspaces",
+      "required": true
+    },
+    "scope": {
+      "type": "text"
+    },
+    "kind": {
+      "type": "select",
+      "options": [
+        "age-rating"
+      ],
+      "required": true
+    },
+    "status": {
+      "type": "select",
+      "options": [
+        "none",
+        "queued",
+        "writing",
+        "suggested",
+        "confirmed",
+        "failed"
+      ],
+      "required": true
+    },
+    "answers": {
+      "type": "text",
+      "description": "JSON: question id \u2192 value, reason, by, confirmed, and a second model's disagreement"
+    },
+    "note": {
+      "type": "text"
+    },
+    "by": {
+      "type": "text"
+    },
+    "error": {
+      "type": "text"
+    },
+    "startedAt": {
+      "type": "date"
+    },
+    "confirmedAt": {
+      "type": "date"
+    }
+  }
+}

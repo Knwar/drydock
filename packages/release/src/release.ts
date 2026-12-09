@@ -11,7 +11,7 @@ export const SETTINGS = 'release_settings';
 export const REVIEWER = 'reviewer';
 
 export type Platform = 'ios' | 'android' | 'web';
-const isStore = (p: Platform[]) => p.includes('ios') || p.includes('android');
+export const isStore = (p: Platform[]) => p.includes('ios') || p.includes('android');
 
 /** The words a release needs, by platform, in the order the Words tab shows them. */
 const WORDS: { platform: Platform | 'all'; kinds: CopyKind[] }[] = [
@@ -27,7 +27,7 @@ const PAGES: CopyKind[] = ['privacy-policy', 'page-support'];
 export function wordKinds(r: ReleaseProps): CopyKind[] {
   const out: CopyKind[] = [];
   for (const w of WORDS) if (w.platform === 'all' || r.platforms.includes(w.platform)) out.push(...w.kinds);
-  if (isStore(r.platforms)) out.push(...PAGES);
+  if (isStore(r.platforms)) out.push(...PAGES, ...(r.signIn && r.signIn !== 'none' ? (['page-delete-account'] as CopyKind[]) : []));
   // Play's sign-in instructions only when something is restricted: otherwise the kit says all of it is open
   return out.filter((k) => !(k === 'asc-whats-new' && isFirst(r)) && !(k === 'play-app-access' && !needsAppAccess(r)));
 }
@@ -46,12 +46,13 @@ const restricted = (r: ReleaseProps) => (!!r.signIn && r.signIn !== 'none') || g
 export const needsReviewNotes = (r: ReleaseProps) => r.platforms.includes('ios') && (restricted(r) || (!!r.hasPurchases && r.hasPurchases !== 'none'));
 /** Play's "App access" needs instructions when anything is restricted. */
 export const needsAppAccess = (r: ReleaseProps) => r.platforms.includes('android') && restricted(r);
-const neededNow = (r: ReleaseProps, k: CopyKind) => (k === 'asc-review-notes' && needsReviewNotes(r)) || (k === 'play-app-access' && needsAppAccess(r));
-const optionalFor = (r: ReleaseProps, k: CopyKind) => (OPTIONAL.includes(k) || PAGES.includes(k)) && !neededNow(r, k);
+const neededNow = (r: ReleaseProps, k: CopyKind) => (k === 'asc-review-notes' && needsReviewNotes(r)) || (k === 'play-app-access' && needsAppAccess(r)) || (k === 'page-delete-account' && r.platforms.includes('android') && !!r.signIn && r.signIn !== 'none');
+const optionalFor = (r: ReleaseProps, k: CopyKind) => (OPTIONAL.includes(k) || PAGES.includes(k) || k === 'page-delete-account') && !neededNow(r, k);
 export const requiredKinds = (r: ReleaseProps) => wordKinds(r).filter((k) => !optionalFor(r, k));
 /** Why a field that is usually optional is needed now. */
 export function neededBecause(r: ReleaseProps, k: CopyKind): string | null {
   if (!neededNow(r, k)) return null;
+  if (k === 'page-delete-account') return 'Needed: Google Play asks apps with accounts for a deletion page';
   if (r.signIn && r.signIn !== 'none') return 'Needed: the app has sign-in';
   if (k === 'asc-review-notes' && r.hasPurchases && r.hasPurchases !== 'none' && !gatedOf(r).length) return 'Needed: the app has paid features';
   return 'Needed: the app has features a reviewer can’t reach unaided';
@@ -65,7 +66,7 @@ export const isCopyKind = (k: unknown): k is CopyKind => typeof k === 'string' &
 /** What the UI and agents need to know about a word kind. */
 export function kindInfo(k: CopyKind, r?: ReleaseProps) {
   const d = kindDef(k);
-  return { kind: k, label: d.label, group: PAGES.includes(k) ? 'Pages' : d.group, max: d.max ?? null, unit: d.unit ?? 'chars', guide: d.guide, optional: r ? optionalFor(r, k) : OPTIONAL.includes(k) || PAGES.includes(k), needed: r ? neededBecause(r, k) : null, long: Boolean(d.long) };
+  return { kind: k, label: d.label, group: PAGES.includes(k) || k === 'page-delete-account' ? 'Pages' : d.group, max: d.max ?? null, unit: d.unit ?? 'chars', guide: d.guide, optional: r ? optionalFor(r, k) : OPTIONAL.includes(k) || PAGES.includes(k), needed: r ? neededBecause(r, k) : null, long: Boolean(d.long) };
 }
 
 export interface ReleaseProps {
@@ -168,7 +169,7 @@ export function missingDetails(r: ReleaseProps, rv?: ReviewerState): string[] {
 
 export type Tone = 'g' | 'a' | 'b' | 'm';
 export interface Step {
-  id: 'details' | 'words' | 'screens' | 'screenshots' | 'images' | 'kit';
+  id: 'details' | 'words' | 'screens' | 'screenshots' | 'images' | 'forms' | 'kit';
   name: string;
   what: string;
   done: boolean;
@@ -187,6 +188,17 @@ export interface Facts {
   /** how many things to look at (warnings, which don't block) in each step */
   lookAt?: Partial<Record<Step['id'], number>>;
   reviewer?: ReviewerState;
+  forms?: FormsFacts;
+}
+
+/** Where the Forms step stands: the data inventory and the age rating. */
+export interface FormsFacts {
+  inventory: 'none' | 'proposed' | 'approved';
+  stale: boolean;
+  /** rows still to keep or remove, cells and questions still open */
+  toSettle: number;
+  rating: 'none' | 'queued' | 'writing' | 'suggested' | 'confirmed' | 'failed';
+  toConfirm: number;
 }
 
 /** Play shows an app in its recommendations only with 4 or more screenshots (support.google.com/googleplay/android-developer/answer/9866151). */
@@ -268,6 +280,21 @@ export function steps(f: Facts): Step[] {
       detail: store && !icon ? 'Add the app icon (1024 × 1024)' : imgProblems ? `${imgProblems} to fix` : `${imgsMade} of ${imgs.length} made`,
     },
   );
+  if (store) {
+    const fm = f.forms ?? { inventory: 'none', stale: false, toSettle: 0, rating: 'none', toConfirm: 0 };
+    const invOk = fm.inventory === 'approved' && !fm.stale;
+    const rateOk = fm.rating === 'confirmed' && fm.toConfirm === 0;
+    const rating = fm.rating === 'queued' || fm.rating === 'writing';
+    list.push({
+      id: 'forms',
+      name: 'Forms',
+      what: 'The privacy answers for both stores and the age rating',
+      done: invOk && rateOk,
+      status: fm.stale ? 'Check again: the project changed' : fm.inventory === 'none' ? 'Not started' : fm.inventory === 'proposed' ? 'Inventory to approve' : rating ? 'Suggesting age rating answers' : fm.rating === 'none' ? 'Age rating to answer' : !rateOk ? `${fm.toConfirm} answer${fm.toConfirm === 1 ? '' : 's'} to confirm` : 'Ready',
+      tone: invOk && rateOk ? 'g' : rating ? 'b' : fm.inventory === 'none' ? 'm' : 'a',
+      detail: fm.inventory === 'none' ? 'Scan the project for what data it handles' : fm.inventory === 'proposed' ? `${fm.toSettle} to settle` : invOk ? 'Inventory approved' : 'Inventory changed since approval',
+    });
+  }
   for (const s of list) {
     const n = f.lookAt?.[s.id] ?? 0;
     if (n) s.status += ` · ${n} ${n === 1 ? 'thing' : 'things'} to look at`;
@@ -289,6 +316,7 @@ export function nextStep(list: Step[], f: Facts): { step: Step['id']; title: str
     screens: ['Add the app’s screens', 'PNGs from a simulator, an emulator or a browser; or ask an agent to capture them.'],
     screenshots: ['Make the screenshots', f.release.frames ? 'Render the storyline at each store size.' : 'Write a storyline from the Brief, then render it.'],
     images: ['Make the images', s.detail],
+    forms: [f.forms?.inventory === 'approved' && !f.forms.stale ? 'Answer the age rating' : 'Approve the data inventory', 'What the app collects, from its own files: the privacy forms are made from it.'],
     kit: ['Open the kit', ''],
   };
   return { step: s.id, title: lines[s.id][0], line: lines[s.id][1] };

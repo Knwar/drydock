@@ -47,6 +47,17 @@ h2 { margin: 0 0 4px; font-size: 18px; }
 .checkline { display: flex; gap: 6px; align-items: center; font-size: 13px; }
 .checkline input { width: auto; }
 .empty { padding: 40px 18px; max-width: 560px; }
+.inv { width: 100%; border-collapse: collapse; font-size: 13px; }
+.inv th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.inv td { padding: 8px; border-top: 1px solid var(--border); vertical-align: top; }
+.inv tr.gone td { opacity: .55; text-decoration: line-through; }
+.inv select { width: auto; padding: 2px 4px; font-size: 12px; }
+.chip { display: inline-block; padding: 1px 7px; border-radius: 99px; background: var(--hover); font-size: 12px; margin: 0 4px 4px 0; }
+.chip.q { background: var(--a-bg, #fff3cd); color: var(--a-fg); }
+.q-row { display: grid; grid-template-columns: 1fr 260px; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--border); align-items: start; }
+.q-row:first-child { border-top: 0; }
+@media (max-width: 760px) { .q-row { grid-template-columns: 1fr; } }
+.q-row .opts { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 </style>
 </head>
 <body>
@@ -57,7 +68,7 @@ h2 { margin: 0 0 4px; font-size: 18px; }
 // release.state; every change goes through the add-on's tools, as an agent's would.
 let ws = null, s = null, view = 'overview', timer = null, msg = null, busy = false, picked = {}, edited = {};
 const app = document.getElementById('app');
-const STEP_VIEWS = { details: 'details', words: 'words', screens: 'screens', screenshots: 'screenshots', images: 'images', kit: 'kit' };
+const STEP_VIEWS = { details: 'details', words: 'words', screens: 'screens', screenshots: 'screenshots', images: 'images', forms: 'forms', kit: 'kit' };
 
 async function load() {
   try {
@@ -153,6 +164,127 @@ function reviewerCard(r, has) {
       text('reviewPhone', 'Phone', c.reviewPhone, null, { placeholder: '+44 …' }), text('reviewEmail', 'Email', c.reviewEmail)),
       el('small', {}, 'Who Apple calls with questions. Kept once for all your projects.')) : null,
     has('android') ? pick('playAccount', 'Play developer account', r.playAccount, [['personal-new', 'Personal, made after Nov 2023'], ['personal-old', 'Personal, older'], ['organisation', 'An organisation']], 'New personal accounts need a closed test (12 testers, 14 days) before going live.') : null));
+}
+
+/** Yes / No / ? for one of a datum's answers. */
+const tri = (v, on) => el('select', { onchange: (e) => on(e.target.value === '' ? null : e.target.value === 'y') }, el('option', { value: '', selected: v === null || v === undefined }, '?'), el('option', { value: 'y', selected: v === true }, 'Yes'), el('option', { value: 'n', selected: v === false }, 'No'));
+
+function inventoryCard(inv) {
+  if (!inv) return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'What data the app handles')), el('div', { class: 'body' },
+    el('p', { class: 'muted' }, 'Release reads the project’s dependency files and permissions and lists what each one is known to collect. Nothing leaves this machine.'),
+    el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('inventory', { workspace: ws, scan: true }), 'Scanned.') }, 'Scan the project')));
+  const label = (id) => inv.dataTypes.find((d) => d.id === id)?.label ?? id;
+  const purposeLabel = (id) => inv.purposes.find((p) => p.id === id)?.label ?? id;
+  const approved = inv.status === 'approved' && !inv.stale;
+  // edits wait here until saved; each row's data as the user changed it
+  const draft = (edited.inv ??= {});
+  const dataOf = (r) => draft[r.id] ?? r.data;
+  const setDatum = (r, i, k, v) => { draft[r.id] = dataOf(r).map((d, j) => (j === i ? { ...d, [k]: v } : d)); };
+  const save = (r, extra = {}) => act(() => tool('inventory_set', { workspace: ws, rows: [{ id: r.id, ...(draft[r.id] ? { data: draft[r.id] } : {}), ...extra }] }).then(() => { delete draft[r.id]; }), null);
+  const live = inv.rows.filter((r) => r.state !== 'removed');
+  const row = (r) => el('tr', { class: r.gone ? 'gone' : '' },
+    el('td', {}, el('b', {}, r.name), r.vendor ? el('div', { class: 'small muted' }, r.vendor) : null,
+      r.state === 'confirmed' ? el('div', {}, pill('g', 'Kept')) : r.state === 'disputed' ? el('div', {}, pill('a', 'Questioned')) : null,
+      r.by.startsWith('agent:') ? el('div', { class: 'small muted' }, `Suggested by ${r.by.slice(6)}`) : null,
+      !r.sure && r.source === 'sdk' ? el('div', { class: 'small' }, 'Check this against the SDK’s own page', r.docs ? [' · ', el('a', { href: '#', onclick: (e) => { e.preventDefault(); parent.postMessage({ drydock: 'open', url: r.docs }, '*'); } }, 'open it')] : null) : null,
+      r.note ? el('div', { class: 'small muted' }, r.note) : null, r.why ? el('div', { class: 'small muted' }, r.why) : null,
+      r.gone ? el('div', { class: 'small' }, 'No longer found: remove?') : null),
+    el('td', { class: 'small muted' }, r.evidence.slice(0, 3).map((e) => el('div', {}, `${e.file}${e.line ? `, line ${e.line}` : ''}`))),
+    el('td', {}, dataOf(r).length ? dataOf(r).map((d, i) => el('div', { style: 'margin-bottom:6px' },
+      el('span', { class: 'chip' }, label(d.type)), ' ',
+      el('span', { class: 'small muted' }, 'Leaves the device '), tri(d.collected, (v) => setDatum(r, i, 'collected', v)),
+      d.collected ? [' ', el('span', { class: 'small muted' }, 'Linked '), tri(d.linked, (v) => setDatum(r, i, 'linked', v)), ' ', el('span', { class: 'small muted' }, 'Tracking '), tri(d.tracking, (v) => setDatum(r, i, 'tracking', v)), ' ', el('span', { class: 'small muted' }, 'Shared '), tri(d.shared, (v) => setDatum(r, i, 'shared', v)), ' ', el('span', { class: 'small muted' }, 'Optional '), tri(d.optional, (v) => setDatum(r, i, 'optional', v)),
+        el('div', {}, d.purposes.length ? d.purposes.map((p) => el('span', { class: 'chip' }, purposeLabel(p))) : el('span', { class: 'chip q' }, 'What is it for?'))] : null))
+      : el('span', { class: 'small muted' }, r.source === 'permission' ? 'No data type' : 'What does it store?')),
+    el('td', { style: 'white-space:nowrap' }, approved ? null : [
+      el('button', { class: 'btn small', disabled: busy, onclick: () => save(r, { keep: true }) }, draft[r.id] ? 'Save and keep' : 'Keep'), ' ',
+      el('button', { class: 'btn small', disabled: busy, onclick: () => save(r, { remove: true }) }, 'Not in the app')]));
+  const answers = (edited.answers ??= {});
+  const question = (q) => {
+    const cur = answers[q.id] ?? q.answer;
+    const set = (v) => { answers[q.id] = v; };
+    const ctrl = q.text ? el('input', { value: cur ?? '', oninput: (e) => set(e.target.value), placeholder: q.id === 'deletionUrl' ? 'https://' : '' })
+      : q.multi ? el('div', { class: 'opts' }, q.options.map(([v, t]) => el('label', { class: 'checkline' }, el('input', { type: 'checkbox', checked: (cur ?? []).includes(v), onchange: (e) => set(e.target.checked ? [...(answers[q.id] ?? cur ?? []).filter((x) => x !== 'none' || v === 'none'), v].filter((x) => v !== 'none' || x === 'none') : (answers[q.id] ?? cur ?? []).filter((x) => x !== v)) }), t)))
+      : el('select', { onchange: (e) => set(e.target.value) }, el('option', { value: '' }, 'Choose…'), q.options.map(([v, t]) => el('option', { value: v, selected: cur === v }, t)));
+    return el('div', { class: 'q-row' }, el('div', {}, q.question, q.suggestion ? el('div', { class: 'small muted' }, `Suggested by ${String(q.suggestion.by).replace(/^agent:/, '')}: ${JSON.stringify(q.suggestion.value)}${q.suggestion.reason ? `, because ${q.suggestion.reason}` : ''}`) : null, cur === 'unsure' ? el('div', { class: 'small', style: 'color:var(--a-fg)' }, 'Find out before approving: an agent can check the code.') : null), approved ? el('div', {}, JSON.stringify(cur)) : ctrl);
+  };
+  return el('div', { class: 'card' },
+    el('div', { class: 'head' }, el('h3', {}, 'What data the app handles'), el('span', { class: 'spacer' }),
+      approved ? pill('g', `Approved ${day(inv.approvedAt.slice(0, 10))}`) : inv.stale ? pill('a', 'The project changed') : pill('a', `${inv.counts.toCheck} to check`),
+      el('button', { class: 'btn small', disabled: busy, style: 'margin-left:8px', onclick: () => act(() => tool('inventory', { workspace: ws, scan: true }), 'Scanned again.') }, 'Scan again')),
+    inv.stale ? el('div', { class: 'note a', style: 'margin:10px 14px' }, `The project changed since you approved this${inv.added.length ? `: ${inv.added.join(', ')} added` : ''}${inv.gone.length ? `; ${inv.gone.join(', ')} gone` : ''}. Review it and approve again.`) : null,
+    el('div', { class: 'body', style: 'overflow:auto' }, el('table', { class: 'inv' }, el('tr', {}, el('th', {}, 'What'), el('th', {}, 'Found in'), el('th', {}, 'Data'), el('th', {}, '')), live.map(row)),
+      el('p', { class: 'small muted' }, '“Shared” means given to another company for its own use. A service working for you (analytics, crash reports, a backend) isn’t sharing.'),
+      inv.unknown.length ? el('div', {}, el('h4', {}, 'Not recognised: look at these'), inv.unknown.map((u) => el('div', { class: 'small' }, `${u.name} (${u.file})`)), el('p', { class: 'small muted' }, 'If one of them sends data, ask an agent to add a row for it with where it is used.')) : null,
+      inv.skipped.length ? el('div', {}, el('h4', {}, 'Not read'), inv.skipped.map((x) => el('div', { class: 'small' }, `${x.file}: ${x.why}`))) : null),
+    el('div', { class: 'head', style: 'border-top:1px solid var(--border)' }, el('h3', {}, 'About your own code')),
+    el('div', {}, inv.questions.map(question)),
+    approved ? null : el('div', { class: 'body row' },
+      el('button', { class: 'btn', disabled: busy, onclick: () => act(() => tool('inventory_set', { workspace: ws, answers: Object.fromEntries(Object.entries(answers).filter(([, v]) => v !== '' && v !== undefined)) }).then(() => { edited.answers = {}; }), 'Answers saved.') }, 'Save answers'),
+      el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('inventory_approve', { workspace: ws }), 'Approved. The privacy forms are made from it.') }, 'Approve the inventory'),
+      el('span', { class: 'small muted' }, 'You are saying this is what the app does. The privacy forms and the policy are made from it.')));
+}
+
+function privacyCard() {
+  const f = s.forms;
+  if (!f.applePrivacy) return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Privacy forms')), el('div', { class: 'body muted' }, 'Made once the inventory is approved.'));
+  const a = f.applePrivacy;
+  const d = f.dataSafety;
+  return el('div', { class: 'card', style: f.stale ? 'opacity:.6' : '' }, el('div', { class: 'head' }, el('h3', {}, 'Privacy forms'), f.stale ? pill('a', 'From an older inventory') : null),
+    el('div', { class: 'body grid2' },
+      el('div', {}, el('h4', { style: 'margin-top:0' }, 'App Store: App Privacy'),
+        el('p', {}, `Do you collect data from this app? ${a.collects ? 'Yes' : 'No'}`),
+        a.types.map((t) => el('div', { class: 'kv', style: 'grid-template-columns:1fr auto' }, el('div', {}, el('b', {}, t.type), el('div', { class: 'small muted' }, `${t.purposes.join(', ')} · Linked: ${t.linked ? 'Yes' : 'No'} · Tracking: ${t.tracking ? 'Yes' : 'No'}`)), el('button', { class: 'btn small', onclick: (e) => copy(`${t.type}\nPurposes: ${t.purposes.join(', ')}\nLinked to the user: ${t.linked ? 'Yes' : 'No'}\nUsed for tracking: ${t.tracking ? 'Yes' : 'No'}`, e.target) }, 'Copy'))),
+        a.collects ? el('p', { class: 'small' }, `The label: Used to track you: ${a.label.track.join(', ') || 'none'} · Linked to you: ${a.label.linked.join(', ') || 'none'} · Not linked: ${a.label.notLinked.join(', ') || 'none'}`) : null,
+        a.warnings.map((w) => el('div', { class: 'note a small' }, w)),
+        el('p', { class: 'small muted' }, 'Apple has no import for this: enter it in App Store Connect › App Privacy, type by type.')),
+      d ? el('div', {}, el('h4', { style: 'margin-top:0' }, 'Google Play: Data safety'),
+        el('p', {}, `Collects or shares data: ${d.summary.collected ? 'Yes' : 'No'}${d.summary.collected ? ` · Shared: ${d.summary.shared ? 'Yes' : 'No'} · Encrypted in transit: ${d.summary.encrypted}` : ''}`),
+        d.summary.types.map((t) => el('div', { class: 'small' }, `${t.label}: ${t.shared ? 'collected and shared' : 'collected'}, ${t.optional ? 'optional' : 'required'}, for ${t.purposes.join(', ')}`)),
+        d.problems.map((w) => el('div', { class: 'note r small' }, w)), d.warnings.map((w) => el('div', { class: 'note a small' }, w)),
+        el('div', { class: 'row', style: 'margin-top:8px' },
+          el('button', { class: 'btn small', disabled: busy || !!d.problems.length, onclick: () => act(async () => {
+            const k = await tool('kit', { workspace: ws });
+            const f2 = await call('packageFiles.read', { workspace: ws, path: `${k.path.replace(/\.zip$/, '')}/Google Play/Data safety.csv` });
+            download('Data safety.csv', f2.data, 'text/csv');
+          }, null) }, 'Download the CSV'),
+          el('label', { class: 'btn small' }, d.template === 'own' ? 'Replace my export' : 'Use my own export as the template', el('input', { type: 'file', accept: '.csv,text/csv', style: 'display:none', onchange: (e) => act(async () => {
+            const file = e.target.files[0];
+            const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
+            await call('packageFiles.write', { workspace: ws, path: 'forms/data-safety-export.csv', data });
+          }, 'Your export is the template now.') }))),
+        el('p', { class: 'small muted' }, `${d.template === 'own' ? 'From your own export.' : 'Recommended: export the form from Play Console and use it here; Google changes this form’s rows.'} In Play Console: App content › Data safety › Import from CSV. Importing replaces every answer there.`)) : null));
+}
+
+function ratingCard() {
+  const r = s.forms.ageRating;
+  const busyR = ['queued', 'writing'].includes(r.status);
+  const pending = (edited.rating ??= {});
+  const levelName = { NONE: 'None', INFREQUENT_OR_MILD: 'Infrequent or mild', FREQUENT_OR_INTENSE: 'Frequent or intense' };
+  const show = (v) => (v === true ? 'Yes' : v === false ? 'No' : levelName[v] ?? '—');
+  const control = (q) => {
+    const cur = q.id in pending ? pending[q.id] : q.value;
+    return el('select', { onchange: (e) => { pending[q.id] = q.kind === 'bool' ? e.target.value === 'true' : e.target.value; } }, cur === undefined || q.disagree ? el('option', { value: '' }, 'Choose…') : null, q.options.map((o) => el('option', { value: String(o), selected: !q.disagree && cur === o }, show(o))));
+  };
+  const groups = [...new Set(r.questions.map((q) => q.group))];
+  const easy = r.questions.filter((q) => !q.confirmed && !q.disagree && (q.value === false || q.value === 'NONE'));
+  return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Age rating'), el('span', { class: 'spacer' }),
+      r.status === 'confirmed' ? pill('g', `Confirmed ${day(String(r.confirmedAt).slice(0, 10))} · ${r.rating}`) : busyR ? pill('b', 'Suggesting answers') : r.status !== 'none' ? pill('a', `${r.toConfirm} to confirm`) : null,
+      el('button', { class: 'btn small', style: 'margin-left:8px', disabled: busy || busyR, onclick: () => act(() => tool('rating', { workspace: ws }), 'The models are suggesting answers; you confirm each one.') }, r.status === 'none' ? 'Suggest answers' : 'Suggest again')),
+    r.error ? el('div', { class: 'note r', style: 'margin:10px 14px' }, r.error) : null,
+    el('div', {}, groups.map((g) => el('div', {}, el('h4', { style: 'margin:12px 14px 4px' }, g), r.questions.filter((q) => q.group === g).map((q) => el('div', { class: 'q-row' },
+      el('div', {}, q.question, q.reason ? el('div', { class: 'small muted' }, q.reason) : null,
+        q.disagree ? el('div', { class: 'small', style: 'color:var(--a-fg)' }, `The models disagree: ${show(q.value)} (${q.reason ?? ''}) or ${show(q.disagree.value)} (${q.disagree.reason}). Pick one.`) : null),
+      el('div', { class: 'row' }, control(q), q.confirmed ? pill('g', 'Confirmed') : q.value !== undefined ? el('span', { class: 'chip q' }, 'CHECK') : null)))))),
+    el('div', { class: 'body row' },
+      el('button', { class: 'btn', disabled: busy || !Object.keys(pending).length, onclick: () => act(() => tool('rating_set', { workspace: ws, answers: pending, confirm: true }).then(() => { edited.rating = {}; }), 'Confirmed.') }, 'Confirm my answers'),
+      easy.length ? el('button', { class: 'btn', disabled: busy, onclick: () => act(() => tool('rating_set', { workspace: ws, answers: Object.fromEntries(easy.map((q) => [q.id, q.value])), confirm: true }), `Confirmed ${easy.length}.`) }, `Confirm all ${easy.length} that say None or No`) : null,
+      el('span', { class: 'small muted' }, `These answers give ${r.rating}${r.rating === 'Unrated' ? ': Apple will not publish this on the App Store' : ''}.`)),
+    s.forms.crossChecks.length ? el('div', { class: 'body' }, s.forms.crossChecks.map((w) => el('div', { class: 'note a small' }, w))) : null,
+    el('div', { class: 'head', style: 'border-top:1px solid var(--border)' }, el('h3', {}, 'Google Play (IARC) worksheet')),
+    el('div', { class: 'body' }, el('p', { class: 'small muted' }, 'Play’s questionnaire changes with the category you pick. Use this as notes while you fill it in; the answers come from the ones you confirmed above.'),
+      r.iarc.map((t) => el('div', { class: 'small' }, `${t.topic}${t.maybe ? ' (may be asked)' : ''}: ${t.suggestion === 'yes' ? 'Yes' : t.suggestion === 'no' ? 'No' : 'decide from the app'}`)),
+      el('p', { class: 'small muted' }, 'Some US states now have app-store age laws. Release does not advise on them.')));
 }
 
 const views = {
@@ -281,6 +413,12 @@ const views = {
       }))));
   },
 
+  forms() {
+    if (!s.forms && s.inventory === undefined) return el('div', {}, el('h2', {}, 'Forms'), el('p', { class: 'lead' }, 'Only store releases have these.'));
+    return el('div', {}, el('h2', {}, 'Forms'), el('p', { class: 'lead' }, 'What the stores ask about the app’s data and its content. The answers are made from the project’s own files and what you confirm.'),
+      inventoryCard(s.inventory), s.forms ? privacyCard() : null, s.forms ? ratingCard() : null);
+  },
+
   kit() {
     const ready = s.steps.every((x) => x.done);
     const demo = s.release.signIn && s.release.signIn !== 'none' && s.reviewer?.demo.user && s.reviewer?.demo.password;
@@ -338,7 +476,10 @@ function wordCard(w) {
   ta.addEventListener('input', () => (counter.textContent = count()));
   return el('div', { class: 'card word' },
     el('div', { class: 'head' }, el('h3', {}, w.label), w.max ? el('span', { class: 'small muted' }, `up to ${w.max}${w.unit === 'bytes' ? ' bytes' : ''}`) : null, w.optional ? el('span', { class: 'small muted' }, w.kind === 'keyword-ideas' ? 'For you, not sent to the store' : 'optional') : null, el('span', { class: 'spacer' }), tone !== undefined ? pill(tone, label) : null,
-      el('button', { class: 'btn small', disabled: busy || working, onclick: () => act(() => tool('draft', { workspace: ws, kinds: [w.kind] })) }, w.options.length || w.text ? 'Rewrite' : 'Write')),
+      el('button', { class: 'btn small', disabled: busy || working || w.needsInventory, onclick: () => act(() => tool('draft', { workspace: ws, kinds: [w.kind] })) }, w.options.length || w.text ? 'Rewrite' : 'Write')),
+    w.needed ? el('div', { class: 'small', style: 'padding:6px 14px 0;color:var(--a-fg)' }, w.needed) : null,
+    w.needsInventory ? el('div', { class: 'small muted', style: 'padding:6px 14px 0' }, 'Written from the data inventory: approve it in Forms first.') : null,
+    w.stale ? el('div', { class: 'note a small', style: 'margin:8px 14px 0' }, 'Written from an older inventory: the project changed since. Rewrite it once the inventory is approved again.') : null,
     el('div', { class: 'body' },
       w.error && w.status !== 'writing' ? el('div', { class: 'note r', style: 'margin-bottom:8px' }, w.error) : null,
       w.text ? el('div', { style: 'margin-bottom:10px' }, el('div', { class: 'small muted', style: 'margin-bottom:4px' }, 'Approved'), el('div', { class: 'approved' }, w.text), w.textChecks ? checkLines({ problems: [], warnings: w.textChecks.warnings }) : null) : null,

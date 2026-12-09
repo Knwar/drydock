@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "required": [
+    "answers"
+  ],
+  "properties": {
+    "workspace": {
+      "type": "string",
+      "description": "optional: the workspace's id (yours when left out)"
+    },
+    "answers": {
+      "type": "object",
+      "description": "question id \u2192 value (true/false, or NONE / INFREQUENT_OR_MILD / FREQUENT_OR_INTENSE)",
+      "additionalProperties": true
+    },
+    "reasons": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "confirm": {
+      "type": "boolean",
+      "description": "the user only: these answers are checked"
+    }
+  }
+}

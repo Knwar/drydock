@@ -17,11 +17,14 @@ collections:
   - schema/release_copy.json
   # Apple's review contact, kept once in the library for every project
   - schema/release_settings.json
+  # what the app handles (from its own files), and the age rating answers
+  - schema/release_inventory.json
+  - schema/release_forms.json
 
 capabilities:
   collections:
-    read: [releases, release_copy, release_settings, workspaces]
-    write: [releases, release_copy, release_settings]
+    read: [releases, release_copy, release_settings, release_inventory, release_forms, workspaces]
+    write: [releases, release_copy, release_settings, release_inventory, release_forms]
   # writing the words and the storyline: questions to a model with no tools
   ask: true
   # Chrome renders the images, cp adds screens, zip makes the kit: each checked by the command guard
@@ -40,7 +43,7 @@ tools:
   - name: release.state
     ask: false
     schema: schema/tools/workspace.json
-    description: "Where a workspace's release stands (yours when no workspace is given): the six steps and which are ready, what is next, each field of the listing (options, approved text), the screens, the storyline, the images made and what their checks found."
+    description: "Where a workspace's release stands (yours when no workspace is given): the steps and which are ready, what is next, each field of the listing (options, approved text), the screens, the storyline, the images made and what their checks found."
   - name: release.start
     ask: false
     schema: schema/tools/start.json
@@ -73,6 +76,27 @@ tools:
     ask: false
     schema: schema/tools/render.json
     description: "Render the screenshots (the storyline at each size picked), the launch images (Play feature graphic and icon, social card, blog header), or all, with Google Chrome on this machine. Takes a few minutes; the results and their checks show in Release."
+  - name: release.inventory
+    ask: false
+    timeout_s: 120
+    schema: schema/tools/inventory.json
+    description: "The release's data inventory: what the app handles, read from the project's own dependency, permission and privacy-manifest files (scan: true reads them again), with the questions about its own code. Rows not recognised and files that could not be read are listed. Nothing leaves this machine."
+  - name: release.inventory_set
+    ask: false
+    schema: schema/tools/inventory_set.json
+    description: "Suggest or change rows of the data inventory and answers about the app's own code. From an agent these are suggestions for the user, and anything added needs evidence (a file and line) or a why; an agent can't remove what the scan found (mark it with remove and a why, and it is disputed) or confirm anything."
+  - name: release.inventory_approve
+    ask: false
+    schema: schema/tools/workspace.json
+    description: "The user's approval of the data inventory: the privacy forms are made from it. Refused for agents: tell the user it is waiting in Release › Forms."
+  - name: release.rating
+    ask: false
+    schema: schema/tools/rating.json
+    description: "Suggest answers to the stores' age rating questions from the Brief, the approved inventory and the storyline (two models). They wait, unconfirmed, in Release › Forms."
+  - name: release.rating_set
+    ask: false
+    schema: schema/tools/rating_set.json
+    description: "Answer age rating questions. An agent's answers are suggestions; only the user confirms."
   - name: release.kit
     ask: false
     schema: schema/tools/kit.json
