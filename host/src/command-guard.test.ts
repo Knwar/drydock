@@ -1,5 +1,7 @@
 import { strict as assert } from 'node:assert';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { checkCommand, guard, keyReadRules, type GuardContext } from './command-guard.js';
 
 const c: GuardContext = { cwd: '/Users/me/projects/app', home: '/Users/me', worktree: false };
@@ -126,5 +128,34 @@ describe('deploying by other means than Drydock’s Deploy', () => {
   });
   it('lets reading through', () => {
     for (const cmd of ['kubectl get pods', 'terraform plan', 'doctl apps list', 'gcloud run services list', 'aws apprunner list-services', 'fly status']) assert.equal(checkCommand(cmd, c), null, cmd);
+  });
+});
+
+describe('folders as the disk spells them', () => {
+  // not under the temp folders, which the guard lets anything write
+  const root = realpathSync(mkdtempSync(join(process.cwd(), '.guard-case-')));
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const base = join(root, 'Home');
+  mkdirSync(join(base, 'Projects', 'site', 'src'), { recursive: true });
+  mkdirSync(join(base, 'elsewhere'), { recursive: true });
+  const here: GuardContext = { cwd: join(base, 'Projects', 'site'), home: base, worktree: false };
+  // the case tests only mean something where the disk ignores case (a Mac's default)
+  const caseless = existsSync(join(base, 'projects'));
+
+  it('an edit spelled with other capitals is inside, where the disk ignores case', { skip: !caseless }, () => {
+    const lower = { ...here, cwd: join(base, 'projects', 'site') };
+    assert.equal(guard({ kind: 'edit', rawInput: { file_path: join(base, 'Projects', 'site', '.gitignore') } }, lower), null);
+    assert.equal(guard({ kind: 'edit', rawInput: { file_path: join(base, 'projects', 'site', 'src', 'a.ts') } }, here), null);
+    assert.equal(level(`rm -rf ${join(base, 'PROJECTS', 'site', 'src')}`, here), 'ok');
+  });
+
+  it('still asks for a folder that is really outside, and refuses the folder itself in any spelling', () => {
+    assert.equal(guard({ kind: 'edit', rawInput: { file_path: join(base, 'elsewhere', 'x.txt') } }, here)?.rule, 'outside-edit');
+    if (caseless) assert.equal(checkCommand(`rm -rf ${join(base, 'projects', 'SITE')}`, here)?.rule, 'delete-folder');
+  });
+
+  it('a symlink out of the folder is outside', () => {
+    symlinkSync(join(base, 'elsewhere'), join(base, 'Projects', 'site', 'out'));
+    assert.equal(guard({ kind: 'edit', rawInput: { file_path: join(base, 'Projects', 'site', 'out', 'x.txt') } }, here)?.rule, 'outside-edit');
   });
 });

@@ -4,7 +4,7 @@
 // to the user with its reason, and auto mode runs the rest without asking.
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { Post } from '@drydock/sdk';
@@ -181,6 +181,21 @@ describe('inside its own workspace an agent does not ask; outside it, it does', 
     assert.equal(await attempt('edit-file: notes/todo.md'), 'allow', 'relative to where it works');
     assert.equal(await attempt(`edit-file: ${join(box.dir, 'pier', 'README.md')}`), 'asked');
     assert.equal(await attempt(`edit-file: ${join(folder, '..', 'elsewhere.md')}`), 'asked');
+  });
+
+  it('the folder spelled with other capitals is still its folder, where the disk ignores case', async (t) => {
+    if (!existsSync(join(box.dir, 'DOCK'))) return t.skip('this disk minds case');
+    assert.equal(await attempt(`edit-file: ${join(box.dir, 'DOCK', 'README.md')}`), 'allow');
+  });
+
+  it('a task the PM hands on works in the workspace’s folder, not the library', async () => {
+    await d.client.call('profiles.save', { name: 'Helper', soul: 'Does small jobs.', autonomy: 'ask' });
+    const before = (await dockFeed()).length;
+    await d.client.call('workspaces.send', { id: dock, text: 'delegate: check the README' });
+    const card = await until(async () => (await dockFeed()).slice(before).find((p) => p.card?.kind === 'task') ?? null, 20_000, 'the task card');
+    const rec = (await d.client.call('entities.get', { collection: 'sessions', id: card.follows!.slice('sessions/'.length) }))!.props;
+    assert.equal(realpathSync(String(rec.cwd)), realpathSync(folder));
+    await idle();
   });
 
   it('another MCP server’s tool still asks, whatever its arguments', async () => {

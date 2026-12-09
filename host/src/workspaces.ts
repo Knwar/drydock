@@ -7,6 +7,7 @@
 //
 // A folder comes from disk, is made new, or is cloned from a git link. Git is
 // set up by default; a remote can be added at any time. Drydock never pushes.
+import { onDisk } from './on-disk.js';
 import { isIP } from 'node:net';
 import { execFile, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -573,7 +574,8 @@ export class Workspaces {
     const { id: _ignored, folder: _f, ...fields } = out.value.workspace;
     let folder: string | null = null;
     if (input.folder) {
-      folder = await this.prepare(input.folder);
+      // kept as the disk spells it (Projects and projects are one folder on a Mac)
+      folder = onDisk(await this.prepare(input.folder));
       this.setupGit(folder, input.git);
     }
     const again = folder ? this.stamped(folder) : null;

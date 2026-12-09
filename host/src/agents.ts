@@ -19,6 +19,7 @@ import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { readOnlyCommand, staysInside } from './command-check.js';
 import { guard, keyReadRules } from './command-guard.js';
+import { onDisk } from './on-disk.js';
 import { homedir } from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
@@ -377,8 +378,9 @@ export class Agents {
     if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') {
       const file = [input.file_path, input.path, input.notebook_path].find((x) => typeof x === 'string') as string | undefined;
       if (!file || !inTree) return false;
-      const at = resolve(cwd, file);
-      return at === cwd || at.startsWith(cwd + sep);
+      const at = onDisk(resolve(cwd, file));
+      const here = onDisk(cwd);
+      return at === here || at.startsWith(here + sep);
     }
     return false;
   }
@@ -400,10 +402,11 @@ export class Agents {
     if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') {
       const file = [args.file_path, args.path, args.notebook_path].find((x) => typeof x === 'string') as string | undefined;
       if (!file || !ws.folder) return false;
-      // an agent that works in the folder (not one in a worktree, whose work is held for review there)
-      const folder = resolve(ws.folder);
+      // an agent that works in the folder (not one in a worktree, whose work is held for review there);
+      // compared as the disk spells them, so Projects and projects are one folder on a Mac
+      const folder = onDisk(resolve(ws.folder));
       const within = (p: string) => p === folder || p.startsWith(folder + sep);
-      return within(resolve(cwd)) && within(resolve(cwd, file));
+      return within(onDisk(resolve(cwd))) && within(onDisk(resolve(cwd, file)));
     }
     const m = /^(?:mcp__drydock__|mcp\.drydock\.)(\S+)$/.exec(call.title ?? '');
     const tool = m && (this.d.insideTools?.() ?? []).find((t) => t.name === m[1] || t.name.replace(/\./g, '_') === m[1]);
@@ -890,8 +893,11 @@ export class Agents {
     if (routedModel) option = { ...option, agent: this.harness(routedModel) };
 
     const id = newId();
-    let cwd = input.cwd ?? profile?.folder ?? this.d.store.lib.root;
+    // where it works: the folder asked for, its agent's own, its workspace's (a task handed out there works on the project), else the library
+    const wsFolder = typeof opts.props?.scope === 'string' ? (this.d.workspaceOf?.(opts.props.scope)?.folder ?? null) : null;
+    let cwd = input.cwd ?? profile?.folder ?? (wsFolder && existsSync(wsFolder) ? wsFolder : null) ?? this.d.store.lib.root;
     if (!isAbsolute(cwd) || !existsSync(cwd) || !statSync(cwd).isDirectory()) throw new AgentError(`${cwd} is not a folder (give an absolute path)`);
+    cwd = onDisk(cwd);
     let branch: string | null = null;
     if (input.worktree) {
       const top = attempt(cwd, ['rev-parse', '--show-toplevel']);
