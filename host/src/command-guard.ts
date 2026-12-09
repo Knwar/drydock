@@ -235,6 +235,11 @@ function checkProgram(prog: string, args: string[], c: GuardContext, at: string,
       return ask('git-push', 'it publishes to the remote');
     }
     if (c.worktree) return null;
+    // in the project's own checkout, bringing a branch's work in skips Drydock's review (auto mode never answers this)
+    if (['merge', 'rebase', 'cherry-pick', 'pull', 'am', 'update-ref'].includes(sub ?? '') && !f.some((x) => x === '--abort' || x === '--quit' || x === '--skip'))
+      return ask('git-land', `it brings work into the project's own checkout (git ${sub}) without Drydock's review`);
+    if ((sub === 'branch' && f.some((x) => /^-[a-zA-Z]*f/.test(x) || x === '--force')) || ((sub === 'checkout' || sub === 'switch') && f.some((x) => x === '-B' || x === '-C' || x === '--force-create')))
+      return ask('git-land', 'it moves a branch to other work without Drydock’s review');
     if (sub === 'reset' && f.includes('--hard')) return ask('git-discard', 'it throws away uncommitted work (git reset --hard)');
     if (sub === 'clean' && f.some((x) => /^-[a-zA-Z]*f/.test(x) || x === '--force')) return ask('git-discard', 'it deletes untracked files (git clean)');
     if ((sub === 'checkout' && rest.includes('--') && rest.includes('.')) || (sub === 'restore' && rest.includes('.'))) return ask('git-discard', 'it throws away uncommitted changes');

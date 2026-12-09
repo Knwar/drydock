@@ -120,6 +120,19 @@ describe('the command guard', () => {
   });
 });
 
+describe('landing work around review', () => {
+  it('asks before a branch is brought into the project’s own checkout', () => {
+    for (const cmd of ['git merge --ff-only cards/0mxf', 'git -C /Users/me/projects/app merge feature', 'git rebase main', 'git cherry-pick abc123', 'git pull', 'git update-ref refs/heads/main abc', 'git branch -f main cards/1', 'git checkout -B main cards/1'])
+      assert.equal(checkCommand(cmd, c)?.rule, 'git-land', cmd);
+  });
+  it('lets a card’s own worktree merge and rebase, and anyone abort', () => {
+    assert.equal(level('git merge main', tree), 'ok');
+    assert.equal(level('git rebase main', tree), 'ok');
+    assert.equal(level('git merge --abort'), 'ok');
+    assert.equal(level('git commit -m x'), 'ok');
+  });
+});
+
 describe('deploying by other means than Drydock’s Deploy', () => {
   it('always asks', () => {
     for (const cmd of ['doctl apps create --spec app.yaml', 'aws apprunner update-service --service-arn x', 'aws ec2 run-instances --image-id ami-1', 'gcloud run deploy web --image x', 'kubectl apply -f k8s/', 'helm upgrade web ./chart', 'terraform destroy', 'fly deploy', 'vercel --prod', 'netlify deploy --prod'])
