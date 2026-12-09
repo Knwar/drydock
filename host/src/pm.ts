@@ -306,13 +306,7 @@ export class Pm {
       const approved = posts.filter((p) => p.props.kind === 'line' && p.props.text === 'Approved the Brief').at(-1);
       items.push({ text: `${pmName} proposes the first team for the approved Brief`, waiting: 'agent', agent: pmName, scope: home, ...(approved ? { since: String(approved.props.at) } : {}), source: 'core' });
     }
-    // nothing verifies agents' changes until the workspace has checks: the user sets them up (or saves none, for work that has nothing to run).
-    // Asked only once an agent is changing the project (a card at work, or changes not yet landed): an idle workspace needs nothing from the user.
-    const changing =
-      working.some((r) => r.scope !== home) ||
-      this.d.store.index.query('cards', { workspace: home }, 1000).some((c) => ['in_progress', 'in_review'].includes(String(c.props.lane))) ||
-      this.d.store.index.query('changesets', { workspace: home }, 500).some((c) => !['applied', 'rejected', 'reverted'].includes(String(c.props.status)));
-    if (phase === 'active' && changing && typeof w.props.folder === 'string' && (w.props.git as { checks?: unknown } | undefined)?.checks === undefined) items.push({ text: 'Choose how agents’ changes are tested: the checks Drydock suggests from the project, or none', waiting: 'you', href: `workspaces/${wsId}/checks`, source: 'core' });
+    // how changes are tested is not asked: the first change checked uses the checks the project suggests, and says so (changes.ts)
     for (const c of this.d.store.index.query('changesets', { workspace: home }, 500)) {
       const card = scopes.title(String(c.props.scope));
       if (c.props.status === 'ready') items.push({ text: `Changes on “${card}” are ready for your review`, waiting: 'you', href: `pr/${c.id}`, since: new Date(c.updatedAt).toISOString(), source: 'core' });
@@ -409,8 +403,7 @@ export class Pm {
       if (a.working.length) continue;
       // something waits on the user (a question, a spec or plan to approve, a change to review, a permission): it is recorded where they see it,
       // and their answer moves the work on (it wakes the PM itself). Waking the PM meanwhile only has it say again that it waits.
-      // (choosing the checks is a setting the user may make any time: no work waits on it, so it does not hold the keeper)
-      if (this.asking(w.id) || a.items.some((x) => x.waiting === 'you' && !x.href?.endsWith('/checks'))) continue;
+      if (this.asking(w.id) || a.items.some((x) => x.waiting === 'you')) continue;
       // what is under way is not fully known (a package's status check failed): never read that as stalled
       if (a.unchecked?.length) continue;
       for (const i of a.items.filter((x) => x.stalled)) {

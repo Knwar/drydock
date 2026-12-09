@@ -66,6 +66,9 @@ describe('code held on the card’s branch', () => {
     const info = await d.client.call('changes.get', { id: cs });
     assert.equal(info.changeset.props.status, 'ready');
     assert.equal(info.changeset.props.version, 2);
+    // nobody was asked how changes are tested: the first change used what the project suggests (here nothing), saved, and said so once
+    assert.equal((await feed(`workspaces/${project}`)).filter((p) => p.text === 'The project suggests no checks, so agents\' changes here are not tested before review. Add some in Code › Settings.').length, 1);
+    assert.deepEqual(await d.client.call('workspaces.checks', { id: project }), { setup: null, checks: [], gate: 'block' });
     assert.deepEqual(info.items.map((i) => [i.kind, i.path, i.op, i.additions]), [['code', 'form.txt', 'add', 1]]);
     // Board moves the card as its changes go: ready for the user is in review
     await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.lane === 'in_review' ? true : null), 10_000, 'the card in review');

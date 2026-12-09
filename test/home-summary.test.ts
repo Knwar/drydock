@@ -280,18 +280,14 @@ describe('the Brief and a vertical, decided from the phone', () => {
 });
 
 describe('checks, chosen from the phone', () => {
-  it('an active workspace asks how changes are tested: what Drydock suggests, Use these or No checks', async () => {
+  it('nobody is asked how changes are tested; the phone can still see the suggestion and save it', async () => {
     const depot = (await d.client.call('entities.list', { collection: 'workspaces', limit: 50 })).find((w) => w.props.name === 'Depot')!.id;
     const folder = String((await d.client.call('entities.get', { collection: 'workspaces', id: depot }))!.props.folder);
     writeFileSync(join(folder, 'package.json'), JSON.stringify({ scripts: { test: 'node --test', lint: 'eslint .' } }));
-    // an idle workspace asks nothing: the question comes once agents are changing the project
-    await idle();
-    assert.ok(!(await summary()).lines.find((l) => l.id === depot)!.waiting.some((i) => i.kind === 'checks'), 'not asked while nothing changes');
+    // work under way asks nothing either: the first change checked uses what the project suggests (test/changes.test.ts)
     await startWork(depot);
-    const item = await waitFor(depot, 'checks');
-    assert.equal(item.id, depot);
-    assert.equal(item.gate, 'Choose how changes are tested');
-    assert.match(item.title, /Choose how agents’ changes are tested/);
+    await idle();
+    assert.ok(!(await summary()).lines.find((l) => l.id === depot)!.waiting.some((i) => i.kind === 'checks'), 'not asked');
     const c = await phone.call('home.item', { kind: 'checks', id: depot });
     assert.equal(c.kind, 'checks');
     if (c.kind !== 'checks') return;
@@ -307,7 +303,6 @@ describe('checks, chosen from the phone', () => {
     assert.deepEqual([saved.checks, saved.setup, saved.gate], [c.suggested.checks, c.suggested.setup, 'block'], 'exactly what was suggested');
     const after = await phone.call('home.item', { kind: 'checks', id: depot });
     assert.deepEqual(after.kind === 'checks' && [after.decided, after.actions], [true, []]);
-    await until(async () => ((await summary()).lines.find((l) => l.id === depot)!.waiting.some((i) => i.kind === 'checks') ? null : true), 15_000, 'the checks item gone');
   });
 
   it('No checks is a choice too, and with nothing to suggest it is the only one', async () => {
@@ -320,7 +315,7 @@ describe('checks, chosen from the phone', () => {
     await phone.call('workspaces.approveBrief', { id: empty });
     await idle();
     await startWork(empty);
-    await waitFor(empty, 'checks');
+    await idle();
     const c = await phone.call('home.item', { kind: 'checks', id: empty });
     assert.deepEqual(c.kind === 'checks' && c.actions.map((a) => a.label), ['No checks']);
     await assert.rejects(phone.call('workspaces.decideChecks', { id: empty, use: true }), /suggests no checks/);

@@ -103,6 +103,8 @@ export interface ChangesDeps {
   scopes: () => Scopes;
   home: () => Home;
   log: (msg: string, data?: object) => void;
+  /** the checks a workspace's project suggests (package.json scripts, Makefile, Flutter…) */
+  suggestChecks?: (workspace: string) => ChecksSettings;
 }
 
 export class Changes {
@@ -414,8 +416,24 @@ export class Changes {
     return (this.workspaceOf(scope)?.props.git as GitSettings | undefined)?.approver === 'you' ? 'you' : 'reviewer';
   }
 
-  /** The workspace's checks, when it has any. */
+  /**
+   * The workspace's checks, when it has any. The first time a change is checked in a workspace that never chose, the checks
+   * the project suggests are saved and used (the user said they are safe to run on their own, 9 Dec 2026), and its chat says so once.
+   */
   private checksOf(scope: string): ChecksSettings | null {
+    const ws = this.workspaceOf(scope);
+    if (ws && (ws.props.git as GitSettings | undefined)?.checks === undefined && this.d.suggestChecks) {
+      try {
+        const s = this.d.suggestChecks(ws.id);
+        const checks = { setup: s.setup, checks: s.checks, gate: 'block' as const };
+        const cur = this.d.store.index.get('workspaces', ws.id)!;
+        this.d.store.write('workspaces', ws.id, { ...cur.props, git: { ...((cur.props.git as object) ?? {}), checks } }, cur.body ?? null, { kind: 'daemon' });
+        const said = s.checks.length ? `Drydock tests agents' changes here with ${s.checks.map((c) => `${c.name.toLowerCase()} (\`${c.command}\`)`).join(', ')}, as the project suggests. Change them in Code › Settings.` : 'The project suggests no checks, so agents\' changes here are not tested before review. Add some in Code › Settings.';
+        this.d.home().post(`workspaces/${ws.id}`, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: said });
+      } catch (e) {
+        this.d.log('could not use the suggested checks', { workspace: ws.id, error: String(e) });
+      }
+    }
     const c = (this.workspaceOf(scope)?.props.git as GitSettings | undefined)?.checks;
     return c?.checks?.length ? { setup: c.setup ?? null, checks: c.checks, gate: c.gate ?? 'block' } : null;
   }
