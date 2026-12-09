@@ -605,3 +605,41 @@ describe('Release: keyword coverage and launch posts (round 4)', () => {
     assert.ok(launch.every((x: any) => x.optional));
   });
 });
+
+describe('Release: automated capture (round 4)', () => {
+  it('asks the team for the screens with a brief; the files come back by name and attach to their frames', async () => {
+    let s = await tool('state');
+    assert.equal(s.capture.status, 'none');
+    assert.ok(s.capture.targets.some((t: any) => t.device === 'iphone-6.9'));
+    const x = await tool('capture', { targets: ['apple-iphone-69'], note: 'release-capture' });
+    assert.equal(x.status, 'asked');
+    const brief = (await feed()).find((p: any) => String(p.text ?? '').startsWith('Release asks for the app'));
+    assert.ok(brief, 'posted in the workspace’s chat');
+    s = await until(async () => {
+      const v = await tool('state');
+      return v.capture.status === 'arrived' ? v : null;
+    }, 30_000, 'the screens arrived');
+    // what the capture brought replaces those frames' screens; a frame it didn't capture keeps its own
+    const byId = Object.fromEntries(s.release.frames.map((f: any) => [f.id, f.file]));
+    assert.equal(byId['01-hook'], 'screens/iphone-6.9_01-hook.png');
+    assert.equal(byId['02-how'], 'screens/iphone-6.9_02-how.png');
+    assert.equal(byId['03-trust'], 'screens/trip.png');
+    assert.equal(s.capture.have, 3);
+    assert.ok(s.screens.some((f: any) => f.path === 'screens/iphone-6.9_02-how.png'));
+    // half the size of the 6.9" iPhone: it says it will be scaled up
+    assert.match(s.screenInfo['screens/iphone-6.9_02-how.png'].warnings.join(' '), /smaller than iPhone 6\.9/);
+    await idle();
+  });
+  it('the agent can say why it could not, and the page shows it', async () => {
+    await tool('capture', { note: 'release-capture-fails' });
+    const s = await until(async () => {
+      const v = await tool('state');
+      return v.capture.status === 'failed' ? v : null;
+    }, 30_000, 'the capture failed');
+    assert.match(s.capture.note, /no iOS simulator/);
+    await idle();
+  });
+  it('asks only with a storyline, and for the release’s own store sizes', async () => {
+    await assert.rejects(tool('capture', { targets: ['web-og'] }), /none of those sizes/);
+  });
+});

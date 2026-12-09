@@ -90,6 +90,34 @@ async function load() {
   if (working) timer = setTimeout(load, 4000);
 }
 
+/** Asking an agent to capture the storyline's screens, and how that is going. */
+function captureCard() {
+  const c = s.capture;
+  if (!c || !c.targets.length) return null;
+  const frames = s.release.frames;
+  if (!frames.length) return el('div', { class: 'card', style: 'margin-bottom:12px' }, el('div', { class: 'body small muted' }, 'Once the storyline is written (Screenshots), an agent can capture a screen for each of its frames.'));
+  const at = c.askedAt ? new Date(c.askedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  const line =
+    c.status === 'asked' && c.stale ? el('div', { class: 'note a' }, 'No screens yet. Ask again, or add them yourself.')
+    : c.status === 'asked' ? el('div', { class: 'note' }, `Asked the team at ${at}. Screens arrive here as the capture test writes them (${c.have} of ${c.of} frames have one).`)
+    : c.status === 'arrived' ? el('div', { class: 'note' }, `${c.have} of ${c.of} frames have a screen.`)
+    : c.status === 'failed' ? el('div', { class: 'note r' }, `The agent couldn’t capture them: ${c.note}`)
+    : null;
+  const boxes = c.targets.map((t) => el('input', { type: 'checkbox', checked: true, value: t.id, 'aria-label': t.label }));
+  const note = el('textarea', { rows: 2, placeholder: 'A note for the agent (optional): which simulator, a test account to use…', 'aria-label': 'Note for the agent', style: 'width:100%' });
+  return el('div', { class: 'card', style: 'margin-bottom:12px' },
+    el('div', { class: 'head' }, el('h3', {}, 'Ask an agent to capture them'), el('span', { class: 'small muted' }, `One screen per frame of the storyline (${frames.length}), from the project’s integration test, with made-up data and a clean status bar.`)),
+    el('div', { class: 'body', style: 'display:flex;flex-direction:column;gap:8px' },
+      line,
+      el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap' }, c.targets.map((t, i) => el('label', { class: 'checkline' }, boxes[i], t.label, el('span', { class: 'muted small' }, `${t.device}_…png`)))),
+      note,
+      el('div', { class: 'row' }, el('button', { class: 'btn primary', disabled: busy, onclick: () => {
+        const targets = boxes.filter((b) => b.checked).map((b) => b.value);
+        if (!targets.length) return;
+        act(() => tool('capture', { workspace: ws, targets, ...(note.value.trim() ? { note: note.value.trim() } : {}) }), 'Asked the team’s lead: the brief is in the workspace’s chat.');
+      } }, c.status === 'none' ? 'Ask an agent to capture them' : 'Ask again'))));
+}
+
 async function act(fn, ok) {
   busy = true;
   render();
@@ -364,6 +392,7 @@ const views = {
       el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'The app’s screens'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy, onclick: () => input.click() }, 'Add screens'), input),
       el('p', { class: 'lead' }, 'Real screens of the app with demo data: PNGs from a simulator, an emulator or a browser, as tall as the store’s phone shots. An agent can capture them with an integration test and add them with release.screens.'),
       s.release.platforms.includes('android') && s.screens.length < 4 ? el('div', { class: 'note a', style: 'margin-bottom:12px' }, 'Google Play shows apps in its recommendations only with 4 or more screenshots.') : null,
+      captureCard(),
       s.screens.length ? el('div', { class: 'shots' }, s.screens.map((f) => el('figure', {}, thumb(ws, f), el('figcaption', {}, el('span', { style: 'flex:1' }, f.path.replace(/^screens\//, '')), el('button', { class: 'btn small', 'aria-label': `Remove ${f.path}`, onclick: () => act(() => call('packageFiles.remove', { workspace: ws, path: f.path })) }, 'Remove')), problems(null, false, s.screenInfo?.[f.path]?.warnings)))) : el('div', { class: 'card' }, el('div', { class: 'body muted' }, 'No screens yet.')));
   },
 

@@ -27,6 +27,8 @@ capabilities:
     write: [releases, release_copy, release_settings, release_inventory, release_forms]
   # writing the words and the storyline: questions to a model with no tools
   ask: true
+  # asking an agent in the workspace to capture the app's screens: a post in its thread that wakes the lead
+  post: true
   # Chrome renders the images, cp adds screens, zip makes the kit: each checked by the command guard
   processes: true
   # screens, rendered images and the kit, in <workspace folder>/.drydock/files/release/
@@ -71,7 +73,11 @@ tools:
   - name: release.screens
     ask: false
     schema: schema/tools/screens.json
-    description: "Add the app's real screens from PNG or JPEG files in the workspace's folder, for example ones its integration test wrote on a simulator with demo data. Paths relative to the workspace's folder."
+    description: "Add the app's real screens from PNG or JPEG files in the workspace's folder, for example ones its integration test wrote on a simulator with demo data. Paths relative to the workspace's folder. Files named <device>_<frame id>.png (iphone-6.9_01-hook.png) or <frame id>.png attach to their frames."
+  - name: release.capture
+    ask: false
+    schema: schema/tools/capture.json
+    description: "Ask an agent in the workspace to capture the storyline's screens with the project's integration test: a brief (one scene per frame, file names, a clean status bar, made-up demo data) goes in the workspace's thread and wakes its lead. The files then come back through release.screens and attach to their frames by name. As the agent asked, pass failed (why, in a sentence the user can act on) when you cannot capture them."
   - name: release.render
     ask: false
     schema: schema/tools/render.json

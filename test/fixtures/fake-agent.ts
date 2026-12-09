@@ -246,6 +246,29 @@ agent({ name: 'fake' })
       }
       return { stopReason: 'end_turn' };
     }
+    // Release's capture brief with the cue release-capture in its note: write two screens, hand them back;
+    // release-capture-fails: say why it can't
+    if (prompt.includes('Release asks for the app') && prompt.includes('release-capture')) {
+      if (prompt.includes('release-capture-fails')) {
+        const r = await drydock('tools.call', { tool: 'release.capture', args: { failed: 'There is no iOS simulator on this machine: install Xcode, then ask again.' } });
+        await say(`\nCapture: ${r.error ?? 'reported'}`);
+        return { stopReason: 'end_turn' };
+      } else {
+        const { encodePng } = await import('../../packages/release/src/ported/png.js');
+        execFileSync('mkdir', ['-p', join(cwd, 'screenshots', 'release')]);
+        const paths: string[] = [];
+        for (const [i, id] of ['01-hook', '02-how'].entries()) {
+          const w = 660, h = 1434;
+          const px = new Uint8Array(w * h * 3);
+          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px.set([(x * 255) / w, (y * 255) / h, i * 120], (y * w + x) * 3);
+          writeFileSync(join(cwd, 'screenshots', 'release', `iphone-6.9_${id}.png`), encodePng(px, w, h, 3));
+          paths.push(`screenshots/release/iphone-6.9_${id}.png`);
+        }
+        const r = await drydock('tools.call', { tool: 'release.screens', args: { paths } });
+        await say(`\nCaptured: ${r.error ?? JSON.stringify(r.result?.attached)}`);
+      }
+      return { stopReason: 'end_turn' };
+    }
     // woken to act on reports: roll the first one up
     // (a wake in a workspace carries its thread first: the wake itself is what follows it)
     const wake = prompt.slice(Math.max(0, prompt.lastIndexOf('\nYou are the ') + 1));

@@ -107,7 +107,7 @@ export function checkStory(frames: Frame[]): string[] {
 
 /** Device class of a capture folder ("iphone-6.9" → phone, "ipad-13" → tablet). */
 export function folderDevice(folder: string): StoryDevice {
-  return /^(ipad|tablet)/i.test(folder) ? "tablet" : "phone";
+  return /(ipad|tablet)/i.test(folder) ? "tablet" : "phone";
 }
 
 /** A captured file's name ("iphone-6.9_01-hook.png", as the worker stages it) → its device and frame id. */

@@ -15,6 +15,8 @@ import { writeStoryline } from './storyline.js';
 import { blankWarning, chromePath, iconProblems, imageJobs, PLAIN_WARN, plainOf, RenderError, screenshotJobs, type Job } from './render.js';
 import { buildKit, kitFields } from './kit.js';
 import { buildFastlane } from './export.js';
+import { attachShots, captureBrief, captureTargets, captureView, fitWarnings } from './capture.js';
+import { parseShotName } from './ported/story.js';
 import { crossChecks, FORMS, formsFacts, formsFiles, formsOf, INVENTORY, inventoryApprove, inventoryOf, inventorySet, inventoryTool, inventoryView, isApproved, ratingSet, ratingTool, scan, writeRating, type Inventory } from './formstep.js';
 import { inventoryText, policyFacts } from './inventory.js';
 import { existsSync } from 'node:fs';
@@ -109,6 +111,14 @@ async function screenInfo(ctx: any, ws: string, f: { path: string; size: number;
   return { width, height, plain: plain ?? null, warnings: plain != null && plain >= PLAIN_WARN ? [blankWarning(plain)] : [] };
 }
 
+/** The capture sizes a screen's name says it is for ("iphone-6.9_01-hook.png": the release's phone sizes on that store). */
+function fitFor(r: ReleaseProps, path: string, width: number, height: number): string[] {
+  const shot = parseShotName(path.split('/').pop()!.replace(/\.jpe?g$/i, '.png'));
+  if (!shot) return [];
+  const store = /^(iphone|ipad)/.test(path.split('/').pop()!) ? 'apple' : /^android/.test(path.split('/').pop()!) ? 'play' : null;
+  return fitWarnings(width, height, captureTargets(r).filter((t) => (!store || t.store === store) && (/ipad|tablet/.test(t.id) ? 'tablet' : 'phone') === shot.device));
+}
+
 async function iconOf(ctx: any, ws: string): Promise<Buffer | null> {
   try {
     return Buffer.from(await ctx.host.own.read(ws, 'images/icon.png'));
@@ -145,7 +155,10 @@ async function state(ctx: any, ws: string) {
   const icon = await iconOf(ctx, ws);
   if (icon) checks['images/icon.png'] = iconProblems(icon);
   const info: Record<string, Awaited<ReturnType<typeof screenInfo>>> = {};
-  for (const f of screens) info[f.path] = await screenInfo(ctx, ws, f);
+  for (const f of screens) {
+    const i = await screenInfo(ctx, ws, f);
+    info[f.path] = { ...i, warnings: [...i.warnings, ...fitFor(r, f.path, i.width, i.height)] };
+  }
   const frames = parseFrames(r.frames);
   const story = { problems: frames.length ? checkStory(frames as unknown as Frame[]) : [], warnings: storyWarnings(r, frames) };
   const shown = wordKinds(r);
@@ -169,6 +182,7 @@ async function state(ctx: any, ws: string) {
     steps: list,
     next: nextStep(list, facts),
     missing: missingDetails(r, reviewer),
+    capture: captureView(r, frames),
     // the contact is the user's own: shown to them, not to agents or models
     reviewer: { ...reviewer, gated: gatedOf(r), ...(byUser(ctx) ? { contactDetails: await contactOf(ctx) } : {}) },
     words: shown.map((k) => {
@@ -546,7 +560,47 @@ export default {
           problems.push(`${p}: not a PNG or JPEG (${(e as Error).message})`);
         }
       }
-      return { added, problems, warnings };
+      // files named by frame ("iphone-6.9_01-hook.png", "01-hook.png") attach themselves to their frames
+      let attached: Record<string, string> = {};
+      const cur = await release(ctx, ws);
+      if (cur && args?.attach !== false && added.length) {
+        const r = cur.props as ReleaseProps;
+        const asked = r.captureStatus === 'asked' || r.captureStatus === 'failed';
+        // what a capture that was asked for brings replaces the frames' screens; otherwise only empty frames take one
+        const a = attachShots(parseFrames(r.frames), added, typeof args?.replace === 'boolean' ? args.replace : asked);
+        attached = a.attached;
+        for (const p of added) {
+          const i = imageInfo(Buffer.from(await ctx.host.own.read(ws, p)));
+          const fit = fitFor(r, p, i.width, i.height);
+          if (fit.length) warnings[p] = [...(warnings[p] ?? []), ...fit];
+        }
+        if (Object.keys(attached).length || asked) await patch(ctx, ws, { ...(Object.keys(attached).length ? { frames: JSON.stringify(a.frames) } : {}), ...(asked ? { captureStatus: 'arrived' as const } : {}) });
+      }
+      return { added, attached, problems, warnings };
+    },
+
+    /**
+     * Ask an agent in the workspace to capture the storyline's screens (the brief goes in the workspace's
+     * thread and wakes its lead); or, as that agent, say it could not (`failed`).
+     */
+    async capture(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      const cur = await releaseOrFail(ctx, ws);
+      const r = cur.props as ReleaseProps;
+      if (typeof args?.failed === 'string' && args.failed.trim()) {
+        if (r.captureStatus !== 'asked') fail('no capture was asked for');
+        await patch(ctx, ws, { captureStatus: 'failed', captureNote: args.failed.trim().slice(0, 1000) });
+        return { status: 'failed' };
+      }
+      const frames = parseFrames(r.frames);
+      if (!frames.length) fail('there is no storyline yet: write it first (Release › Screenshots), then ask for its screens');
+      const targets = captureTargets(r, Array.isArray(args?.targets) ? args.targets.map(String) : undefined);
+      if (!targets.length) fail(`none of those sizes is an App Store or Google Play screenshot size of this release: ${captureTargets(r).map((t) => t.id).join(', ') || 'it has none'}`);
+      const note = typeof args?.note === 'string' ? args.note.slice(0, 1000) : '';
+      const brief = captureBrief(r, frames, targets, note);
+      const posted = await ctx.host.post({ scope: `workspaces/${ws}`, summary: `Release asks for the app's screens: ${frames.length} frame${frames.length === 1 ? '' : 's'} on ${targets.map((t) => t.label).join(', ')}`, text: `Release asks for the app's screens: ${frames.length} frames on ${targets.map((t) => t.label).join(', ')}. The brief is with the team's lead.`, wake: brief.slice(0, 4000) });
+      await patch(ctx, ws, { captureStatus: 'asked', captureAskedAt: now(), captureNote: note || undefined });
+      return { status: 'asked', post: posted?.post ?? null, targets: targets.map((t) => t.id) };
     },
 
     /** Render the screenshots (the storyline at each size picked), the other images, or both. Takes a few minutes. */
