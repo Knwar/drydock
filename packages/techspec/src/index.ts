@@ -18,7 +18,11 @@ const IN_PROGRESS = ['draft', 'checking', 'checked', 'reader_failed', 'in_review
 const STATUS: Record<string, string> = { draft: 'being written', checking: 'with a fresh reader', checked: 'back with its author after a fresh reading', reader_failed: 'waiting for the user: its fresh reader could not run', in_review: 'with the reviewer', changes: 'sent back for changes', awaiting_user: 'waiting for the user', approved: 'approved', dropped: 'dropped' };
 /** Review rounds before a spec goes to the user with its open findings, unless the workspace sets another number. */
 const ROUNDS = 3;
-/** Fresh readings in a row before a spec goes on as it is: a reader always guesses something, and more readings stop helping. */
+/**
+ * Fresh readings: one a round (the author compares it once, and what it submits next goes on), and at most this many
+ * in a spec's life. A reader always guesses something, and more readings stop helping: before this cap, one spec was
+ * read 18 times, each reading a PM run and an author run besides.
+ */
 const READINGS = 3;
 /** A check that has not come back in this long is given up: the ask is capped at 4 minutes. */
 const CHECK_STALE_MS = 6 * 60_000;
@@ -281,15 +285,19 @@ async function check(ctx: any, id: string, avoid: string | undefined, who: strin
   const inRow = Number(cur.props.roundReadings ?? 0) + 1;
   const nth = ordinal(readings);
   const saved = await ctx.host.save({ collection: 'specs', id, props: { ...cur.props, status: 'checked', comprehension, readings, roundReadings: inRow, checkingSince: undefined }, ifHash: cur.hash });
-  // enough readings in a row: it goes on as it is, with what the reader still guessed (shown on the spec), rather than round again
-  if (guesses && inRow >= READINGS) {
-    await post(ctx, cur.props.workspace, `A fresh reader read the tech spec "${cur.props.title}" (its ${nth} reading) and still had to guess ${guesses} point${guesses === 1 ? '' : 's'}. After ${READINGS} readings in a row it goes on as it is, with those guesses listed on it: approve it, or send it back saying which to settle.`);
+  // nothing guessed: it says enough on its own, and goes on without a round back to its author
+  if (!guesses) {
     await forward(ctx, saved, {}, who);
     return;
   }
-  const left = READINGS - inRow;
+  // its last reading: it goes on as it is, with what the reader still guessed (shown on the spec), rather than round again
+  if (readings >= READINGS) {
+    await post(ctx, cur.props.workspace, `A fresh reader read the tech spec "${cur.props.title}" (its ${nth} reading) and still had to guess ${guesses} point${guesses === 1 ? '' : 's'}. It goes on as it is, with those guesses listed on it: approve it, or send it back saying which to settle.`);
+    await forward(ctx, saved, {}, who);
+    return;
+  }
   await post(ctx, cur.props.workspace, `A fresh reader read the tech spec "${cur.props.title}" (its ${nth} reading)${guesses ? `, and had to guess ${guesses} point${guesses === 1 ? '' : 's'}` : ''}: back to its author to compare`, {
-    wake: `The ${nth} fresh reading of the tech spec "${cur.props.title}" (specs/${id}) is back, of the text as it is now${guesses ? `; the reader had to guess ${guesses} point${guesses === 1 ? '' : 's'}` : ''}. This is a new reading: nothing has been done with it yet, and the spec waits until its author acts. Hand it back to its author${cur.props.by ? ` (${cur.props.by})` : ''} with delegate (scope specs/${id}) to compare the reading with what it meant: fix only guesses that would make a builder build the wrong thing, and submit again; or, when the rest would not change the build, submit with checked: true. ${left === 1 ? 'One more reading at most: after it, the spec goes on to the user as it is.' : `At most ${left} more readings: then it goes on to the user as it is.`} If you wrote it yourself, do that now.`,
+    wake: `The ${nth} fresh reading of the tech spec "${cur.props.title}" (specs/${id}) is back, of the text as it is now${guesses ? `; the reader had to guess ${guesses} point${guesses === 1 ? '' : 's'}` : ''}. This is a new reading: nothing has been done with it yet, and the spec waits until its author acts. Hand it back to its author${cur.props.by ? ` (${cur.props.by})` : ''} with delegate (scope specs/${id}) to compare the reading with what it meant: fix only guesses that would make a builder build the wrong thing, and submit again; or, when the rest would not change the build, submit with checked: true. It is not read again this round: what the author submits next goes on. If you wrote it yourself, do that now.`,
   });
 }
 
@@ -466,6 +474,9 @@ export default {
       // read by a fresh reader for this very text: the author has compared, and it goes on
       const reading = spec.props.comprehension;
       const read = reading && !reading.failed && reading.hash === hashOf(String(spec.props.text));
+      // read once this round already (the author compared it and revised), or read enough in its life: it goes on unread again
+      const enough = Number(spec.props.roundReadings ?? 0) >= 1 || Number(spec.props.readings ?? 0) >= READINGS;
+      if (enough && !read) return forward(ctx, { ...spec, props: { ...spec.props, ...props } }, {}, who);
       if (read) {
         if (spec.props.status === 'checked' && args?.checked !== true) fail(`a fresh reader read it as: ${cut(reading.paraphrase, 600)}${reading.guesses.length ? ` It had to guess: ${reading.guesses.join('; ')}` : ''} Compare that with what you meant: revise it, or submit with checked: true.`);
         return forward(ctx, { ...spec, props: { ...spec.props, ...props } }, {}, who);

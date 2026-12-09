@@ -286,24 +286,24 @@ describe('changed after it was approved', () => {
     await idle();
   });
 
-  it('after three fresh readings in a row it goes on as it is, with what the reader still guessed', async () => {
+  it('one fresh reading a round: once its author has compared it, what it submits next goes on unread', async () => {
     // (earlier tests left the stand-in reader's markers in it)
     let text = String((await specRec()).props.text).replace(/ ?READER-(FAILS|REFUSED)/g, '');
-    for (let n = 1; n <= 3; n++) {
-      text = text.replace('## Design\n', `## Design\nStop cancels the running tools (${n}).\n`);
-      await tool('write', { spec, text });
-      await tool('submit', { spec, summary: 'A booking site on Postgres; Stop cancels tools.' });
-      if (n < 3) {
-        await until(async () => ((await specRec()).props.status === 'checked' ? true : null), 30_000, `reading ${n}`);
-        assert.equal((await specRec()).props.roundReadings, n);
-      }
-      await idle();
-    }
-    // the third reading still guessed: on to the reviewer, not back to its author
-    await until(async () => ((await specRec()).props.status === 'in_review' ? true : null), 30_000, 'gone on after the third');
+    const before = Number((await specRec()).props.readings ?? 0);
+    text = text.replace('## Design\n', `## Design\nStop cancels the running tools (1).\n`);
+    await tool('write', { spec, text });
+    await tool('submit', { spec, summary: 'A booking site on Postgres; Stop cancels tools.' });
+    await until(async () => ((await specRec()).props.status === 'checked' ? true : null), 30_000, 'the reading');
+    assert.equal((await specRec()).props.roundReadings, 1);
+    await idle();
+    // the author revises after comparing, and submits: on to the reviewer, not read again
+    text = text.replace('## Design\n', `## Design\nStop cancels the running tools (2).\n`);
+    await tool('write', { spec, text });
+    const out = await tool('submit', { spec, summary: 'A booking site on Postgres; Stop cancels tools.' });
+    assert.equal(out.status, 'in_review', 'gone on unread');
+    assert.equal((await specRec()).props.readings, before + 1, 'read once this round');
     assert.equal((await specRec()).props.roundReadings, 0, 'counted afresh from here');
     assert.deepEqual((await tool('read', { spec })).reading.guesses, ['how a booking is stored'], 'what it guessed stays on the spec');
-    assert.ok((await feed()).some((p) => /still had to guess 1 point\. After 3 readings in a row it goes on as it is, with those guesses listed on it/.test(p.text ?? '')));
     await idle();
     await tool('approve', { spec });
     assert.deepEqual([(await specRec()).props.status, !!(await specRec()).props.planned], ['approved', true], 'approved again; its plan stays');
