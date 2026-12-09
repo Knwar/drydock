@@ -643,12 +643,7 @@ function useLines() {
       queued: (queued.data ?? []).filter((c) => c.props.workspace === w.id).map((c) => String(c.props.title)),
     };
   });
-  // what a project's agents want to remember is that project's to decide
-  const learn = proposals.data ?? [];
-  for (const l of lines) {
-    const n = learn.filter((pr) => projectOf(pr) === l.ws).length;
-    if (n) l.items = [...l.items, { text: `Agents want to remember ${n} thing${n === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: `${LEARNINGS}/${l.ws}`, source: 'core' }];
-  }
+  // what agents learned is not a decision for the user: it waits, unshown, in Settings › Agents (until it is scored, docs/agents.md)
 
   // what waits on the user outside any project: a run asking that no project lists, the main agent's questions, reviews of changes in no project, memories
   const inProjects = new Set(Object.values(per.data ?? {}).flatMap((p) => p.activity?.working.map((r) => r.session) ?? []));
@@ -662,8 +657,6 @@ function useLines() {
   }
   for (const s of all.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(s.props.label).split(' · ')[0]} asks your permission for “${String(s.props.title)}”`, waiting: 'you', href: `agents/${s.id}`, since: new Date(s.updatedAt).toISOString(), source: 'core' });
   const projectIds = new Set(list.map((w) => w.id));
-  const outside = learn.filter((pr) => !projectIds.has(projectOf(pr))).length;
-  if (outside) mine.push({ text: `Agents want to remember ${outside} thing${outside === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
   const mainId = profiles.data?.find((p) => p.props.main)?.id;
   const home: LineIn = {
     id: 'home',
@@ -688,7 +681,7 @@ function useLines() {
     workspaces: list,
     pms: Object.fromEntries(list.map((w) => [w.id, per.data?.[w.id]?.state?.pm ?? null])),
     posts: feed.data ?? [],
-    learnings: learn,
+    learnings: proposals.data ?? [],
     done,
     now,
   };

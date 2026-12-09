@@ -15,6 +15,9 @@ import { MAIN, type Profiles } from './profiles.js';
 import type { Scopes } from './scopes.js';
 import type { Store } from './store.js';
 
+/** Post each memory proposal as a learning card in the chat (off: they wait in Settings › Agents). */
+const SHOW_PROPOSALS = false;
+
 export class HomeError extends Error {
   constructor(
     message: string,
@@ -118,8 +121,12 @@ export class Home {
     return id && this.d.store.index.get('workspaces', id) ? `workspaces/${id}` : null;
   }
 
-  /** An agent proposed a memory: a learning card in its project's chat (Home when it is in none), which follows the proposal. */
+  /**
+   * An agent proposed a memory. No longer posted as a card in the chat (changed 9 Dec 2026): 182 such cards in three days
+   * asked the user to decide each one. It waits in Settings › Agents instead, until scoring decides it (docs/agents.md).
+   */
   proposed(proposalId: string): void {
+    if (!SHOW_PROPOSALS) return;
     const pr = this.d.store.index.get('agent_proposals', proposalId);
     if (!pr || pr.props.status !== 'proposed') return;
     const p = this.d.store.index.get('agent_profiles', String(pr.props.profile));

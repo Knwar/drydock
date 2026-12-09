@@ -315,11 +315,7 @@ export async function homeSummary(s: S, now = Date.now()): Promise<HomeSummary> 
       queued: queued.filter((c) => c.props.workspace === w.id).map((c) => String(c.props.title)),
     };
   });
-  // what a project's agents want to remember is that project's to decide
-  for (const l of inputs) {
-    const n = learn.filter((pr) => projectOf(pr) === l.ws).length;
-    if (n) l.items = [...l.items, { text: `Agents want to remember ${n} thing${n === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: `${LEARNINGS}/${l.ws}`, source: 'core' }];
-  }
+  // what agents learned is not a decision for the user: it waits, unshown, in Settings › Agents (until it is scored, docs/agents.md)
 
   // what waits on the user outside any project: the main agent's questions, reviews of changes in no project, a run asking that no project lists, memories
   const inProjects = new Set([...per.values()].flatMap((p) => p.activity?.working.map((r) => r.session) ?? []));
@@ -333,8 +329,6 @@ export async function homeSummary(s: S, now = Date.now()): Promise<HomeSummary> 
   }
   for (const x of sessions.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(x.props.label).split(' · ')[0]} asks your permission${permissionOf(s, x.id)}`, waiting: 'you', href: `agents/${x.id}`, since: new Date(x.updatedAt).toISOString(), source: 'core' });
   const projectIds = new Set(list.map((w) => w.id));
-  const outside = learn.filter((pr) => !projectIds.has(projectOf(pr))).length;
-  if (outside) mine.push({ text: `Agents want to remember ${outside} thing${outside === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
   const homeIn: LineIn = { id: 'home', name: main, pm: main, ws: '', items: mine, working: sessions.filter((x) => x.props.scope === 'home' && LIVE.includes(String(x.props.status))).map(runOf), recent: [], posts: ownPosts(feed, ix).slice(-4), starter: null, queued: [] };
 
   const projects = new Set(list.map((w) => w.id));
