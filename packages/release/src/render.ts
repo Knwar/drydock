@@ -63,7 +63,7 @@ export interface RenderHost {
     remove(ws: string, path: string): Promise<boolean>;
     path(ws: string): Promise<{ path: string; relative: string }>;
   };
-  processes: { run(input: { workspace?: string; command: string[]; cwd?: string }): Promise<{ code: number | null; lines: { text: string }[] }> };
+  processes: { run(input: { workspace?: string; command: string[]; cwd?: string; stdin?: string }): Promise<{ code: number | null; lines: { text: string }[] }> };
 }
 
 /** Above this share of one colour a screen looks blank (a starting point: measure real screens before trusting it). */

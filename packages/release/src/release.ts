@@ -1,11 +1,14 @@
 // What Release knows about one workspace's release: its record, the words each store needs, the images it makes,
 // and the six steps with what is ready (docs/release-plan.md §3). Pure but for reading records and files.
-import { COPY_KINDS, kindDef, type CopyKind } from './ported/limits.js';
+import { COPY_KINDS, kindDef, type CopyKind, type ReviewerFacts } from './ported/limits.js';
 import { SHOT_TARGETS } from './ported/sizes.js';
 import { STORY_DESIGN_IDS, DEFAULT_DESIGN } from './ported/story-designs.js';
 
 export const RELEASES = 'releases';
 export const COPY = 'release_copy';
+/** Release's own settings, in the library: Apple's review contact, once for every project. */
+export const SETTINGS = 'release_settings';
+export const REVIEWER = 'reviewer';
 
 export type Platform = 'ios' | 'android' | 'web';
 const isStore = (p: Platform[]) => p.includes('ios') || p.includes('android');
@@ -14,7 +17,7 @@ const isStore = (p: Platform[]) => p.includes('ios') || p.includes('android');
 const WORDS: { platform: Platform | 'all'; kinds: CopyKind[] }[] = [
   { platform: 'all', kinds: ['tagline', 'short-description', 'description'] },
   { platform: 'ios', kinds: ['asc-name', 'asc-subtitle', 'asc-keywords', 'keyword-ideas', 'asc-promo', 'asc-description', 'asc-whats-new', 'asc-review-notes'] },
-  { platform: 'android', kinds: ['play-title', 'play-short', 'play-full', 'play-notes'] },
+  { platform: 'android', kinds: ['play-title', 'play-short', 'play-full', 'play-notes', 'play-app-access'] },
 ];
 /** Drafted when asked, never needed to be ready: optional fields and pages. */
 const OPTIONAL: CopyKind[] = ['asc-promo', 'asc-review-notes', 'keyword-ideas'];
@@ -25,18 +28,44 @@ export function wordKinds(r: ReleaseProps): CopyKind[] {
   const out: CopyKind[] = [];
   for (const w of WORDS) if (w.platform === 'all' || r.platforms.includes(w.platform)) out.push(...w.kinds);
   if (isStore(r.platforms)) out.push(...PAGES);
-  return out.filter((k) => !(k === 'asc-whats-new' && isFirst(r)));
+  // Play's sign-in instructions only when something is restricted: otherwise the kit says all of it is open
+  return out.filter((k) => !(k === 'asc-whats-new' && isFirst(r)) && !(k === 'play-app-access' && !needsAppAccess(r)));
 }
-export const requiredKinds = (r: ReleaseProps) => wordKinds(r).filter((k) => !OPTIONAL.includes(k) && !PAGES.includes(k));
+
+/** The JSON list of what is behind sign-in, payment or hardware. */
+export function gatedOf(r: ReleaseProps): { feature: string; how: string }[] {
+  try {
+    const v = JSON.parse(r.gated ?? '[]');
+    return Array.isArray(v) ? v.filter((g) => g && typeof g.feature === 'string' && typeof g.how === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+const restricted = (r: ReleaseProps) => (!!r.signIn && r.signIn !== 'none') || gatedOf(r).length > 0;
+/** Apple's reviewer needs notes when it can't reach everything unaided (App Review Guidelines 2.1). */
+export const needsReviewNotes = (r: ReleaseProps) => r.platforms.includes('ios') && (restricted(r) || (!!r.hasPurchases && r.hasPurchases !== 'none'));
+/** Play's "App access" needs instructions when anything is restricted. */
+export const needsAppAccess = (r: ReleaseProps) => r.platforms.includes('android') && restricted(r);
+const neededNow = (r: ReleaseProps, k: CopyKind) => (k === 'asc-review-notes' && needsReviewNotes(r)) || (k === 'play-app-access' && needsAppAccess(r));
+const optionalFor = (r: ReleaseProps, k: CopyKind) => (OPTIONAL.includes(k) || PAGES.includes(k)) && !neededNow(r, k);
+export const requiredKinds = (r: ReleaseProps) => wordKinds(r).filter((k) => !optionalFor(r, k));
+/** Why a field that is usually optional is needed now. */
+export function neededBecause(r: ReleaseProps, k: CopyKind): string | null {
+  if (!neededNow(r, k)) return null;
+  if (r.signIn && r.signIn !== 'none') return 'Needed: the app has sign-in';
+  if (k === 'asc-review-notes' && r.hasPurchases && r.hasPurchases !== 'none' && !gatedOf(r).length) return 'Needed: the app has paid features';
+  return 'Needed: the app has features a reviewer can’t reach unaided';
+}
 export const isFirst = (r: ReleaseProps) => /^(?:v)?(?:0\.|1\.0(?:\.0)?$)/.test(r.version.trim());
 /** What the word checks need to know about the release. */
-export const copyContext = (r: ReleaseProps) => ({ appName: r.appName, isFirstVersion: isFirst(r), capsAllow: r.capsAllow ?? [] });
+export const copyContext = (r: ReleaseProps) => ({ appName: r.appName, isFirstVersion: isFirst(r), capsAllow: r.capsAllow ?? [], reviewer: reviewerFacts(r) });
+export const reviewerFacts = (r: ReleaseProps): ReviewerFacts => ({ signIn: r.signIn, hasPurchases: r.hasPurchases, gated: gatedOf(r) });
 export const isCopyKind = (k: unknown): k is CopyKind => typeof k === 'string' && Object.hasOwn(COPY_KINDS, k);
 
 /** What the UI and agents need to know about a word kind. */
-export function kindInfo(k: CopyKind) {
+export function kindInfo(k: CopyKind, r?: ReleaseProps) {
   const d = kindDef(k);
-  return { kind: k, label: d.label, group: PAGES.includes(k) ? 'Pages' : d.group, max: d.max ?? null, unit: d.unit ?? 'chars', guide: d.guide, optional: OPTIONAL.includes(k) || PAGES.includes(k), long: Boolean(d.long) };
+  return { kind: k, label: d.label, group: PAGES.includes(k) ? 'Pages' : d.group, max: d.max ?? null, unit: d.unit ?? 'chars', guide: d.guide, optional: r ? optionalFor(r, k) : OPTIONAL.includes(k) || PAGES.includes(k), needed: r ? neededBecause(r, k) : null, long: Boolean(d.long) };
 }
 
 export interface ReleaseProps {
@@ -79,6 +108,18 @@ export interface ReleaseProps {
   warnings?: string;
   /** words meant to be in capitals (a brand, an acronym), so the all-capitals checks leave them */
   capsAllow?: string[];
+  /** for the stores' reviewers: whether using the app needs an account */
+  signIn?: 'none' | 'optional' | 'required';
+  hasPurchases?: 'none' | 'purchases' | 'subscription' | 'both';
+  /** JSON: [{ feature, how }], what is behind sign-in, payment or hardware */
+  gated?: string;
+  /** anything else a reviewer needs to get in (never a password) */
+  accessNotes?: string;
+  /** decides the closed-test notice: new personal Play accounts need 12 testers for 14 days */
+  playAccount?: 'personal-new' | 'personal-old' | 'organisation';
+  captureStatus?: 'none' | 'asked' | 'arrived' | 'failed';
+  captureAskedAt?: string;
+  captureNote?: string;
 }
 
 /** A new workspace's release: its name from the workspace, the store sizes its platforms need. */
@@ -99,8 +140,14 @@ export function imageTargets(r: ReleaseProps): string[] {
   return [...(r.platforms.includes('android') ? ['play-feature', 'play-icon'] : []), 'web-og', 'web-blog'];
 }
 
+/** What the reviewer's details hold: whether a demo sign-in is saved, and whether the review contact is whole. */
+export interface ReviewerState {
+  demo: { user: boolean; password: boolean; updatedAt: string | null };
+  contact: boolean;
+}
+
 /** The store details each platform needs before the kit is whole. */
-export function missingDetails(r: ReleaseProps): string[] {
+export function missingDetails(r: ReleaseProps, rv?: ReviewerState): string[] {
   const need: [keyof ReleaseProps, string, boolean][] = [
     ['appName', 'App name', true],
     ['bundleId', 'Bundle ID', r.platforms.includes('ios')],
@@ -111,7 +158,12 @@ export function missingDetails(r: ReleaseProps): string[] {
     ['contactEmail', 'Contact email', r.platforms.includes('android')],
     ['privacyUrl', 'Privacy policy URL', isStore(r.platforms)],
   ];
-  return need.filter(([k, , on]) => on && !String(r[k] ?? '').trim()).map(([, label]) => label);
+  const out = need.filter(([k, , on]) => on && !String(r[k] ?? '').trim()).map(([, label]) => label);
+  if (isStore(r.platforms) && !r.signIn) out.push('Whether the app needs sign-in');
+  if (rv && r.platforms.includes('ios') && !rv.contact) out.push('Review contact');
+  if (rv && r.signIn && r.signIn !== 'none' && isStore(r.platforms) && !(rv.demo.user && rv.demo.password)) out.push('Demo sign-in');
+  if (r.platforms.includes('android') && !r.playAccount) out.push('Play account type');
+  return out;
 }
 
 export type Tone = 'g' | 'a' | 'b' | 'm';
@@ -134,6 +186,7 @@ export interface Facts {
   checks: Record<string, string[]>;
   /** how many things to look at (warnings, which don't block) in each step */
   lookAt?: Partial<Record<Step['id'], number>>;
+  reviewer?: ReviewerState;
 }
 
 /** Play shows an app in its recommendations only with 4 or more screenshots (support.google.com/googleplay/android-developer/answer/9866151). */
@@ -148,7 +201,7 @@ export function storyWarnings(r: ReleaseProps, frames: unknown[]): string[] {
 export function steps(f: Facts): Step[] {
   const r = f.release;
   const store = isStore(r.platforms);
-  const missing = missingDetails(r);
+  const missing = missingDetails(r, f.reviewer);
   const need = requiredKinds(r);
   const approved = need.filter((k) => f.copy.some((c) => c.kind === k && c.status === 'approved'));
   const waiting = f.copy.filter((c) => c.status === 'ready').length;

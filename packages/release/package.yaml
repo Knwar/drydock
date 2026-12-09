@@ -15,17 +15,22 @@ hostApi: ">=0.1 <1"
 collections:
   - schema/releases.json
   - schema/release_copy.json
+  # Apple's review contact, kept once in the library for every project
+  - schema/release_settings.json
 
 capabilities:
   collections:
-    read: [releases, release_copy, workspaces]
-    write: [releases, release_copy]
+    read: [releases, release_copy, release_settings, workspaces]
+    write: [releases, release_copy, release_settings]
   # writing the words and the storyline: questions to a model with no tools
   ask: true
   # Chrome renders the images, cp adds screens, zip makes the kit: each checked by the command guard
   processes: true
   # screens, rendered images and the kit, in <workspace folder>/.drydock/files/release/
   files: true
+  # the reviewer's demo sign-in: set by you in Release's page, never read back by the package, a model or an
+  # agent; it reaches the kit only when you ask, through a command's stdin
+  secretSpace: release
 
 hooks:
   # queued words, storylines and renders are done here
@@ -43,7 +48,7 @@ tools:
   - name: release.details
     ask: false
     schema: schema/tools/details.json
-    description: "Fill in or change the release's store details: app name, bundle ID, Play package, categories, support, marketing and privacy URLs, contact email, brand colour, how the words should sound; the screenshot design and sizes. Only facts you know: leave out what you don't."
+    description: "Fill in or change the release's store details: app name, bundle ID, Play package, categories, support, marketing and privacy URLs, contact email, brand colour, how the words should sound; the screenshot design and sizes; for the stores' reviewers, whether the app needs an account, its paid features and what is behind them (gated: feature and how to reach it). Only facts you know: leave out what you don't. Agents can't set the review contact or the Play account type, and never a password."
   - name: release.draft
     ask: false
     schema: schema/tools/draft.json
@@ -70,8 +75,8 @@ tools:
     description: "Render the screenshots (the storyline at each size picked), the launch images (Play feature graphic and icon, social card, blog header), or all, with Google Chrome on this machine. Takes a few minutes; the results and their checks show in Release."
   - name: release.kit
     ask: false
-    schema: schema/tools/workspace.json
-    description: "Put the kit together: every approved field and image, by store, in one folder and a zip in the workspace's .drydock/files/release/kit/. Nothing is sent anywhere."
+    schema: schema/tools/kit.json
+    description: "Put the kit together: every approved field and image, by store, in one folder and a zip in the workspace's .drydock/files/release/kit/. Nothing is sent anywhere. The demo sign-in goes in only when the user asks (signIn: true); otherwise [DEMO ACCOUNT] stays in its place."
 
 ui:
   - slot: workspace.tabs

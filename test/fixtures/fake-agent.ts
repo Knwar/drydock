@@ -82,7 +82,12 @@ agent({ name: 'fake' })
     // RELEASE-FAILS gets no answer.
     if (prompt.startsWith('You write the ') || prompt.startsWith("You are the editor of a developer's ") || prompt.startsWith('You plan App Store')) {
       if (prompt.includes('RELEASE-FAILS')) await say('I cannot write this.');
-      else if (prompt.startsWith('You plan App Store') || prompt.startsWith("You are the editor of a developer's store screenshot")) {
+      else if (/^You (write the|are the editor of a developer's) (App Review notes|Play sign-in instructions)/.test(prompt)) {
+        // the reviewer's notes: steps around [DEMO ACCOUNT]; the editor says whether a secret or the contact reached it
+        const leaked = ['hunter22', 'demo@tripsy.example', '+44 20 7946 0000'].filter((x) => prompt.includes(x));
+        const notes = '1. Open Tripsy and tap Sign in.\n2. Sign in with [DEMO ACCOUNT].\n3. Open a trip, then Share › PDF to export it to PDF.\n4. Paid features: Settings › Subscription uses the sandbox; tap Restore to test.\nEverything else is open without an account.';
+        await say(JSON.stringify({ options: [notes], note: `leaked: ${leaked.join(', ') || 'nothing'}` }));
+      } else if (prompt.startsWith('You plan App Store') || prompt.startsWith("You are the editor of a developer's store screenshot")) {
         const shot = /Screens already captured \(file names\): ([^,\n]+)/.exec(prompt)?.[1];
         const edited = prompt.startsWith('You are the editor');
         const frame = (n: number, role: string, headline: string) => ({ id: `0${n}-${role}`, role, headline, sub: 'For the weekend in Lisbon', screen: 'The trip screen with three friends and a full day plan', data: 'Trip: Lisbon, 3 friends', note: 'all of it offline', ...(shot ? { screenFile: shot } : {}) });

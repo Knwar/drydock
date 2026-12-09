@@ -40,7 +40,8 @@ export const COPY_KINDS = {
   "asc-description": { label: "App Store description", group: "App Store", max: 4000, rules: "apple", guide: "Plain text, short paragraphs and simple dash lists. First 3 lines matter most. No keyword stuffing." },
   "asc-keywords": { label: "App Store keywords", group: "App Store", max: 100, unit: "bytes", rules: "apple", guide: "Comma-separated, no spaces after commas, singular forms, no words already in the name or subtitle, no competitor or other app names, no 'app'." },
   "asc-whats-new": { label: "What's New (App Store)", group: "App Store", max: 4000, rules: "apple", perRelease: true, guide: "What changed for the user in this version. Short, concrete, no internal names. Not allowed on version 1.0." },
-  "asc-review-notes": { label: "App Review notes", group: "App Store", max: 4000, unit: "bytes", rules: "apple", perRelease: true, guide: "For Apple's reviewer: how to reach the features, demo account (never expiring), anything non-obvious." },
+  "asc-review-notes": { label: "App Review notes", group: "App Store", max: 4000, unit: "bytes", rules: "apple", perRelease: true, guide: "For Apple's reviewer, in English: how to sign in and reach each feature, step by step (numbered), how to test paid features, anything non-obvious. Write [DEMO ACCOUNT] where the user name and password go; never write a user name or password." },
+  "play-app-access": { label: "Play sign-in instructions", group: "Google Play", max: 4000, rules: "play", perRelease: true, guide: "For Google's reviewer, in English: how to sign in, step by step, and how to reach each restricted feature. Write [DEMO ACCOUNT] where the user name and password go; never write a user name or password. Reusable credentials, no expiry, no location limit; if sign-in uses a one-time code, say how the reviewer gets past it." },
   "testflight-what-to-test": { label: "TestFlight: What to Test", group: "App Store", max: 4000, rules: "apple", perRelease: true, guide: "For testers: what changed and what to try." },
   "play-title": { label: "Play title", group: "Google Play", max: 30, rules: "play", guide: "App name; no emoji, no ranking or price words. No award or ranking words, no all-capitals words unless the brand is written that way, no quotes from users." },
   "play-short": { label: "Play short description", group: "Google Play", max: 80, rules: "play", guide: "One line on what it does. No emoji, superlatives, prices or calls to action. No award or ranking words, no all-capitals words unless the brand is written that way, no quotes from users." },
@@ -182,6 +183,46 @@ function capitals(text: string, ctx: { appName?: string; capsAllow?: string[] })
   return { words, run, share: tokens.length ? caps.filter(Boolean).length / tokens.length : 0 };
 }
 
+/** What the reviewer needs: whether the app has accounts, paid features, and what is behind them. */
+export type ReviewerFacts = { signIn?: "none" | "optional" | "required"; hasPurchases?: "none" | "purchases" | "subscription" | "both"; gated?: { feature: string; how: string }[] };
+
+export const DEMO = "[DEMO ACCOUNT]";
+const REVIEWER_KINDS = ["asc-review-notes", "play-app-access"];
+/** A password written out: it belongs in the demo sign-in boxes, never in text a model or the kit's notes hold. */
+export const PASSWORD = /\b(pass(word|code)?|pwd|pin)\s*(is|[:=])\s*(?!\[DEMO ACCOUNT\])\S{3,}/i;
+export const PASSWORD_MESSAGE = "Take the password out: it goes in the demo sign-in boxes in Store details, and into the kit when you build it";
+const GAP = /\[[A-Z][A-Z0-9 '\u2019/&-]{1,40}\]/g;
+
+/** The checks every field shares: no secret references, no gaps left to fill, the demo placeholder only where it belongs. */
+function sharedChecks(kind: string, t: string, ctx: { reviewer?: ReviewerFacts }, problems: string[], warnings: string[]): void {
+  if (/\{\{(secret|google-token):/.test(t)) problems.push('Can\'t contain "{{secret:"');
+  const reviewer = REVIEWER_KINDS.includes(kind);
+  if (kind !== "keyword-ideas") {
+    const gaps = [...new Set([...t.matchAll(GAP)].map((m) => m[0]).filter((g) => !(reviewer && g === DEMO) && g !== "[CHECK]"))];
+    for (const g of gaps) problems.push(`Still has a gap to fill: ${g}`);
+  }
+  if (t.includes("[CHECK]")) problems.push("Still has [CHECK] marks: settle each one, then approve");
+  if (!reviewer && t.includes(DEMO)) problems.push("[DEMO ACCOUNT] only belongs in the reviewer's notes");
+  if (PASSWORD.test(t)) problems.push(PASSWORD_MESSAGE);
+  if (!reviewer) return;
+  const r = ctx.reviewer ?? {};
+  const signIn = r.signIn && r.signIn !== "none";
+  if (signIn && !t.includes(DEMO)) problems.push("Say where the reviewer signs in: keep [DEMO ACCOUNT] where the user name and password go");
+  if (r.signIn === "none" && t.includes(DEMO)) problems.push("The app needs no account, so there is no demo sign-in to place: remove [DEMO ACCOUNT]");
+  const lower = t.toLowerCase();
+  for (const g of r.gated ?? []) {
+    const words = g.feature.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [];
+    if (words.length && !words.some((w) => lower.includes(w))) warnings.push(`Doesn't say how to reach: ${g.feature}`);
+  }
+  if (kind === "asc-review-notes" && r.hasPurchases && r.hasPurchases !== "none" && !/\b(purchase|subscription|sandbox|paywall|restore)/i.test(t)) warnings.push("Doesn't say where the paid features are or how to test them");
+  if ((signIn || (r.gated ?? []).length) && (t.length < 200 || !/^\s*(\d|[-\u2022*]|step)/im.test(t))) warnings.push("Reads as generic. Give the steps: where to tap, what to enter, what should appear.");
+  if (kind === "play-app-access") {
+    const letters = t.match(/\p{L}/gu) ?? [];
+    if (letters.length && letters.filter((c) => c.charCodeAt(0) > 127).length / letters.length > 0.1) warnings.push("Google asks for sign-in details in English");
+  }
+  if (/\b(sms|text message|one[- ]time (code|password)|otp|2fa|two[- ](step|factor)|verification code)\b/i.test(t) && !/\b(bypass|skip|fixed code|test code|not needed|disabled for)\b/i.test(t)) warnings.push("Mentions a code sent to a phone. Reviewers can't receive it: give a sign-in that needs none, or a fixed test code.");
+}
+
 /** The word an all-capitals check is about, so the page can offer to allow it. */
 export const capsWordOf = (message: string): string | null => /^All capitals: "([^"]+)"/.exec(message)?.[1] ?? null;
 
@@ -205,7 +246,7 @@ export function screenshotTextProblems(text: string, store: "apple" | "play"): C
  * Hard problems block approval (over the limit, store-banned words, leaked internals). Warnings don't: stock AI
  * phrasing, being well under the limit for short fields.
  */
-export function checkCopy(kind: string, text: string, ctx: { appName?: string; isFirstVersion?: boolean; capsAllow?: string[] } = {}): CopyCheck {
+export function checkCopy(kind: string, text: string, ctx: { appName?: string; isFirstVersion?: boolean; capsAllow?: string[]; reviewer?: ReviewerFacts } = {}): CopyCheck {
   const d = kindDef(kind);
   const problems: string[] = [];
   const warnings: string[] = [];
@@ -217,6 +258,7 @@ export function checkCopy(kind: string, text: string, ctx: { appName?: string; i
   }
   if (d.min && measure(t, d.unit) < d.min) problems.push(`Too short (at least ${d.min})`);
   for (const re of LEAKS) if (re.test(t)) problems.push(`Looks like an internal name, ticket or file path: "${t.match(re)?.[0]?.trim()}"`);
+  sharedChecks(kind, t, ctx, problems, warnings);
   if (d.rules === "play") {
     // title and short description: no ranking, price, "new" or call-to-action words; elsewhere only ranking claims
     const rules = kind === "play-title" || kind === "play-short" ? PLAY_BANNED : PLAY_BANNED.slice(0, 1);

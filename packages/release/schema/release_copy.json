@@ -1,21 +1,71 @@
 {
   "name": "release_copy",
   "title": "Release words",
-  "version": 1,
+  "version": 2,
   "fields": {
-    "workspace": { "type": "relation", "collection": "workspaces", "required": true },
-    "scope": { "type": "text" },
-    "kind": { "type": "text", "required": true, "description": "The field (limits.ts COPY_KINDS)" },
-    "status": { "type": "select", "options": ["queued", "writing", "ready", "approved", "failed"], "required": true },
-    "options": { "type": "text", "multiple": true, "description": "The options written" },
-    "optionChecks": { "type": "text", "description": "Each option's checks: JSON" },
-    "editorNote": { "type": "text" },
-    "by": { "type": "text", "description": "The models that wrote and edited it" },
-    "note": { "type": "text", "description": "What the user wants of it" },
-    "text": { "type": "text", "description": "The approved text" },
-    "approvedAt": { "type": "date" },
-    "startedAt": { "type": "date" },
-    "writtenAt": { "type": "date" },
-    "error": { "type": "text" }
+    "workspace": {
+      "type": "relation",
+      "collection": "workspaces",
+      "required": true
+    },
+    "scope": {
+      "type": "text"
+    },
+    "kind": {
+      "type": "text",
+      "required": true,
+      "description": "The field (limits.ts COPY_KINDS)"
+    },
+    "status": {
+      "type": "select",
+      "options": [
+        "queued",
+        "writing",
+        "ready",
+        "approved",
+        "failed"
+      ],
+      "required": true
+    },
+    "options": {
+      "type": "text",
+      "multiple": true,
+      "description": "The options written"
+    },
+    "optionChecks": {
+      "type": "text",
+      "description": "Each option's checks: JSON"
+    },
+    "editorNote": {
+      "type": "text"
+    },
+    "by": {
+      "type": "text",
+      "description": "The models that wrote and edited it"
+    },
+    "note": {
+      "type": "text",
+      "description": "What the user wants of it"
+    },
+    "text": {
+      "type": "text",
+      "description": "The approved text"
+    },
+    "approvedAt": {
+      "type": "date"
+    },
+    "startedAt": {
+      "type": "date"
+    },
+    "writtenAt": {
+      "type": "date"
+    },
+    "error": {
+      "type": "text"
+    },
+    "inventoryHash": {
+      "type": "text",
+      "description": "The approved data inventory's hash it was written from"
+    }
   }
 }

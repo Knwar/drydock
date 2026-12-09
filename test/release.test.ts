@@ -5,12 +5,13 @@
 // puts it all in a zip. Everything lives in the workspace's folder. Against the fake agent.
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
+import { createClient } from '@drydock/sdk';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { Entity } from '@drydock/sdk';
-import { Sandbox, until, type Proc } from './helpers.js';
+import { Sandbox, TOKEN, until, type Proc } from './helpers.js';
 // pure code ported as it was, read directly
 import { decodePng, encodePng } from '../packages/release/src/ported/png.js';
 import { shotTarget, validateShot } from '../packages/release/src/ported/sizes.js';
@@ -80,7 +81,9 @@ describe('Release', () => {
     await assert.rejects(tool('details', { supportUrl: 'http://tripsy.example' }), /https/);
     await assert.rejects(tool('details', { appName: 'x'.repeat(31) }), /30 characters/);
     const t = await tool('details', { bundleId: 'com.tripsy.app', playPackage: 'com.tripsy.app', appleCategory: 'Travel', playCategory: 'Travel & Local', supportUrl: 'https://tripsy.example/help', privacyUrl: 'https://tripsy.example/privacy', contactEmail: 'help@tripsy.example', brand: '#1f6feb' });
-    assert.ok(t.steps[0].done, 'the store details are whole');
+    assert.deepEqual(t.missing, ['Whether the app needs sign-in', 'Review contact', 'Play account type'], 'the reviewers’ facts are store details too');
+    const u = await tool('details', { signIn: 'none', playAccount: 'organisation', reviewFirstName: 'Ana', reviewLastName: 'Lima', reviewPhone: '+44 20 7946 0000', reviewEmail: 'demo@tripsy.example' });
+    assert.ok(u.steps[0].done, 'the store details are whole');
     const web = await d.client.call('workspaces.create', { name: 'Site', folder: { mode: 'new', path: join(box.dir, 'site') } });
     const ws2 = await d.client.call('tools.call', { tool: 'release.start', args: { workspace: web.id, platforms: ['web'] } });
     assert.deepEqual((ws2.result as any).steps.map((x: any) => x.id), ['details', 'words', 'images', 'kit'], 'a web project gets no store steps');
@@ -272,5 +275,94 @@ describe('Release: the stores’ rules, checked (round 1)', () => {
     const readme = readFileSync(join(own('kit', k.name.replace(/\.zip$/, '')), 'README.txt'), 'utf8');
     assert.match(readme, /Store rules last checked 8 Dec 2026/);
     assert.match(readme, /Things to look at:\n- [^\n]*(testimonial|covers about 27%)/);
+  });
+});
+
+describe('Release: for the stores’ reviewers (round 2)', () => {
+  const feed = async () => (await d.client.call('home.feed', { scope: `workspaces/${ws}`, limit: 300 })) as any[];
+  /** An agent (the workspace's PM, the fake) calls a Release tool: what it was told back. */
+  async function asAgent(tool: string, args: Record<string, unknown>): Promise<string> {
+    const before = (await feed()).length;
+    await d.client.call('workspaces.send', { id: ws, text: `call-tool: ${tool} ${JSON.stringify({ workspace: ws, ...args })}` });
+    const said = await until(async () => (await feed()).slice(before).map((p) => /Called: (.+)/.exec(p.text ?? '')?.[1]).find(Boolean) ?? null, 30_000, `the agent's call of ${tool}`);
+    await idle();
+    return said;
+  }
+  const view = () => createClient(d.url, TOKEN, { asPackage: 'release' });
+
+  it('a release with sign-in needs the reviewer’s notes on both stores, and its details say so', async () => {
+    const s = await tool('details', { signIn: 'required', hasPurchases: 'subscription', gated: [{ feature: 'Export to PDF', how: 'Trip › Share › PDF' }] });
+    const notes = s.words.find((w: any) => w.kind === 'asc-review-notes');
+    assert.equal(notes.optional, false);
+    assert.equal(notes.needed, 'Needed: the app has sign-in');
+    assert.ok(s.words.some((w: any) => w.kind === 'play-app-access' && !w.optional));
+    assert.ok(s.missing.includes('Demo sign-in'));
+    assert.ok(!s.steps.find((x: any) => x.id === 'words').done);
+    await assert.rejects(tool('details', { accessNotes: 'Use the test server; password: swordfish9' }), /Take the password out/);
+  });
+
+  it('the demo sign-in is kept as a secret only the user sets; the package sees only that it is there', async () => {
+    await assert.rejects(d.client.call('secrets.names', { prefix: `release:${ws}.` }), /secret space|package/i);
+    await view().call('secrets.put', { name: `release:${ws}.demo-user`, value: 'demo@tripsy.example' });
+    await view().call('secrets.put', { name: `release:${ws}.demo-password`, value: 'hunter22' });
+    const s = await tool('state');
+    assert.deepEqual([s.reviewer.demo.user, s.reviewer.demo.password], [true, true]);
+    assert.ok(!JSON.stringify(s).includes('hunter22'));
+    assert.ok(!s.missing.includes('Demo sign-in'));
+  });
+
+  it('the reviewer’s notes: written around [DEMO ACCOUNT] from facts with no secret, and checked', async () => {
+    await tool('draft', { kinds: ['asc-review-notes', 'play-app-access'] });
+    const w = await until(async () => {
+      const all = (await words()).filter((x) => ['asc-review-notes', 'play-app-access'].includes(String(x.props.kind)));
+      return all.length === 2 && all.every((x) => ['ready', 'failed'].includes(String(x.props.status))) ? all : null;
+    }, 40_000, 'the reviewer’s notes');
+    for (const x of w) {
+      assert.equal(x.props.status, 'ready', String(x.props.error));
+      assert.match(String(x.props.editorNote), /leaked: nothing/, 'no password and no contact in any prompt');
+      assert.match((x.props.options as string[])[0], /\[DEMO ACCOUNT\]/);
+    }
+    await idle();
+    await assert.rejects(tool('approve', { kind: 'asc-review-notes', text: '1. Open the app.\n2. Everything is on the first screen, and the export is under Share.' }), /keep \[DEMO ACCOUNT\]/);
+    await assert.rejects(tool('approve', { kind: 'asc-review-notes', text: '1. Sign in with [DEMO ACCOUNT]\n2. Password: swordfish9' }), /Take the password out/);
+    const a = await tool('approve', { kind: 'asc-review-notes', text: '1. Open Tripsy and tap Sign in.\n2. Sign in with [DEMO ACCOUNT].\n3. Open a trip and look around; every screen is reachable from the trip list.\n4. The subscription is under Settings and uses the sandbox.' });
+    assert.ok(a.warnings.some((x: string) => /Doesn't say how to reach: Export to PDF/.test(x)), a.warnings.join('; '));
+    await tool('approve', { kind: 'asc-review-notes', text: (w.find((x) => x.props.kind === 'asc-review-notes')!.props.options as string[])[0] });
+    await tool('approve', { kind: 'play-app-access', text: (w.find((x) => x.props.kind === 'play-app-access')!.props.options as string[])[0] });
+    await assert.rejects(tool('approve', { kind: 'tagline', text: 'Plan trips from [CITY]' }), /gap to fill: \[CITY\]/);
+    await assert.rejects(tool('approve', { kind: 'play-app-access', text: '1. Sign in with [DEMO ACCOUNT] {{secret:release:x.demo-password}}' }), /secret/);
+    await assert.rejects(tool('approve', { kind: 'tagline', text: 'Sign in with [DEMO ACCOUNT] to plan trips' }), /only belongs in the reviewer/);
+  });
+
+  it('an agent can say what is behind sign-in, but not who the review contact is', async () => {
+    assert.match(await asAgent('release.details', { reviewPhone: '+15550100' }), /only the user/);
+    assert.match(await asAgent('release.details', { accessNotes: 'Pick the EU server on the first screen.' }), /"accessNotes":"Pick the EU server on the first screen\."/);
+  });
+
+  it('the kit holds the demo sign-in only when the user asks; an agent’s kit leaves [DEMO ACCOUNT]', async () => {
+    let k = await tool('kit');
+    const file = (store: string, name: string) => readFileSync(join(k.folder, store, name), 'utf8');
+    assert.equal(k.signIn, false);
+    assert.match(file('App Store', 'Review information.txt'), /User name: \[DEMO ACCOUNT/);
+    assert.match(file('App Store', 'Review information.txt'), /Contact phone: \+44 20 7946 0000/);
+    assert.match(file('Google Play', 'Sign-in details.txt'), /All or some functionality is restricted/);
+    assert.ok(!file('App Store', 'Review information.txt').includes('hunter22'));
+    k = await tool('kit', { signIn: true });
+    assert.equal(k.signIn, true);
+    assert.match(file('App Store', 'Review information.txt'), /User name: demo@tripsy\.example\nPassword: hunter22/);
+    assert.match(file('Google Play', 'Sign-in details.txt'), /Password: hunter22/);
+    assert.match(execFileSync('unzip', ['-l', own(k.path)], { encoding: 'utf8' }), /Review information\.txt/);
+    assert.match(await asAgent('release.kit', { signIn: true }), /only the user puts the demo sign-in/);
+    assert.match(await asAgent('release.kit', {}), /"signIn":false/);
+    assert.ok(!file('App Store', 'Review information.txt').includes('hunter22'), 'an agent’s rebuild takes it out');
+    const zip = execFileSync('unzip', ['-p', own(k.path)], { encoding: 'latin1', maxBuffer: 64 * 1024 * 1024 });
+    assert.ok(!zip.includes('hunter22'), 'nor is it in the zip');
+  });
+
+  it('the password is nowhere else: no record, no transcript, no log', () => {
+    // grep exits 1 when nothing matches; the secrets store keeps it encrypted, so a plain search finds nothing anywhere
+    const g = spawnSync('grep', ['-rl', 'hunter22', box.dir], { encoding: 'utf8' });
+    assert.ok(g.status === 0 || g.status === 1, g.stderr);
+    assert.deepEqual(g.stdout.split('\n').filter(Boolean), [], 'the last kit was an agent’s, without it');
   });
 });

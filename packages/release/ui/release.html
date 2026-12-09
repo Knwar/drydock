@@ -119,6 +119,42 @@ function startView() {
       el('div', { class: 'row', style: 'margin-top:14px' }, el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('start', { workspace: ws, platforms: [...chosen], version: document.getElementById('ver').value })) }, 'Start the release')))));
 }
 
+const pick = (name, label, value, options, hint) => el('label', { class: 'f' }, label,
+  el('select', { name }, el('option', { value: '' }, 'Choose…'), options.map(([v, t]) => el('option', { value: v, selected: value === v }, t))), hint ? el('small', {}, hint) : null);
+
+/** For the stores' reviewers. The demo sign-in goes straight into Drydock's secret store from here: Release never reads it back. */
+function reviewerCard(r, has) {
+  const rv = s.reviewer ?? { demo: {}, gated: [] };
+  const c = rv.contactDetails ?? {};
+  const account = r.signIn && r.signIn !== 'none';
+  const user = el('input', { autocomplete: 'off', placeholder: rv.demo.user ? 'Saved: type to replace' : 'demo@example.com' });
+  const password = el('input', { type: 'password', autocomplete: 'new-password', placeholder: rv.demo.password ? 'Saved: type to replace' : '' });
+  const saveDemo = () => act(async () => {
+    if (user.value) await call('secrets.put', { name: `release:${ws}.demo-user`, value: user.value });
+    if (password.value) await call('secrets.put', { name: `release:${ws}.demo-password`, value: password.value });
+  }, 'The demo sign-in is saved. Only the kit sees it, and only when you ask.');
+  const removeDemo = () => act(async () => {
+    await call('secrets.remove', { name: `release:${ws}.demo-user` });
+    await call('secrets.remove', { name: `release:${ws}.demo-password` });
+  }, 'The demo sign-in is removed.');
+  const text = (k, label, value, hint, attrs = {}) => el('label', { class: 'f' }, label, el('input', { name: k, value: value ?? '', ...attrs }), hint ? el('small', {}, hint) : null);
+  return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'For the reviewer')), el('div', { class: 'body grid2' },
+    pick('signIn', 'Does someone need an account to use the app?', r.signIn, [['none', 'No'], ['optional', 'Only for some features'], ['required', 'Yes']], 'Both stores reject an app their reviewer can’t get into.'),
+    pick('hasPurchases', 'Paid features', r.hasPurchases, [['none', 'None'], ['purchases', 'One-off purchases'], ['subscription', 'A subscription'], ['both', 'Both']]),
+    el('label', { class: 'f', style: 'grid-column:1/-1' }, 'What is behind sign-in, payment or special hardware', el('textarea', { name: 'gated', rows: 3, placeholder: 'Export to PDF: open a trip, then Share › PDF' }, (rv.gated ?? []).map((g) => `${g.feature}: ${g.how}`).join('\n')), el('small', {}, 'One a line: the feature, a colon, how to reach it.')),
+    el('label', { class: 'f', style: 'grid-column:1/-1' }, 'Anything else a reviewer needs to get in', el('textarea', { name: 'accessNotes', rows: 2, placeholder: 'Never a password: that goes below.' }, r.accessNotes ?? '')),
+    account ? el('div', { class: 'f', style: 'grid-column:1/-1' },
+      el('span', {}, 'Demo sign-in', rv.demo.user && rv.demo.password ? el('span', { class: 'pill g', style: 'margin-left:8px' }, `Saved ${day(String(rv.demo.updatedAt).slice(0, 10))}`) : null),
+      el('div', { class: 'grid2' }, el('label', { class: 'f' }, 'User name', user), el('label', { class: 'f' }, 'Password', password)),
+      el('div', { class: 'row' }, el('button', { class: 'btn small', type: 'button', disabled: busy, onclick: saveDemo }, 'Save sign-in'), rv.demo.user || rv.demo.password ? el('button', { class: 'btn small danger', type: 'button', disabled: busy, onclick: removeDemo }, 'Remove') : null),
+      el('small', {}, 'An account that never expires and needs no code sent to a phone. It is kept encrypted by Drydock; no model or agent sees it, and it goes into the kit only when you build it with the sign-in.')) : null,
+    has('ios') ? el('div', { class: 'f', style: 'grid-column:1/-1' }, el('span', {}, 'Apple’s review contact'), el('div', { class: 'grid2' },
+      text('reviewFirstName', 'First name', c.reviewFirstName), text('reviewLastName', 'Last name', c.reviewLastName),
+      text('reviewPhone', 'Phone', c.reviewPhone, null, { placeholder: '+44 …' }), text('reviewEmail', 'Email', c.reviewEmail)),
+      el('small', {}, 'Who Apple calls with questions. Kept once for all your projects.')) : null,
+    has('android') ? pick('playAccount', 'Play developer account', r.playAccount, [['personal-new', 'Personal, made after Nov 2023'], ['personal-old', 'Personal, older'], ['organisation', 'An organisation']], 'New personal accounts need a closed test (12 testers, 14 days) before going live.') : null));
+}
+
 const views = {
   overview() {
     const n = s.next;
@@ -130,6 +166,7 @@ const views = {
         el('span', { class: 'muted' }, String(i + 1)),
         el('div', {}, el('div', {}, st.name), el('div', { class: 'small muted' }, st.detail)),
         pill(st.tone, st.status)))),
+      s.release.platforms.includes('android') && s.release.playAccount === 'personal-new' ? el('div', { class: 'note a', style: 'margin-top:12px' }, 'Your Play account is a new personal one: before you can publish, the app needs a closed test with at least 12 testers for 14 days in a row. Start it early.') : null,
       !s.chrome && s.release.platforms.length ? el('p', { class: 'small muted', style: 'margin-top:12px' }, 'Images are rendered with Google Chrome on this Mac; it isn’t installed yet.') : null,
       el('p', { class: 'small muted', style: 'margin-top:12px' }, `Store rules last checked ${day(s.rulesChecked)}.`));
   },
@@ -143,6 +180,9 @@ const views = {
       const d = Object.fromEntries(new FormData(form));
       d.platforms = ['ios', 'android', 'web'].filter((p) => d[`p-${p}`]);
       if (typeof d.capsAllow === 'string') d.capsAllow = d.capsAllow.split(/[\s,]+/).filter(Boolean);
+      // "feature: how to reach it", one a line
+      if (typeof d.gated === 'string') d.gated = d.gated.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(':'); return i > 0 ? { feature: l.slice(0, i).trim(), how: l.slice(i + 1).trim() } : { feature: l, how: '' }; });
+      for (const k of Object.keys(d)) if (d[k] === '' && /^(signIn|hasPurchases|playAccount|review\w+)$/.test(k)) delete d[k];
       for (const p of ['ios', 'android', 'web']) delete d[`p-${p}`];
       act(() => tool('details', { workspace: ws, ...d }), 'Saved.');
     } },
@@ -157,6 +197,7 @@ const views = {
       el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Both')), el('div', { class: 'body grid2' }, field('privacyUrl', 'Privacy policy URL', has('ios') || has('android') ? 'Both stores require one' : null, { placeholder: 'https://' }),
         // shown once there is a word to allow, or one was allowed
         r.capsAllow?.length || capsFired() ? el('label', { class: 'f' }, 'Words that are meant to be capitals', el('input', { name: 'capsAllow', value: (r.capsAllow ?? []).join(', '), placeholder: 'e.g. NASA' }), el('small', {}, 'Your brand or an acronym, so the all-capitals check leaves it alone.')) : null)),
+      has('ios') || has('android') ? reviewerCard(r, has) : null,
       el('div', { class: 'row', style: 'margin-top:12px' }, el('button', { class: 'btn primary', type: 'submit', disabled: busy }, 'Save'), s.missing.length ? el('span', { class: 'small muted' }, `Still missing: ${s.missing.join(', ')}`) : null));
     return el('div', {}, el('h2', {}, 'Store details'), el('p', { class: 'lead' }, 'The facts the stores ask for. Nothing here is invented: fill in what you know.'), form);
   },
@@ -242,12 +283,17 @@ const views = {
 
   kit() {
     const ready = s.steps.every((x) => x.done);
+    const demo = s.release.signIn && s.release.signIn !== 'none' && s.reviewer?.demo.user && s.reviewer?.demo.password;
+    const withSignIn = el('input', { type: 'checkbox' });
     return el('div', {},
-      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'Kit'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy, onclick: () => act(async () => {
-        const k = await tool('kit', { workspace: ws });
+      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'Kit'), el('span', { class: 'spacer' }),
+        demo ? el('label', { class: 'checkline', style: 'margin-right:10px' }, withSignIn, 'Put the demo sign-in in it') : null,
+        el('button', { class: 'btn primary', disabled: busy, onclick: () => act(async () => {
+        const k = await tool('kit', { workspace: ws, ...(withSignIn.checked ? { signIn: true } : {}) });
         const f = await call('packageFiles.read', { workspace: ws, path: k.path });
         download(k.name, f.data, 'application/zip');
       }, 'The kit was saved through your browser; a copy is in the project’s .drydock/files/release/kit/.') }, 'Download the kit')),
+      demo ? el('p', { class: 'small muted' }, 'With the sign-in, the reviewer files hold the password as plain text: delete the kit once you have submitted.') : null,
       el('p', { class: 'lead' }, ready ? 'Everything is approved and made. Paste each field into the store’s console.' : 'Some steps aren’t ready yet; what is missing shows as not approved.'),
       s.kit.map((st) => el('div', { class: 'card' },
         el('div', { class: 'head' }, el('h3', {}, st.title), el('span', { class: 'spacer' }), st.console ? el('button', { class: 'btn small', onclick: () => parent.postMessage({ drydock: 'open', url: st.console }, '*') }, 'Open the console') : null),

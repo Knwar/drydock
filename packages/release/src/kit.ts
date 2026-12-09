@@ -1,9 +1,9 @@
 // The kit: what to paste into App Store Connect and Play Console, field by field, and every image by size, in one
 // folder and one zip in the package's folder (kit/). Nothing is sent to the stores. Ported in spirit from
 // personal's kit.ts (the Store kit), without the live-listing comparison or tracked links.
-import { checkCopy, kindDef, RULES_CHECKED, type CopyKind } from './ported/limits.js';
+import { checkCopy, DEMO, kindDef, RULES_CHECKED, type CopyKind } from './ported/limits.js';
 import { SHOT_TARGETS } from './ported/sizes.js';
-import { copyContext, parseFrames, isFirst, type ReleaseProps } from './release.js';
+import { copyContext, gatedOf, needsAppAccess, parseFrames, isFirst, type ReleaseProps } from './release.js';
 import type { RenderHost } from './render.js';
 
 export interface KitField {
@@ -71,10 +71,57 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 const fileName = (s: string) => s.replace(/"/g, 'in').replace(/[’']/g, '').replace(/[^\w .@+-]+/g, '-').trim();
 
 /** Write the kit's folder and zip it. Returns the zip's path in the package's folder. */
+export interface KitReviewer {
+  /** the demo sign-in's secret names, when the user asked for it in the kit; null leaves [DEMO ACCOUNT] */
+  signIn: { user: string; password: string } | null;
+  contact: Partial<Record<'reviewFirstName' | 'reviewLastName' | 'reviewPhone' | 'reviewEmail', string>>;
+  /** whether a demo sign-in is saved at all */
+  saved: boolean;
+}
+
+const bytes = (t: string) => Buffer.byteLength(t, 'utf8');
+/** Text from the user or a model can't pull a secret into a file: a second lock after the approval check. */
+const inert = (t: string) => t.replace(/\{\{/g, '{ {');
+
+/** The reviewer files' text: the secrets as {{secret:…}} only when the user asked for them. */
+function reviewerFiles(r: ReleaseProps, words: Partial<Record<CopyKind, string>>, rv: KitReviewer): { apple: string | null; play: string | null; warnings: string[] } {
+  const warnings: string[] = [];
+  const account = !!r.signIn && r.signIn !== 'none';
+  const user = rv.signIn ? `{{secret:${rv.signIn.user}}}` : `${DEMO.slice(0, -1)}: type it in the store's console]`;
+  const password = rv.signIn ? `{{secret:${rv.signIn.password}}}` : `${DEMO.slice(0, -1)}: type it in the store's console]`;
+  const notesOf = (k: CopyKind) => (words[k] ? inert(words[k]!).split(DEMO).join('the user name and password above') : '[NOT APPROVED YET]');
+  let apple: string | null = null;
+  if (r.platforms.includes('ios')) {
+    const notes = notesOf('asc-review-notes');
+    if (bytes(notes) > 4000) warnings.push(`App Review notes are ${bytes(notes)} bytes with the sign-in in place, over Apple's 4000`);
+    const c = rv.contact;
+    apple = [
+      `Sign-in required: ${account ? 'Yes' : 'No'}`,
+      ...(account ? [`User name: ${user}`, `Password: ${password}`] : []),
+      '',
+      `Contact first name: ${c.reviewFirstName ?? '[NOT FILLED IN]'}`,
+      `Contact last name: ${c.reviewLastName ?? '[NOT FILLED IN]'}`,
+      `Contact phone: ${c.reviewPhone ?? '[NOT FILLED IN]'}`,
+      `Contact email: ${c.reviewEmail ?? '[NOT FILLED IN]'}`,
+      '',
+      'Notes (up to 4000 bytes):',
+      words['asc-review-notes'] || account || gatedOf(r).length ? notes : '',
+      '',
+    ].join('\n');
+  }
+  let play: string | null = null;
+  if (r.platforms.includes('android')) {
+    play = needsAppAccess(r)
+      ? ['All or some functionality is restricted.', '', 'Instruction name: Demo account', ...(account ? [`User name: ${user}`, `Password: ${password}`] : []), 'Any other information:', notesOf('play-app-access'), ''].join('\n')
+      : 'All functionality is available without special access.\n';
+  }
+  return { apple, play, warnings };
+}
+
 /** 8 Dec 2026, as people read it. */
 const dayOf = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-export async function buildKit(host: RenderHost & { own: { list(ws: string, prefix?: string): Promise<{ path: string; size?: number }[]> } }, ws: string, r: ReleaseProps, words: Partial<Record<CopyKind, string>>, warnings: Record<string, string[]> = {}) {
+export async function buildKit(host: RenderHost & { own: { list(ws: string, prefix?: string): Promise<{ path: string; size?: number }[]> } }, ws: string, r: ReleaseProps, words: Partial<Record<CopyKind, string>>, warnings: Record<string, string[]> = {}, rv: KitReviewer = { signIn: null, contact: {}, saved: false }) {
   const name = `${slug(r.appName || 'app')}-${slug(r.version)}-kit`;
   const dir = await host.own.path(ws);
   await host.own.remove(ws, `kit/${name}`).catch(() => false);
@@ -112,6 +159,20 @@ export async function buildKit(host: RenderHost & { own: { list(ws: string, pref
       readme.push(`Images: ${target.label}, ${target.width} × ${target.height}: ${have.length} in "${s.title}/${fileName(target.label)} ${target.width}x${target.height}"`, '');
     }
   }
+  // for the reviewers: the sign-in goes in through a command's stdin, so the package never holds it
+  const review = reviewerFiles(r, words, rv);
+  const account = !!r.signIn && r.signIn !== 'none';
+  if (account && !rv.saved) review.warnings.push('No demo sign-in saved: both stores reject an app they can’t get into');
+  for (const [store, file, text] of [['App Store', 'Review information.txt', review.apple], ['Google Play', 'Sign-in details.txt', review.play]] as const) {
+    if (text === null) continue;
+    if (rv.signIn && account) {
+      const at = `${dir.relative}/kit/${name}/${store}`;
+      await host.processes.run({ workspace: ws, command: ['mkdir', '-p', at] });
+      const out = await host.processes.run({ workspace: ws, cwd: at, command: ['tee', file], stdin: text });
+      if (out.code !== 0) throw new Error(`could not write ${store}/${file}: ${out.lines.slice(-2).map((l) => l.text).join(' ')}`);
+    } else await host.own.write(ws, `kit/${name}/${store}/${file}`, Buffer.from(text, 'utf8'));
+  }
+  if (review.apple || review.play) readme.push('== For the reviewers ==', '', `${[review.apple ? 'App Store/Review information.txt' : '', review.play ? 'Google Play/Sign-in details.txt' : ''].filter(Boolean).join(' and ')}: what to fill in on the store's review and app access pages.`, rv.signIn && account ? 'These files hold the demo user name and password as plain text. Remove the kit (or build it again without the sign-in) when you have submitted.' : account ? 'The demo sign-in is not in this kit: type it from where you keep it, or build the kit with it from Release › Kit.' : '', ...review.warnings.map((w) => `- ${w}`), '');
   if (files.has('images/icon.png')) {
     await host.processes.run({ workspace: ws, command: ['cp', `${dir.relative}/images/icon.png`, `${dir.relative}/kit/${name}/App icon 1024x1024.png`] });
     images++;
@@ -120,5 +181,5 @@ export async function buildKit(host: RenderHost & { own: { list(ws: string, pref
   const zip = await host.processes.run({ workspace: ws, cwd: `${dir.relative}/kit`, command: ['zip', '-r', '-X', '-q', `${name}.zip`, name] });
   if (zip.code !== 0) throw new Error(`zip stopped (exit ${zip.code}): ${zip.lines.slice(-2).map((l) => l.text).join(' ')}`);
   const listed = await host.own.list(ws, `kit/${name}.zip`);
-  return { path: `kit/${name}.zip`, name: `${name}.zip`, size: listed[0]?.size ?? 0, folder: `${dir.path}/kit/${name}`, images, fields: stores.flatMap((s) => s.fields).filter((f) => f.value).length };
+  return { path: `kit/${name}.zip`, name: `${name}.zip`, size: listed[0]?.size ?? 0, folder: `${dir.path}/kit/${name}`, images, fields: stores.flatMap((s) => s.fields).filter((f) => f.value).length, signIn: !!(rv.signIn && account), warnings: review.warnings };
 }

@@ -4,12 +4,12 @@
 //
 // Writing and rendering take minutes, so a tool only queues them: it saves the record as queued and the
 // entity.save.after handler does the work (as Visual brief does), saying how far it got on the record.
-import { kindDef, checkCopy, RULES_CHECKED, type CopyKind } from './ported/limits.js';
+import { kindDef, checkCopy, PASSWORD, PASSWORD_MESSAGE, RULES_CHECKED, type CopyKind } from './ported/limits.js';
 import { checkStory, type Frame } from './ported/story.js';
 import { STORY_DESIGNS } from './ported/story-designs.js';
 import { SHOT_TARGETS } from './ported/sizes.js';
 import { imageInfo } from './ported/png.js';
-import { COPY, DESIGNS, RELEASES, SCREENSHOT_TARGETS, copyContext, defaultTargets, storyWarnings, imageTargets, isCopyKind, isFirst, kindInfo, missingDetails, newRelease, nextStep, parseChecks, parseFrames, steps, wordKinds, type Platform, type ReleaseProps, type StoryFrame } from './release.js';
+import { COPY, DESIGNS, RELEASES, REVIEWER, SCREENSHOT_TARGETS, SETTINGS, copyContext, gatedOf, type ReviewerState, defaultTargets, storyWarnings, imageTargets, isCopyKind, isFirst, kindInfo, missingDetails, newRelease, nextStep, parseChecks, parseFrames, steps, wordKinds, type Platform, type ReleaseProps, type StoryFrame } from './release.js';
 import { writeWords } from './words.js';
 import { writeStoryline } from './storyline.js';
 import { blankWarning, chromePath, iconProblems, imageJobs, PLAIN_WARN, plainOf, RenderError, screenshotJobs, type Job } from './render.js';
@@ -30,6 +30,27 @@ function workspaceOf(args: any, ctx: any): string {
 }
 
 const stale = (at: string | undefined) => !at || Date.now() - Date.parse(at) > STALE_MS;
+
+/** The user themselves, in a call they made (not something running on a standing approval, an agent or a package). */
+const byUser = (ctx: any) => ['user', 'local'].includes(ctx.caller?.kind) && !ctx.caller?.standing;
+
+/** The demo sign-in's secret names: set by the user in Release's page, never read by the package. */
+export const demoSecret = (ws: string, part: 'user' | 'password') => `release:${ws}.demo-${part}`;
+
+const CONTACT = ['reviewFirstName', 'reviewLastName', 'reviewPhone', 'reviewEmail'] as const;
+
+async function contactOf(ctx: any): Promise<Record<(typeof CONTACT)[number], string | undefined>> {
+  const rec = await ctx.host.get(SETTINGS, REVIEWER).catch(() => null);
+  return Object.fromEntries(CONTACT.map((k) => [k, rec?.props[k] || undefined])) as any;
+}
+
+/** Whether a demo sign-in is saved (never its value) and the review contact is whole. */
+async function reviewerState(ctx: any, ws: string): Promise<ReviewerState> {
+  const names: { name: string; updatedAt: string }[] = await ctx.host.secrets.names(`release:${ws}.`).catch(() => []);
+  const at = (part: 'user' | 'password') => names.find((n) => n.name === demoSecret(ws, part));
+  const c = await contactOf(ctx);
+  return { demo: { user: !!at('user'), password: !!at('password'), updatedAt: at('password')?.updatedAt ?? at('user')?.updatedAt ?? null }, contact: CONTACT.every((k) => !!c[k]) };
+}
 
 async function release(ctx: any, ws: string): Promise<any | null> {
   return ctx.host.get(RELEASES, ws);
@@ -117,7 +138,8 @@ async function state(ctx: any, ws: string) {
   const wordWarnings = copy.filter((c) => c.props.status === 'approved' && c.props.text && isCopyKind(c.props.kind) && shown.includes(c.props.kind)).filter((c) => checkCopy(c.props.kind, c.props.text, cc).warnings.length).length;
   const count = (prefix: string) => Object.entries(warnings).filter(([p, x]) => p.startsWith(prefix) && x.length).length;
   const lookAt = { words: wordWarnings, screens: Object.values(info).filter((i) => i.warnings.length).length, screenshots: count('renders/') + story.warnings.length, images: count('images/') };
-  const facts = { release: r, copy: copy.map((c) => ({ kind: c.props.kind, status: c.props.status, text: c.props.text })), screens: screens.map((f) => f.path), renders: renders.map((f) => f.path), images: images.map((f) => f.path), checks, lookAt };
+  const reviewer = await reviewerState(ctx, ws);
+  const facts = { release: r, copy: copy.map((c) => ({ kind: c.props.kind, status: c.props.status, text: c.props.text })), screens: screens.map((f) => f.path), renders: renders.map((f) => f.path), images: images.map((f) => f.path), checks, lookAt, reviewer };
   const list = steps(facts);
   return {
     workspace: ws,
@@ -126,11 +148,13 @@ async function state(ctx: any, ws: string) {
     hash: rec.hash,
     steps: list,
     next: nextStep(list, facts),
-    missing: missingDetails(r),
+    missing: missingDetails(r, reviewer),
+    // the contact is the user's own: shown to them, not to agents or models
+    reviewer: { ...reviewer, gated: gatedOf(r), ...(byUser(ctx) ? { contactDetails: await contactOf(ctx) } : {}) },
     words: shown.map((k) => {
       const c = copy.find((x) => x.props.kind === k);
       const options: string[] = c?.props.options ?? [];
-      return { ...kindInfo(k), id: c?.id ?? null, status: c?.props.status ?? 'none', text: c?.props.text ?? null, options, checks: options.map((o) => checkCopy(k, o, cc)), textChecks: c?.props.text ? checkCopy(k, c.props.text, cc) : null, note: c?.props.note ?? null, editorNote: c?.props.editorNote ?? null, by: c?.props.by ?? null, error: c?.props.error ?? null, approvedAt: c?.props.approvedAt ?? null, updatedAt: c?.props.startedAt ?? null };
+      return { ...kindInfo(k, r), id: c?.id ?? null, status: c?.props.status ?? 'none', text: c?.props.text ?? null, options, checks: options.map((o) => checkCopy(k, o, cc)), textChecks: c?.props.text ? checkCopy(k, c.props.text, cc) : null, note: c?.props.note ?? null, editorNote: c?.props.editorNote ?? null, by: c?.props.by ?? null, error: c?.props.error ?? null, approvedAt: c?.props.approvedAt ?? null, updatedAt: c?.props.startedAt ?? null };
     }),
     screens,
     screenInfo: info,
@@ -343,6 +367,35 @@ export default {
       if (typeof args?.design === 'string') next.design = DESIGNS.includes(args.design) ? args.design : fail(`no design ${args.design}: ${DESIGNS.join(', ')}`);
       if (Array.isArray(args?.targets)) next.targets = args.targets.filter((t: string) => SCREENSHOT_TARGETS.some((x) => x.id === t));
       if (Array.isArray(args?.platforms)) next.platforms = args.platforms.filter((p: string) => PLATFORMS.includes(p as Platform));
+      // for the reviewers: what an agent can read in the code it may set; the contact and the account type only the user knows
+      const userOnly = [...CONTACT, 'playAccount'].filter((k) => args?.[k] !== undefined);
+      if (userOnly.length && ctx.caller?.kind === 'agent') fail('only the user gives the review contact and the Play account type: ask them to fill these in Release › Store details');
+      const pick = <T extends string>(k: string, options: readonly T[]) => {
+        if (args?.[k] === undefined) return;
+        if (!options.includes(args[k])) fail(`${k} takes ${options.join(', ')}`);
+        next[k] = args[k];
+      };
+      pick('signIn', ['none', 'optional', 'required'] as const);
+      pick('hasPurchases', ['none', 'purchases', 'subscription', 'both'] as const);
+      pick('playAccount', ['personal-new', 'personal-old', 'organisation'] as const);
+      if (Array.isArray(args?.gated)) {
+        if (args.gated.length > 12) fail('gated: at most 12');
+        const rows = args.gated.map((g: any) => ({ feature: String(g?.feature ?? '').trim().slice(0, 300), how: String(g?.how ?? '').trim().slice(0, 300) })).filter((g: any) => g.feature);
+        if (rows.some((g: any) => PASSWORD.test(g.how) || PASSWORD.test(g.feature))) fail(PASSWORD_MESSAGE);
+        next.gated = JSON.stringify(rows);
+      }
+      if (typeof args?.accessNotes === 'string') {
+        if (PASSWORD.test(args.accessNotes)) fail(PASSWORD_MESSAGE);
+        next.accessNotes = args.accessNotes.trim().slice(0, 1000) || undefined;
+      }
+      const contact: Record<string, string> = {};
+      for (const k of CONTACT) if (typeof args?.[k] === 'string') contact[k] = args[k].trim().slice(0, 200);
+      if (contact.reviewPhone && !/^\+\d[\d ()-]{5,}$/.test(contact.reviewPhone)) fail('reviewPhone must start with + and the country code');
+      if (contact.reviewEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.reviewEmail)) fail('reviewEmail is not an email address');
+      if (Object.keys(contact).length) {
+        const cur = await ctx.host.get(SETTINGS, REVIEWER).catch(() => null);
+        await ctx.host.save({ collection: SETTINGS, id: REVIEWER, props: { ...(cur?.props ?? {}), ...contact }, ...(cur ? { ifHash: cur.hash } : {}) });
+      }
       if (Array.isArray(args?.capsAllow)) {
         const words = [...new Set(args.capsAllow.map((w: unknown) => String(w).trim()).filter(Boolean))] as string[];
         const bad = words.filter((w) => !/^[\p{L}\p{N}]{2,20}$/u.test(w));
@@ -364,7 +417,7 @@ export default {
       if (!brief.text.trim()) fail('the Brief is empty: the words are written from it');
       const shown = wordKinds(r);
       const copy = await copyRecords(ctx, ws);
-      const asked: string[] = Array.isArray(args?.kinds) && args.kinds.length ? args.kinds : shown.filter((k) => !copy.some((c) => c.props.kind === k && ['approved', 'ready'].includes(c.props.status)) && !kindInfo(k).optional);
+      const asked: string[] = Array.isArray(args?.kinds) && args.kinds.length ? args.kinds : shown.filter((k) => !copy.some((c) => c.props.kind === k && ['approved', 'ready'].includes(c.props.status)) && !kindInfo(k, r).optional);
       const unknown = asked.filter((k) => !isCopyKind(k));
       if (unknown.length) fail(`not a field: ${unknown.join(', ')} (fields: ${shown.join(', ')})`);
       const queued: string[] = [];
@@ -474,7 +527,14 @@ export default {
     async kit(args: any, ctx: any) {
       const ws = workspaceOf(args, ctx);
       const r = (await releaseOrFail(ctx, ws)).props as ReleaseProps;
-      return buildKit(ctx.host, ws, r, await approvedWords(ctx, ws), parseChecks(r.warnings));
+      if (args?.signIn === true && !byUser(ctx)) fail('only the user puts the demo sign-in in the kit: they can build it from Release › Kit');
+      const rv = await reviewerState(ctx, ws);
+      if (args?.signIn === true && !(rv.demo.user && rv.demo.password)) fail('no demo sign-in is saved: add it in Release › Store details');
+      return buildKit(ctx.host, ws, r, await approvedWords(ctx, ws), parseChecks(r.warnings), {
+        signIn: args?.signIn === true ? { user: demoSecret(ws, 'user'), password: demoSecret(ws, 'password') } : null,
+        contact: await contactOf(ctx),
+        saved: rv.demo.user && rv.demo.password,
+      });
     },
   },
 };
