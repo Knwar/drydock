@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "required": ["frames"],
+  "properties": {
+    "workspace": { "type": "string" },
+    "frames": {
+      "type": "array",
+      "description": "the whole storyline, in order",
+      "items": {
+        "type": "object",
+        "required": ["headline", "screen"],
+        "properties": {
+          "id": { "type": "string", "description": "01-hook: two digits and a slug" },
+          "role": { "type": "string", "enum": ["hook", "how", "feature", "trust", "more"] },
+          "headline": { "type": "string", "description": "up to 40 characters, one *keyword* marked" },
+          "sub": { "type": "string" },
+          "screen": { "type": "string", "description": "what is on screen" },
+          "data": { "type": "string" },
+          "note": { "type": "string" },
+          "allow": { "type": "string" },
+          "file": { "type": "string", "description": "the screen file it shows: screens/<name>" }
+        }
+      }
+    }
+  }
+}

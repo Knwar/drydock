@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "workspace": { "type": "string", "description": "optional: the workspace's id (yours when left out)" },
+    "version": { "type": "string" },
+    "appName": { "type": "string", "description": "up to 30 characters" },
+    "bundleId": { "type": "string", "description": "the iOS bundle ID, e.g. com.example.app" },
+    "playPackage": { "type": "string", "description": "the Android package name, e.g. com.example.app" },
+    "appleCategory": { "type": "string" },
+    "playCategory": { "type": "string" },
+    "supportUrl": { "type": "string", "description": "https://…" },
+    "marketingUrl": { "type": "string", "description": "https://…" },
+    "privacyUrl": { "type": "string", "description": "https://…" },
+    "contactEmail": { "type": "string" },
+    "brand": { "type": "string", "description": "the brand colour, #rrggbb" },
+    "voice": { "type": "string", "description": "how the words should sound, in the developer's words" },
+    "design": { "type": "string", "enum": ["edit", "mesh", "note", "band", "talk", "night", "stack", "clay"], "description": "the screenshots' design" },
+    "targets": { "type": "array", "items": { "type": "string" }, "description": "the screenshot sizes to render (ids from release.state)" },
+    "platforms": { "type": "array", "items": { "type": "string", "enum": ["ios", "android", "web"] } }
+  }
+}

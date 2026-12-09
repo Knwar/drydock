@@ -1,0 +1,114 @@
+// The kit: what to paste into App Store Connect and Play Console, field by field, and every image by size, in one
+// folder and one zip in the package's folder (kit/). Nothing is sent to the stores. Ported in spirit from
+// personal's kit.ts (the Store kit), without the live-listing comparison or tracked links.
+import { kindDef, type CopyKind } from './ported/limits.js';
+import { SHOT_TARGETS } from './ported/sizes.js';
+import { parseFrames, isFirst, type ReleaseProps } from './release.js';
+import type { RenderHost } from './render.js';
+
+export interface KitField {
+  label: string;
+  value: string | null;
+  /** the word it comes from (approved in Words), or a store detail */
+  kind?: CopyKind;
+  detail?: keyof ReleaseProps;
+  max?: number | null;
+}
+
+export interface KitStore {
+  store: 'apple' | 'play' | 'web';
+  title: string;
+  console: string | null;
+  fields: KitField[];
+  /** screenshot sizes and images that belong to this store */
+  targets: string[];
+}
+
+export function kitFields(r: ReleaseProps, words: Partial<Record<CopyKind, string>>): KitStore[] {
+  const word = (label: string, kind: CopyKind): KitField => ({ label, value: words[kind] ?? null, kind, max: kindDef(kind).max ?? null });
+  const detail = (label: string, d: keyof ReleaseProps): KitField => ({ label, value: (r[d] as string | undefined)?.trim() || null, detail: d });
+  const out: KitStore[] = [];
+  if (r.platforms.includes('ios'))
+    out.push({
+      store: 'apple',
+      title: 'App Store',
+      console: 'https://appstoreconnect.apple.com/apps',
+      fields: [
+        word('Name', 'asc-name'),
+        word('Subtitle', 'asc-subtitle'),
+        word('Promotional text', 'asc-promo'),
+        word('Description', 'asc-description'),
+        word('Keywords', 'asc-keywords'),
+        ...(isFirst(r) ? [] : [word('What’s New', 'asc-whats-new')]),
+        detail('Support URL', 'supportUrl'),
+        detail('Marketing URL', 'marketingUrl'),
+        detail('Privacy policy URL', 'privacyUrl'),
+        detail('Bundle ID', 'bundleId'),
+        detail('Category', 'appleCategory'),
+        word('App Review notes', 'asc-review-notes'),
+      ],
+      targets: r.targets.filter((t) => t.startsWith('apple-')),
+    });
+  if (r.platforms.includes('android'))
+    out.push({
+      store: 'play',
+      title: 'Google Play',
+      console: 'https://play.google.com/console',
+      fields: [word('App name', 'play-title'), word('Short description', 'play-short'), word('Full description', 'play-full'), word('Release notes', 'play-notes'), detail('Package name', 'playPackage'), detail('Category', 'playCategory'), detail('Contact email', 'contactEmail'), detail('Privacy policy', 'privacyUrl')],
+      targets: [...r.targets.filter((t) => t.startsWith('play-')), 'play-feature', 'play-icon'],
+    });
+  out.push({
+    store: 'web',
+    title: 'Your site and the launch',
+    console: null,
+    fields: [word('Tagline', 'tagline'), word('Short description', 'short-description'), word('Description', 'description'), ...(r.platforms.some((p) => p !== 'web') ? [word('Privacy policy', 'privacy-policy'), word('Support page', 'page-support')] : [])],
+    targets: ['web-og', 'web-blog'],
+  });
+  return out;
+}
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'app';
+const fileName = (s: string) => s.replace(/"/g, 'in').replace(/[’']/g, '').replace(/[^\w .@+-]+/g, '-').trim();
+
+/** Write the kit's folder and zip it. Returns the zip's path in the package's folder. */
+export async function buildKit(host: RenderHost & { own: { list(ws: string, prefix?: string): Promise<{ path: string; size?: number }[]> } }, ws: string, r: ReleaseProps, words: Partial<Record<CopyKind, string>>) {
+  const name = `${slug(r.appName || 'app')}-${slug(r.version)}-kit`;
+  const dir = await host.own.path(ws);
+  await host.own.remove(ws, `kit/${name}`).catch(() => false);
+  await host.own.remove(ws, `kit/${name}.zip`).catch(() => false);
+  const stores = kitFields(r, words);
+  const readme: string[] = [`${r.appName || 'App'} ${r.version}: the release kit`, '', 'Drydock never sends anything to the stores. Paste each field into the store’s console, and upload the images from the folders here.', ''];
+  const files = new Set((await host.own.list(ws, '')).map((f) => f.path));
+  const frames = parseFrames(r.frames);
+  let images = 0;
+  for (const s of stores) {
+    readme.push(`== ${s.title}${s.console ? ` (${s.console})` : ''} ==`, '');
+    for (const f of s.fields) {
+      readme.push(`${f.label}${f.max ? ` (up to ${f.max})` : ''}:`, f.value ?? '[NOT APPROVED YET]', '');
+      if (f.value) await host.own.write(ws, `kit/${name}/${s.title}/${fileName(f.label)}.txt`, Buffer.from(f.value + '\n', 'utf8'));
+    }
+    for (const t of s.targets) {
+      const target = SHOT_TARGETS.find((x) => x.id === t);
+      if (!target) continue;
+      const shots = t.startsWith('apple-iphone') || t.startsWith('apple-ipad') || ['play-phone', 'play-tablet-7', 'play-tablet-10'].includes(t) ? frames.map((f, i) => [`renders/${t}/${f.id}.png`, `${String(i + 1).padStart(2, '0')}.png`]) : [[`images/${t}.png`, `${fileName(target.label)}.png`]];
+      const have = shots.filter(([src]) => files.has(src));
+      if (!have.length) continue;
+      const to = `${dir.relative}/kit/${name}/${s.title}/${fileName(target.label)} ${target.width}x${target.height}`;
+      await host.processes.run({ workspace: ws, command: ['mkdir', '-p', to] });
+      for (const [src, dst] of have) {
+        const out = await host.processes.run({ workspace: ws, command: ['cp', `${dir.relative}/${src}`, `${to}/${dst}`] });
+        if (out.code === 0) images++;
+      }
+      readme.push(`Images: ${target.label}, ${target.width} × ${target.height}: ${have.length} in "${s.title}/${fileName(target.label)} ${target.width}x${target.height}"`, '');
+    }
+  }
+  if (files.has('images/icon.png')) {
+    await host.processes.run({ workspace: ws, command: ['cp', `${dir.relative}/images/icon.png`, `${dir.relative}/kit/${name}/App icon 1024x1024.png`] });
+    images++;
+  }
+  await host.own.write(ws, `kit/${name}/README.txt`, Buffer.from(readme.join('\n'), 'utf8'));
+  const zip = await host.processes.run({ workspace: ws, cwd: `${dir.relative}/kit`, command: ['zip', '-r', '-X', '-q', `${name}.zip`, name] });
+  if (zip.code !== 0) throw new Error(`zip stopped (exit ${zip.code}): ${zip.lines.slice(-2).map((l) => l.text).join(' ')}`);
+  const listed = await host.own.list(ws, `kit/${name}.zip`);
+  return { path: `kit/${name}.zip`, name: `${name}.zip`, size: listed[0]?.size ?? 0, folder: `${dir.path}/kit/${name}`, images, fields: stores.flatMap((s) => s.fields).filter((f) => f.value).length };
+}

@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "workspace": { "type": "string", "description": "optional: the workspace's id (yours when left out)" },
+    "kinds": { "type": "array", "items": { "type": "string" }, "description": "optional: the fields to write (ids from release.state's words, e.g. asc-subtitle); every missing one when left out" },
+    "note": { "type": "string", "description": "optional: what the user wants of these words" }
+  }
+}

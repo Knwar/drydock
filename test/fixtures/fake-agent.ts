@@ -77,6 +77,23 @@ agent({ name: 'fake' })
         await say(`<!DOCTYPE html><html><head><title>Diagram</title><link href="https://fonts.googleapis.com/css2?family=Geist" rel="stylesheet"><style>body{background:#f5f5f5}</style></head><body><div class="frame"><p class="eyebrow">Architecture</p><h1>How it is built</h1><svg viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="d-title d-desc"><title id="d-title">How it is built${fix ? ' (fixed)' : ''} mcp=${mcp ? 'drydock' : 'none'}</title><desc id="d-desc">Two parts.</desc><rect x="20" y="20" width="120" height="60" fill="#f5f5f5" stroke="#2d3142"/><text x="80" y="55" text-anchor="middle">App</text><rect x="${fix ? 200 : 100}" y="40" width="120" height="60" fill="#f5f5f5" stroke="#bf4520" onclick="alert(1)"/><text x="${fix ? 260 : 160}" y="75" text-anchor="middle">Database</text></svg><script>fetch('https://example.com')</script></div></body></html>`);
       return { stopReason: 'end_turn' };
     }
+    // Release: the words for a field (three options; the editor's first pass leaves one too long, so a fix pass
+    // runs) and the screenshots' storyline (each frame on the first screen captured). A Brief saying
+    // RELEASE-FAILS gets no answer.
+    if (prompt.startsWith('You write the ') || prompt.startsWith("You are the editor of a developer's ") || prompt.startsWith('You plan App Store')) {
+      if (prompt.includes('RELEASE-FAILS')) await say('I cannot write this.');
+      else if (prompt.startsWith('You plan App Store') || prompt.startsWith("You are the editor of a developer's store screenshot")) {
+        const shot = /Screens already captured \(file names\): ([^,\n]+)/.exec(prompt)?.[1];
+        const edited = prompt.startsWith('You are the editor');
+        const frame = (n: number, role: string, headline: string) => ({ id: `0${n}-${role}`, role, headline, sub: 'For the weekend in Lisbon', screen: 'The trip screen with three friends and a full day plan', data: 'Trip: Lisbon, 3 friends', note: 'all of it offline', ...(shot ? { screenFile: shot } : {}) });
+        await say(JSON.stringify({ title: edited ? 'Lisbon weekend (edited)' : 'Lisbon weekend', premise: 'Ana plans a weekend in Lisbon with two friends.', frames: [frame(1, 'hook', 'Plan trips *together*'), frame(2, 'how', 'Everyone adds *their ideas*'), frame(3, 'feature', 'Works with *no signal*'), frame(4, 'feature', 'One *shared* day plan'), frame(5, 'trust', 'Your plans stay *private*')] }));
+      } else if (prompt.startsWith('You write the ')) await say(JSON.stringify({ options: ['Plan trips with friends', 'Shared plans for group trips', 'A revolutionary seamless way to plan group trips together'] }));
+      else {
+        const fixing = prompt.includes('Some failed the checks');
+        await say('```json\n' + JSON.stringify({ options: ['Plan trips with friends', 'Shared plans for group trips', fixing ? 'Group trips, planned offline' : 'Plan every group trip with friends who are offline'], note: fixing ? 'Shortened the third.' : 'Made them plainer.' }) + '\n```');
+      }
+      return { stopReason: 'end_turn' };
+    }
     // Tech spec's fresh reading: the spec alone, said back; a spec saying READER-FAILS gets no answer, READER-REFUSED the engine's own error, as Codex sends it
     if (prompt.includes('BEGIN SPEC')) {
       if (prompt.includes('READER-REFUSED')) await say("The 'gpt-9-test' model is not supported when using Codex with a ChatGPT account.\n\n");

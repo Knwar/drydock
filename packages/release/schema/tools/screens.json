@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "required": ["paths"],
+  "properties": {
+    "workspace": { "type": "string" },
+    "paths": { "type": "array", "items": { "type": "string" }, "description": "PNG or JPEG files, relative to the workspace's folder" }
+  }
+}

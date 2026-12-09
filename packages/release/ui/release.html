@@ -1,0 +1,321 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="common.css">
+<style>
+.layout { display: grid; grid-template-columns: 220px 1fr; gap: 18px; padding: 16px 18px 28px; align-items: start; }
+@media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
+nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; }
+nav button { display: flex; align-items: center; gap: 8px; text-align: left; border: 0; background: transparent; padding: 7px 10px; border-radius: var(--radius, 6px); cursor: pointer; }
+nav button:hover { background: var(--hover); }
+nav button[aria-current="page"] { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); font-weight: 600; }
+nav .dot { width: 8px; height: 8px; border-radius: 99px; background: var(--border2); flex: none; }
+nav .dot.g { background: var(--g-fg); } nav .dot.a { background: var(--a-fg); } nav .dot.b { background: var(--text); }
+nav .name { flex: 1; }
+nav .num { color: var(--muted); font-size: 12px; width: 14px; }
+h2 { margin: 0 0 4px; font-size: 18px; }
+.lead { color: var(--muted); margin: 0 0 14px; }
+.next { border: 1px solid var(--border2); border-radius: calc(var(--radius, 8px) + 4px); padding: 14px 16px; background: var(--surface); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.next b { display: block; font-size: 15px; }
+.steps { display: flex; flex-direction: column; }
+.step { display: grid; grid-template-columns: 24px 1fr auto; gap: 10px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--border); cursor: pointer; }
+.step:first-child { border-top: 0; }
+.step:hover { background: var(--hover); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
+.word .opt { display: grid; grid-template-columns: 20px 1fr; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius, 6px); margin-bottom: 6px; cursor: pointer; }
+.word .opt:hover { background: var(--hover); }
+.word .opt input { width: auto; margin-top: 3px; }
+.word .opt .txt { white-space: pre-wrap; }
+.checks { font-size: 12px; margin-top: 4px; }
+.checks .p { color: var(--r-fg); } .checks .w { color: var(--a-fg); }
+.approved { white-space: pre-wrap; padding: 8px 10px; border-left: 3px solid var(--g-fg); background: var(--bg); border-radius: 4px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
+.shots figure { margin: 0; }
+.shots figcaption { font-size: 12px; color: var(--muted); margin-top: 4px; word-break: break-all; display: flex; gap: 6px; align-items: center; }
+.frame { display: grid; grid-template-columns: 70px 1fr; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.frame:first-child { border-top: 0; }
+.frame .id { font-size: 12px; color: var(--muted); }
+.designs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.design { border: 1px solid var(--border); border-radius: var(--radius, 6px); padding: 8px 10px; cursor: pointer; font-size: 12.5px; }
+.design[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.design b { display: block; font-size: 13px; }
+.kv { display: grid; grid-template-columns: 170px 1fr auto; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--border); align-items: start; }
+.kv:first-child { border-top: 0; }
+.kv .v { white-space: pre-wrap; max-height: 9em; overflow: auto; }
+.checkline { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+.checkline input { width: auto; }
+.empty { padding: 40px 18px; max-width: 560px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="common.js"></script>
+<script>
+// Release: one page with a step list on the left (docs/release-plan.md §2). Everything it shows comes from
+// release.state; every change goes through the add-on's tools, as an agent's would.
+let ws = null, s = null, view = 'overview', timer = null, msg = null, busy = false, picked = {}, edited = {};
+const app = document.getElementById('app');
+const STEP_VIEWS = { details: 'details', words: 'words', screens: 'screens', screenshots: 'screenshots', images: 'images', kit: 'kit' };
+
+async function load() {
+  try {
+    s = await tool('state', { workspace: ws });
+  } catch (e) {
+    s = null;
+    msg = { tone: 'r', text: e.message };
+  }
+  render();
+  clearTimeout(timer);
+  const r = s?.release;
+  const working = r && (['queued', 'writing'].includes(r.storyStatus) || ['queued', 'rendering'].includes(r.renderStatus) || s.words.some((w) => ['queued', 'writing'].includes(w.status)));
+  if (working) timer = setTimeout(load, 4000);
+}
+
+async function act(fn, ok) {
+  busy = true;
+  render();
+  try {
+    await fn();
+    msg = ok ? { tone: 'g', text: ok } : null;
+  } catch (e) {
+    msg = { tone: 'r', text: e.message };
+  }
+  busy = false;
+  await load();
+}
+
+const pill = (tone, text) => el('span', { class: `pill ${tone}` }, tone === 'b' ? el('span', { class: 'spin', 'aria-hidden': 'true' }) : null, text);
+const flash = () => (msg ? el('div', { class: `note ${msg.tone}`, role: msg.tone === 'r' ? 'alert' : 'status', style: 'margin-bottom:12px' }, msg.text, el('span', { class: 'spacer' }), el('button', { class: 'btn small', onclick: () => ((msg = null), render()) }, 'Dismiss')) : null);
+
+function render() {
+  app.replaceChildren();
+  if (!s) return app.append(el('div', { class: 'empty' }, flash() || el('p', { class: 'muted' }, 'Loading…')));
+  if (!s.release) return app.append(startView());
+  const steps = s.steps;
+  const nav = el('nav', { 'aria-label': 'Release steps' },
+    el('button', { 'aria-current': view === 'overview' ? 'page' : null, onclick: () => show('overview') }, el('span', { class: 'num' }), el('span', { class: 'name' }, 'Overview')),
+    steps.map((st, i) => el('button', { 'aria-current': view === st.id ? 'page' : null, onclick: () => show(st.id), title: st.status }, el('span', { class: 'num' }, String(i + 1)), el('span', { class: 'name' }, st.name), el('span', { class: `dot ${st.tone}`, 'aria-label': st.status }))));
+  const main = el('main', {}, flash(), views[view]?.() ?? views.overview());
+  app.append(el('div', { class: 'layout' }, nav, main));
+}
+function show(v) {
+  view = v;
+  msg = null;
+  render();
+}
+
+function startView() {
+  const chosen = new Set(['ios', 'android']);
+  const box = (id, label) => el('label', { class: 'checkline' }, el('input', { type: 'checkbox', checked: chosen.has(id), onchange: (e) => (e.target.checked ? chosen.add(id) : chosen.delete(id)) }), label);
+  return el('div', { class: 'empty' }, flash(),
+    el('h2', {}, 'Get ready to release'),
+    el('p', { class: 'lead' }, 'Store listings, screenshots and launch images for this project, written from its Brief and checked against each store’s rules. You approve every word; nothing is sent to the stores.'),
+    el('div', { class: 'card' }, el('div', { class: 'body' },
+      el('p', { style: 'margin:0 0 8px' }, 'Where does it ship?'),
+      el('div', { class: 'row', style: 'gap:18px' }, box('ios', 'App Store (iOS)'), box('android', 'Google Play'), box('web', 'The web')),
+      el('label', { class: 'f', style: 'margin-top:12px;max-width:200px' }, 'Version', el('input', { id: 'ver', value: '1.0' })),
+      el('div', { class: 'row', style: 'margin-top:14px' }, el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('start', { workspace: ws, platforms: [...chosen], version: document.getElementById('ver').value })) }, 'Start the release')))));
+}
+
+const views = {
+  overview() {
+    const n = s.next;
+    return el('div', {},
+      el('h2', {}, `${s.release.appName || s.name} ${s.release.version}`),
+      el('p', { class: 'lead' }, `For ${s.release.platforms.map((p) => ({ ios: 'the App Store', android: 'Google Play', web: 'the web' })[p]).join(', ')}. Nothing is sent to the stores: the kit is what you paste in.`),
+      n ? el('div', { class: 'next' }, el('div', { style: 'flex:1;min-width:220px' }, el('span', { class: 'small muted' }, 'Next'), el('b', {}, n.title), n.line ? el('span', { class: 'small muted' }, n.line) : null), el('button', { class: 'btn primary', onclick: () => show(STEP_VIEWS[n.step]) }, 'Go')) : el('div', { class: 'note g', style: 'margin-bottom:14px' }, 'Everything is ready. Open the kit to paste it into the stores.'),
+      el('div', { class: 'card steps' }, s.steps.map((st, i) => el('div', { class: 'step', role: 'button', tabindex: '0', onclick: () => show(st.id), onkeydown: (e) => e.key === 'Enter' && show(st.id) },
+        el('span', { class: 'muted' }, String(i + 1)),
+        el('div', {}, el('div', {}, st.name), el('div', { class: 'small muted' }, st.detail)),
+        pill(st.tone, st.status)))),
+      !s.chrome && s.release.platforms.length ? el('p', { class: 'small muted', style: 'margin-top:12px' }, 'Images are rendered with Google Chrome on this Mac; it isn’t installed yet.') : null);
+  },
+
+  details() {
+    const r = s.release;
+    const has = (p) => r.platforms.includes(p);
+    const field = (k, label, hint, attrs = {}) => el('label', { class: 'f' }, label, el('input', { name: k, value: r[k] ?? '', ...attrs }), hint ? el('small', {}, hint) : null);
+    const form = el('form', { onsubmit: (e) => {
+      e.preventDefault();
+      const d = Object.fromEntries(new FormData(form));
+      d.platforms = ['ios', 'android', 'web'].filter((p) => d[`p-${p}`]);
+      for (const p of ['ios', 'android', 'web']) delete d[`p-${p}`];
+      act(() => tool('details', { workspace: ws, ...d }), 'Saved.');
+    } },
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'The app')), el('div', { class: 'body grid2' },
+        field('appName', 'App name', 'Up to 30 characters', { maxlength: 30 }),
+        field('version', 'Version', null),
+        el('div', { class: 'f', style: 'grid-column:1/-1' }, el('span', { class: 'small muted' }, 'Ships on'), el('div', { class: 'row', style: 'gap:18px' }, ['ios', 'android', 'web'].map((p) => el('label', { class: 'checkline' }, el('input', { type: 'checkbox', name: `p-${p}`, checked: has(p) }), { ios: 'App Store', android: 'Google Play', web: 'The web' }[p])))),
+        field('brand', 'Brand colour', 'Used for the launch images, e.g. #1f6feb', { placeholder: '#1f6feb' }),
+        el('label', { class: 'f', style: 'grid-column:1/-1' }, 'How the words should sound', el('textarea', { name: 'voice', rows: 2, placeholder: 'e.g. calm and plain, for people who hate fuss' }, r.voice ?? '')))),
+      has('ios') ? el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'App Store')), el('div', { class: 'body grid2' }, field('bundleId', 'Bundle ID', null, { placeholder: 'com.example.app' }), field('appleCategory', 'Category', null), field('supportUrl', 'Support URL', 'Required', { placeholder: 'https://' }), field('marketingUrl', 'Marketing URL', null, { placeholder: 'https://' }))) : null,
+      has('android') ? el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Google Play')), el('div', { class: 'body grid2' }, field('playPackage', 'Package name', null, { placeholder: 'com.example.app' }), field('playCategory', 'Category', null), field('contactEmail', 'Contact email', 'Shown on the listing', { type: 'email' }))) : null,
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Both')), el('div', { class: 'body grid2' }, field('privacyUrl', 'Privacy policy URL', has('ios') || has('android') ? 'Both stores require one' : null, { placeholder: 'https://' }))),
+      el('div', { class: 'row', style: 'margin-top:12px' }, el('button', { class: 'btn primary', type: 'submit', disabled: busy }, 'Save'), s.missing.length ? el('span', { class: 'small muted' }, `Still missing: ${s.missing.join(', ')}`) : null));
+    return el('div', {}, el('h2', {}, 'Store details'), el('p', { class: 'lead' }, 'The facts the stores ask for. Nothing here is invented: fill in what you know.'), form);
+  },
+
+  words() {
+    const writing = s.words.filter((w) => ['queued', 'writing'].includes(w.status)).length;
+    const groups = [...new Set(s.words.map((w) => w.group))];
+    return el('div', {},
+      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'Words'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy || writing > 0, onclick: () => act(() => tool('draft', { workspace: ws }), 'Writing the missing fields. Each takes a minute or two.') }, writing ? `Writing ${writing}…` : 'Write the missing ones')),
+      el('p', { class: 'lead' }, 'Each field gets options written from the Brief, edited by a second model, and checked against the store’s rules. Pick one, change it if you like, and approve it.'),
+      groups.map((g) => el('section', {}, el('h3', { style: 'font-size:13px;color:var(--muted);margin:18px 0 8px;font-weight:600' }, g), s.words.filter((w) => w.group === g).map(wordCard))));
+  },
+
+  screens() {
+    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg', multiple: true, style: 'display:none', onchange: () => upload(input.files) });
+    return el('div', {},
+      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'The app’s screens'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy, onclick: () => input.click() }, 'Add screens'), input),
+      el('p', { class: 'lead' }, 'Real screens of the app with demo data: PNGs from a simulator, an emulator or a browser, as tall as the store’s phone shots. An agent can capture them with an integration test and add them with release.screens.'),
+      s.screens.length ? el('div', { class: 'shots' }, s.screens.map((f) => el('figure', {}, thumb(ws, f), el('figcaption', {}, el('span', { style: 'flex:1' }, f.path.replace(/^screens\//, '')), el('button', { class: 'btn small', 'aria-label': `Remove ${f.path}`, onclick: () => act(() => call('packageFiles.remove', { workspace: ws, path: f.path })) }, 'Remove'))))) : el('div', { class: 'card' }, el('div', { class: 'body muted' }, 'No screens yet.')));
+  },
+
+  screenshots() {
+    const r = s.release;
+    const story = ['queued', 'writing'].includes(r.storyStatus);
+    const rendering = ['queued', 'rendering'].includes(r.renderStatus) && r.renderWhat !== 'images';
+    const frames = r.frames;
+    const files = s.screens.map((f) => f.path);
+    const setFrame = (i, k, v) => {
+      const next = frames.map((f, j) => (j === i ? { ...f, [k]: v || undefined } : f));
+      act(() => tool('frames', { workspace: ws, frames: next }));
+    };
+    const picker = el('div', { class: 'designs' }, s.designs.map((d) => el('div', { class: 'design', role: 'button', tabindex: '0', 'aria-pressed': String(r.design === d.id), onclick: () => act(() => tool('details', { workspace: ws, design: d.id })) }, el('b', {}, d.name), el('span', { class: 'muted' }, d.blurb))));
+    const targets = s.targets.filter((t) => r.platforms.includes(t.store === 'apple' ? 'ios' : 'android'));
+    const sizes = el('div', { class: 'body', style: 'display:flex;flex-direction:column;gap:6px' }, targets.map((t) => el('label', { class: 'checkline' }, el('input', { type: 'checkbox', checked: r.targets.includes(t.id), onchange: (e) => act(() => tool('details', { workspace: ws, targets: e.target.checked ? [...r.targets, t.id] : r.targets.filter((x) => x !== t.id) })) }), `${t.label}`, el('span', { class: 'muted small' }, `${t.width} × ${t.height}${t.required ? ' · required' : ''}`))));
+    const made = s.renders;
+    return el('div', {},
+      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'Screenshots'), el('span', { class: 'spacer' }),
+        el('button', { class: 'btn', disabled: busy || story, onclick: () => act(() => tool('storyline', { workspace: ws }), 'Writing the storyline from the Brief. It takes a minute or two.') }, story ? 'Writing…' : frames.length ? 'Rewrite the storyline' : 'Write the storyline'),
+        el('button', { class: 'btn primary', disabled: busy || rendering || !frames.length || !s.chrome, title: s.chrome ? null : 'Google Chrome isn’t installed', onclick: () => act(() => tool('render', { workspace: ws, what: 'screenshots' })) }, rendering ? `Rendering ${r.renderDone ?? 0} of ${r.renderTotal || '…'}` : 'Render')),
+      el('p', { class: 'lead' }, 'One story across the frames: most people only see the first two or three. Each frame shows one of the app’s screens.'),
+      !s.chrome ? el('div', { class: 'note a', style: 'margin-bottom:12px' }, 'Rendering needs Google Chrome on this Mac. Install it from google.com/chrome; the storyline can be written meanwhile.') : null,
+      r.storyStatus === 'failed' ? el('div', { class: 'note r', style: 'margin-bottom:12px' }, `The storyline could not be written: ${r.storyError}`) : null,
+      r.renderStatus === 'failed' && r.renderWhat !== 'images' ? el('div', { class: 'note r', style: 'margin-bottom:12px' }, `Rendering failed: ${r.renderError}`) : null,
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, r.storyTitle || 'Storyline'), r.storyPremise ? el('span', { class: 'small muted' }, r.storyPremise) : null),
+        frames.length ? el('div', {}, frames.map((f, i) => el('div', { class: 'frame' },
+          f.file && files.includes(f.file) ? thumb(ws, s.screens.find((x) => x.path === f.file)) : el('div', { class: 'small muted' }, 'No screen'),
+          el('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+            el('div', { class: 'row' }, el('span', { class: 'id' }, `${f.id} · ${f.role}`)),
+            el('input', { value: f.headline, 'aria-label': `Headline of ${f.id}`, maxlength: 60, onchange: (e) => setFrame(i, 'headline', e.target.value) }),
+            el('input', { value: f.sub ?? '', placeholder: 'Sub-line (optional)', 'aria-label': `Sub-line of ${f.id}`, onchange: (e) => setFrame(i, 'sub', e.target.value) }),
+            el('div', { class: 'small muted' }, f.screen),
+            el('select', { 'aria-label': `Screen of ${f.id}`, onchange: (e) => setFrame(i, 'file', e.target.value) }, el('option', { value: '' }, files.length ? 'Pick the screen it shows…' : 'Add the app’s screens first'), files.map((p) => { const o = el('option', { value: p }, p.replace(/^screens\//, '')); o.selected = p === f.file; return o; }))))))
+          : el('div', { class: 'body muted' }, story ? 'Writing…' : 'No storyline yet.'),
+        s.storyProblems.length ? el('div', { class: 'body checks' }, s.storyProblems.map((p) => el('div', { class: 'p' }, p))) : null),
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Design')), el('div', { class: 'body' }, picker)),
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Sizes')), sizes),
+      r.targets.map((t) => {
+        const list = made.filter((f) => f.path.startsWith(`renders/${t}/`));
+        if (!list.length) return null;
+        return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, s.targets.find((x) => x.id === t)?.label ?? t)), el('div', { class: 'body shots' }, list.map((f) => el('figure', {}, thumb(ws, f), el('figcaption', {}, f.path.split('/').pop()), problems(s.checks[f.path])))));
+      }));
+  },
+
+  images() {
+    const r = s.release;
+    const store = r.platforms.some((p) => p !== 'web');
+    const rendering = ['queued', 'rendering'].includes(r.renderStatus) && r.renderWhat !== 'screenshots';
+    const icon = s.images.find((f) => f.path === 'images/icon.png');
+    const input = el('input', { type: 'file', accept: 'image/png', style: 'display:none', onchange: () => upload(input.files, 'images/icon.png') });
+    return el('div', {},
+      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'Images'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy || rendering || !s.chrome, onclick: () => act(() => tool('render', { workspace: ws, what: 'images' })) }, rendering ? 'Rendering…' : 'Render the images')),
+      el('p', { class: 'lead' }, `Launch images in your brand colour, with the approved tagline${store ? ', and the app icon checked against the stores’ rules' : ''}.`),
+      !s.chrome ? el('div', { class: 'note a', style: 'margin-bottom:12px' }, 'Rendering needs Google Chrome on this Mac.') : null,
+      r.renderStatus === 'failed' && r.renderWhat !== 'screenshots' ? el('div', { class: 'note r', style: 'margin-bottom:12px' }, `Rendering failed: ${r.renderError}`) : null,
+      store ? el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'App icon'), el('span', { class: 'spacer' }), el('button', { class: 'btn small', onclick: () => input.click() }, icon ? 'Replace' : 'Add the icon'), input),
+        el('div', { class: 'body row', style: 'align-items:flex-start' }, icon ? el('div', { style: 'width:96px' }, thumb(ws, icon)) : null, el('div', { style: 'flex:1' }, el('div', { class: 'small muted' }, '1024 × 1024 PNG, no transparency. The Play icon (512 × 512) is made from it.'), icon ? problems(s.checks['images/icon.png'], true) : null))) : null,
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Made')), el('div', { class: 'body shots', style: 'grid-template-columns:repeat(auto-fill,minmax(220px,1fr))' }, s.imageTargets.map((t) => {
+        const f = s.images.find((x) => x.path === `images/${t.id}.png`);
+        return el('figure', {}, f ? thumb(ws, f) : el('div', { class: 'thumb muted small', style: `aspect-ratio:${t.width}/${t.height};display:grid;place-items:center` }, 'Not made yet'), el('figcaption', {}, `${t.label} · ${t.width} × ${t.height}`), f ? problems(s.checks[f.path]) : null);
+      }))));
+  },
+
+  kit() {
+    const ready = s.steps.every((x) => x.done);
+    return el('div', {},
+      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'Kit'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy, onclick: () => act(async () => {
+        const k = await tool('kit', { workspace: ws });
+        const f = await call('packageFiles.read', { workspace: ws, path: k.path });
+        download(k.name, f.data, 'application/zip');
+      }, 'The kit was saved through your browser; a copy is in the project’s .drydock/files/release/kit/.') }, 'Download the kit')),
+      el('p', { class: 'lead' }, ready ? 'Everything is approved and made. Paste each field into the store’s console.' : 'Some steps aren’t ready yet; what is missing shows as not approved.'),
+      s.kit.map((st) => el('div', { class: 'card' },
+        el('div', { class: 'head' }, el('h3', {}, st.title), el('span', { class: 'spacer' }), st.console ? el('button', { class: 'btn small', onclick: () => parent.postMessage({ drydock: 'open', url: st.console }, '*') }, 'Open the console') : null),
+        st.fields.map((f) => el('div', { class: 'kv' }, el('span', { class: 'muted small' }, f.label), f.value ? el('div', { class: 'v' }, f.value) : el('span', { class: 'pill a' }, f.kind ? 'Not approved yet' : 'Not filled in'), f.value ? el('button', { class: 'btn small', onclick: (e) => copy(f.value, e.target) }, 'Copy') : el('span'))))));
+  },
+};
+
+function problems(list, okLine) {
+  if (!list) return null;
+  if (!list.length) return okLine ? el('div', { class: 'checks', style: 'color:var(--g-fg)' }, 'Meets the stores’ rules') : null;
+  return el('div', { class: 'checks' }, list.map((p) => el('div', { class: 'p' }, p)));
+}
+
+function wordCard(w) {
+  const working = ['queued', 'writing'].includes(w.status);
+  const tone = { approved: 'g', ready: 'a', failed: 'r', queued: 'b', writing: 'b', none: '' }[w.status];
+  const label = { approved: 'Approved', ready: 'To approve', failed: 'Failed', queued: 'Waiting', writing: 'Writing', none: 'Not written' }[w.status];
+  const sel = picked[w.kind] ?? (w.options.length ? 0 : null);
+  const text = edited[w.kind] ?? (sel !== null ? w.options[sel] : w.text ?? '');
+  const ta = el('textarea', { rows: w.long ? 8 : 2, 'aria-label': `${w.label} text`, oninput: (e) => (edited[w.kind] = e.target.value) }, text);
+  const count = () => `${[...(ta.value || '')].length}${w.max ? ` / ${w.max}` : ''}`;
+  const counter = el('span', { class: 'small muted' }, count());
+  ta.addEventListener('input', () => (counter.textContent = count()));
+  return el('div', { class: 'card word' },
+    el('div', { class: 'head' }, el('h3', {}, w.label), w.max ? el('span', { class: 'small muted' }, `up to ${w.max}${w.unit === 'bytes' ? ' bytes' : ''}`) : null, w.optional ? el('span', { class: 'small muted' }, 'optional') : null, el('span', { class: 'spacer' }), tone !== undefined ? pill(tone, label) : null,
+      el('button', { class: 'btn small', disabled: busy || working, onclick: () => act(() => tool('draft', { workspace: ws, kinds: [w.kind] })) }, w.options.length || w.text ? 'Rewrite' : 'Write')),
+    el('div', { class: 'body' },
+      w.error && w.status !== 'writing' ? el('div', { class: 'note r', style: 'margin-bottom:8px' }, w.error) : null,
+      w.text ? el('div', { style: 'margin-bottom:10px' }, el('div', { class: 'small muted', style: 'margin-bottom:4px' }, 'Approved'), el('div', { class: 'approved' }, w.text)) : null,
+      w.options.length ? el('div', { role: 'radiogroup', 'aria-label': `${w.label} options` }, w.options.map((o, i) => el('label', { class: 'opt' },
+        el('input', { type: 'radio', name: `o-${w.kind}`, checked: sel === i, onchange: () => { picked[w.kind] = i; delete edited[w.kind]; render(); } }),
+        el('div', {}, el('div', { class: 'txt' }, o), w.checks[i] ? el('div', { class: 'checks' }, w.checks[i].problems.map((p) => el('div', { class: 'p' }, p)), w.checks[i].warnings.map((p) => el('div', { class: 'w' }, p))) : null)))) : null,
+      w.editorNote ? el('p', { class: 'small muted', style: 'margin:4px 0 8px' }, `Editor: ${w.editorNote}${w.by ? ` (${w.by})` : ''}`) : null,
+      w.options.length || w.text ? el('div', { style: 'display:flex;flex-direction:column;gap:6px' }, ta, el('div', { class: 'row' }, counter, el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy || !ta.value.trim(), onclick: () => act(async () => { await tool('approve', { workspace: ws, kind: w.kind, text: ta.value }); delete edited[w.kind]; delete picked[w.kind]; }, `${w.label} approved.`) }, w.status === 'approved' && ta.value.trim() === w.text ? 'Approved' : 'Approve'))) : working ? el('div', { class: 'small muted' }, 'Writing options from the Brief…') : el('div', { class: 'small muted' }, w.guide)));
+}
+
+async function upload(list, as) {
+  const files = [...list];
+  await act(async () => {
+    for (const f of files) {
+      if (!/^image\/(png|jpeg)$/.test(f.type)) throw new Error(`${f.name}: a PNG or JPEG`);
+      if (f.size > 7 * 1024 * 1024) throw new Error(`${f.name}: at most 7 MB`);
+      const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(f); });
+      const name = as ?? `screens/${f.name.replace(/[^\w.@+-]+/g, '-').replace(/^[.-]+/, '').slice(0, 100) || 'screen.png'}`;
+      await call('packageFiles.write', { workspace: ws, path: name, data });
+    }
+  }, files.length === 1 ? 'Added.' : `Added ${files.length}.`);
+}
+
+async function copy(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const t = el('textarea', { style: 'position:fixed;opacity:0' }, text);
+    document.body.append(t);
+    t.select();
+    document.execCommand('copy');
+    t.remove();
+  }
+  btn.textContent = 'Copied';
+  setTimeout(() => (btn.textContent = 'Copy'), 1500);
+}
+
+window.onInit = (params, context) => {
+  ws = context.workspace;
+  const pick = context.open ?? params[0];
+  if (pick && (pick === 'overview' || STEP_VIEWS[pick])) view = pick;
+  load();
+};
+window.onChanged = (c) => {
+  if (!c.collection || ['releases', 'release_copy'].includes(c.collection)) load();
+};
+window.onTheme = render;
+</script>
+</body>
+</html>

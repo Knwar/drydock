@@ -1,0 +1,427 @@
+// Release (docs/release-plan.md): getting a workspace's project ready for the stores and its launch. Store
+// details, the listing's words, the app's screens, screenshots told as a story, launch images, and a kit to paste
+// from. Nothing is sent to the stores; every word and image waits for the user's approval.
+//
+// Writing and rendering take minutes, so a tool only queues them: it saves the record as queued and the
+// entity.save.after handler does the work (as Visual brief does), saying how far it got on the record.
+import { kindDef, checkCopy, type CopyKind } from './ported/limits.js';
+import { checkStory, type Frame } from './ported/story.js';
+import { STORY_DESIGNS } from './ported/story-designs.js';
+import { SHOT_TARGETS } from './ported/sizes.js';
+import { imageInfo } from './ported/png.js';
+import { COPY, DESIGNS, RELEASES, SCREENSHOT_TARGETS, defaultTargets, imageTargets, isCopyKind, isFirst, kindInfo, missingDetails, newRelease, nextStep, parseChecks, parseFrames, steps, wordKinds, type Platform, type ReleaseProps, type StoryFrame } from './release.js';
+import { writeWords } from './words.js';
+import { writeStoryline } from './storyline.js';
+import { chromePath, iconProblems, imageJobs, RenderError, screenshotJobs, type Job } from './render.js';
+import { buildKit, kitFields } from './kit.js';
+import { existsSync } from 'node:fs';
+
+const STALE_MS = 15 * 60_000;
+const now = () => new Date().toISOString();
+const fail = (msg: string): never => {
+  throw new Error(msg);
+};
+const PLATFORMS: Platform[] = ['ios', 'android', 'web'];
+
+function workspaceOf(args: any, ctx: any): string {
+  const scoped = /^workspaces\/([^/]+)/.exec(String(ctx.caller?.scope ?? ''))?.[1];
+  const ws = (typeof args?.workspace === 'string' && args.workspace) || scoped;
+  return ws || fail('which workspace? (give its id)');
+}
+
+const stale = (at: string | undefined) => !at || Date.now() - Date.parse(at) > STALE_MS;
+
+async function release(ctx: any, ws: string): Promise<any | null> {
+  return ctx.host.get(RELEASES, ws);
+}
+
+async function releaseOrFail(ctx: any, ws: string) {
+  return (await release(ctx, ws)) ?? fail('this workspace has no release yet: start one first (release.start)');
+}
+
+/** Save changes to the release record, over what it holds now. */
+async function patch(ctx: any, ws: string, props: Partial<ReleaseProps>) {
+  const cur = await releaseOrFail(ctx, ws);
+  return ctx.host.save({ collection: RELEASES, id: ws, props: { ...cur.props, ...props }, ifHash: cur.hash });
+}
+
+async function files(ctx: any, ws: string, prefix: string): Promise<{ path: string; size: number; modifiedAt: string }[]> {
+  return ctx.host.own.list(ws, prefix).catch(() => []);
+}
+
+const isImage = (p: string) => /\.(png|jpe?g)$/i.test(p);
+
+async function copyRecords(ctx: any, ws: string) {
+  return (await ctx.host.query(COPY, { workspace: ws }, { limit: 200 })) as any[];
+}
+
+/** Approved words by kind. */
+async function approvedWords(ctx: any, ws: string): Promise<Partial<Record<CopyKind, string>>> {
+  const out: Partial<Record<CopyKind, string>> = {};
+  for (const c of await copyRecords(ctx, ws)) if (c.props.status === 'approved' && c.props.text && isCopyKind(c.props.kind)) out[c.props.kind as CopyKind] = c.props.text;
+  return out;
+}
+
+async function iconOf(ctx: any, ws: string): Promise<Buffer | null> {
+  try {
+    return Buffer.from(await ctx.host.own.read(ws, 'images/icon.png'));
+  } catch {
+    return null;
+  }
+}
+
+/** Everything about a workspace's release: for its page, its Overview summary, and agents. */
+async function state(ctx: any, ws: string) {
+  const rec = await release(ctx, ws);
+  const w = await ctx.host.get('workspaces', ws);
+  if (!rec) return { workspace: ws, name: w?.props.name ?? ws, release: null, chrome: existsSync(chromePath()) };
+  const r = rec.props as ReleaseProps;
+  const copy = await copyRecords(ctx, ws);
+  const screens = (await files(ctx, ws, 'screens')).filter((f) => isImage(f.path));
+  const renders = (await files(ctx, ws, 'renders')).filter((f) => isImage(f.path));
+  const images = (await files(ctx, ws, 'images')).filter((f) => isImage(f.path));
+  const checks = parseChecks(r.checks);
+  const icon = await iconOf(ctx, ws);
+  if (icon) checks['images/icon.png'] = iconProblems(icon);
+  const facts = { release: r, copy: copy.map((c) => ({ kind: c.props.kind, status: c.props.status, text: c.props.text })), screens: screens.map((f) => f.path), renders: renders.map((f) => f.path), images: images.map((f) => f.path), checks };
+  const list = steps(facts);
+  const shown = wordKinds(r);
+  return {
+    workspace: ws,
+    name: w?.props.name ?? ws,
+    release: { ...r, frames: parseFrames(r.frames), checks: undefined },
+    hash: rec.hash,
+    steps: list,
+    next: nextStep(list, facts),
+    missing: missingDetails(r),
+    words: shown.map((k) => {
+      const c = copy.find((x) => x.props.kind === k);
+      return { ...kindInfo(k), id: c?.id ?? null, status: c?.props.status ?? 'none', text: c?.props.text ?? null, options: c?.props.options ?? [], checks: safeJson(c?.props.optionChecks, []), note: c?.props.note ?? null, editorNote: c?.props.editorNote ?? null, by: c?.props.by ?? null, error: c?.props.error ?? null, approvedAt: c?.props.approvedAt ?? null, updatedAt: c?.props.startedAt ?? null };
+    }),
+    screens,
+    renders,
+    images,
+    checks,
+    storyProblems: parseFrames(r.frames).length ? checkStory(parseFrames(r.frames) as unknown as Frame[]) : [],
+    designs: STORY_DESIGNS.map((d) => ({ id: d.id, name: d.name, blurb: d.blurb })),
+    targets: SCREENSHOT_TARGETS.map((t) => ({ id: t.id, store: t.store, label: t.label, width: t.width, height: t.height, required: Boolean(t.required), note: t.note ?? null })),
+    imageTargets: imageTargets(r).map((id) => {
+      const t = SHOT_TARGETS.find((x) => x.id === id)!;
+      return { id, label: t.label, width: t.width, height: t.height };
+    }),
+    kit: kitFields(r, await approvedWords(ctx, ws)),
+    chrome: existsSync(chromePath()),
+    first: isFirst(r),
+  };
+}
+
+function safeJson<T>(s: unknown, d: T): T {
+  if (typeof s !== 'string') return d;
+  try {
+    return JSON.parse(s);
+  } catch {
+    return d;
+  }
+}
+
+// ── the queue ──
+
+async function writeCopy(ctx: any, id: string) {
+  let rec = await ctx.host.get(COPY, id);
+  if (!rec || rec.props.status !== 'queued') return;
+  rec = await ctx.host.save({ collection: COPY, id, props: { ...rec.props, status: 'writing', startedAt: now(), error: undefined }, ifHash: rec.hash });
+  const { workspace: ws, kind } = rec.props as { workspace: string; kind: CopyKind };
+  const save = async (props: Record<string, unknown>) => {
+    const cur = await ctx.host.get(COPY, id);
+    if (cur) await ctx.host.save({ collection: COPY, id, props: { ...cur.props, ...props }, ifHash: cur.hash });
+  };
+  try {
+    const r = (await releaseOrFail(ctx, ws)).props as ReleaseProps;
+    const brief = await ctx.host.brief(ws);
+    if (!brief.text.trim()) throw new Error('the Brief is empty: the words are written from it');
+    const d = await writeWords(kind, { release: r, brief, approved: await approvedWords(ctx, ws), note: rec.props.note }, (prompt, title, avoid) => ctx.host.ask({ prompt, title, ...(avoid ? { avoid } : {}) }));
+    // an approved text stays approved: new options wait beside it
+    await save({ status: rec.props.text && rec.props.approvedAt ? 'approved' : 'ready', options: d.options, optionChecks: JSON.stringify(d.checks), editorNote: d.note, by: d.by, writtenAt: now() });
+    ctx.log('wrote release words', { workspace: ws, kind });
+  } catch (e) {
+    await save({ status: rec.props.approvedAt ? 'approved' : 'failed', error: String((e as Error)?.message ?? e).slice(0, 500) });
+  }
+}
+
+async function writeStory(ctx: any, ws: string) {
+  const rec = await release(ctx, ws);
+  if (!rec || rec.props.storyStatus !== 'queued') return;
+  await ctx.host.save({ collection: RELEASES, id: ws, props: { ...rec.props, storyStatus: 'writing', storyStartedAt: now(), storyError: undefined }, ifHash: rec.hash });
+  try {
+    const r = rec.props as ReleaseProps;
+    const brief = await ctx.host.brief(ws);
+    if (!brief.text.trim()) throw new Error('the Brief is empty: the storyline is written from it');
+    const approved = await approvedWords(ctx, ws);
+    const screens = (await files(ctx, ws, 'screens')).filter((f) => isImage(f.path)).map((f) => f.path.replace(/^screens\//, ''));
+    const s = await writeStoryline(
+      {
+        appName: r.appName || brief.name,
+        brief: brief.text,
+        approved: (['tagline', 'short-description'] as CopyKind[]).filter((k) => approved[k]).map((k) => `${kindDef(k).label} (approved): ${approved[k]}`),
+        files: await projectFiles(ctx, ws),
+        screens,
+        note: r.storyNote,
+      },
+      (prompt, title, avoid) => ctx.host.ask({ prompt, title, ...(avoid ? { avoid } : {}) }),
+    );
+    // frames that kept a screen of the last storyline keep it
+    const old = parseFrames(r.frames);
+    const frames = s.frames.map((f) => ({ ...f, file: f.file ?? old.find((o) => o.screen === f.screen)?.file }));
+    await patch(ctx, ws, { frames: JSON.stringify(frames), storyTitle: s.title, storyPremise: s.premise, storyStatus: "ready", storyBy: s.by });
+  } catch (e) {
+    await patch(ctx, ws, { storyStatus: 'failed', storyError: String((e as Error)?.message ?? e).slice(0, 500) });
+  }
+}
+
+/** What files the project has, for the storyline (which screens exist): its source folders, two levels down. */
+async function projectFiles(ctx: any, ws: string): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (path: string, depth: number) => {
+    if (out.length >= 400) return;
+    let entries: { name: string; path: string; dir: boolean; ignored: boolean }[] = [];
+    try {
+      entries = (await ctx.host.files.list(ws, path)).entries;
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const name = e.name;
+      if (!name || name.startsWith('.') || e.ignored || ['node_modules', 'build', 'dist', 'ios', 'android', 'macos', 'windows', 'linux', 'test', 'tests', 'assets'].includes(name)) continue;
+      const p = e.path || (path ? `${path}/${name}` : name);
+      if (e.dir) {
+        // the source folders at the top, and everything under them, a few levels down
+        if ((depth === 0 && /^(lib|src|app|pages|screens|views|features|routes|components|ui)$/i.test(name)) || (depth > 0 && depth < 4)) await walk(p, depth + 1);
+      } else if (/\.(dart|tsx?|jsx?|swift|kt|vue|svelte)$/i.test(name)) out.push(p);
+      if (out.length >= 400) return;
+    }
+  };
+  await walk('', 0);
+  return out;
+}
+
+async function render(ctx: any, ws: string) {
+  const rec = await release(ctx, ws);
+  if (!rec || rec.props.renderStatus !== 'queued') return;
+  await ctx.host.save({ collection: RELEASES, id: ws, props: { ...rec.props, renderStatus: 'rendering', renderStartedAt: now(), renderDone: 0, renderTotal: 0, renderError: undefined }, ifHash: rec.hash });
+  const r = rec.props as ReleaseProps;
+  const what = r.renderWhat ?? 'all';
+  const checks = parseChecks(r.checks);
+  try {
+    const icon = await iconOf(ctx, ws);
+    const jobs: Job[] = [];
+    if (what !== 'images') {
+      // a size no longer picked, or a frame no longer in the storyline: its old images go
+      const keep = new Set(r.targets.flatMap((t) => parseFrames(r.frames).map((f) => `renders/${t}/${f.id}.png`)));
+      for (const f of await files(ctx, ws, 'renders')) if (!keep.has(f.path)) await ctx.host.own.remove(ws, f.path);
+      for (const k of Object.keys(checks)) if (k.startsWith('renders/')) delete checks[k];
+      jobs.push(...(await screenshotJobs(ctx.host, ws, r, icon)));
+    }
+    if (what !== 'screenshots') {
+      const words = await approvedWords(ctx, ws);
+      const headline = words.tagline || words['short-description'] || r.appName || '';
+      jobs.push(...imageJobs(ctx.host, ws, r, imageTargets(r), { headline, sub: words.tagline ? words['short-description'] : undefined }, icon));
+    }
+    await patch(ctx, ws, { renderTotal: jobs.length });
+    let done = 0;
+    let failed = 0;
+    for (const j of jobs) {
+      try {
+        checks[j.rel] = await j.run();
+      } catch (e) {
+        if (e instanceof RenderError && /isn't installed/.test(e.message)) throw e;
+        checks[j.rel] = [`Could not render: ${String((e as Error)?.message ?? e).slice(0, 300)}`];
+        failed++;
+      }
+      done++;
+      await patch(ctx, ws, { renderDone: done, checks: JSON.stringify(checks) });
+    }
+    await patch(ctx, ws, { renderStatus: failed === jobs.length && jobs.length ? 'failed' : 'done', renderedAt: now(), renderError: failed ? `${failed} of ${jobs.length} could not be rendered` : undefined, checks: JSON.stringify(checks) });
+    ctx.log('rendered release images', { workspace: ws, what, count: jobs.length, failed });
+  } catch (e) {
+    await patch(ctx, ws, { renderStatus: 'failed', renderError: String((e as Error)?.message ?? e).slice(0, 500), checks: JSON.stringify(checks) });
+  }
+}
+
+// ── tools ──
+
+const DETAIL_FIELDS = ['version', 'appName', 'bundleId', 'playPackage', 'appleCategory', 'playCategory', 'supportUrl', 'marketingUrl', 'privacyUrl', 'contactEmail', 'brand', 'voice'] as const;
+
+function checkDetails(d: Record<string, unknown>): string[] {
+  const bad: string[] = [];
+  for (const k of ['supportUrl', 'marketingUrl', 'privacyUrl'] as const) if (d[k] && !/^https:\/\/[^\s]+$/.test(String(d[k]))) bad.push(`${k} must be an https:// address`);
+  if (d.contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(d.contactEmail))) bad.push('contactEmail is not an email address');
+  if (d.brand && !/^#[0-9a-f]{6}$/i.test(String(d.brand))) bad.push('brand must be a colour like #1f6feb');
+  if (d.bundleId && !/^[A-Za-z0-9.-]+$/.test(String(d.bundleId))) bad.push('bundleId: letters, digits, dots and dashes only');
+  if (d.playPackage && !/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/.test(String(d.playPackage))) bad.push('playPackage looks like com.example.app');
+  if (d.appName && String(d.appName).length > 30) bad.push('appName: the stores allow 30 characters');
+  return bad;
+}
+
+export default {
+  hooks: {
+    async 'entity.save.after'(event: any, ctx: any) {
+      const e = event.payload.entity;
+      if (e?.collection === COPY && e.props.status === 'queued') await writeCopy(ctx, e.id);
+      else if (e?.collection === RELEASES) {
+        if (e.props.storyStatus === 'queued') await writeStory(ctx, e.id);
+        if (e.props.renderStatus === 'queued') await render(ctx, e.id);
+      }
+    },
+  },
+  tools: {
+    /** Where a workspace's release stands: the steps, what is next, the words, screens and images. */
+    async state(args: any, ctx: any) {
+      return state(ctx, workspaceOf(args, ctx));
+    },
+
+    /** Start a release for a workspace (one at a time): its version and platforms. */
+    async start(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      const w = (await ctx.host.get('workspaces', ws)) ?? fail(`no workspace ${ws}`);
+      const platforms: Platform[] = Array.isArray(args?.platforms) && args.platforms.length ? args.platforms.filter((p: string) => PLATFORMS.includes(p as Platform)) : ['ios', 'android'];
+      const cur = await release(ctx, ws);
+      const props = { ...(cur?.props ?? newRelease(ws, String(w.props.name ?? ws), platforms)), platforms, ...(typeof args?.version === 'string' && args.version.trim() ? { version: args.version.trim().slice(0, 20) } : {}) };
+      if (cur && JSON.stringify(cur.props.platforms) !== JSON.stringify(platforms)) props.targets = defaultTargets(platforms);
+      await ctx.host.save({ collection: RELEASES, id: ws, props, ...(cur ? { ifHash: cur.hash } : {}) });
+      return state(ctx, ws);
+    },
+
+    /** Change the store details (names, IDs, categories, links, brand colour, the voice to write in), the design or the sizes. */
+    async details(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      const cur = await releaseOrFail(ctx, ws);
+      const next: Record<string, unknown> = {};
+      for (const k of DETAIL_FIELDS) if (typeof args?.[k] === 'string') next[k] = args[k].trim().slice(0, k === 'voice' ? 1000 : 300) || undefined;
+      if (typeof args?.design === 'string') next.design = DESIGNS.includes(args.design) ? args.design : fail(`no design ${args.design}: ${DESIGNS.join(', ')}`);
+      if (Array.isArray(args?.targets)) next.targets = args.targets.filter((t: string) => SCREENSHOT_TARGETS.some((x) => x.id === t));
+      if (Array.isArray(args?.platforms)) next.platforms = args.platforms.filter((p: string) => PLATFORMS.includes(p as Platform));
+      const bad = checkDetails(next);
+      if (bad.length) fail(bad.join('; '));
+      await ctx.host.save({ collection: RELEASES, id: ws, props: { ...cur.props, ...next }, ifHash: cur.hash });
+      return state(ctx, ws);
+    },
+
+    /** Write options for some of the release's words (all the missing ones when none are named), from the Brief. Takes a minute or two each. */
+    async draft(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      const r = (await releaseOrFail(ctx, ws)).props as ReleaseProps;
+      const brief = await ctx.host.brief(ws);
+      if (!brief.text.trim()) fail('the Brief is empty: the words are written from it');
+      const shown = wordKinds(r);
+      const copy = await copyRecords(ctx, ws);
+      const asked: string[] = Array.isArray(args?.kinds) && args.kinds.length ? args.kinds : shown.filter((k) => !copy.some((c) => c.props.kind === k && ['approved', 'ready'].includes(c.props.status)) && !kindInfo(k).optional);
+      const unknown = asked.filter((k) => !isCopyKind(k));
+      if (unknown.length) fail(`not a field: ${unknown.join(', ')} (fields: ${shown.join(', ')})`);
+      const queued: string[] = [];
+      for (const kind of asked as CopyKind[]) {
+        const id = `${ws}-${kind}`;
+        const cur = await ctx.host.get(COPY, id);
+        if (cur && ['queued', 'writing'].includes(cur.props.status) && !stale(cur.props.startedAt)) continue;
+        await ctx.host.save({ collection: COPY, id, props: { ...(cur?.props ?? {}), workspace: ws, scope: `workspaces/${ws}`, kind, status: 'queued', startedAt: now(), note: typeof args?.note === 'string' ? args.note.slice(0, 1000) : cur?.props.note, error: undefined }, ...(cur ? { ifHash: cur.hash } : {}) });
+        queued.push(kind);
+      }
+      return { workspace: ws, queued, note: queued.length ? 'Options for each are written from the Brief and checked against the store’s rules; they wait in Release › Words for the user to approve.' : 'Nothing to write: every field has options or is approved.' };
+    },
+
+    /** The user approves a text for a field (one of the options, or their own). Agents can't approve. */
+    async approve(args: any, ctx: any) {
+      if (ctx.caller?.kind === 'agent') fail('only the user approves the release’s words: tell them what is waiting in Release › Words');
+      const ws = workspaceOf(args, ctx);
+      const r = (await releaseOrFail(ctx, ws)).props as ReleaseProps;
+      const kind = isCopyKind(args?.kind) ? (args.kind as CopyKind) : fail('which field?');
+      const text = typeof args?.text === 'string' ? args.text.trim() : '';
+      const c = checkCopy(kind, text, { appName: r.appName, isFirstVersion: isFirst(r) });
+      if (c.problems.length) fail(`it can't be approved yet: ${c.problems.join('; ')}`);
+      const id = `${ws}-${kind}`;
+      const cur = await ctx.host.get(COPY, id);
+      await ctx.host.save({ collection: COPY, id, props: { ...(cur?.props ?? { workspace: ws, scope: `workspaces/${ws}`, kind, options: [] }), status: 'approved', text, approvedAt: now(), error: undefined }, ...(cur ? { ifHash: cur.hash } : {}) });
+      return { kind, approved: text, warnings: c.warnings };
+    },
+
+    /** Write the screenshots' storyline from the Brief (replacing the one there is). Takes a minute or two. */
+    async storyline(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      const cur = await releaseOrFail(ctx, ws);
+      if (['queued', 'writing'].includes(cur.props.storyStatus) && !stale(cur.props.storyStartedAt)) return { workspace: ws, status: cur.props.storyStatus };
+      const brief = await ctx.host.brief(ws);
+      if (!brief.text.trim()) fail('the Brief is empty: the storyline is written from it');
+      await ctx.host.save({ collection: RELEASES, id: ws, props: { ...cur.props, storyStatus: 'queued', storyStartedAt: now(), storyNote: typeof args?.note === 'string' ? args.note.slice(0, 1000) : undefined }, ifHash: cur.hash });
+      return { workspace: ws, status: 'queued', note: 'The storyline shows in Release › Screenshots when it is written.' };
+    },
+
+    /** Change the storyline's frames (headlines, the screen each shows, their order). */
+    async frames(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      const list: StoryFrame[] = Array.isArray(args?.frames) ? args.frames : fail('frames: the whole list');
+      const shots = new Set((await files(ctx, ws, 'screens')).map((f) => f.path));
+      const frames = list.slice(0, 10).map((f, i) => ({
+        id: typeof f.id === 'string' && /^\d{2}-[a-z0-9-]+$/.test(f.id) ? f.id : `${String(i + 1).padStart(2, '0')}-frame`,
+        role: String(f.role ?? (i ? 'feature' : 'hook')),
+        headline: String(f.headline ?? '').slice(0, 80),
+        sub: f.sub ? String(f.sub).slice(0, 120) : undefined,
+        screen: String(f.screen ?? '').slice(0, 300),
+        data: f.data ? String(f.data).slice(0, 500) : undefined,
+        note: f.note ? String(f.note).slice(0, 60) : undefined,
+        allow: f.allow ? String(f.allow).slice(0, 200) : undefined,
+        file: f.file && shots.has(f.file) ? f.file : undefined,
+      }));
+      await patch(ctx, ws, { frames: JSON.stringify(frames), storyStatus: 'ready' });
+      return { frames, problems: checkStory(frames as unknown as Frame[]) };
+    },
+
+    /** Add the app's screens from files in the workspace's folder (PNG or JPEG), e.g. ones a capture test wrote. */
+    async screens(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      const paths: string[] = Array.isArray(args?.paths) ? args.paths : fail('paths: the screen files, relative to the workspace’s folder');
+      const dir = await ctx.host.own.path(ws);
+      await ctx.host.processes.run({ workspace: ws, command: ['mkdir', '-p', `${dir.relative}/screens`] });
+      const added: string[] = [];
+      const problems: string[] = [];
+      for (const p of paths.slice(0, 40)) {
+        const rel = String(p).replace(/^\.?\/+/, '');
+        if (!isImage(rel) || rel.split('/').some((s) => s === '..' || s.startsWith('.'))) {
+          problems.push(`${p}: a PNG or JPEG inside the workspace’s folder`);
+          continue;
+        }
+        const name = rel.split('/').pop()!.replace(/[^\w.@+-]+/g, '-');
+        const out = await ctx.host.processes.run({ workspace: ws, command: ['cp', rel, `${dir.relative}/screens/${name}`] }).catch((e: Error) => ({ code: 1, lines: [{ text: e.message }] }));
+        if (out.code !== 0) {
+          problems.push(`${p}: ${out.lines.map((l: any) => l.text).join(' ').slice(0, 200) || 'could not be copied'}`);
+          continue;
+        }
+        try {
+          imageInfo(Buffer.from(await ctx.host.own.read(ws, `screens/${name}`)));
+          added.push(`screens/${name}`);
+        } catch (e) {
+          await ctx.host.own.remove(ws, `screens/${name}`);
+          problems.push(`${p}: not a PNG or JPEG (${(e as Error).message})`);
+        }
+      }
+      return { added, problems };
+    },
+
+    /** Render the screenshots (the storyline at each size picked), the other images, or both. Takes a few minutes. */
+    async render(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      const cur = await releaseOrFail(ctx, ws);
+      const what = ['screenshots', 'images', 'all'].includes(args?.what) ? args.what : 'all';
+      if (['queued', 'rendering'].includes(cur.props.renderStatus) && !stale(cur.props.renderStartedAt)) return { workspace: ws, status: cur.props.renderStatus };
+      if (!existsSync(chromePath())) fail(`Google Chrome isn't installed (looked for ${chromePath()}): install it from google.com/chrome, then render again`);
+      await ctx.host.save({ collection: RELEASES, id: ws, props: { ...cur.props, renderStatus: 'queued', renderWhat: what, renderStartedAt: now() }, ifHash: cur.hash });
+      return { workspace: ws, status: 'queued', note: 'Rendering in Chrome on this machine; the images show in Release as they are made.' };
+    },
+
+    /** Put the kit together: every approved field and image, by store, in one zip in the package's folder. */
+    async kit(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      const r = (await releaseOrFail(ctx, ws)).props as ReleaseProps;
+      return buildKit(ctx.host, ws, r, await approvedWords(ctx, ws));
+    },
+  },
+};
+

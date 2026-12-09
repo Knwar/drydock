@@ -1,0 +1,1 @@
+{ "type": "object", "properties": { "workspace": { "type": "string", "description": "optional: the workspace's id (yours when left out)" } } }

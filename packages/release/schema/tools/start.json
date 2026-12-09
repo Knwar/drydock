@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "workspace": { "type": "string", "description": "optional: the workspace's id (yours when left out)" },
+    "version": { "type": "string", "description": "optional: the version being released, e.g. 1.0" },
+    "platforms": { "type": "array", "items": { "type": "string", "enum": ["ios", "android", "web"] }, "description": "optional: where it ships (iOS and Android when left out)" }
+  }
+}
