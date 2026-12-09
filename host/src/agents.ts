@@ -286,7 +286,7 @@ function detailOf(input: unknown): string | null {
 }
 
 /** Asked at the end of a turn on which something went wrong, of an agent with a profile. */
-export const REFLECT = 'Before you finish: something in this task went wrong (an error, a refusal, or a correction). If it taught you a lesson that will help next time, record it with the `learn` tool: one sentence each ("When X, do Y, because Z"), at most two. If there is nothing worth keeping, reply only: Nothing to learn.';
+export const REFLECT = 'Before you finish: the user corrected you, refused a step or stopped you in this task. If it taught you a lesson that will help next time, record it with the `learn` tool: one sentence each ("When X, do Y, because Z"), at most two. If there is nothing worth keeping, reply only: Nothing to learn.';
 
 /**
  * Drydock's own tools an agent may use without asking: reading the library,
@@ -435,7 +435,6 @@ export class Agents {
     const answer = (verdict: 'allow' | 'refuse', why: string): RequestPermissionResponse => {
       const pick = params.options.find((o) => o.kind === (verdict === 'allow' ? 'allow_once' : 'reject_once')) ?? params.options.find((o) => o.kind.startsWith(verdict === 'allow' ? 'allow' : 'reject'));
       this.add(l, { kind: 'permission', text: `${title}: ${verdict === 'allow' ? 'allowed' : 'refused'} (${why})` });
-      if (verdict === 'refuse') l.signals.add('refused');
       return { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } };
     };
     if (!run.tools) {
@@ -1025,7 +1024,6 @@ export class Agents {
         break;
       case 'tool_call_update': {
         const t = [...l.entries].reverse().find((e) => e.kind === 'tool' && (e.data as { id?: string })?.id === u.toolCallId);
-        if (u.status === 'failed') l.signals.add('tool failed');
         if (t) {
           t.data = { ...(t.data as object), ...(u.status ? { status: u.status } : {}) };
           if (u.title) t.text = u.title;
@@ -1091,7 +1089,6 @@ export class Agents {
     } catch (e) {
       if (!this.live.has(l.id)) return;
       this.add(l, { kind: 'error', text: (e as Error).message });
-      l.signals.add('error');
     }
     l.busy = false;
     if (!this.live.has(l.id)) return;
@@ -1100,7 +1097,9 @@ export class Agents {
     this.d.store.index.appendEvent('agent.run.after', { session: l.id, agent: l.option.id, ok });
     this.d.kick();
     this.plans.delete(l.option.id);
-    // an agent that met trouble reflects once, before the turn counts as done
+    // an agent the user corrected, refused or stopped reflects once, before the turn counts as done. Only the user's
+    // signals count: a failed tool call or a rule's refusal taught agents mostly about Drydock's own tools
+    // (145 of 156 reflections in a week came from a failed call, and almost none of their lessons were kept).
     if (l.profile && l.signals.size && !l.reflecting && this.live.has(l.id)) {
       this.add(l, { kind: 'status', text: `Reflecting on what went wrong (${[...l.signals].join(', ')}).` });
       l.signals.clear();

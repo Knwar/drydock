@@ -136,8 +136,11 @@ describe('a skill too long to paste', () => {
 });
 
 describe('learning from mistakes', () => {
-  it('trouble in a turn makes the agent reflect; its lesson waits for the user', async () => {
+  it('a failed step alone is no reason to reflect; the user correcting the agent is', async () => {
     const { session } = await d.client.call('agents.run', { prompt: 'please break the build', profile: reviewer });
+    await settled(session);
+    assert.doesNotMatch(await said(session), /Reflected:/, 'a failed tool call does not start a reflection');
+    await d.client.call('agents.prompt', { session, prompt: 'no, that is wrong: read the build log first' });
     // an earlier run may have proposed the same lesson already: it is not proposed twice
     await until(async () => /Reflected: (proposed|duplicate)/.test(await said(session)) || null, 30_000, 'the reflection');
     const all = (await proposals()).filter((x) => x.props.text === 'When the build tool fails, run it again with --verbose before guessing.');
