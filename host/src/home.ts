@@ -346,7 +346,9 @@ When the user floats a new idea, capture it on an idea board if a package offers
     const scopes = this.d.scopes();
     const a = scopes.assignmentsOf(scope).find((x) => x.props.profile === profile);
     const to = a ? scopes.reportsTo(scope, a.props.role as Role) : null;
-    return to && to.profile !== MAIN ? to : null;
+    // the main agent stands between the PMs and the user (decided 9 Dec 2026): it settles what it can, like a manager
+    if (to?.profile === MAIN) return this.d.store.index.get('agent_profiles', MAIN) ? to : null;
+    return to;
   }
 
   private profileName(id: string): string {
@@ -374,6 +376,7 @@ When the user floats a new idea, capture it on an idea board if a package offers
     const head = by ?? { author: `agent:${q.profile}`, name: asker, text: 'Asks' };
     const post = this.post(where, { author: head.author, authorName: head.name, kind: 'text', text: `${head.text} ${name}:\n${listOf(q.questions)}`, session: q.session, attention: 'update' });
     const role = scopes.assignmentsOf(q.scope).find((a) => a.props.profile === q.profile)?.props.role ?? 'worker';
+    if (to.profile === MAIN) return this.askMain(q, post, String(role), name);
     const prompt = `${asker}, ${role} on ${scopes.title(q.scope)}, asks you${q.via.length ? ` (passed up by ${q.via.map((v) => v.name).join(', ')})` : ''}:
 ${listOf(q.questions)}
 
@@ -395,6 +398,51 @@ Answer it if you can, from the Brief (\`read_brief\`), the specs, what is alread
     return post;
   }
 
+  /**
+   * A question reaches the main agent, the user's deputy above every PM: it decides like a manager. It answers what the
+   * user settled already, and makes the judgement calls the user would likely agree with, saying why; it passes up to the
+   * user only what is theirs: money, risk, the product's direction, and their own approvals.
+   */
+  private askMain(q: Asked, post: string, role: string, name: string): string {
+    const asker = this.profileName(q.profile);
+    const ws = this.workspaceOf(q.scope);
+    const wsName = ws ? String(this.d.store.index.get('workspaces', ws)?.props.name ?? ws) : null;
+    const said = ws
+      ? this.d.store.index
+          .query('posts', { scope: `workspaces/${ws}` }, 500)
+          .filter((p) => p.props.author === 'user')
+          .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
+          .slice(-12)
+          .map((p) => `- (${String(p.props.at).slice(0, 16).replace('T', ' ')}) ${String(p.props.text ?? '').replace(/\s+/g, ' ').slice(0, 1200)}`)
+      : [];
+    const startedFrom = ws ? this.d.store.index.get('workspaces', ws)?.props.startedFrom : null;
+    const question = `${asker}, ${role} on ${this.d.scopes().title(q.scope)}${wsName && q.scope !== `workspaces/${ws}` ? ` in ${wsName}` : ''}, asks you${q.via.length ? ` (passed up by ${q.via.map((v) => v.name).join(', ')})` : ''}:
+${listOf(q.questions)}
+
+You are the user's deputy, above every workspace's PM. Decide like a manager would, so the user is not interrupted for what you can settle:
+- Answer from what the user already said or decided: in your conversations, in this workspace, in other workspaces, in its Brief (\`read_brief\`) and specs. Look with your tools.
+- Make the judgement calls the user would most likely agree with: a library or tool, the order of work, a technical trade-off, a default within the Brief. Say in one line why.
+- Pass it up to the user with \`ask_user\` (the same questions, in plain words, with what you know and what you would choose) only when it costs money or signs up for a service, is risky (security, people's data, deleting, legal), changes the product's direction (what it is, for whom, its scope), or is one of the user's own approvals (the Brief, a tech spec, a plan, landing changes, permissions).
+Call \`answer\` with your decision for each question (it goes back to ${asker}, who carries on, and the user is told what you decided), or \`ask_user\`. Do one or the other in this run.`;
+    const fresh = [this.digest(), said.length ? `What the user told ${wsName ?? 'that workspace'} lately, in their words:\n${said.join('\n')}` : '', typeof startedFrom === 'string' ? `What the user settled before ${wsName} started:\n${startedFrom.slice(0, 6000)}` : '', question].filter(Boolean).join('\n\n');
+    this.d.agents
+      .run({ prompt: fresh, profile: MAIN, worktree: false, resume: () => question }, { kind: 'daemon' }, false, this.d.automated(), { title: `${asker} asks: ${cut(q.questions[0].question, 60)}`, props: { scope: 'home', origin: 'wake', role: 'lead', asked: q } })
+      .then(
+        ({ session }) => {
+          setTimeout(() => {
+            this.unanswered(session, 'took too long');
+            try {
+              this.d.agents.cancel(session, { kind: 'daemon' }, true);
+            } catch {
+              // ended already
+            }
+          }, QUESTION_MS).unref?.();
+        },
+        (e) => this.up(q, { profile: MAIN, scope: 'home' }, { author: 'daemon', name: 'Drydock', text: `${name} cannot be run now (${(e as Error).message}), so ${asker}’s question goes to` }),
+      );
+    return post;
+  }
+
   private settle(session: string): void {
     const s = this.d.store.index.get('sessions', session)!;
     this.d.store.write('sessions', session, { ...s.props, settled: true }, null, { kind: 'daemon' });
@@ -412,7 +460,8 @@ Answer it if you can, from the Brief (\`read_brief\`), the specs, what is alread
 
   /** Those who passed a question up are told what was decided, in their own scopes. */
   private tell(q: Asked, text: string, skip: string | null): void {
-    for (const scope of new Set(q.via.map((v) => v.scope))) if (scope !== skip) this.post(scope, { author: 'daemon', authorName: 'Drydock', kind: 'line', text });
+    // the main agent passed it along from Home: no line there (the user answered it, or reads its decision there already)
+    for (const scope of new Set(q.via.map((v) => v.scope))) if (scope !== skip && scope !== 'home') this.post(scope, { author: 'daemon', authorName: 'Drydock', kind: 'line', text });
   }
 
   /** The agent woken with a question answers it: the answer is posted, the first asker runs on with it, and those in between are told. */
@@ -428,6 +477,8 @@ Answer it if you can, from the Brief (\`read_brief\`), the specs, what is alread
     const where = this.workspaceOf(q.scope) ?? q.scope;
     const post = this.post(where, { author: `agent:${s.props.profile}`, authorName: name, kind: 'text', text: `Answers ${asker}:\n${text}`, session: s.id, attention: 'update' });
     this.tell(q, `${name} answered ${asker}’s question: ${cut(text.replace(/\s+/g, ' '), 300)}`, where);
+    // the main agent decided in the user's place: they are told on Home, to read when they like
+    if (s.props.profile === MAIN) this.post('home', { author: `agent:${MAIN}`, authorName: name, kind: 'text', text: `Decided for ${asker}${where !== q.scope || where.startsWith('workspaces/') ? ` (${this.d.scopes().title(where)})` : ''}: ${listOf(q.questions)}\n${text}`, session: s.id, attention: 'fyi' });
     const was = this.d.store.index.get('sessions', q.session)?.props.title;
     const prompt = `${name} answers the question you asked on ${scopes.title(q.scope)}${was ? ` while on “${was}”` : ''}:
 ${listOf(q.questions)}

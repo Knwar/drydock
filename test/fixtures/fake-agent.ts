@@ -296,9 +296,10 @@ agent({ name: 'fake' })
     }
     // woken with a question from an agent below ("<name>, <role> on <scope>, asks you"): its plan, [Name=act;…], says what this agent
     // does: answer, up (pass it up with the same questions: the default), silent (end without a word) or fail (the run fails)
-    if (/^.+?, \w+ on .+?, asks you/.test(prompt)) {
+    if (/^.+?, \w+ on .+?, asks you/m.test(prompt)) {
       const me = String((await drydock('profiles.me', {})).profile?.name ?? '');
-      const plan = /\[([^\]]*)\]/.exec(prompt)?.[1] ?? '';
+      // from the question on: what comes before it (the main agent's digest) may quote other plans
+      const plan = /\[([^\]]*)\]/.exec(prompt.slice(prompt.search(/^.+?, \w+ on .+?, asks you/m)))?.[1] ?? '';
       const act = plan.split(';').map((x) => x.split('=')).find(([who]) => who && me.includes(who))?.[1] ?? 'up';
       if (act === 'silent') return { stopReason: 'end_turn' };
       if (act === 'fail') throw new Error('the model is unavailable');
