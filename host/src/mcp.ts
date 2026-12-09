@@ -138,6 +138,18 @@ async function core(api: Client, name: string, a: Record<string, any>): Promise<
   throw new Error(`no tool ${name}`);
 }
 
+/** A report's issue as an agent wrote it, its `needs` and `severity` taken from near misses ("the user's call", "High") rather than refused. */
+const issueOf = (i: any): any => {
+  if (!i || typeof i !== 'object') return i;
+  const x = { ...(i as Record<string, unknown>) };
+  const n = typeof x.needs === 'string' ? x.needs.toLowerCase() : null;
+  if (n !== null && !['decision', 'work', 'user'].includes(n)) x.needs = /\b(user|you|human|owner)\b/.test(n) ? 'user' : /\b(work|fix|build|do|task)\b/.test(n) ? 'work' : 'decision';
+  else if (n) x.needs = n;
+  const sv = typeof x.severity === 'string' ? x.severity.toLowerCase() : null;
+  if (sv !== null) x.severity = ['low', 'medium', 'high'].includes(sv) ? sv : /crit|block|urgent|major/.test(sv) ? 'high' : /minor|trivial/.test(sv) ? 'low' : 'medium';
+  return x;
+};
+
 /** For a session that runs as an agent: keeping its memory. */
 const MEMORY_TOOLS: Tool[] = [
   {
@@ -206,7 +218,7 @@ const REPORT_TOOL: Tool = {
     {
       headline: str('one line'),
       summary: str('a few sentences: what was done, decisions made'),
-      issues: { type: 'array', description: 'what needs someone', items: { type: 'object', properties: { text: str('the issue'), severity: str('low, medium or high'), blocking: { type: 'boolean', description: 'work stops until it is resolved' }, needs: str('decision, work or user') }, required: ['text'] } },
+      issues: { type: 'array', description: 'what needs someone', items: { type: 'object', properties: { text: str('the issue'), severity: { type: 'string', enum: ['low', 'medium', 'high'] }, blocking: { type: 'boolean', description: 'work stops until it is resolved' }, needs: { type: 'string', enum: ['decision', 'work', 'user'], description: 'a decision from above, more work from someone, or the user' } }, required: ['text'] } },
     },
     ['headline'],
   ),
@@ -350,12 +362,12 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
           case 'propose_vertical':
             return ok(await api.call('pm.proposeVertical', { name: String(args.name ?? ''), why: String(args.why ?? '') }));
           case 'report':
-            return ok(await api.call('scopes.report', { headline: String(args.headline), ...(args.summary ? { summary: String(args.summary) } : {}), issues: Array.isArray(args.issues) ? args.issues : [] }));
+            return ok(await api.call('scopes.report', { headline: String(args.headline), ...(args.summary ? { summary: String(args.summary) } : {}), issues: Array.isArray(args.issues) ? args.issues.map(issueOf) : [] }));
         }
       }
       if (memoryTools.some((t) => t.name === name)) {
         const r = await api.call('profiles.propose', { kind: name === 'remember' ? 'memory' : 'learning', text: String(args.text ?? ''), ...(args.why ? { why: String(args.why) } : {}) });
-        return ok(r.status === 'approved' ? 'Kept.' : 'Proposed: the user will approve it before it is kept.');
+        return ok(r.status === 'approved' ? 'Kept.' : r.status === 'duplicate' ? `Not proposed: it says the same as one you have already${r.id ? ', waiting for the user' : ''}: "${r.like}"` : 'Proposed: the user will approve it before it is kept.');
       }
       if (packageTools.some((t) => t.name === name)) return ok((await api.call('tools.call', { tool: name, args })).result);
       return fail(`there is no tool ${name}`);

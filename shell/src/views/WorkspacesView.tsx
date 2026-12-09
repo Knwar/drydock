@@ -502,7 +502,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
   if (current.key === 'overview') body = <WorkspaceOverview ws={ws} pick={open} />;
   else if (current.key === 'docs') body = <WorkspaceDocs ws={ws} pick={open} />;
   else if (current.key === 'code') body = <WorkspaceCode id={id} open={open} />;
-  else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id }} />;
+  else if (slotted) body = <View pkg={slotted.package} view={slotted.view!} context={{ workspace: id, ...(open ? { open } : {}) }} />;
   // a place with more than one view (Board and its Roadmap): switch between them above it
   const views = (placeViews[viewOf[current.key] ?? current.key] ?? []).filter((v) => sections.some((t) => t.key === v.key));
   if (body && views.length > 1) {
@@ -835,39 +835,6 @@ function DeviceSettings({ ws }: { ws: Entity }) {
   );
 }
 
-export function BriefView({ id }: { id: string }) {
-  const state = useQuery(() => api.call('workspaces.state', { id }), [id], ['workspaces']);
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const s = state.data;
-  if (state.error) return <div className="error">{state.error}</div>;
-  if (!s) return <div className="muted">Loading…</div>;
-  const act = (fn: () => Promise<unknown>) => fn().then(() => (setError(null), state.reload()), (e) => setError(message(e)));
-  return (
-    <div className="stack" style={{ maxWidth: 820 }}>
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <span className="muted">{s.phase === 'active' ? 'Approved. The PM keeps it current as requirements change.' : s.brief.trim() ? 'A draft: the PM fills it in as you talk. Approve it, and the PM picks a team and work starts. You can still change it later.' : 'Empty so far: the PM writes it as you talk in Chat.'}</span>
-        <span className="row">
-          {draft === null ? <button className="btn" onClick={() => setDraft(s.brief)}>Edit</button> : null}
-          {s.phase !== 'active' && s.brief.trim() && draft === null && <button className="btn primary" onClick={() => act(() => api.call('workspaces.approveBrief', { id }))}>Approve the Brief</button>}
-        </span>
-      </div>
-      {draft === null ? (
-        s.brief.trim() ? <div className="card"><Markdown text={s.brief} /></div> : null
-      ) : (
-        <>
-          <label htmlFor="ws-brief" className="sr-only">The Brief</label>
-          <textarea id="ws-brief" className="input mono" rows={24} value={draft} onChange={(e) => setDraft(e.target.value)} style={{ width: '100%', boxSizing: 'border-box' }} />
-          <div className="row">
-            <button className="btn primary" onClick={() => act(async () => { await api.call('workspaces.setBrief', { id, text: draft }); setDraft(null); })}>Save</button>
-            <button className="btn" onClick={() => setDraft(null)}>Cancel</button>
-          </div>
-        </>
-      )}
-      {error && <div className="error">{error}</div>}
-    </div>
-  );
-}
 
 // ── what the PM posts ──
 

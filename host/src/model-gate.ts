@@ -20,7 +20,7 @@ export const CLAUDE_TOKEN = 'agent-token:claude';
 
 /** A `claude setup-token` token: an OAuth token, never an API key (that is a provider). */
 export function checkClaudeToken(token: string): string | null {
-  if (/^sk-ant-api/.test(token)) return 'that is an Anthropic API key: add it as a provider (Settings › Providers and secrets) instead';
+  if (/^sk-ant-api/.test(token)) return 'that is an Anthropic API key: add it as a provider (Settings › AI accounts) instead';
   if (!/^sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,}$/.test(token)) return 'that is not a token from claude setup-token (it starts sk-ant-oat)';
   return null;
 }
@@ -73,7 +73,7 @@ export class ModelGate {
     const lookup = given ? this.sessions.get(given) : undefined;
     if (!lookup) return say(401, 'not a placeholder Drydock gave out, or its session is over');
     const token = lookup();
-    if (!token) return say(401, 'Claude Code is not signed in for agents any more (Settings › Providers and secrets)');
+    if (!token) return say(401, 'Claude Code is not signed in for agents any more (Settings › AI accounts)');
 
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) if (v !== undefined && !DROP.has(k)) headers[k] = v;

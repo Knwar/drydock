@@ -84,7 +84,7 @@ export function checkRequest(r: GateRequest, policy: GatePolicy): string | null 
   if (policy.remote.has(hostName(r.host))) {
     // the tunnel ends HTTPS; one that says it came over plain http is refused
     if (r.forwardedProto !== undefined && r.forwardedProto.split(',')[0].trim().toLowerCase() !== 'https') return 'remote access is over https only';
-  } else if (r.proxied) return 'came through a proxy under this machine’s own name: add the name it is reached at in Settings › Remote access';
+  } else if (r.proxied) return 'came through a proxy under this machine’s own name: add the name it is reached at in Settings › Phones and remote access';
   const browser = Boolean(r.origin) || Boolean(r.secFetchSite);
   if (!browser) return null;
   // opening the app from a link elsewhere is a plain page load: it changes nothing and reads nothing back to the other site

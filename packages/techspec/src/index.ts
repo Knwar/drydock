@@ -108,7 +108,7 @@ const findingLine = (f: any) => `${f.id} (${f.severity}) ${f.what}${f.where ? ` 
 const openBlocking = (spec: any) => (spec.props.findings ?? []).filter((f: any) => f.status === 'open' && BLOCKING.includes(f.severity));
 
 const userOnly = (ctx: any) => {
-  if (ctx.caller?.kind === 'agent') fail('the user decides this, not an agent');
+  if (ctx.caller?.kind === 'agent') fail('the user decides this, not an agent: ask the user to do it themselves on the spec, and say what you suggest');
 };
 
 /** Whether new work in a workspace waits for an approved spec (on unless the user turned it off there). */
@@ -269,7 +269,7 @@ async function check(ctx: any, id: string, avoid: string | undefined, who: strin
   // the reader could not run at all (a model or sign-in its provider refuses, no provider): the same would fail again, so it stops and waits for the user, said once
   if (!r) {
     await ctx.host.save({ collection: 'specs', id, props: { ...cur.props, status: 'reader_failed', comprehension, checkingSince: undefined }, ifHash: cur.hash });
-    await post(ctx, cur.props.workspace, `A fresh reader could not read the tech spec "${cur.props.title}": ${cut(String(comprehension.failed), 600)} It waits for you: fix the reader's provider (Settings › Providers), then tell the PM to have it submitted again.`);
+    await post(ctx, cur.props.workspace, `A fresh reader could not read the tech spec "${cur.props.title}": ${cut(String(comprehension.failed), 600)} It waits for you: fix the reader's provider (Settings › AI accounts), then tell the PM to have it submitted again.`);
     return;
   }
   if (comprehension.failed) {
@@ -406,7 +406,7 @@ export default {
       const spec = await specFor(ctx, args?.spec);
       authorOnly(ctx, spec);
       if (spec.props.status === 'approved') fail('the spec is approved: to write in what was settled since, reopen it first with techspec.revise (say why); it then goes to the user for approval again');
-      if (!['draft', 'changes', 'checked', 'reader_failed'].includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: it is written while it is a draft or sent back`);
+      if (!['draft', 'changes', 'checked', 'reader_failed'].includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: it is written while it is a draft or sent back${spec.props.status === 'awaiting_user' ? '. Only the user sends it back (Send back on the spec): tell them what should change, and wait' : spec.props.status === 'in_review' ? '. Wait for the reviewer, or for the user to send it back' : ''}`);
       let text = str(args?.text) || fail(str(args?.section) ? 'give the section’s new text' : 'give the whole spec, in Markdown');
       // one section: its heading stays, its body is replaced
       if (str(args?.section)) {
@@ -426,7 +426,7 @@ export default {
     async decide(args: any, ctx: any) {
       const spec = await specFor(ctx, args?.spec);
       authorOnly(ctx, spec);
-      if (!IN_PROGRESS.includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: decisions are made while it is written`);
+      if (!IN_PROGRESS.includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: decisions are made while it is written${spec.props.status === 'approved' ? '. To change it, reopen it with techspec.revise (say why)' : ''}`);
       const title = str(args?.title) || fail('give the decision a title');
       const context = str(args?.context) || fail('say what forces the decision');
       const decision = str(args?.decision) || fail('say what was chosen, and why');

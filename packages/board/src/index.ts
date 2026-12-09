@@ -140,8 +140,10 @@ export default {
   tools: {
     /** The board as its tab shows it, for a client with no Board page (a phone). Reads only. */
     async list(args: any, ctx: any) {
-      const ws = await ctx.host.get('workspaces', String(args?.workspace ?? '')).catch(() => null);
-      if (!ws) throw new Error('no such workspace');
+      // an agent's own project unless it names another (by id or name: Drydock makes a name its id)
+      const asked = String(args?.workspace ?? '') || String(ctx.caller?.workspace ?? '');
+      const ws = asked ? await ctx.host.get('workspaces', asked).catch(() => null) : null;
+      if (!ws) throw new Error(asked ? `there is no workspace "${asked}": give its id or its name` : 'say which workspace, by its id or its name');
       const [cards, sessions, sets, phases, profiles] = await Promise.all([
         ctx.host.query('cards', { workspace: ws.id }, { limit: 1000 }),
         ctx.host.query('sessions', {}, { limit: 1000 }),

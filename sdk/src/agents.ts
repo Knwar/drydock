@@ -7,7 +7,7 @@ import type { CollectionSchema } from './entities.js';
 export const AgentKind = z.enum(['claude', 'codex', 'gemini']);
 export type AgentKind = z.infer<typeof AgentKind>;
 
-/** How strong a model an agent needs: each provider maps each level to one of its models (Settings › Providers). */
+/** How strong a model an agent needs: each provider maps each level to one of its models (Settings › AI accounts). */
 export const ModelLevel = z.enum(['high', 'moderate', 'light']);
 export type ModelLevel = z.infer<typeof ModelLevel>;
 

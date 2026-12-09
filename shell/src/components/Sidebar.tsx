@@ -6,6 +6,7 @@ import { Bot, Home, Lightbulb, LayoutGrid, Moon, NotebookText, Package, Settings
 import { api, useQuery } from '../lib/api';
 import { AgentWidget } from './AgentWidget';
 import { FileTree } from './FileTree';
+import { useSchemeToggle } from '../lib/appearance';
 import { href } from '../lib/router';
 import { fill, text } from '../lib/template';
 import { clientFor, findPage, inSlot, pageRoute, useUi, type Item, type Ui } from '../lib/ui';
@@ -18,13 +19,12 @@ const APP_ICON: Record<string, typeof Package> = { ideaboard: Lightbulb };
 
 interface Props {
   route: string[];
-  theme: string;
-  toggleTheme: () => void;
   openPalette: () => void;
 }
 
-export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
+export function Sidebar({ route, openPalette }: Props) {
   const ui = useUi();
+  const look = useSchemeToggle();
   const links = inSlot(ui.data, 'shell.sidebar');
   // apps that sit beside Home (Deployments), and the rest under Apps
   const tops = links.filter((l) => l.place === 'top');
@@ -35,7 +35,7 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
       <div className="brand">
         <a href="#/" className="brand-mark" aria-label="Drydock home">D</a>
         <a href="#/" style={{ padding: 0, fontWeight: 600, color: 'var(--text)', flex: 1 }}>Drydock</a>
-        <button className="btn quiet brand-btn" onClick={toggleTheme} title="Switch light and dark" aria-label="Switch light and dark">{theme === 'dark' ? <Moon size={14} /> : <Sun size={14} />}</button>
+        {look.canToggle && <button className="btn quiet brand-btn" onClick={look.toggle} title="Switch light and dark" aria-label="Switch light and dark">{look.scheme === 'dark' ? <Moon size={14} /> : <Sun size={14} />}</button>}
       </div>
       <button className="search" onClick={openPalette}>Search or run…  <span className="muted" style={{ float: 'right' }}>⌘K</span></button>
 
@@ -50,7 +50,7 @@ export function Sidebar({ route, theme, toggleTheme, openPalette }: Props) {
         <section className="places">
           <h4>
             Apps
-            <a href={href('settings', 'packages')} className="h4-add" title="Add an app" aria-label="Add an app">+</a>
+            <a href={href('settings', 'addons')} className="h4-add" title="Add an app" aria-label="Add an app">+</a>
           </h4>
           {apps.map((link) => <AppNode key={`${link.package}:${link.id}`} link={link} ui={ui.data!} route={route} />)}
           {apps.length === 0 && <div className="empty">None yet</div>}

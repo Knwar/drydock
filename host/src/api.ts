@@ -7,13 +7,14 @@ import { processesOf, workingNow, workspaceTasks } from './also-running.js';
 import { DeviceError, type DeviceRuns } from './devices.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, type Caller, type Entity, type Method, type RpcRequest, type SandboxStatus, type ToolCaller } from '@drydock/sdk';
+import { CatalogView, ErrorCode, HOST_API_VERSION, METHODS, ThemeTokens, Appearance, BUILTIN_THEMES, packageTheme, type ThemeInfo, type Caller, type Entity, type Method, type RpcRequest, type SandboxStatus, type ToolCaller } from '@drydock/sdk';
 import { allowed, canCallTool, canRead, canReadSecret, canSpawnAgents, canWrite, type Auth, type Principal } from './auth.js';
 import type { Live } from './live.js';
 import { RemoteError, type Remote } from './remote.js';
 import { homeItem, homeSummary } from './summary.js';
 import type { Dispatcher } from './dispatcher.js';
 import { ProcessError, type Processes } from './processes.js';
+import { PackageFilesError, type PackageFiles } from './package-files.js';
 import { NetError, type Net } from './net.js';
 import { isReference, PasswordsError, type Passwords } from './passwords.js';
 import { PresenceError, type Presence } from './presence.js';
@@ -69,6 +70,7 @@ export interface Services {
   pm: Pm;
   backup: Backup;
   processes: Processes;
+  packageFiles: PackageFiles;
   previews: Previews;
   net: Net;
   passwords: Passwords;
@@ -160,6 +162,45 @@ function userOnly(p: Principal, what: string): void {
   if (!userish(p)) throw new Fault(ErrorCode.Forbidden, `only you ${what}`);
 }
 
+/**
+ * A tool's `workspace` argument as agents write it: a project's name ("Pikachat"),
+ * its folder's name, or workspaces/<id>, made its id when exactly one project
+ * answers to it. An id passes as it is; anything else is left for the tool to refuse.
+ */
+export function withWorkspaceId(args: unknown, s: Pick<Services, 'store'>): unknown {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+  const given = (args as Record<string, unknown>).workspace;
+  if (typeof given !== 'string' || !given.trim() || s.store.index.get('workspaces', given)) return args;
+  const want = given.trim().replace(/^workspaces\//, '').toLowerCase();
+  const base = (f: unknown) => (typeof f === 'string' ? (f.replace(/\/+$/, '').split('/').pop() ?? '').toLowerCase() : '');
+  const all = s.store.index.query('workspaces', {}, 1000);
+  const hits = all.filter((w) => w.id.toLowerCase() === want || String(w.props.name ?? '').trim().toLowerCase() === want);
+  const found = hits.length ? hits : all.filter((w) => base(w.props.folder) === want);
+  return found.length === 1 ? { ...(args as Record<string, unknown>), workspace: found[0].id } : args;
+}
+
+/** The enabled packages' themes (theme/tokens.json), parsed, or why not. */
+function packageThemes(s: Services): ThemeInfo[] {
+  return s.packages
+    .list()
+    .filter((x) => x.enabled && !x.error && existsSync(join(x.dir, 'theme', 'tokens.json')))
+    .map((x) => {
+      try {
+        const parsed = ThemeTokens.safeParse(JSON.parse(readFileSync(join(x.dir, 'theme', 'tokens.json'), 'utf8')));
+        return parsed.success ? packageTheme(x.name, x.manifest?.description ?? '', parsed.data, null) : packageTheme(x.name, x.manifest?.description ?? '', null, parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      } catch (e) {
+        return packageTheme(x.name, x.manifest?.description ?? '', null, (e as Error).message);
+      }
+    });
+}
+const allThemes = (s: Services): ThemeInfo[] => [...BUILTIN_THEMES, ...packageThemes(s).filter((t) => !BUILTIN_THEMES.some((b) => b.id === t.id))];
+/** The user's choices, from before there were any (a theme package, or none) too. */
+function appearanceOf(s: Services): Appearance {
+  const file = readLibraryFile(s.store.lib);
+  const r = Appearance.safeParse({ theme: file.theme ?? 'drydock', ...(file.appearance ?? {}) });
+  return r.success ? r.data : Appearance.parse({ theme: file.theme ?? 'drydock' });
+}
+
 export function callerOf(p: Principal): Caller {
   if (p.kind === 'package' || p.kind === 'agent') return { kind: p.kind, id: p.id };
   if (p.kind === 'user' || p.kind === 'local') return { kind: p.kind };
@@ -225,6 +266,21 @@ async function signInCall<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } catch (e) {
     throw e instanceof SignInError ? new Fault(ErrorCode.InvalidParams, e.message) : e;
+  }
+}
+
+/** A package with the files capability (its own folder in a workspace), or a refusal. */
+function filer(p: Principal): string {
+  if (p.kind !== 'package' || !p.grant.files) throw new Fault(ErrorCode.Forbidden, 'only a package with the files capability keeps files in a workspace');
+  return p.id;
+}
+
+function filesCall<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    if (e instanceof PackageFilesError) throw new Fault(e.kind === 'not-found' ? ErrorCode.NotFound : ErrorCode.InvalidParams, e.message);
+    throw e;
   }
 }
 
@@ -525,7 +581,8 @@ const HANDLERS: Handlers = {
     return 'veto' in out ? { allow: false, reason: out.veto.message, package: out.veto.package } : { allow: true, reason: null, package: null };
   },
 
-  'tools.call': async ({ tool, args, call, parent, presence, standing }, p, s) => {
+  'tools.call': async ({ tool, args: given, call, parent, presence, standing }, p, s) => {
+    let args = given;
     const owner = s.packages.list().find((x) => s.packages.active(x.name)?.manifest.tools.some((t) => t.name === tool));
     if (!owner) throw new Fault(ErrorCode.NotFound, `no started package has a tool ${tool}`);
     const decl = s.packages.active(owner.name)!.manifest.tools.find((t) => t.name === tool)!;
@@ -535,6 +592,7 @@ const HANDLERS: Handlers = {
     if (parent && (!from || p.kind !== 'package' || from.pkg !== p.id)) throw new Fault(ErrorCode.InvalidParams, `no call ${parent} of yours is running`);
     if (!canCallTool(p, tool) && !fillsSlotOf(p, owner.name, s)) throw new Fault(ErrorCode.Forbidden, `may not call ${tool}`);
     const caller = callerOf(p);
+    args = withWorkspaceId(args, s);
     const out = await s.bus.filter('tool.call.before', { tool, args, caller });
     if ('veto' in out) throw new Fault(ErrorCode.Vetoed, out.veto.message, out.veto);
     try {
@@ -620,6 +678,15 @@ const HANDLERS: Handlers = {
     return { running: Boolean(c && !c.cancelled && (p.kind !== 'package' || c.pkg === p.id)) };
   },
 
+  'packageFiles.write': ({ workspace, path, data }, p, s) => filesCall(() => s.packageFiles.write(workspace, filer(p), path, data)),
+  'packageFiles.read': ({ workspace, path }, p, s) => filesCall(() => s.packageFiles.read(workspace, filer(p), path)),
+  'packageFiles.list': ({ workspace, prefix }, p, s) => filesCall(() => s.packageFiles.list(workspace, filer(p), prefix)),
+  'packageFiles.remove': ({ workspace, path }, p, s) => filesCall(() => ({ removed: s.packageFiles.remove(workspace, filer(p), path) })),
+  'packageFiles.path': ({ workspace }, p, s) =>
+    filesCall(() => {
+      const dir = s.packageFiles.dir(workspace, filer(p));
+      return { path: dir, relative: `.drydock/files/${filer(p)}` };
+    }),
   'processes.start': (input, p, s) => processCall(() => s.processes.start(runner(p), input)),
   'processes.read': ({ id, from }, p, s) => processCall(() => s.processes.read(runner(p), id, from)),
   'processes.stop': ({ id }, p, s) => processCall(() => ({ stopped: s.processes.stop(runner(p), id) })),
@@ -691,7 +758,7 @@ const HANDLERS: Handlers = {
 
   'connections.create': ({ name, readOnly }, _p, s) => {
     // an outside agent may read and write the library and call package tools, never manage packages or connections
-    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false };
+    const grant = { collections: { read: ['*'], write: readOnly ? [] : ['*'] }, tools: readOnly ? [] : ['*'], spawnAgents: false, secrets: [], post: false, ask: false, push: false, processes: false, files: false };
     try {
       return { name, token: s.auth.addConnection(name, grant), grant };
     } catch (e) {
@@ -719,7 +786,7 @@ const HANDLERS: Handlers = {
   'secrets.get': ({ name }, p, s) => {
     if (!canReadSecret(p, name)) throw new Fault(ErrorCode.Forbidden, `may not read the secret ${name}`);
     const value = secretsCall(() => s.secrets.get(name));
-    if (value === null) throw new Fault(ErrorCode.NotFound, `the secret ${name} is not set: the user sets it in Settings › Providers and secrets`);
+    if (value === null) throw new Fault(ErrorCode.NotFound, `the secret ${name} is not set: the user sets it in Settings › Saved keys`);
     return { value };
   },
 
@@ -1022,9 +1089,8 @@ Answer with the files and nothing else, each as:
     const session = p.kind === 'agent' && p.id.startsWith('session:') ? s.store.index.get('sessions', p.id.slice('session:'.length)) : null;
     const ws = id ?? (session?.props.scope ? s.scopes.workspaceOf(String(session.props.scope)) : null);
     if (!ws) throw new Fault(ErrorCode.InvalidParams, 'which workspace? (you do not work in one)');
-    const w = s.store.index.get('workspaces', ws);
-    if (!w) throw new Fault(ErrorCode.NotFound, `no workspace ${ws}`);
-    return { workspace: ws, name: String(w.props.name), text: pmCall(() => s.pm.brief(ws)) };
+    if (!s.store.index.get('workspaces', ws)) throw new Fault(ErrorCode.NotFound, `no workspace ${ws}`);
+    return pmCall(() => s.pm.briefOf(ws));
   },
   'workspaces.state': ({ id }, _p, s) => pmCall(() => s.pm.state(id)),
   'workspaces.activity': ({ id }, _p, s) => pmCall(() => s.pm.activity(id)),
@@ -1098,6 +1164,21 @@ Answer with the files and nothing else, each as:
   'scopes.report': ({ headline, summary, issues }, p, s) => scopeCall(() => s.scopes.report(callerOf(p), headline, summary, issues)),
   'home.reportOf': ({ session, depth }, p, s) => (readable(p, 'sessions'), homeCall(() => agentCall(() => s.home.reportOf(session, depth)))),
 
+  'appearance.get': (_params, _p, s) => ({ appearance: appearanceOf(s), themes: allThemes(s) }),
+  'appearance.set': (patch, _p, s) => {
+    const next = Appearance.parse({ ...appearanceOf(s), ...patch });
+    if (patch.theme !== undefined) {
+      const t = allThemes(s).find((x) => x.id === next.theme);
+      if (!t) throw new Fault(ErrorCode.NotFound, `there is no theme ${next.theme}: pick a built-in one or turn its package on`);
+      if (!t.tokens) throw new Fault(ErrorCode.InvalidParams, `the theme ${t.name} cannot be used: ${t.error}`);
+    }
+    const file = readLibraryFile(s.store.lib);
+    const pkg = BUILTIN_THEMES.some((t) => t.id === next.theme) ? null : next.theme;
+    writeLibraryFile(s.store.lib, { ...file, theme: pkg, appearance: next });
+    s.store.libraryChanged(); // tells clients to reload what they show
+    return { appearance: next };
+  },
+
   'themes.list': (_params, _p, s) => {
     const themes = s.packages
       .list()
@@ -1117,7 +1198,7 @@ Answer with the files and nothing else, each as:
   'themes.use': ({ package: pkg }, _p, s) => {
     const file = readLibraryFile(s.store.lib);
     if (pkg !== null && !s.packages.active(pkg)) throw new Fault(ErrorCode.NotFound, `no enabled package ${pkg}`);
-    writeLibraryFile(s.store.lib, { ...file, theme: pkg });
+    writeLibraryFile(s.store.lib, { ...file, theme: pkg, appearance: { ...appearanceOf(s), theme: pkg ?? 'drydock' } });
     s.store.libraryChanged(); // tells clients to reload what they show
     return { active: pkg };
   },
@@ -1189,6 +1270,7 @@ export const DEVICE_METHODS: Partial<Record<Method, true | ((params: any) => str
   'workspaces.processes': true,
   'home.working': true,
   'workspaces.tasks': true,
+  'appearance.get': true,
   'workspaces.devices': true,
   'workspaces.runOnDevice': true,
   'workspaces.stopDevice': true,

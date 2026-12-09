@@ -559,7 +559,7 @@ export class Workspaces {
   private place(choice: FolderChoice, name: string): FolderChoice & { path: string } {
     if (choice.path) return choice as FolderChoice & { path: string };
     const planned = this.planFolder(name, choice.mode === 'existing' ? undefined : choice.folderName, choice.mode === 'clone' ? choice.url : undefined);
-    if (!planned.path) throw new WorkspaceError('choose where workspaces go first (the workspaces folder, at onboarding or in Settings › Library)', 'conflict');
+    if (!planned.path) throw new WorkspaceError('choose where workspaces go first (the workspaces folder, at onboarding or in Settings › Storage and backup)', 'conflict');
     // (a name already taken there gets -2, -3: the form shows the path before it starts)
     return { ...choice, path: planned.path };
   }

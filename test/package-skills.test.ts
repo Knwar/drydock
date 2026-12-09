@@ -58,7 +58,7 @@ describe('a package’s skills', () => {
     assert.deepEqual([s.props.name, s.props.agent, s.props.package, s.props.review, s.props.toggleable], ['architect', 'drydock', 'specs', 'approved', false]);
     assert.match(String(s.props.source), /Ships with the specs package/);
     assert.equal((await d.client.call('skills.load', { name: 'architect' })).text, 'Start from the brief.');
-    await assert.rejects(d.client.call('skills.setEnabled', { id: s.id, enabled: false }), /turn specs off in Settings › Packages/);
+    await assert.rejects(d.client.call('skills.setEnabled', { id: s.id, enabled: false }), /turn specs off in Settings › Add-ons/);
   });
 
   it('turning it off takes them away', async () => {

@@ -29,7 +29,7 @@ export const vendorOf = (p: Pick<ProviderProfile, 'kind' | 'baseUrl'>) => (p.kin
 // Automated runs (an agent or package starting another) run on whatever provider is there. A second one, when
 // there is one, is used as intended: Tech spec's fresh reader and packages.ask's `avoid` take another provider
 // than the author's, and one provider going down does not stop the work. The user may require two
-// (config.json requireTwoProviders, Settings › Providers and secrets): then with fewer, Drydock is interactive only.
+// (config.json requireTwoProviders, Settings › AI accounts): then with fewer, Drydock is interactive only.
 export function policyOf(profiles: ProviderProfile[], clis: CliAgent[] = [], requireTwo = false): ProviderPolicy {
   const providers = [...new Set([...profiles.map(vendorOf), ...clis.filter((c) => c.signedIn || c.forAgents?.signedIn).map((c) => c.vendor)])].sort();
   const needed = requireTwo ? 2 : 1;
@@ -40,8 +40,8 @@ export function policyOf(profiles: ProviderProfile[], clis: CliAgent[] = [], req
 export function automatedRefusal(policy: ProviderPolicy): string | null {
   if (policy.automated) return null;
   return policy.requireTwo
-    ? 'automated runs need two separate providers, as set in Settings › Providers and secrets (add a second, or stop requiring two there)'
-    : 'automated runs need a provider: sign an agent in, or add an API key (Settings › Providers and secrets)';
+    ? 'automated runs need two separate providers, as set in Settings › AI accounts (add a second, or stop requiring two there)'
+    : 'automated runs need a provider: sign an agent in, or add an API key (Settings › AI accounts)';
 }
 
 export class Providers {

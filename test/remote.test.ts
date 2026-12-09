@@ -191,7 +191,7 @@ describe('pairing', () => {
 });
 
 /** What a device may call: kept here by hand, so a method added later is refused until it is named here and in the daemon both. */
-const ALLOWED = ['home.summary', 'home.item', 'events.since', 'home.feed', 'agents.waiting', 'changes.get', 'changes.diff', 'workspaces.state', 'workspaces.activity', 'home.send', 'workspaces.send', 'home.answer', 'agents.permit', 'agents.prompt', 'agents.cancel', 'agents.close', 'changes.approve', 'changes.reject', 'changes.comment', 'workspaces.decideMember', 'workspaces.decideVertical', 'workspaces.approveBrief', 'profiles.decide', 'workspaces.decideChecks', 'workspaces.decideAccess', 'workspaces.device', 'workspaces.processes', 'home.working', 'workspaces.tasks', 'workspaces.devices', 'workspaces.runOnDevice', 'workspaces.stopDevice', 'tools.call'];
+const ALLOWED = ['home.summary', 'home.item', 'events.since', 'home.feed', 'agents.waiting', 'changes.get', 'changes.diff', 'workspaces.state', 'workspaces.activity', 'home.send', 'workspaces.send', 'home.answer', 'agents.permit', 'agents.prompt', 'agents.cancel', 'agents.close', 'changes.approve', 'changes.reject', 'changes.comment', 'workspaces.decideMember', 'workspaces.decideVertical', 'workspaces.approveBrief', 'profiles.decide', 'workspaces.decideChecks', 'workspaces.decideAccess', 'workspaces.device', 'workspaces.processes', 'home.working', 'workspaces.tasks', 'appearance.get', 'workspaces.devices', 'workspaces.runOnDevice', 'workspaces.stopDevice', 'tools.call'];
 
 describe('a paired device', () => {
   let dev: { device: string; token: string };

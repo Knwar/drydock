@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Deployment providers</title>
+<title>Deploy targets</title>
 <link rel="stylesheet" href="deploy.css" />
 </head>
 <body>
@@ -137,7 +137,7 @@ async function providers() {
   });
   const absent = KNOWN.filter(([pkg]) => !list.some((p) => p.package === pkg));
   return [h('h3', {}, 'Providers'), h('div', { class: 'stack' }, cards,
-    absent.length ? h('div', { class: 'card small muted' }, `Not installed: ${absent.map(([, l]) => l).join(', ')}. Install them in Settings › Packages.`) : null)];
+    absent.length ? h('div', { class: 'card small muted' }, `Not installed: ${absent.map(([, l]) => l).join(', ')}. Install them in Settings › Add-ons.`) : null)];
 }
 
 async function draw() {

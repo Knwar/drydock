@@ -39,6 +39,7 @@ import { Watcher } from './watcher.js';
 import { Workspaces } from './workspaces.js';
 import { Pm } from './pm.js';
 import { Processes } from './processes.js';
+import { PackageFiles } from './package-files.js';
 import { Previews } from './previews.js';
 import { Net } from './net.js';
 import { Passwords } from './passwords.js';
@@ -170,7 +171,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   });
   const manager = new PackageManager(lib, store, packages, bus, ext, kick, skills);
   let watcher: Watcher | null = null;
-  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, packages, bus, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 10 * 60_000) });
+  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, packages, bus, kick, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 10 * 60_000) });
   const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
   // the library backed up to the user's remote, daily when they ask
   const backup = new Backup(lib, log);
@@ -230,7 +231,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       return sandbox.status();
     },
   };
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), flutter, devices, live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, packageFiles: new PackageFiles((id) => { const f = store.index.get('workspaces', id)?.props.folder; return typeof f === 'string' ? f : null; }), previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), flutter, devices, live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
 
   packages.load();
   // after packages: a task's or spec's project is known only from its package's scopes

@@ -10,6 +10,7 @@ import { AiReview, StagedSkill } from './skills.js';
 import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post, Question, QuestionAnswer } from './home.js';
 import { Issue, Role, ScopeInfo } from './scopes.js';
+import { Appearance, AppearancePatch, ThemeInfo, ThemeTokens } from './themes.js';
 import { ChangeItem, ChangeProgress, ChecksSettings } from './changes.js';
 import { BackupInfo } from './library.js';
 import { CodeInfo, CommitDetail, CommitLine, DirEntry, FileContent, FileEntry, FolderChoice, RepoStatus, FolderInfo, PlannedFolder, SetupStatus, FolderSuggestion, ProposedMember, Process, WorkingNow, WorkspaceActivity, WorkspaceTasks, WorkspaceState } from './workspaces.js';
@@ -83,10 +84,6 @@ export type ToolProgress = z.infer<typeof ToolProgress>;
 
 export const HookInfo = z.object({ point: z.string(), kind: HookKind, since: z.string(), description: z.string(), payload: z.unknown(), provider: z.string().nullable() });
 
-/** A theme's design tokens: CSS custom property names (without the leading --) to values, for both schemes or per scheme. */
-const TokenMap = z.record(z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), z.string().max(200).regex(/^[^;{}<>\\]*$/, 'no ; { } < > or backslashes'));
-export const ThemeTokens = z.object({ all: TokenMap.default({}), light: TokenMap.default({}), dark: TokenMap.default({}) });
-export type ThemeTokens = z.infer<typeof ThemeTokens>;
 
 export const PackageInfo = z.object({
   name: z.string(),
@@ -110,6 +107,10 @@ export const PackageInfo = z.object({
   skills: z.array(StagedSkill.extend({ blocked: z.string().nullable().describe('why it keeps the package off') })).default([]),
 });
 export type PackageInfo = z.infer<typeof PackageInfo>;
+
+/** A file a package keeps in a workspace (packageFiles.*): its path in the package's folder. */
+export const PackageFileInfo = z.object({ path: z.string(), size: z.number(), modifiedAt: z.string() });
+export type PackageFileInfo = z.infer<typeof PackageFileInfo>;
 
 export const METHODS = {
   'daemon.status': m('granted', 'The daemon’s version, library and uptime.', z.object({}).default({}), z.object({ version: z.string(), hostApi: z.string(), library: z.string(), pid: z.number(), uptimeMs: z.number() })),
@@ -233,6 +234,11 @@ export const METHODS = {
   'secrets.names': m('granted', 'For a package: the names of the secrets set under a prefix of its space (or of a package it requires), with when each was set. Never a value.', z.object({ prefix: z.string().min(1).max(160) }), z.array(z.object({ name: z.string(), updatedAt: z.string() }))),
   'tools.cancel': m('granted', 'Cancel a tool call in flight that you started (by its `call` id): its signal aborts and the commands it started stop.', z.object({ call: CallId }), z.object({ cancelled: z.boolean() })),
 
+  'packageFiles.write': m('granted', 'For a package with the files capability: write a file in its own folder in a workspace (<folder>/.drydock/files/<package>/), from base64. A relative path of plain names (no `..`, nothing hidden); up to 7 MB.', z.object({ workspace: EntityId, path: z.string().min(1).max(1000), data: z.string().max(9_800_000) }), PackageFileInfo),
+  'packageFiles.read': m('granted', 'For a package with the files capability: a file of its own folder in a workspace, as base64.', z.object({ workspace: EntityId, path: z.string().min(1).max(1000) }), PackageFileInfo.extend({ data: z.string() })),
+  'packageFiles.list': m('granted', 'For a package with the files capability: the files in its own folder in a workspace (under `prefix` when given), sorted by path.', z.object({ workspace: EntityId, prefix: z.string().max(1000).default('') }), z.array(PackageFileInfo)),
+  'packageFiles.remove': m('granted', 'For a package with the files capability: remove a file or a folder of its own folder in a workspace.', z.object({ workspace: EntityId, path: z.string().min(1).max(1000) }), z.object({ removed: z.boolean() })),
+  'packageFiles.path': m('granted', 'For a package with the files capability: its own folder in a workspace, as an absolute path and relative to the workspace’s folder (a command’s working folder, a file a command writes).', z.object({ workspace: EntityId }), z.object({ path: z.string(), relative: z.string() })),
   'processes.start': m(
     'granted',
     'For a package with the processes capability: run a command (argv, no shell) in a workspace’s folder or a folder inside it (with no workspace, in an empty folder of its own), after the command guard: what it refuses never runs; what it would ask about runs only inside a tool call the user made. `call`: the tool call it belongs to (it stops when the call ends, unless `keep`). The environment is a minimal one plus `env`.',
@@ -276,7 +282,7 @@ export const METHODS = {
       items: z.array(Contribution.extend({ package: z.string() })),
       /** card kinds started packages draw in feeds */
       cards: z.array(z.object({ package: z.string(), kind: z.string(), description: z.string().optional(), schema: z.string().optional(), compact: ViewSpec, expanded: ViewSpec.optional() })),
-      /** sections started packages add to Settings › Providers and secrets, for the secrets they read */
+      /** sections started packages add to Settings › AI accounts, for the secrets they read */
       credentials: z.array(z.object({ package: z.string(), id: z.string(), title: z.string(), description: z.string().optional(), secrets: z.array(z.object({ name: z.string(), label: z.string(), hint: z.string().optional() })) })).default([]),
       /** where started packages offer repositories to clone a new workspace from (tools: sources, list) */
       repositories: z.array(z.object({ package: z.string(), sources: z.string(), list: z.string() })).default([]),
@@ -408,9 +414,9 @@ export const METHODS = {
   'profiles.me': m('granted', 'For an agent session: the agent profile it runs as, if any, and whether it may hand work to others.', z.object({}).default({}), z.object({ profile: z.object({ id: z.string(), name: z.string(), delegates: z.boolean(), scope: z.string(), pm: z.string().nullable().default(null).describe('the workspace it is the PM of'), main: z.boolean().default(false) }).nullable() })),
   'profiles.propose': m(
     'granted',
-    'For an agent session with a profile: propose a fact to remember or a lesson learned. It waits for the user unless the profile approves at once.',
+    'For an agent session with a profile: propose a fact to remember or a lesson learned. It waits for the user unless the profile approves at once. One that says the same as a kept or waiting one is not proposed again: `duplicate`, with `like` the one it repeats (and `id` that one when it waits).',
     z.object({ kind: z.enum(['memory', 'learning']), text: z.string().min(3).max(500), why: z.string().max(1000).optional() }),
-    z.object({ id: z.string(), status: z.enum(['proposed', 'approved']) }),
+    z.object({ id: z.string().nullable(), status: z.enum(['proposed', 'approved', 'duplicate']), like: z.string().optional() }),
   ),
 
   'home.feed': m('granted', 'The posts of a scope (home, or workspaces/<id>…), oldest first: the last `limit`; with `before` (a post id) the last `limit` before it, for loading older pages; with `from`, every post from that one on. Needs read access to posts.', z.object({ scope: z.string().default('home'), limit: z.number().int().positive().max(500).default(100), before: z.string().optional(), from: z.string().optional() }), z.array(Post)),
@@ -540,9 +546,9 @@ export const METHODS = {
   'workspaces.gitShow': m('owner', 'One commit of your folder: its message, author, when, and the files it changed (read each one’s diff with gitDiff, mode commit).', z.object({ id: EntityId, sha: z.string().regex(/^[0-9a-f]{4,64}$/) }), CommitDetail),
   'workspaces.brief': m(
     'granted',
-    'A workspace’s Brief (Markdown; empty before the PM writes one). Without `id`, an agent gets the Brief of the workspace it works in. Needs read access to workspaces.',
+    'A workspace’s Brief (Markdown; empty before the PM writes one), with the phase it is in, a hash of the text (to tell whether it changed) and when it last changed. Without `id`, an agent gets the Brief of the workspace it works in. Needs read access to workspaces.',
     z.object({ id: EntityId.optional() }).default({}),
-    z.object({ workspace: z.string(), name: z.string(), text: z.string() }),
+    z.object({ workspace: z.string(), name: z.string(), phase: z.string(), text: z.string(), hash: z.string(), changedAt: z.string().nullable() }),
   ),
   'workspaces.state': m('owner', 'A workspace’s phase, Brief, PM and verticals.', z.object({ id: EntityId }), WorkspaceState),
   'workspaces.activity': m('owner', 'What is going on in a workspace now: the agents at work (and their last step), what waits on you or on an agent (from the core and the workspace.status hook; an agent’s item with no run on it is stalled), and the runs that just ended.', z.object({ id: EntityId }), WorkspaceActivity),
@@ -627,6 +633,8 @@ export const METHODS = {
 
   'themes.list': m('granted', 'Enabled packages that carry a theme, and which one is in use.', z.object({}).default({}), z.object({ active: z.string().nullable(), themes: z.array(z.object({ package: z.string(), tokens: ThemeTokens.nullable(), error: z.string().nullable() })) })),
   'themes.use': m('owner', 'Use a theme package (null for the built-in look).', z.object({ package: z.string().nullable() }), z.object({ active: z.string().nullable() })),
+  'appearance.get': m('granted', 'How Drydock looks (docs/themes.md): the user\u2019s choices (theme, light or dark, accent, font, corners) and every theme to pick from, built in and from enabled theme packages, with their tokens. A client applies them with resolveAppearance.', z.object({}).default({}), z.object({ appearance: Appearance, themes: z.array(ThemeInfo) })),
+  'appearance.set': m('owner', 'Change how Drydock looks: any of theme, mode, accent (null for the theme\u2019s), font, corners. Kept in the library, for every device.', AppearancePatch, z.object({ appearance: Appearance })),
 
   'home.summary': m('owner', 'Home in one call, for any client (a phone): every project as one line (how it stands, its cards per lane, what waits on you with a kind and id for home.item, who works now, the PM’s last words, what comes next), what waits on you outside any project, every agent at work, the counts, and the cursor to hear changes from (events.since).', z.object({}).default({}), HomeSummary),
   'home.item': m('owner', 'The detail behind one thing on Home, by the kind and id home.summary gave it (permission, question, change, plan, spec; agent: a run at work, by its session), with the calls that answer it.', z.object({ kind: z.string().min(1).max(40), id: z.string().min(1).max(2000) }), HomeItem),

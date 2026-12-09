@@ -68,6 +68,15 @@ agent({ name: 'fake' })
       await say(`Reflected: ${r.error ?? r.status}`);
       return { stopReason: 'end_turn' };
     }
+    // Visual brief: a diagram of the Brief. The first drawing has two boxes overlapping, a script and a Google
+    // Fonts link (removed on the way in); the fix moves the box. A Brief saying DIAGRAM-FAILS gets no diagram.
+    if (prompt.startsWith('You are drawing one diagram') || prompt.includes('has layout problems a check found')) {
+      const fix = prompt.includes('has layout problems a check found');
+      if (prompt.includes('DIAGRAM-FAILS')) await say('I cannot draw this.');
+      else
+        await say(`<!DOCTYPE html><html><head><title>Diagram</title><link href="https://fonts.googleapis.com/css2?family=Geist" rel="stylesheet"><style>body{background:#f5f5f5}</style></head><body><div class="frame"><p class="eyebrow">Architecture</p><h1>How it is built</h1><svg viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="d-title d-desc"><title id="d-title">How it is built${fix ? ' (fixed)' : ''} mcp=${mcp ? 'drydock' : 'none'}</title><desc id="d-desc">Two parts.</desc><rect x="20" y="20" width="120" height="60" fill="#f5f5f5" stroke="#2d3142"/><text x="80" y="55" text-anchor="middle">App</text><rect x="${fix ? 200 : 100}" y="40" width="120" height="60" fill="#f5f5f5" stroke="#bf4520" onclick="alert(1)"/><text x="${fix ? 260 : 160}" y="75" text-anchor="middle">Database</text></svg><script>fetch('https://example.com')</script></div></body></html>`);
+      return { stopReason: 'end_turn' };
+    }
     // Tech spec's fresh reading: the spec alone, said back; a spec saying READER-FAILS gets no answer, READER-REFUSED the engine's own error, as Codex sends it
     if (prompt.includes('BEGIN SPEC')) {
       if (prompt.includes('READER-REFUSED')) await say("The 'gpt-9-test' model is not supported when using Codex with a ChatGPT account.\n\n");

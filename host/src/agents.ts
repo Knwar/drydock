@@ -672,12 +672,12 @@ export class Agents {
   private box(id: string, option: AgentOption, cwd: string, scope: string, launch: Launch, flutter: string | null = null): { launch: Launch; state: 'on' | 'partial' | 'off'; note: string | null; undo: () => void; onDenied: (fn: (host: string) => void) => void } {
     const mode = this.d.sandbox();
     const none = (note: string) => ({ launch, state: 'off' as const, note, undo: () => {}, onDenied: () => {} });
-    if (mode === 'off') return none('The sandbox is switched off (Settings › Providers and secrets).');
+    if (mode === 'off') return none('The safety box is switched off (Settings › Safety).');
     const here = sandboxHere(this.d.env);
     const name = specOf(option.agent).name;
-    const why = !here.kind ? here.reason : !this.signedInForAgents(option) ? `${name} is not signed in for agents yet (Settings › Providers and secrets): sandboxed agents use a sign-in of their own, kept apart from yours` : null;
+    const why = !here.kind ? here.reason : !this.signedInForAgents(option) ? `${name} is not signed in for agents yet (Settings › AI accounts): sandboxed agents use a sign-in of their own, kept apart from yours` : null;
     if (why || !here.kind) {
-      if (mode === 'required') throw new AgentError(`${option.label} cannot start: Drydock keeps agents to their folder with your computer’s own app sandbox, and here it cannot (${why}). Fix that, or let agents run without it in Settings › Providers and secrets › “When an agent cannot be sandboxed”.`);
+      if (mode === 'required') throw new AgentError(`${option.label} cannot start: Drydock keeps agents to their folder with your computer’s own app sandbox, and here it cannot (${why}). Fix that, or let agents run without it in Settings › AI accounts › “When an agent cannot be sandboxed”.`);
       return none(`Not sandboxed: ${why}.`);
     }
     const home = this.d.env.HOME ?? homedir();
@@ -775,7 +775,7 @@ export class Agents {
       const gateway = this.gatewayOf(option);
       if (gateway) {
         const m = model || gateway.model;
-        if (!m) throw new AgentError(`${option.label} has no model yet: choose the default model of ${gateway.name} in Settings › Providers and secrets, or the agent's own in Settings › Agents`);
+        if (!m) throw new AgentError(`${option.label} has no model yet: choose the default model of ${gateway.name} in Settings › AI accounts, or the agent's own in Settings › Agents`);
         Object.assign(env, spec.gateway!(key, m, openrouterBase(this.d.env)), { DRYDOCK_MODEL: m });
       } else env[spec.keyEnv] = key;
     } else {
@@ -879,7 +879,7 @@ export class Agents {
     const options = this.options();
     const pick = input.option ?? profile?.engine ?? undefined;
     const wanted = pick ? this.option(pick) : this.defaultOption();
-    if (!wanted) throw new AgentError(pick ? `no agent option ${pick}` : 'no agent can run: sign in to Claude Code, Codex or Gemini CLI, or add an API key in Settings › Providers and secrets', 'not-found');
+    if (!wanted) throw new AgentError(pick ? `no agent option ${pick}` : 'no agent can run: sign in to Claude Code, Codex or Gemini CLI, or add an API key in Settings › AI accounts', 'not-found');
     if (!wanted.available) throw new AgentError(`${wanted.label} cannot run: ${wanted.reason}`);
     const candidates = options.filter((o) => o.available).map((o) => ({ id: o.id, provider: o.vendor }));
     const sel = await this.d.bus.filter('agent.select', { task: { kind: 'prompt', text: input.prompt, meta: {} }, candidates, chosen: wanted.id });
@@ -943,7 +943,7 @@ export class Agents {
     });
 
     // the session's own token: it may read and write the library and call package tools, nothing more
-    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates || opts.delegates), secrets: [], post: false, ask: false, push: false, processes: false } }, { ttlMs: TOKEN_TTL_MS });
+    const token = this.d.auth.mint({ kind: 'agent', id: `session:${id}`, grant: { collections: { read: ['*'], write: ['*'] }, tools: ['*'], spawnAgents: Boolean(profile?.delegates || opts.delegates), secrets: [], post: false, ask: false, push: false, processes: false, files: false } }, { ttlMs: TOKEN_TTL_MS });
     const env = agentEnv(this.d.env, launch.env);
     const proc = spawn(launch.command, launch.args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';

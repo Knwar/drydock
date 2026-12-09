@@ -1,0 +1,20 @@
+{
+  "name": "brief_diagrams",
+  "title": "Brief diagrams",
+  "version": 1,
+  "fields": {
+    "workspace": { "type": "relation", "collection": "workspaces", "required": true, "description": "The workspace whose Brief it draws" },
+    "scope": { "type": "text", "description": "workspaces/<id>: keeps it in the workspace's folder" },
+    "kind": { "type": "select", "options": ["built", "journey"], "required": true, "description": "How it is built, or what it does and for whom" },
+    "title": { "type": "text", "description": "What it shows" },
+    "status": { "type": "select", "options": ["queued", "drawing", "ready", "failed"], "required": true, "description": "Waiting to be drawn, being drawn, drawn, or the last drawing failed (the one before it is kept)" },
+    "html": { "type": "text", "description": "The drawing: one HTML document with inline SVG, with nothing that runs or reaches out" },
+    "briefHash": { "type": "text", "description": "The Brief it was drawn from (workspaces.brief's hash): a different hash now means the Brief changed since" },
+    "drawnAt": { "type": "date", "description": "When it was drawn" },
+    "drawnBy": { "type": "text", "description": "The model that drew it" },
+    "startedAt": { "type": "date", "description": "When the current drawing started" },
+    "requestedBy": { "type": "text", "description": "Who or what asked for the drawing" },
+    "findings": { "type": "text", "multiple": true, "description": "What the layout check still found after one round of fixes" },
+    "error": { "type": "text", "description": "Why the last drawing failed" }
+  }
+}

@@ -23,7 +23,7 @@ import { SessionView } from './AgentsView';
 import { Composer, Older, PostView } from './HomeView';
 import { PackagePage } from './PackagePage';
 import { ReviewSheet } from './ReviewSheet';
-import { BriefView } from './WorkspacesView';
+import { BriefView } from './BriefView';
 import { ago } from '../lib/when';
 import { AlsoRunning, Counters, DoneCarousel, HappeningNow, UpNext } from './OverviewLive';
 

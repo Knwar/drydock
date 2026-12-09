@@ -174,12 +174,12 @@ async function addForm() {
     const mine = conns.filter((c) => c.props.provider === prov.value && (!c.props.workspaces?.length || c.props.workspaces.includes(workspace)));
     conn.replaceChildren(...mine.map((c) => h('option', { value: c.id }, c.props.label)));
     connLabel.classList.toggle('hidden', !p?.connection);
-    note.textContent = p?.connection && !mine.length ? `Connect ${p.label} first, in Settings › Deployment providers.` : '';
+    note.textContent = p?.connection && !mine.length ? `Connect ${p.label} first, in Settings › Deploy targets.` : '';
   };
   prov.addEventListener('change', fillConns);
   const box = h('div', { class: 'card stack' },
     h('h2', {}, 'Add an environment'),
-    provs.length ? h('div', { class: 'grid2' }, h('label', { class: 'f' }, 'Name', name), h('label', { class: 'f' }, 'Where it runs', prov), connLabel) : h('p', { class: 'muted', style: { margin: 0 } }, 'No provider is installed that runs projects on a server. Install one in Settings › Packages (SSH, DigitalOcean, AWS, Google Cloud).'),
+    provs.length ? h('div', { class: 'grid2' }, h('label', { class: 'f' }, 'Name', name), h('label', { class: 'f' }, 'Where it runs', prov), connLabel) : h('p', { class: 'muted', style: { margin: 0 } }, 'No provider is installed that runs projects on a server. Install one in Settings › Add-ons (SSH, DigitalOcean, AWS, Google Cloud).'),
     note,
     h('div', { class: 'row' },
       provs.length ? h('button', { class: 'btn primary', onclick: (e) => act(e.target, async () => { const p = provs.find((x) => x.package === prov.value); await tool('deploy.add_environment', { workspace, name: name.value, provider: prov.value, ...(p?.connection && conn.value ? { connection: conn.value } : {}) }); open.add = false; drawEnvs(); }) }, 'Add') : null,
@@ -219,7 +219,7 @@ function draw() {
     box.replaceChildren(notDeployable(draft));
     return;
   }
-  lead.textContent = saved ? 'Run it on this machine, and on servers you attach in Settings › Deployment providers.' : 'First, check how it runs.';
+  lead.textContent = saved ? 'Run it on this machine, and on servers you attach in Settings › Deploy targets.' : 'First, check how it runs.';
   box.replaceChildren(saved && !editing ? strip(saved) : form(saved ?? draft, Boolean(saved)));
   drawEnvs().catch((e) => document.getElementById('envs').replaceChildren(h('div', { class: 'error' }, e.message)));
 }

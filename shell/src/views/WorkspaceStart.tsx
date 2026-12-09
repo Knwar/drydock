@@ -33,7 +33,7 @@ export function Onboarding({ suggested, onDone }: { suggested: string; onDone: (
             <input className="input mono" style={{ flex: 1 }} value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && path.trim() && save()} aria-label="Workspaces folder" />
             <button className="btn" onClick={() => setBrowsing((b) => !b)}>{browsing ? 'Close' : 'Browse…'}</button>
           </div>
-          <span className="muted" style={{ fontSize: 12 }}>Made if it is not there. Workspaces you already have keep their folders. You can change this later in Settings › Library.</span>
+          <span className="muted" style={{ fontSize: 12 }}>Made if it is not there. Workspaces you already have keep their folders. You can change this later in Settings › Storage and backup.</span>
         </label>
         {browsing && <FolderPicker start={path} pickLabel="Use this folder" onPick={(p) => (setPath(p), setBrowsing(false))} />}
         {error && <div className="error">{error}</div>}
@@ -45,7 +45,7 @@ export function Onboarding({ suggested, onDone }: { suggested: string; onDone: (
   );
 }
 
-/** Settings › Library: the workspaces folder, changeable. */
+/** Settings › Storage and backup: the workspaces folder, changeable. */
 export function ProjectsFolder() {
   const status = useQuery(() => api.call('setup.status', {}), []);
   const [path, setPath] = useState<string | null>(null);
@@ -177,7 +177,7 @@ export function useWorkspaceSource(o: { name: string; setName: (s: string) => vo
           {!renaming && <button className="btn quiet" onClick={() => setRenaming(true)}>Rename</button>}
         </>
       ) : planned && !planned.projects ? (
-        <span className="warn" style={{ margin: 0 }}>Choose where workspaces go first: Settings › Library.</span>
+        <span className="warn" style={{ margin: 0 }}>Choose where workspaces go first: Settings › Storage and backup.</span>
       ) : null}
     </div>
   );
@@ -219,7 +219,7 @@ export function useWorkspaceSource(o: { name: string; setName: (s: string) => vo
               </select>
             </label>
           </div>
-          {sources && !sources.some((s) => s.ready) && <span className="muted" style={{ fontSize: 12 }}>To pick from your repositories, add a GitHub or Gitea token under Settings › Providers and secrets › Git integration (the git package).</span>}
+          {sources && !sources.some((s) => s.ready) && <span className="muted" style={{ fontSize: 12 }}>To pick from your repositories, add a GitHub or Gitea token under Settings › Code hosting (the git package).</span>}
           {offered ? (
             <div className="ws-repos">
               <input className="input" placeholder={`Search your repositories on ${offered.label}`} value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search repositories" />

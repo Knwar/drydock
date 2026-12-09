@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Brief diagram</title>
+<link rel="stylesheet" href="common.css" />
+</head>
+<body>
+<main id="root" aria-live="polite"></main>
+<script src="common.js"></script>
+<script>
+// At the top of a workspace's Brief (slot workspace.brief): its diagrams, in
+// your theme. Drawn once when the Brief is first ready; Redraw draws it from
+// the Brief as it is now. A Brief that changed since says so here.
+const KINDS = { built: 'How it is built', journey: 'What it does, and for whom' };
+const STALE_MS = 12 * 60_000;
+let ws = null;
+let state = { diagrams: [], brief: null, error: null, asking: new Set() };
+
+async function load() {
+  try {
+    const [diagrams, brief] = await Promise.all([
+      call('entities.query', { collection: 'brief_diagrams', where: { workspace: ws }, limit: 5 }),
+      call('workspaces.brief', { id: ws }),
+    ]);
+    state = { ...state, diagrams: diagrams.sort((a, b) => (a.props.kind === 'built' ? -1 : 1)), brief, error: null };
+  } catch (e) {
+    state = { ...state, error: e.message };
+  }
+  render();
+}
+
+async function redraw(kind) {
+  state.asking.add(kind ?? 'any');
+  render();
+  try {
+    await tool('draw', { workspace: ws, ...(kind ? { kind } : {}) });
+  } catch (e) {
+    state.error = e.message;
+  }
+  state.asking.delete(kind ?? 'any');
+  await load();
+}
+
+const busyOf = (d) => ['queued', 'drawing'].includes(d.props.status) && Date.now() - Date.parse(d.props.startedAt || 0) < STALE_MS;
+
+function card(d) {
+  const p = d.props;
+  const busy = busyOf(d) || state.asking.has(p.kind);
+  const stale = p.html && state.brief && p.briefHash && p.briefHash !== state.brief.hash;
+  const drawing = el('div', { class: `drawing${busy && p.html ? ' dim' : ''}` });
+  if (p.html) showDiagram(drawing, p.html, { inline: true, label: p.title || KINDS[p.kind] });
+  if (busy) drawing.append(el('div', { class: 'busy' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), p.html ? 'Drawing it again from the Brief as it is now…' : 'Drawing it from the Brief: a minute or two…'));
+  const findings = Array.isArray(p.findings) ? p.findings : [];
+  return el('section', { class: 'card', 'aria-label': p.title || KINDS[p.kind] },
+    el('div', { class: 'head' },
+      el('h3', {}, p.title || KINDS[p.kind]),
+      p.drawnAt ? el('span', { class: 'meta' }, `${KINDS[p.kind]} · drawn ${day(p.drawnAt)}${p.drawnBy ? ` by ${p.drawnBy}` : ''}`) : null,
+      el('span', { class: 'spacer' }),
+      p.html ? el('button', { class: 'btn', onclick: () => go('diagram', [d.id]) }, 'Full screen') : null,
+      el('button', { class: `btn${stale ? ' primary' : ''}`, disabled: busy, onclick: () => redraw(p.kind) }, busy ? 'Drawing…' : 'Redraw'),
+    ),
+    stale && !busy ? el('div', { class: 'note a', role: 'status' }, 'The Brief changed since this was drawn. Redraw it when you want it to match.') : null,
+    p.status === 'failed' && !busy ? el('div', { class: 'note r', role: 'alert' }, `${p.html ? 'Drawing it again failed, so this is the last drawing' : 'It could not be drawn'}: ${p.error || 'no reason given'}`) : null,
+    p.html || busy ? drawing : null,
+    findings.length && !busy ? el('details', {}, el('summary', {}, `The layout check still found ${findings.length === 1 ? 'one thing' : `${findings.length} things`}`), el('ul', {}, findings.map((f) => el('li', {}, f)))) : null,
+  );
+}
+
+function render() {
+  const root = document.getElementById('root');
+  const kids = [];
+  if (state.error) kids.push(el('div', { class: 'card' }, el('div', { class: 'note r', role: 'alert' }, state.error)));
+  if (state.diagrams.length) kids.push(...state.diagrams.map(card));
+  else if (state.brief && state.brief.text.trim())
+    kids.push(el('div', { class: 'card' }, el('div', { class: 'empty' },
+      el('span', { class: 'spacer' }, 'No diagram of this Brief yet.'),
+      el('button', { class: 'btn primary', disabled: state.asking.has('any'), onclick: () => redraw() }, state.asking.has('any') ? 'Drawing…' : 'Draw it'))));
+  root.replaceChildren(...kids);
+}
+
+window.onInit = (_params, context) => {
+  ws = context.workspace;
+  load();
+};
+window.onChanged = (c) => {
+  if (!c.collection || c.collection === 'brief_diagrams' || c.collection === 'workspaces' || c.collection === '*') load();
+};
+window.onTheme = render;
+// a drawing that runs long: look again now and then, so it turns into the drawing or its failure
+setInterval(() => state.diagrams.some(busyOf) && load(), 15_000);
+</script>
+</body>
+</html>

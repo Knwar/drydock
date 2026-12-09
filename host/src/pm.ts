@@ -10,6 +10,7 @@
 //
 // The Brief is Markdown in <folder>/.drydock/brief.md (in the library's
 // private data for a workspace with no folder).
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
@@ -92,6 +93,8 @@ export interface PmDeps {
   agents: () => Agents;
   packages: Packages;
   bus: HookBus;
+  /** deliver queued events now */
+  kick?: () => void;
   log: (msg: string, data?: object) => void;
   /** an item with an agent and no run on it for this long has stalled */
   stallMs: number;
@@ -173,13 +176,27 @@ export class Pm {
     return existsSync(f) ? readFileSync(f, 'utf8') : '';
   }
 
-  setBrief(wsId: string, text: string): void {
+  /** The Brief with what a package needs to tell whether it changed (workspaces.brief). */
+  briefOf(wsId: string): { workspace: string; name: string; phase: string; text: string; hash: string; changedAt: string | null } {
+    const w = this.ws(wsId);
+    const text = this.brief(wsId);
+    return { workspace: wsId, name: String(w.props.name), phase: this.phaseOf(w), text, hash: createHash('sha256').update(text).digest('hex').slice(0, 16), changedAt: typeof w.props.briefAt === 'string' ? w.props.briefAt : null };
+  }
+
+  /** Tell packages the Brief changed (workspace.brief.after). */
+  private briefChanged(wsId: string, change: 'written' | 'submitted' | 'approved', caller: Caller): void {
+    this.d.store.index.appendEvent('workspace.brief.after', { workspace: wsId, change, caller });
+    this.d.kick?.();
+  }
+
+  setBrief(wsId: string, text: string, caller: Caller = { kind: 'user' }): void {
     const w = this.ws(wsId);
     const f = this.briefFile(w);
     mkdirSync(dirname(f), { recursive: true });
     writeAtomic(f, text.endsWith('\n') ? text : `${text}\n`);
     // the workspace changes with it, so whoever shows it hears
     this.d.store.write('workspaces', wsId, { ...w.props, briefAt: new Date().toISOString() }, null, DAEMON);
+    this.briefChanged(wsId, 'written', caller);
   }
 
   state(wsId: string): WorkspaceState {
@@ -504,14 +521,16 @@ export class Pm {
 
   writeBrief(caller: Caller, text: string): void {
     const c = this.mine(caller);
-    this.setBrief(c.ws.id, text);
+    this.setBrief(c.ws.id, text, caller);
   }
 
   submitBrief(caller: Caller, summary: string): string {
     const c = this.mine(caller);
     if (!this.brief(c.ws.id).trim()) throw new PmError('write the Brief first (write_brief)');
     if (this.phaseOf(c.ws) === 'active') throw new PmError('the Brief is approved already; keep it current with write_brief');
-    return this.postAs(c, { summary: `The Brief for ${c.ws.props.name} is ready for your approval${summary ? `: ${summary}` : ''}`, card: { kind: 'brief', data: { workspace: c.ws.id, summary } } });
+    const post = this.postAs(c, { summary: `The Brief for ${c.ws.props.name} is ready for your approval${summary ? `: ${summary}` : ''}`, card: { kind: 'brief', data: { workspace: c.ws.id, summary } } });
+    this.briefChanged(c.ws.id, 'submitted', caller);
+    return post;
   }
 
   async approveBrief(wsId: string): Promise<WorkspaceState> {
@@ -520,6 +539,7 @@ export class Pm {
     if (this.phaseOf(w) !== 'active') {
       this.d.store.write('workspaces', wsId, { ...w.props, phase: 'active' }, null, { kind: 'user' });
       this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: 'Approved the Brief' });
+      this.briefChanged(wsId, 'approved', { kind: 'user' });
       await this.prompt(wsId, 'The user approved the Brief. Now propose the first team for it with `propose_members` (a few members, each with its role and why), and the verticals you see with `propose_vertical`. Then say in a few lines what happens next.', 'Proposes the team').catch((e) => this.d.log('the PM could not be woken', { workspace: wsId, error: String(e) }));
     }
     return this.state(wsId);

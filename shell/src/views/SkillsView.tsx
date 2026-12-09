@@ -50,7 +50,7 @@ const Review = ({ r }: { r: string }) => (r === 'approved' ? <span className="pi
 
 function Switch({ s, run }: { s: Skill; run: ReturnType<typeof useAction>['run'] }) {
   const on = Boolean(s.props.active);
-  const why = s.props.toggleable ? (on ? 'On: its agent loads it. Turn it off (Drydock moves it aside; nothing is deleted).' : 'Off. Turn it back on.') : (s.props.inactiveReason ?? (s.props.scope === 'package' ? `On while the ${s.props.package} package is on: turn it off in Settings › Packages` : `Drydock does not move ${SCOPES[s.props.scope]} skills`));
+  const why = s.props.toggleable ? (on ? 'On: its agent loads it. Turn it off (Drydock moves it aside; nothing is deleted).' : 'Off. Turn it back on.') : (s.props.inactiveReason ?? (s.props.scope === 'package' ? `On while the ${s.props.package} package is on: turn it off in Settings › Add-ons` : `Drydock does not move ${SCOPES[s.props.scope]} skills`));
   return (
     <button
       className="sk-switch"

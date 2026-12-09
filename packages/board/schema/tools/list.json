@@ -1,8 +1,7 @@
 {
   "type": "object",
-  "required": ["workspace"],
   "properties": {
-    "workspace": { "type": "string", "description": "The workspace's id" },
+    "workspace": { "type": "string", "description": "The workspace's id or name; left out, an agent's own workspace" },
     "all": { "type": "boolean", "default": false, "description": "Every card, outside the active phases too" },
     "done": { "type": "integer", "minimum": 0, "maximum": 200, "default": 20, "description": "How many of the last done cards" }
   },

@@ -395,6 +395,8 @@ describe('the Board, read from the phone', () => {
     assert.ok(c.laneSince && c.inLane);
     // reading only: the phone still cannot move a card
     await assert.rejects(phone.call('tools.call', { tool: 'board.move', args: { id: gate.id, to: 'done' } }), /may call .*board\.list only/);
-    await assert.rejects(phone.call('tools.call', { tool: 'board.list', args: { workspace: 'nope' } }), /no such workspace/);
+    await assert.rejects(phone.call('tools.call', { tool: 'board.list', args: { workspace: 'nope' } }), /there is no workspace "nope"/);
+    // named as agents write it: the project's name, any case, is its id
+    for (const name of ['Yard', 'yard', `workspaces/${yard}`]) assert.equal(((await phone.call('tools.call', { tool: 'board.list', args: { workspace: name } })).result as any).workspace, yard, name);
   });
 });

@@ -92,7 +92,7 @@ export class Remote {
 
   /** A device trades the code for its token: once, before it expires, unless guessing locked pairing. */
   pair(code: string, name: string, now = Date.now()): { device: string; token: string } {
-    if (now < this.lockedUntil) throw new RemoteError('pairing is locked after too many wrong codes: start again on your computer (Settings › Remote access)', 'forbidden');
+    if (now < this.lockedUntil) throw new RemoteError('pairing is locked after too many wrong codes: start again on your computer (Settings › Phones and remote access)', 'forbidden');
     const want = this.code;
     const given = Buffer.from(normal(code));
     const right = want && now < want.expiresAt && given.length === Buffer.from(normal(want.value)).length && timingSafeEqual(given, Buffer.from(normal(want.value)));

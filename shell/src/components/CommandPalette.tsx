@@ -1,4 +1,5 @@
 // ⌘K: jump to anything, run a command, or search every entity's text.
+import { useSchemeToggle } from '../lib/appearance';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
 import { newNote, openDaily } from '../lib/notes';
@@ -16,7 +17,8 @@ interface Item {
 
 const open = (collection: string, id: string) => (collection === 'notes' ? go('notes', id) : go('c', collection, id));
 
-export function CommandPalette({ close, toggleTheme }: { close: () => void; toggleTheme: () => void }) {
+export function CommandPalette({ close }: { close: () => void }) {
+  const look = useSchemeToggle();
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<Item[]>([]);
   const [sel, setSel] = useState(0);
@@ -30,12 +32,14 @@ export function CommandPalette({ close, toggleTheme }: { close: () => void; togg
       { key: 'daily', kind: 'Command', label: 'Today’s daily note', run: () => void openDaily() },
       { key: 'graph', kind: 'Go to', label: 'Graph of notes', run: () => go('graph') },
       { key: 'settings', kind: 'Go to', label: 'Settings', run: () => go('settings') },
-      { key: 'packages', kind: 'Go to', label: 'Packages', run: () => go('settings', 'packages') },
-      { key: 'inspector', kind: 'Go to', label: 'Hook inspector', run: () => go('settings', 'inspector') },
+      { key: 'appearance', kind: 'Go to', label: 'Appearance and themes', run: () => go('settings', 'appearance') },
+      { key: 'packages', kind: 'Go to', label: 'Add-ons', run: () => go('settings', 'addons') },
+      { key: 'ai', kind: 'Go to', label: 'AI accounts', run: () => go('settings', 'ai') },
+      { key: 'inspector', kind: 'Go to', label: 'Developer tools', run: () => go('settings', 'developer') },
       ...inSlot(ui.data, 'shell.commands').map((c) => ({ key: `${c.package}:${c.id}`, kind: c.package, label: c.label!, run: () => void runAction(c.action!, { pkg: c.package, scope: { params: [], context: {} }, ui: ui.data }).catch(() => {}) })),
-      { key: 'theme', kind: 'Command', label: 'Switch light and dark', run: toggleTheme },
+      ...(look.canToggle ? [{ key: 'theme', kind: 'Command', label: 'Switch light and dark', run: look.toggle }] : []),
     ],
-    [q, toggleTheme, ui.data],
+    [q, look.canToggle, look.scheme, ui.data],
   );
 
   useEffect(() => {
