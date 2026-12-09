@@ -43,6 +43,8 @@ before(async () => {
   await d.client.call('providers.save', { name: 'openai', kind: 'openai', key: 'sk-test-0000000000' });
   for (const source of ['bundled:board']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
   project = (await d.client.call('workspaces.create', { name: 'Punjab Garage', folder: { mode: 'existing', path: repo }, pm: false })).id;
+  // these tests walk the user's own approval; the reviewer landing work by itself is tested below
+  await d.client.call('workspaces.setGit', { id: project, approver: 'you' });
   for (const name of ['Dev', 'Rev']) ids[name] = (await d.client.call('profiles.save', { name, soul: `${name} of the team.`, autonomy: 'ask' })).id;
 });
 after(async () => {
@@ -390,5 +392,28 @@ describe('notes', () => {
     assert.ok(await d.client.call('entities.get', { collection: 'notes', id: 'From agent' }));
     await d.client.call('changes.undoAuto', { post: post.id });
     assert.equal(await d.client.call('entities.get', { collection: 'notes', id: 'From agent' }), null);
+  });
+});
+
+describe('the reviewer agent approves for the workspace', () => {
+  it('a card with no reviewer of its own gets the team’s; its approval lands the work and the card is done, without the user', async () => {
+    await d.client.call('workspaces.setGit', { id: project, approver: 'reviewer' });
+    await d.client.call('scopes.assign', { scope: `workspaces/${project}`, profile: ids.Rev, role: 'reviewer' });
+    try {
+      const card = await cardIn('Opening hours');
+      await d.client.call('scopes.assign', { scope: `cards/${card}`, profile: ids.Dev, role: 'worker' });
+      await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: 'write:hours.txt=Open_9_to_5 submit: Added the opening hours' });
+      await until(async () => ((await setOf(card))?.props.status === 'applied' ? true : null), 30_000, 'the work landed');
+      assert.equal(readFileSync(join(repo, 'hours.txt'), 'utf8'), 'Open 9 to 5\n');
+      await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.lane === 'done' ? true : null), 10_000, 'the card done');
+      const roles = (await d.client.call('scopes.get', { scope: `cards/${card}` })).assignments.map((a) => [a.name, a.role]);
+      assert.deepEqual(roles.sort(), [['Dev', 'worker'], ['Rev', 'reviewer']]);
+      // nothing asked the user for it
+      assert.ok(!(await both()).some((p) => p.card?.kind === 'review' && (p.card.data as { title: string }).title === 'Opening hours'));
+    } finally {
+      await d.client.call('scopes.unassign', { scope: `workspaces/${project}`, profile: ids.Rev }).catch(() => {});
+      await d.client.call('workspaces.setGit', { id: project, approver: 'you' });
+      await idle();
+    }
   });
 });

@@ -29,6 +29,8 @@ const waitFor = (where: string | null, kind: WaitItem['kind'], match: (i: WaitIt
     const items = where ? (s.lines.find((l) => l.id === where)?.waiting ?? []) : s.outside;
     return items.find((i) => i.kind === kind && match(i)) ?? null;
   }, 30_000, `a ${kind} waiting`);
+/** Work under way: a card in progress on the workspace's board. */
+const startWork = (ws: string) => d.client.call('entities.save', { collection: 'cards', props: { title: 'Opening hours', workspace: `workspaces/${ws}`, lane: 'in_progress' } });
 const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 
 before(async () => {
@@ -197,6 +199,7 @@ describe('home.item, answered from the phone', () => {
 
   it('a change: its files, what the reviewer said, and changes.approve', async () => {
     shop = (await d.client.call('workspaces.create', { name: 'Shop', folder: { mode: 'existing', path: repo }, pm: false })).id;
+    await d.client.call('workspaces.setGit', { id: shop, approver: 'you' });
     const ids: Record<string, string> = {};
     for (const name of ['Dev', 'Rev']) ids[name] = (await d.client.call('profiles.save', { name, soul: `${name} of the team.`, autonomy: 'ask' })).id;
     const card = (await d.client.call('entities.save', { collection: 'cards', props: { title: 'Price list', workspace: shop, lane: 'queued' } })).id;
@@ -281,6 +284,10 @@ describe('checks, chosen from the phone', () => {
     const depot = (await d.client.call('entities.list', { collection: 'workspaces', limit: 50 })).find((w) => w.props.name === 'Depot')!.id;
     const folder = String((await d.client.call('entities.get', { collection: 'workspaces', id: depot }))!.props.folder);
     writeFileSync(join(folder, 'package.json'), JSON.stringify({ scripts: { test: 'node --test', lint: 'eslint .' } }));
+    // an idle workspace asks nothing: the question comes once agents are changing the project
+    await idle();
+    assert.ok(!(await summary()).lines.find((l) => l.id === depot)!.waiting.some((i) => i.kind === 'checks'), 'not asked while nothing changes');
+    await startWork(depot);
     const item = await waitFor(depot, 'checks');
     assert.equal(item.id, depot);
     assert.equal(item.gate, 'Choose how changes are tested');
@@ -312,6 +319,7 @@ describe('checks, chosen from the phone', () => {
     await waitFor(empty, 'brief');
     await phone.call('workspaces.approveBrief', { id: empty });
     await idle();
+    await startWork(empty);
     await waitFor(empty, 'checks');
     const c = await phone.call('home.item', { kind: 'checks', id: empty });
     assert.deepEqual(c.kind === 'checks' && c.actions.map((a) => a.label), ['No checks']);

@@ -1029,7 +1029,7 @@ Answer with the files and nothing else, each as:
   'workspaces.folder': ({ id }, _p, s) => workspaceCall(() => s.workspaces.folderInfo(id)),
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
-  'workspaces.setGit': ({ id, target, landing, push }, _p, s) => workspaceCall(() => s.workspaces.setGit(id, { target, landing, push })),
+  'workspaces.setGit': ({ id, target, landing, push, approver }, _p, s) => workspaceCall(() => s.workspaces.setGit(id, { target, landing, push, approver })),
   'workspaces.setAuto': ({ id, on }, _p, s) =>
     workspaceCall(() => {
       const was = s.store.index.get('workspaces', id)?.props.auto === true;
@@ -1156,7 +1156,25 @@ Answer with the files and nothing else, each as:
   'changes.undo': ({ id }, _p, s) => (changeCall(() => s.changes.undo(id)), { ok: true as const }),
   'changes.undoAuto': ({ post }, _p, s) => (changeCall(() => s.changes.undoAuto(post)), { ok: true as const }),
   'changes.submit': ({ summary }, p, s) => changeCall(() => s.changes.submit(callerOf(p), summary)),
-  'changes.review': ({ verdict, comments }, p, s) => changeCall(() => s.changes.review(callerOf(p), verdict, comments)),
+  'changes.review': async ({ verdict, comments }, p, s) => {
+    const out = changeCall(() => s.changes.review(callerOf(p), verdict, comments));
+    if (!out.lands || !out.ready) return { status: out.status };
+    // the reviewer approves for the workspace: it lands now, as the user's approval would, packages' holds included
+    const ids = out.ready;
+    try {
+      for (const id of ids) {
+        const changeset = s.store.index.get('changesets', id);
+        if (!changeset) continue;
+        const held = await s.bus.filter('changeset.approve.before', { changeset, caller: callerOf(p) });
+        if ('veto' in held) throw new Error(held.veto.message);
+      }
+      s.changes.approve(ids);
+      return { status: 'applied' };
+    } catch (e) {
+      s.changes.toUser(ids, (e as Error).message);
+      return { status: 'ready' };
+    }
+  },
   'scopes.get': ({ scope }, p, s) => (readable(p, 'assignments'), scopeCall(() => s.scopes.info(scope))),
   'scopes.assign': ({ scope, profile, role, budget }, _p, s) => ({ id: scopeCall(() => s.scopes.assign(scope, profile, role, budget)) }),
   'scopes.unassign': ({ scope, profile }, _p, s) => ({ removed: s.scopes.unassign(scope, profile) }),

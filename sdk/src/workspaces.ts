@@ -268,6 +268,8 @@ export const FolderInfo = z.object({
   landing: z.enum(['squash', 'merge']).default('squash'),
   /** whether a package you approved with the push capability may push its branches to its remote */
   push: z.boolean().default(false),
+  /** who approves agents' reviewed work: the reviewer agent (its approval lands it) or you */
+  approver: z.enum(['reviewer', 'you']).default('reviewer'),
 });
 export type FolderInfo = z.infer<typeof FolderInfo>;
 
@@ -278,6 +280,7 @@ export const CodeInfo = z.object({
   target: z.string().nullable(),
   landing: z.enum(['squash', 'merge']),
   push: z.boolean(),
+  approver: z.enum(['reviewer', 'you']),
   remote: z.string().nullable(),
   current: z.string().nullable(),
   dirty: z.array(z.object({ status: z.string(), path: z.string() })),

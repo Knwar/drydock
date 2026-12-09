@@ -62,6 +62,8 @@ interface Undo {
 export interface GitSettings {
   target?: string;
   landing?: 'squash' | 'merge';
+  /** who approves agents' work once it is reviewed: the reviewer agent (it lands then, the default) or the user */
+  approver?: 'reviewer' | 'you';
   checks?: ChecksSettings;
 }
 
@@ -333,7 +335,7 @@ export class Changes {
     const version = Number(cs.props.version) + 1;
     const scopes = this.d.scopes();
     const worker = String(s!.props.profile);
-    const reviewer = scopes.assignmentsOf(scope).find((a) => (a.props.role === 'reviewer' || a.props.role === 'senior') && a.props.profile !== worker);
+    const reviewer = this.reviewerOf(scope, worker);
     // the workspace's checks run first, on the code as submitted; then the reviewer, or the user
     const checks = dir ? this.checksOf(scope) : null;
     // a bug is fixed when its reproduction fails without the fix and passes with it: Drydock runs it both ways
@@ -379,6 +381,39 @@ export class Changes {
     }
   }
 
+  /**
+   * Who reviews a scope's work: a reviewer or senior on the card, else the nearest one above it (the
+   * workspace's team), else its lead; never the worker. One from above is put on the card as its
+   * reviewer when `assign` (an agent runs only where it is assigned). Null: it goes to the user.
+   */
+  reviewerOf(scope: string, worker: string, assign = false): string | null {
+    const scopes = this.d.scopes();
+    const chain = [scope, ...scopes.chain(scope)].filter((s) => s !== 'home');
+    const pick = (roles: string[]) => {
+      for (const s of chain) {
+        const a = scopes.assignmentsOf(s).find((x) => roles.includes(String(x.props.role)) && x.props.profile !== worker);
+        if (a) return { profile: String(a.props.profile), at: s };
+      }
+      return null;
+    };
+    const r = pick(['reviewer', 'senior']) ?? pick(['lead']);
+    if (!r) return null;
+    if (assign && r.at !== scope) {
+      try {
+        scopes.assign(scope, r.profile, 'reviewer');
+      } catch (e) {
+        this.d.log('could not put the reviewer on the card', { scope, error: String(e) });
+        return null;
+      }
+    }
+    return r.profile;
+  }
+
+  /** Who approves reviewed work in a scope's workspace: the reviewer agent (the default) or the user. */
+  approverOf(scope: string): 'reviewer' | 'you' {
+    return (this.workspaceOf(scope)?.props.git as GitSettings | undefined)?.approver === 'you' ? 'you' : 'reviewer';
+  }
+
   /** The workspace's checks, when it has any. */
   private checksOf(scope: string): ChecksSettings | null {
     const c = (this.workspaceOf(scope)?.props.git as GitSettings | undefined)?.checks;
@@ -390,7 +425,7 @@ export class Changes {
     const scope = String(cs.props.scope);
     const worker = String(cs.props.worker ?? '');
     const scopes = this.d.scopes();
-    const reviewer = scopes.assignmentsOf(scope).find((a) => (a.props.role === 'reviewer' || a.props.role === 'senior') && a.props.profile !== worker);
+    const reviewer = this.reviewerOf(scope, worker, true);
     const run = cs.props.checks as ChecksRun | undefined;
     const checked =
       run && run.version === cs.props.version
@@ -398,7 +433,8 @@ export class Changes {
         : ' No checks ran: this workspace has none set up, so nothing has verified this change but you. Run the tests that cover it before you approve, and send back any criterion whose evidence doesn’t show it.';
     if (reviewer) {
       cs = this.save(cs, { status: 'in_review' });
-      scopes.wake(String(reviewer.props.profile), scope, `${cs.props.pr ? 'The user' : this.name(worker)} submitted v${cs.props.version} of ${this.titleOf(cs)} for your review: ${cs.props.summary}.${checked} Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: approve it for the user, or send it back with comments.`, true);
+      const lands = !cs.props.pr && this.approverOf(scope) === 'reviewer';
+      scopes.wake(reviewer, scope, `${cs.props.pr ? 'The user' : this.name(worker)} submitted v${cs.props.version} of ${this.titleOf(cs)} for your review: ${cs.props.summary}.${checked} Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: ${lands ? 'approve it (it lands then, and the card is done: you are the last to look, so run the tests that cover it and check each criterion’s evidence first)' : 'approve it for the user'}, or send it back with comments.`, true);
     } else this.ready(this.save(cs, { status: 'ready' }));
   }
 
@@ -452,7 +488,7 @@ export class Changes {
     this.route(cs);
   }
 
-  review(caller: Caller, verdict: 'approve' | 'changes', comments: string): { status: string } {
+  review(caller: Caller, verdict: 'approve' | 'changes', comments: string): { status: string; ready?: string[]; lands?: boolean } {
     const s = this.sessionOf(caller);
     const scope = s?.props.scope;
     if (typeof scope !== 'string') throw new ChangeError('only a reviewer on a card reviews', 'forbidden');
@@ -466,30 +502,41 @@ export class Changes {
       this.d.scopes().wake(String(cs.props.worker), scope, `The reviewer sent v${cs.props.version} back: ${comments}. Make the changes, then \`submit\` again.`, true);
       return { status: 'changes_requested' };
     }
-    this.ready(this.save(cs, { status: 'ready' }));
-    return { status: 'ready' };
+    const lands = !cs.props.pr && this.approverOf(scope) === 'reviewer';
+    const ids = this.ready(this.save(cs, { status: 'ready' }), lands);
+    return { status: 'ready', ...(ids ? { ready: ids } : {}), lands };
   }
 
-  /** Ready for the user: by itself, or once every card of its phase is. */
-  private ready(cs: Entity): void {
+  /** Reviewed work that could not land by itself (a check or a package held it): it goes to the user after all, with why. */
+  toUser(ids: string[], why: string): void {
+    const cs = this.d.store.index.get('changesets', ids[0]);
+    if (!cs || cs.props.status !== 'ready') return;
+    const workspace = cs.props.workspace as string | undefined;
+    if (workspace) this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.titleOf(cs)} was approved by its reviewer but didn’t land: ${why}. It waits for you.` });
+    this.ready(cs);
+  }
+
+  /** Ready for the user: by itself, or once every card of its phase is (the ids then; null while the phase waits). */
+  private ready(cs: Entity, quiet = false): string[] | null {
     const scope = String(cs.props.scope);
     const scopes = this.d.scopes();
     const rec = this.record(scope);
     const phaseField = rec ? this.phaseField(rec.collection) : null;
     const phase = phaseField && typeof rec!.props[phaseField] === 'string' ? String(rec!.props[phaseField]) : null;
     const workspace = cs.props.workspace as string | undefined;
-    if (workspace) this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.titleOf(cs)}: v${cs.props.version} ready for review${phase ? ` (phase ${phase})` : ''}` });
+    if (workspace && !quiet) this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.titleOf(cs)}: v${cs.props.version} ready for review${phase ? ` (phase ${phase})` : ''}` });
     let ids = [cs.id];
     let title = this.titleOf(cs);
     if (phase && rec) {
       const siblings = this.d.store.index.query(rec.collection, { [phaseField!]: phase }, 500).filter((r) => scopes.parentOf(`${r.collection}/${r.id}`) === scopes.parentOf(scope));
       const sets = siblings.map((r) => this.d.store.index.query('changesets', { scope: `${r.collection}/${r.id}` }, 50).find((c) => c.props.status === 'ready'));
-      if (sets.some((x) => !x)) return; // the phase waits for its other cards
+      if (sets.some((x) => !x)) return null; // the phase waits for its other cards
       ids = sets.map((x) => x!.id);
       title = `${phase} (${ids.length} card${ids.length > 1 ? 's' : ''})`;
       // every card of the phase knows it: its milestone is reached when they have all landed
       for (const x of ids) this.save(this.get(x), { phase });
     }
+    if (quiet) return ids; // the reviewer's approval lands it: nothing asks the user
     const items = ids.flatMap((id) => (this.d.store.index.get('changesets', id)!.props.items as ChangeItem[]) ?? []);
     const code = items.filter((i) => i.kind === 'code');
     const add = code.reduce((n, i) => n + (i.additions ?? 0), 0);
@@ -498,6 +545,7 @@ export class Changes {
     const where = workspace ? scopes.title(workspace) : '';
     // in its project's chat (the project's line on Home asks for the review); Home for a change in no project
     this.d.home().post(workspace ? (this.d.home().workspaceOf(workspace) ?? 'home') : 'home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Ready for review: ${title}${where ? ` · ${where}` : ''} (${counts})`, card: { package: null, kind: 'review', data: { ids, title, workspace: workspace ?? null, phase, counts } } });
+    return ids;
   }
 
   private phaseField(collection: string): string | null {

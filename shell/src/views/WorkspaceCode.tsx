@@ -293,7 +293,7 @@ function Landing({ id, c, reload, setError }: { id: string; c: CodeInfo; reload:
       return 'vscode';
     }
   });
-  const set = (p: { target?: string; landing?: 'squash' | 'merge'; push?: boolean }) => api.call('workspaces.setGit', { id, ...p }).then(() => (setError(null), reload()), (e) => setError(message(e)));
+  const set = (p: { target?: string; landing?: 'squash' | 'merge'; push?: boolean; approver?: 'reviewer' | 'you' }) => api.call('workspaces.setGit', { id, ...p }).then(() => (setError(null), reload()), (e) => setError(message(e)));
   return (
     <section className="card stack">
       <b>Where work lands</b>
@@ -319,6 +319,13 @@ function Landing({ id, c, reload, setError }: { id: string; c: CodeInfo; reload:
           </select>
         </label>
       </div>
+      <label className="row" style={{ gap: 6 }}>
+        <span className="muted">Approved by</span>
+        <select className="input" value={c.approver} onChange={(e) => set({ approver: e.target.value as 'reviewer' | 'you' })}>
+          <option value="reviewer">the reviewer agent: its approval lands the card</option>
+          <option value="you">me, after the reviewer agent</option>
+        </select>
+      </label>
       <span className="muted" style={{ fontSize: 13 }}>Approved work lands on {c.target} without touching your working tree. If you have {c.target} checked out, your folder is brought along, keeping your uncommitted edits to other files.</span>
       <label className="row" style={{ gap: 6 }}>
         <input type="checkbox" checked={c.push} disabled={!c.remote} onChange={(e) => set({ push: e.target.checked })} />
