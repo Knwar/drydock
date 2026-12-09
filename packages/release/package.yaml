@@ -97,6 +97,10 @@ tools:
     ask: false
     schema: schema/tools/rating_set.json
     description: "Answer age rating questions. An agent's answers are suggestions; only the user confirms."
+  - name: release.export
+    ask: false
+    schema: schema/tools/kit.json
+    description: "The approved words, screenshots, images, age rating and privacy answers in fastlane's folder layout (deliver for the App Store, supply for Google Play), in the workspace's .drydock/files/release/fastlane/ and a zip, for the user's own fastlane to upload with their own keys. Nothing is sent anywhere. The demo sign-in goes in only when the user asks (signIn: true)."
   - name: release.kit
     ask: false
     schema: schema/tools/kit.json

@@ -447,6 +447,13 @@ const views = {
         download(k.name, f.data, 'application/zip');
       }, 'The kit was saved through your browser; a copy is in the project’s .drydock/files/release/kit/.') }, 'Download the kit')),
       demo ? el('p', { class: 'small muted' }, 'With the sign-in, the reviewer files hold the password as plain text: delete the kit once you have submitted.') : null,
+      s.release.platforms.some((p) => p !== 'web') ? el('div', { class: 'row', style: 'margin-bottom:12px' },
+        el('button', { class: 'btn', disabled: busy, onclick: () => act(async () => {
+          const x = await tool('export', { workspace: ws, ...(withSignIn.checked ? { signIn: true } : {}) });
+          const f = await call('packageFiles.read', { workspace: ws, path: x.path });
+          download('fastlane.zip', f.data, 'application/zip');
+        }, 'Saved fastlane.zip: copy its folders into your project’s fastlane folder.') }, 'Export for fastlane'),
+        el('span', { class: 'small muted' }, 'The same content in the folders fastlane’s deliver and supply read, for your own lanes and keys.')) : null,
       el('p', { class: 'lead' }, ready ? 'Everything is approved and made. Paste each field into the store’s console.' : 'Some steps aren’t ready yet; what is missing shows as not approved.'),
       s.kit.map((st) => el('div', { class: 'card' },
         el('div', { class: 'head' }, el('h3', {}, st.title), el('span', { class: 'spacer' }), st.console ? el('button', { class: 'btn small', onclick: () => parent.postMessage({ drydock: 'open', url: st.console }, '*') }, 'Open the console') : null),

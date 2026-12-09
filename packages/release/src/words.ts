@@ -94,7 +94,7 @@ export async function writeWords(k: CopyKind, f: WordFacts, ask: Ask): Promise<D
   const d = kindDef(k);
   const n = d.long ? 1 : 3;
   const input = facts(k, f);
-  const ctx = { ...copyContext(f.release), ...(f.inventory ? { policy: f.inventory.policy } : {}) };
+  const ctx = { ...copyContext(f.release), ...(f.inventory ? { policy: f.inventory.policy } : {}), ...(f.approved['asc-subtitle'] ? { subtitle: f.approved['asc-subtitle'] } : {}) };
   const writerPrompt = [
     `You write the ${d.label} for a developer's own product.`,
     d.guide,

@@ -268,7 +268,7 @@ export function screenshotTextProblems(text: string, store: "apple" | "play"): C
  * Hard problems block approval (over the limit, store-banned words, leaked internals). Warnings don't: stock AI
  * phrasing, being well under the limit for short fields.
  */
-export function checkCopy(kind: string, text: string, ctx: { appName?: string; isFirstVersion?: boolean; capsAllow?: string[]; reviewer?: ReviewerFacts; policy?: PolicyFacts } = {}): CopyCheck {
+export function checkCopy(kind: string, text: string, ctx: { appName?: string; isFirstVersion?: boolean; capsAllow?: string[]; reviewer?: ReviewerFacts; policy?: PolicyFacts; subtitle?: string } = {}): CopyCheck {
   const d = kindDef(kind);
   const problems: string[] = [];
   const warnings: string[] = [];
@@ -321,6 +321,16 @@ export function checkCopy(kind: string, text: string, ctx: { appName?: string; i
     if (dupes.length) problems.push(`Repeated: ${[...new Set(dupes)].join(", ")}`);
     if (ctx.appName && words.some((w) => ctx.appName!.toLowerCase().split(/\s+/).includes(w))) warnings.push("A keyword repeats a word from the name (already indexed)");
     if (words.includes("app")) warnings.push("'app' is wasted space");
+    // Apple indexes the name, the subtitle and each keyword's words: anything already there is wasted bytes
+    const indexed = new Set([...(ctx.appName ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u), ...(ctx.subtitle ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u)].filter(Boolean));
+    const inSubtitle = words.filter((w) => !w.includes(" ") && (ctx.subtitle ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).includes(w));
+    if (inSubtitle.length) warnings.push(`Already in the subtitle (indexed there): ${inSubtitle.join(", ")}`);
+    const single = new Set([...indexed, ...words.filter((w) => !w.includes(" "))]);
+    const plurals = words.filter((w) => /[^s]s$/.test(w) && single.has(w.slice(0, -1)));
+    if (plurals.length) warnings.push(`Plural of a word already there (search usually matches both): ${plurals.join(", ")}`);
+    const phrases = words.filter((w) => w.includes(" ") && w.split(/\s+/).every((x) => single.has(x)));
+    if (phrases.length) warnings.push(`Its words are already there one by one: ${phrases.join(", ")}`);
+    if (/[^\x00-\x7f]/.test(t)) warnings.push("Letters outside plain ASCII take 2 to 4 bytes each");
   }
   if (kind === "asc-whats-new" && ctx.isFirstVersion) problems.push("Apple doesn't show What's New on a first version");
   if (kind === "hn-title" && !/^Show HN: \S/.test(t)) problems.push("Must start with 'Show HN: '");

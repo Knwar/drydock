@@ -24,6 +24,8 @@ export interface KitStore {
   targets: string[];
 }
 
+const LAUNCH_KIT: CopyKind[] = ['ph-tagline', 'ph-description', 'ph-comment', 'hn-title', 'hn-comment', 'social-x', 'social-bluesky', 'social-mastodon', 'social-threads', 'social-linkedin', 'press-kit', 'directory-blurb'];
+
 export function kitFields(r: ReleaseProps, words: Partial<Record<CopyKind, string>>): KitStore[] {
   const word = (label: string, kind: CopyKind): KitField => ({ label, value: words[kind] ?? null, kind, max: kindDef(kind).max ?? null });
   const detail = (label: string, d: keyof ReleaseProps): KitField => ({ label, value: (r[d] as string | undefined)?.trim() || null, detail: d });
@@ -61,7 +63,15 @@ export function kitFields(r: ReleaseProps, words: Partial<Record<CopyKind, strin
     store: 'web',
     title: 'Your site and the launch',
     console: null,
-    fields: [word('Tagline', 'tagline'), word('Short description', 'short-description'), word('Description', 'description'), ...(r.platforms.some((p) => p !== 'web') ? [word('Privacy policy', 'privacy-policy'), word('Support page', 'page-support')] : [])],
+    fields: [
+      word('Tagline', 'tagline'),
+      word('Short description', 'short-description'),
+      word('Description', 'description'),
+      ...(r.platforms.some((p) => p !== 'web') ? [word('Privacy policy', 'privacy-policy'), word('Support page', 'page-support')] : []),
+      ...(r.signIn && r.signIn !== 'none' ? [word('Account deletion page', 'page-delete-account')] : []),
+      // launch posts: only the ones written and approved
+      ...LAUNCH_KIT.filter((k) => words[k]).map((k) => word(kindDef(k).label, k)),
+    ],
     targets: ['web-og', 'web-blog'],
   });
   return out;

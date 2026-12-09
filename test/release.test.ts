@@ -16,6 +16,7 @@ import { Sandbox, TOKEN, until, type Proc } from './helpers.js';
 import { decodePng, encodePng } from '../packages/release/src/ported/png.js';
 import { shotTarget, validateShot } from '../packages/release/src/ported/sizes.js';
 import { dullBackground } from '../packages/release/src/render.js';
+import { checkCopy } from '../packages/release/src/ported/limits.js';
 import { applePrivacy, applePrivacyJson, BUNDLED_TEMPLATE, dataSafety } from '../packages/release/src/forms.js';
 import { parseFile, rowsOf, type Row } from '../packages/release/src/inventory.js';
 import { steps as stepsOf, newRelease } from '../packages/release/src/release.js';
@@ -560,5 +561,47 @@ describe('Release: the forms, from the project’s own files (round 3)', () => {
     const m = rowsOf([manifest]).rows[0]!;
     assert.equal(m.id, 'manifest:EmailAddress');
     assert.deepEqual(m.data[0], { type: 'email', purposes: ['functionality'], collected: true, linked: true, tracking: false, shared: null, optional: null, ephemeral: null });
+  });
+});
+
+describe('Release: a fastlane export (round 4)', () => {
+  it('lays the approved content out as deliver and supply read it, with the sign-in only when the user asks', async () => {
+    let x = await tool('export');
+    const at = (...p: string[]) => join(x.folder, ...p);
+    assert.equal(readFileSync(at('metadata', 'review_information', 'first_name.txt'), 'utf8'), 'Ana\n');
+    assert.match(readFileSync(at('metadata', 'review_information', 'notes.txt'), 'utf8'), /Sign in with the demo account/);
+    assert.ok(!existsSync(at('metadata', 'review_information', 'demo_password.txt')));
+    assert.equal(readFileSync(at('metadata', 'en-US', 'privacy_url.txt'), 'utf8'), 'https://tripsy.example/privacy\n');
+    const shots = execFileSync('ls', [at('screenshots', 'en-US')], { encoding: 'utf8' }).split('\n').filter(Boolean);
+    assert.ok(shots.length > 0 && shots.every((f) => /^\d\d_apple-iphone-69_[\w-]+\.png$/.test(f)), shots.join(', '));
+    assert.ok(existsSync(at('metadata', 'android', 'en-US', 'images', 'phoneScreenshots', '01_en-US.png')));
+    assert.ok(existsSync(at('metadata', 'android', 'en-US', 'images', 'icon.png')));
+    assert.ok(existsSync(at('metadata', 'android', 'en-US', 'images', 'featureGraphic.png')));
+    assert.equal(JSON.parse(readFileSync(at('app_rating_config.json'), 'utf8')).gambling, false);
+    assert.ok(Array.isArray(JSON.parse(readFileSync(at('app_privacy_details.json'), 'utf8'))));
+    assert.ok(existsSync(own('fastlane.zip')));
+    x = await tool('export', { signIn: true });
+    assert.equal(readFileSync(at('metadata', 'review_information', 'demo_password.txt'), 'utf8'), 'hunter22\n');
+    assert.match(await asAgent('release.export', { signIn: true }), /only the user puts the demo sign-in/);
+    x = await tool('export');
+    assert.ok(!existsSync(at('metadata', 'review_information', 'demo_password.txt')), 'gone again');
+    const g = spawnSync('grep', ['-rl', 'hunter22', box.dir], { encoding: 'utf8' });
+    assert.deepEqual(g.stdout.split('\n').filter(Boolean), []);
+  });
+});
+
+describe('Release: keyword coverage and launch posts (round 4)', () => {
+  it('points out keywords that waste bytes: in the subtitle, plurals, phrases already covered, non-ASCII', () => {
+    const w = checkCopy('asc-keywords', 'trip,trips,planner,group trip,café,itinerary', { appName: 'Tripsy', subtitle: 'Group trip planner' }).warnings.join(' | ');
+    assert.match(w, /subtitle.*trip, planner/);
+    assert.match(w, /Plural.*trips/);
+    assert.match(w, /one by one: group trip/);
+    assert.match(w, /plain ASCII/);
+  });
+  it('every release shows the launch posts, optional, under Launch', async () => {
+    const s = await tool('state');
+    const launch = s.words.filter((x: any) => x.group === 'Launch');
+    assert.deepEqual(launch.map((x: any) => x.kind).slice(0, 3), ['ph-tagline', 'ph-description', 'ph-comment']);
+    assert.ok(launch.every((x: any) => x.optional));
   });
 });

@@ -22,6 +22,8 @@ const WORDS: { platform: Platform | 'all'; kinds: CopyKind[] }[] = [
 /** Drafted when asked, never needed to be ready: optional fields and pages. */
 const OPTIONAL: CopyKind[] = ['asc-promo', 'asc-review-notes', 'keyword-ideas'];
 const PAGES: CopyKind[] = ['privacy-policy', 'page-support'];
+/** Launch posts, for every release (web too); all optional. */
+const LAUNCH: CopyKind[] = ['ph-tagline', 'ph-description', 'ph-comment', 'hn-title', 'hn-comment', 'social-x', 'social-bluesky', 'social-mastodon', 'social-threads', 'social-linkedin', 'press-kit', 'directory-blurb'];
 
 /** The words this release shows, in order (What's New only after a first version). */
 export function wordKinds(r: ReleaseProps): CopyKind[] {
@@ -29,6 +31,7 @@ export function wordKinds(r: ReleaseProps): CopyKind[] {
   for (const w of WORDS) if (w.platform === 'all' || r.platforms.includes(w.platform)) out.push(...w.kinds);
   if (isStore(r.platforms)) out.push(...PAGES, ...(r.signIn && r.signIn !== 'none' ? (['page-delete-account'] as CopyKind[]) : []));
   // Play's sign-in instructions only when something is restricted: otherwise the kit says all of it is open
+  out.push(...LAUNCH);
   return out.filter((k) => !(k === 'asc-whats-new' && isFirst(r)) && !(k === 'play-app-access' && !needsAppAccess(r)));
 }
 
@@ -47,7 +50,7 @@ export const needsReviewNotes = (r: ReleaseProps) => r.platforms.includes('ios')
 /** Play's "App access" needs instructions when anything is restricted. */
 export const needsAppAccess = (r: ReleaseProps) => r.platforms.includes('android') && restricted(r);
 const neededNow = (r: ReleaseProps, k: CopyKind) => (k === 'asc-review-notes' && needsReviewNotes(r)) || (k === 'play-app-access' && needsAppAccess(r)) || (k === 'page-delete-account' && r.platforms.includes('android') && !!r.signIn && r.signIn !== 'none');
-const optionalFor = (r: ReleaseProps, k: CopyKind) => (OPTIONAL.includes(k) || PAGES.includes(k) || k === 'page-delete-account') && !neededNow(r, k);
+const optionalFor = (r: ReleaseProps, k: CopyKind) => (OPTIONAL.includes(k) || PAGES.includes(k) || LAUNCH.includes(k) || k === 'page-delete-account') && !neededNow(r, k);
 export const requiredKinds = (r: ReleaseProps) => wordKinds(r).filter((k) => !optionalFor(r, k));
 /** Why a field that is usually optional is needed now. */
 export function neededBecause(r: ReleaseProps, k: CopyKind): string | null {
@@ -66,7 +69,7 @@ export const isCopyKind = (k: unknown): k is CopyKind => typeof k === 'string' &
 /** What the UI and agents need to know about a word kind. */
 export function kindInfo(k: CopyKind, r?: ReleaseProps) {
   const d = kindDef(k);
-  return { kind: k, label: d.label, group: PAGES.includes(k) || k === 'page-delete-account' ? 'Pages' : d.group, max: d.max ?? null, unit: d.unit ?? 'chars', guide: d.guide, optional: r ? optionalFor(r, k) : OPTIONAL.includes(k) || PAGES.includes(k), needed: r ? neededBecause(r, k) : null, long: Boolean(d.long) };
+  return { kind: k, label: d.label, group: PAGES.includes(k) || k === 'page-delete-account' ? 'Pages' : LAUNCH.includes(k) ? 'Launch' : d.group, max: d.max ?? null, unit: d.unit ?? 'chars', guide: d.guide, optional: r ? optionalFor(r, k) : OPTIONAL.includes(k) || PAGES.includes(k) || LAUNCH.includes(k), needed: r ? neededBecause(r, k) : null, long: Boolean(d.long) };
 }
 
 export interface ReleaseProps {

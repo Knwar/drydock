@@ -14,6 +14,7 @@ import { writeWords } from './words.js';
 import { writeStoryline } from './storyline.js';
 import { blankWarning, chromePath, iconProblems, imageJobs, PLAIN_WARN, plainOf, RenderError, screenshotJobs, type Job } from './render.js';
 import { buildKit, kitFields } from './kit.js';
+import { buildFastlane } from './export.js';
 import { crossChecks, FORMS, formsFacts, formsFiles, formsOf, INVENTORY, inventoryApprove, inventoryOf, inventorySet, inventoryTool, inventoryView, isApproved, ratingSet, ratingTool, scan, writeRating, type Inventory } from './formstep.js';
 import { inventoryText, policyFacts } from './inventory.js';
 import { existsSync } from 'node:fs';
@@ -151,7 +152,8 @@ async function state(ctx: any, ws: string) {
   const fm = isStore(r.platforms) ? await formsFacts(ctx, ws, r) : null;
   const pol = policyOf(fm?.inv ?? null, r);
   // the checks run again on what is shown, so a word the user allowed since stops being a problem
-  const cc = { ...copyContext(r), ...(pol ? { policy: pol.policy } : {}) };
+  const subtitle = copy.find((c) => c.props.kind === 'asc-subtitle' && c.props.status === 'approved')?.props.text;
+  const cc = { ...copyContext(r), ...(pol ? { policy: pol.policy } : {}), ...(subtitle ? { subtitle } : {}) };
   const wordWarnings = copy.filter((c) => c.props.status === 'approved' && c.props.text && isCopyKind(c.props.kind) && shown.includes(c.props.kind)).filter((c) => checkCopy(c.props.kind, c.props.text, cc).warnings.length).length;
   const count = (prefix: string) => Object.entries(warnings).filter(([p, x]) => p.startsWith(prefix) && x.length).length;
   const lookAt = { words: wordWarnings, screens: Object.values(info).filter((i) => i.warnings.length).length, screenshots: count('renders/') + story.warnings.length, images: count('images/') };
@@ -472,7 +474,8 @@ export default {
       const text = typeof args?.text === 'string' ? args.text.trim() : '';
       const pol = POLICY_KINDS.includes(kind) ? policyOf(inventoryOf(await ctx.host.get(INVENTORY, ws).catch(() => null)), r) : null;
       if (POLICY_KINDS.includes(kind) && isStore(r.platforms) && !pol) fail('approve the data inventory first (Release › Forms): the policy is checked against it');
-      const c = checkCopy(kind, text, { ...copyContext(r), ...(pol ? { policy: pol.policy } : {}) });
+      const subtitle = kind === 'asc-keywords' ? (await approvedWords(ctx, ws))['asc-subtitle'] : undefined;
+      const c = checkCopy(kind, text, { ...copyContext(r), ...(pol ? { policy: pol.policy } : {}), ...(subtitle ? { subtitle } : {}) });
       if (c.problems.length) fail(`it can't be approved yet: ${c.problems.join('; ')}`);
       const id = `${ws}-${kind}`;
       const cur = await ctx.host.get(COPY, id);
@@ -580,6 +583,16 @@ export default {
       const ws = workspaceOf(args, ctx);
       await releaseOrFail(ctx, ws);
       return ratingSet(args, ctx, ws);
+    },
+
+    async export(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      const r = (await releaseOrFail(ctx, ws)).props as ReleaseProps;
+      if (!isStore(r.platforms)) fail('fastlane is for the App Store and Google Play: this release is for the web only');
+      if (args?.signIn === true && !byUser(ctx)) fail('only the user puts the demo sign-in in the export: they can do it from Release › Kit');
+      const rv = await reviewerState(ctx, ws);
+      if (args?.signIn === true && !(rv.demo.user && rv.demo.password)) fail('no demo sign-in is saved: add it in Release › Store details');
+      return buildFastlane(ctx.host, ws, r, await approvedWords(ctx, ws), { signIn: args?.signIn === true ? { user: demoSecret(ws, 'user'), password: demoSecret(ws, 'password') } : null, contact: await contactOf(ctx), saved: rv.demo.user && rv.demo.password }, await kitForms(ctx, ws));
     },
 
     async kit(args: any, ctx: any) {
