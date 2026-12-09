@@ -35,6 +35,8 @@ export interface ScopesDeps {
   automated: () => string | null;
   /** what an agent in a workspace is told before anything else (the Brief, the team, the recent thread, what the user said): pm.ts */
   context?: (wsId: string, profile: string) => string;
+  /** is this workspace parked on the user: all that is left in it waits on them (as its live panel last said): pm.ts */
+  waitsOnUser?: (wsId: string) => boolean;
   env: NodeJS.ProcessEnv;
   log: (msg: string, data?: object) => void;
 }
@@ -264,12 +266,31 @@ export class Scopes {
     if (profile === MAIN) return; // the main agent reads what reached Home when the user next writes
     const key = `${profile}@${scope}`;
     const w = this.wakes.get(key) ?? { reasons: [], timer: null };
-    w.reasons.push(reason);
+    // what was held for it (reports while the workspace waited on the user) comes first, with this
+    w.reasons.push(...(this.held.get(key) ?? []), reason);
+    this.held.delete(key);
     this.wakes.set(key, w);
     if (w.timer && !now) return;
     if (w.timer) clearTimeout(w.timer);
     w.timer = setTimeout(() => void this.fire(profile, scope), now ? 0 : this.batchMs);
     w.timer.unref?.();
+  }
+
+  /** Reports kept for an agent until it is next woken. */
+  private held = new Map<string, string[]>();
+
+  /** What was held for an agent, handed over once (a run of it that was not a wake: the user wrote, or approved something). */
+  takeHeld(profile: string, scope: string): string[] {
+    const key = `${profile}@${scope}`;
+    const out = this.held.get(key) ?? [];
+    this.held.delete(key);
+    return out;
+  }
+
+  private hold(profile: string, scope: string, reason: string): void {
+    const key = `${profile}@${scope}`;
+    this.held.set(key, [...(this.held.get(key) ?? []), reason].slice(-20));
+    this.d.log('report held while the workspace waits on the user', { profile, scope });
   }
 
   private async fire(profile: string, scope: string): Promise<void> {
@@ -339,7 +360,12 @@ export class Scopes {
     }
     else {
       home.post(to.scope, { author: `agent:${profile}`, authorName: name, kind: 'line', text: `${name}${to.scope === scope ? '' : ` (${where})`}: ${headline}`, session: s.id });
-      this.wake(to.profile, to.scope, `${name}, ${role} on ${where}, reports: ${headline}${issueLine}${summary ? ` (summary on ${where})` : ''}`, issues.some((i) => i.blocking));
+      const reason = `${name}, ${role} on ${where}, reports: ${headline}${issueLine}${summary ? ` (summary on ${where})` : ''}`;
+      // nothing for it to decide while all that is left waits on the user: held, and handed over with its next wake (the user's answer
+      // wakes it). Before, a third of PM runs only said again that the work waits on the user.
+      const ws = this.workspaceOf(to.scope);
+      if (!issues.length && ws && to.scope === `workspaces/${ws}` && this.d.waitsOnUser?.(ws)) this.hold(to.profile, to.scope, reason);
+      else this.wake(to.profile, to.scope, reason, issues.some((i) => i.blocking));
     }
     // what blocks, or needs the user, is said at once in the project's chat (its line on Home shows it), whatever the chain
     const urgent = issues.filter((i) => i.blocking || i.needs === 'user');

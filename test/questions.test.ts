@@ -126,3 +126,32 @@ describe('questions up the hierarchy', () => {
     await assert.rejects(d.client.call('home.reply', { text: 'x' }), /only an agent session/);
   });
 });
+
+describe('a report while all that is left waits on the user', () => {
+  it('does not wake the PM; the user’s next word does, with the report', async () => {
+    const pmWakes = async () => (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).filter((x) => x.props.origin === 'wake' && x.props.scope === `workspaces/${ws}`).length;
+    await d.client.call('workspaces.send', { id: ws, text: 'brief:Bookings' });
+    await idle();
+    await d.client.call('workspaces.send', { id: ws, text: 'submit-brief' });
+    await idle();
+    const a = await d.client.call('workspaces.activity', { id: ws });
+    assert.ok(a.items.length && a.items.every((i) => i.waiting === 'you'), `parked on the user: ${JSON.stringify(a.items.map((i) => i.text))}`);
+    const before = await pmWakes();
+    await d.client.call('chat.send', { scope: `workspaces/${ws}`, to: 'Dev', text: 'report: Wired the booking form' });
+    await found(`workspaces/${ws}`, (p) => p.card?.kind === 'report' && p.authorName === 'Dev', 'the report');
+    await idle();
+    await new Promise((r) => setTimeout(r, 1500)); // more than a wake's batch (300 ms)
+    assert.equal(await pmWakes(), before, 'the PM is not woken for it');
+    // the user acts: the PM is woken, and told what was held
+    await d.client.call('workspaces.approveBrief', { id: ws });
+    await until(async () => {
+      for (const x of (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).filter((x) => x.props.scope === `workspaces/${ws}` && x.props.role === 'lead')) {
+        const first = (await d.client.call('agents.transcript', { session: x.id, after: 0 })).entries.find((e) => e.kind === 'user')?.text ?? '';
+        if (/Reports that came in while the work waited on the user[^\n]*\n- Dev, worker on Garage, reports: Wired the booking form/.test(first) && /approved the Brief/i.test(first)) return true;
+      }
+      return null;
+    }, 30_000, 'the PM run with the held report');
+    await idle();
+  });
+});
+

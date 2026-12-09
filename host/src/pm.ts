@@ -338,6 +338,8 @@ export class Pm {
       if (asked) all = [...all, { text: `${pmName} asked you something in Chat and waits for your answer`, waiting: 'you', kind: 'chat', subject: wsId, href: `workspaces/${wsId}/chat`, since: String(said!.props.at), source: 'core' }];
       else if (!all.length && !working.length && !unchecked.length) all = [...all, { text: `Nothing is under way: ${pmName} decides the next step from the Brief`, waiting: 'agent', agent: pmName, scope: home, ...(said ? { since: String(said.props.at) } : {}), source: 'core' }];
     }
+    // parked: everything left waits on the user, and no agent has anything (what is under way is known)
+    this.waiting.set(wsId, !unchecked.length && all.length > 0 && all.every((i) => i.waiting === 'you'));
     const busy = (scope: string) => working.some((r) => r.scope === scope || inside(r.scope) && scopes.chain(r.scope).includes(scope)) || working.some((r) => r.scope === home && r.agent === pmName);
     return {
       working,
@@ -351,6 +353,13 @@ export class Pm {
   private tellPm(wsId: string, reason: string): void {
     const pm = this.pmOf(wsId);
     if (pm) this.d.scopes().wake(pm.id, `workspaces/${wsId}`, reason, false);
+  }
+
+  /** Whether each workspace is parked on the user (all that is left waits on them), as its live panel last said (the keeper looks every minute). */
+  private waiting = new Map<string, boolean>();
+
+  waitsOnUser(wsId: string): boolean {
+    return this.waiting.get(wsId) ?? false;
   }
 
   // ── keeping workspaces moving ──
@@ -485,6 +494,8 @@ export class Pm {
       .map((p) => `- (${String(p.props.at).slice(0, 16).replace('T', ' ')}) ${String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' ').slice(0, 1200)}`);
     const brief = this.brief(wsId).trim();
     const phase = this.phaseOf(w);
+    // reports that came in while all that was left waited on the user: handed over now, once
+    const held = isPm ? scopes.takeHeld(profile, scope) : [];
     const from = phase !== 'active' && typeof w.props.startedFrom === 'string' ? `What the user already settled before this workspace started (from their talk with the main agent; build on it, do not ask it again):\n${w.props.startedFrom.slice(0, 8000)}` : '';
     return [
       `Workspace: ${w.props.name}${w.props.description ? ` — ${w.props.description}` : ''}`,
@@ -496,6 +507,7 @@ export class Pm {
       `Team:\n${team.length ? team.join('\n') : '- nobody yet'}`,
       recent.length ? `Recent in this workspace:\n${recent.join('\n')}` : '',
       said.length ? `What the user told you lately, in their words (decisions and details they gave: act on them, never ask for them again):\n${said.join('\n')}` : '',
+      held.length ? `Reports that came in while the work waited on the user (you were not woken for them):\n${held.map((r) => `- ${r}`).join('\n')}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
