@@ -13,7 +13,7 @@ const isStore = (p: Platform[]) => p.includes('ios') || p.includes('android');
 /** The words a release needs, by platform, in the order the Words tab shows them. */
 const WORDS: { platform: Platform | 'all'; kinds: CopyKind[] }[] = [
   { platform: 'all', kinds: ['tagline', 'short-description', 'description'] },
-  { platform: 'ios', kinds: ['asc-name', 'asc-subtitle', 'asc-keywords', 'asc-promo', 'asc-description', 'asc-whats-new', 'asc-review-notes'] },
+  { platform: 'ios', kinds: ['asc-name', 'asc-subtitle', 'asc-keywords', 'keyword-ideas', 'asc-promo', 'asc-description', 'asc-whats-new', 'asc-review-notes'] },
   { platform: 'android', kinds: ['play-title', 'play-short', 'play-full', 'play-notes'] },
 ];
 /** Drafted when asked, never needed to be ready: optional fields and pages. */
@@ -29,6 +29,8 @@ export function wordKinds(r: ReleaseProps): CopyKind[] {
 }
 export const requiredKinds = (r: ReleaseProps) => wordKinds(r).filter((k) => !OPTIONAL.includes(k) && !PAGES.includes(k));
 export const isFirst = (r: ReleaseProps) => /^(?:v)?(?:0\.|1\.0(?:\.0)?$)/.test(r.version.trim());
+/** What the word checks need to know about the release. */
+export const copyContext = (r: ReleaseProps) => ({ appName: r.appName, isFirstVersion: isFirst(r), capsAllow: r.capsAllow ?? [] });
 export const isCopyKind = (k: unknown): k is CopyKind => typeof k === 'string' && Object.hasOwn(COPY_KINDS, k);
 
 /** What the UI and agents need to know about a word kind. */
@@ -73,6 +75,10 @@ export interface ReleaseProps {
   renderedAt?: string;
   /** what each rendered image's checks found: a JSON object, file path → problems */
   checks?: string;
+  /** what to look at on each rendered image, not blocking it: a JSON object, file path → warnings */
+  warnings?: string;
+  /** words meant to be in capitals (a brand, an acronym), so the all-capitals checks leave them */
+  capsAllow?: string[];
 }
 
 /** A new workspace's release: its name from the workspace, the store sizes its platforms need. */
@@ -126,6 +132,16 @@ export interface Facts {
   renders: string[];
   images: string[];
   checks: Record<string, string[]>;
+  /** how many things to look at (warnings, which don't block) in each step */
+  lookAt?: Partial<Record<Step['id'], number>>;
+}
+
+/** Play shows an app in its recommendations only with 4 or more screenshots (support.google.com/googleplay/android-developer/answer/9866151). */
+export const PLAY_RECOMMENDED_SHOTS = 4;
+
+/** What to look at in a storyline (it can still render). */
+export function storyWarnings(r: ReleaseProps, frames: unknown[]): string[] {
+  return r.platforms.includes('android') && frames.length && frames.length < PLAY_RECOMMENDED_SHOTS ? [`Google Play needs at least 4 screenshots to show an app in its recommendations; this storyline has ${frames.length}`] : [];
 }
 
 /** The six steps, each with whether it is ready and a line on where it stands. */
@@ -199,6 +215,10 @@ export function steps(f: Facts): Step[] {
       detail: store && !icon ? 'Add the app icon (1024 × 1024)' : imgProblems ? `${imgProblems} to fix` : `${imgsMade} of ${imgs.length} made`,
     },
   );
+  for (const s of list) {
+    const n = f.lookAt?.[s.id] ?? 0;
+    if (n) s.status += ` · ${n} ${n === 1 ? 'thing' : 'things'} to look at`;
+  }
   const ready = list.every((s) => s.done);
   list.push({ id: 'kit', name: 'Kit', what: store ? 'Everything to paste into App Store Connect and Play Console' : 'Everything in one place, and as a zip', done: ready, status: ready ? 'Ready' : 'Waits for the rest', tone: ready ? 'g' : 'm', detail: ready ? 'Download it, or copy field by field' : 'You can open it any time' });
   return list;

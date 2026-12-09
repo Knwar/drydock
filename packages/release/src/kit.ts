@@ -1,9 +1,9 @@
 // The kit: what to paste into App Store Connect and Play Console, field by field, and every image by size, in one
 // folder and one zip in the package's folder (kit/). Nothing is sent to the stores. Ported in spirit from
 // personal's kit.ts (the Store kit), without the live-listing comparison or tracked links.
-import { kindDef, type CopyKind } from './ported/limits.js';
+import { checkCopy, kindDef, RULES_CHECKED, type CopyKind } from './ported/limits.js';
 import { SHOT_TARGETS } from './ported/sizes.js';
-import { parseFrames, isFirst, type ReleaseProps } from './release.js';
+import { copyContext, parseFrames, isFirst, type ReleaseProps } from './release.js';
 import type { RenderHost } from './render.js';
 
 export interface KitField {
@@ -71,18 +71,28 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 const fileName = (s: string) => s.replace(/"/g, 'in').replace(/[’']/g, '').replace(/[^\w .@+-]+/g, '-').trim();
 
 /** Write the kit's folder and zip it. Returns the zip's path in the package's folder. */
-export async function buildKit(host: RenderHost & { own: { list(ws: string, prefix?: string): Promise<{ path: string; size?: number }[]> } }, ws: string, r: ReleaseProps, words: Partial<Record<CopyKind, string>>) {
+/** 8 Dec 2026, as people read it. */
+const dayOf = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+export async function buildKit(host: RenderHost & { own: { list(ws: string, prefix?: string): Promise<{ path: string; size?: number }[]> } }, ws: string, r: ReleaseProps, words: Partial<Record<CopyKind, string>>, warnings: Record<string, string[]> = {}) {
   const name = `${slug(r.appName || 'app')}-${slug(r.version)}-kit`;
   const dir = await host.own.path(ws);
   await host.own.remove(ws, `kit/${name}`).catch(() => false);
   await host.own.remove(ws, `kit/${name}.zip`).catch(() => false);
   const stores = kitFields(r, words);
-  const readme: string[] = [`${r.appName || 'App'} ${r.version}: the release kit`, '', 'Drydock never sends anything to the stores. Paste each field into the store’s console, and upload the images from the folders here.', ''];
+  const readme: string[] = [`${r.appName || 'App'} ${r.version}: the release kit`, '', 'Drydock never sends anything to the stores. Paste each field into the store’s console, and upload the images from the folders here.', `Store rules last checked ${dayOf(RULES_CHECKED)}.`, ''];
+  const cc = copyContext(r);
   const files = new Set((await host.own.list(ws, '')).map((f) => f.path));
   const frames = parseFrames(r.frames);
   let images = 0;
   for (const s of stores) {
     readme.push(`== ${s.title}${s.console ? ` (${s.console})` : ''} ==`, '');
+    // what the checks say to look at, though nothing blocks it
+    const look = [
+      ...s.fields.filter((f) => f.kind && f.value).flatMap((f) => checkCopy(f.kind!, f.value!, cc).warnings.map((w) => `${f.label}: ${w}`)),
+      ...Object.entries(warnings).filter(([p, w]) => w.length && s.targets.some((t) => p.startsWith(`renders/${t}/`) || p === `images/${t}.png`)).flatMap(([p, w]) => w.map((x) => `${p.replace(/^(renders|images)\//, '')}: ${x}`)),
+    ];
+    if (look.length) readme.push('Things to look at:', ...look.map((l) => `- ${l}`), '');
     for (const f of s.fields) {
       readme.push(`${f.label}${f.max ? ` (up to ${f.max})` : ''}:`, f.value ?? '[NOT APPROVED YET]', '');
       if (f.value) await host.own.write(ws, `kit/${name}/${s.title}/${fileName(f.label)}.txt`, Buffer.from(f.value + '\n', 'utf8'));

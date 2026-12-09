@@ -130,7 +130,8 @@ const views = {
         el('span', { class: 'muted' }, String(i + 1)),
         el('div', {}, el('div', {}, st.name), el('div', { class: 'small muted' }, st.detail)),
         pill(st.tone, st.status)))),
-      !s.chrome && s.release.platforms.length ? el('p', { class: 'small muted', style: 'margin-top:12px' }, 'Images are rendered with Google Chrome on this Mac; it isn’t installed yet.') : null);
+      !s.chrome && s.release.platforms.length ? el('p', { class: 'small muted', style: 'margin-top:12px' }, 'Images are rendered with Google Chrome on this Mac; it isn’t installed yet.') : null,
+      el('p', { class: 'small muted', style: 'margin-top:12px' }, `Store rules last checked ${day(s.rulesChecked)}.`));
   },
 
   details() {
@@ -141,6 +142,7 @@ const views = {
       e.preventDefault();
       const d = Object.fromEntries(new FormData(form));
       d.platforms = ['ios', 'android', 'web'].filter((p) => d[`p-${p}`]);
+      if (typeof d.capsAllow === 'string') d.capsAllow = d.capsAllow.split(/[\s,]+/).filter(Boolean);
       for (const p of ['ios', 'android', 'web']) delete d[`p-${p}`];
       act(() => tool('details', { workspace: ws, ...d }), 'Saved.');
     } },
@@ -152,7 +154,9 @@ const views = {
         el('label', { class: 'f', style: 'grid-column:1/-1' }, 'How the words should sound', el('textarea', { name: 'voice', rows: 2, placeholder: 'e.g. calm and plain, for people who hate fuss' }, r.voice ?? '')))),
       has('ios') ? el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'App Store')), el('div', { class: 'body grid2' }, field('bundleId', 'Bundle ID', null, { placeholder: 'com.example.app' }), field('appleCategory', 'Category', null), field('supportUrl', 'Support URL', 'Required', { placeholder: 'https://' }), field('marketingUrl', 'Marketing URL', null, { placeholder: 'https://' }))) : null,
       has('android') ? el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Google Play')), el('div', { class: 'body grid2' }, field('playPackage', 'Package name', null, { placeholder: 'com.example.app' }), field('playCategory', 'Category', null), field('contactEmail', 'Contact email', 'Shown on the listing', { type: 'email' }))) : null,
-      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Both')), el('div', { class: 'body grid2' }, field('privacyUrl', 'Privacy policy URL', has('ios') || has('android') ? 'Both stores require one' : null, { placeholder: 'https://' }))),
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Both')), el('div', { class: 'body grid2' }, field('privacyUrl', 'Privacy policy URL', has('ios') || has('android') ? 'Both stores require one' : null, { placeholder: 'https://' }),
+        // shown once there is a word to allow, or one was allowed
+        r.capsAllow?.length || capsFired() ? el('label', { class: 'f' }, 'Words that are meant to be capitals', el('input', { name: 'capsAllow', value: (r.capsAllow ?? []).join(', '), placeholder: 'e.g. NASA' }), el('small', {}, 'Your brand or an acronym, so the all-capitals check leaves it alone.')) : null)),
       el('div', { class: 'row', style: 'margin-top:12px' }, el('button', { class: 'btn primary', type: 'submit', disabled: busy }, 'Save'), s.missing.length ? el('span', { class: 'small muted' }, `Still missing: ${s.missing.join(', ')}`) : null));
     return el('div', {}, el('h2', {}, 'Store details'), el('p', { class: 'lead' }, 'The facts the stores ask for. Nothing here is invented: fill in what you know.'), form);
   },
@@ -171,7 +175,8 @@ const views = {
     return el('div', {},
       el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'The app’s screens'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy, onclick: () => input.click() }, 'Add screens'), input),
       el('p', { class: 'lead' }, 'Real screens of the app with demo data: PNGs from a simulator, an emulator or a browser, as tall as the store’s phone shots. An agent can capture them with an integration test and add them with release.screens.'),
-      s.screens.length ? el('div', { class: 'shots' }, s.screens.map((f) => el('figure', {}, thumb(ws, f), el('figcaption', {}, el('span', { style: 'flex:1' }, f.path.replace(/^screens\//, '')), el('button', { class: 'btn small', 'aria-label': `Remove ${f.path}`, onclick: () => act(() => call('packageFiles.remove', { workspace: ws, path: f.path })) }, 'Remove'))))) : el('div', { class: 'card' }, el('div', { class: 'body muted' }, 'No screens yet.')));
+      s.release.platforms.includes('android') && s.screens.length < 4 ? el('div', { class: 'note a', style: 'margin-bottom:12px' }, 'Google Play shows apps in its recommendations only with 4 or more screenshots.') : null,
+      s.screens.length ? el('div', { class: 'shots' }, s.screens.map((f) => el('figure', {}, thumb(ws, f), el('figcaption', {}, el('span', { style: 'flex:1' }, f.path.replace(/^screens\//, '')), el('button', { class: 'btn small', 'aria-label': `Remove ${f.path}`, onclick: () => act(() => call('packageFiles.remove', { workspace: ws, path: f.path })) }, 'Remove')), problems(null, false, s.screenInfo?.[f.path]?.warnings)))) : el('div', { class: 'card' }, el('div', { class: 'body muted' }, 'No screens yet.')));
   },
 
   screenshots() {
@@ -206,13 +211,13 @@ const views = {
             el('div', { class: 'small muted' }, f.screen),
             el('select', { 'aria-label': `Screen of ${f.id}`, onchange: (e) => setFrame(i, 'file', e.target.value) }, el('option', { value: '' }, files.length ? 'Pick the screen it shows…' : 'Add the app’s screens first'), files.map((p) => { const o = el('option', { value: p }, p.replace(/^screens\//, '')); o.selected = p === f.file; return o; }))))))
           : el('div', { class: 'body muted' }, story ? 'Writing…' : 'No storyline yet.'),
-        s.storyProblems.length ? el('div', { class: 'body checks' }, s.storyProblems.map((p) => el('div', { class: 'p' }, p))) : null),
-      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Design')), el('div', { class: 'body' }, picker)),
+        s.storyProblems.length || s.storyWarnings.length ? el('div', { class: 'body checks' }, s.storyProblems.map((p) => el('div', { class: 'p' }, p)), s.storyWarnings.map((p) => el('div', { class: 'w' }, p))) : null),
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Design'), textHeavy() ? el('span', { class: 'small', style: 'color:var(--a-fg)' }, textHeavy()) : null), el('div', { class: 'body' }, picker)),
       el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Sizes')), sizes),
       r.targets.map((t) => {
         const list = made.filter((f) => f.path.startsWith(`renders/${t}/`));
         if (!list.length) return null;
-        return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, s.targets.find((x) => x.id === t)?.label ?? t)), el('div', { class: 'body shots' }, list.map((f) => el('figure', {}, thumb(ws, f), el('figcaption', {}, f.path.split('/').pop()), problems(s.checks[f.path])))));
+        return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, s.targets.find((x) => x.id === t)?.label ?? t)), el('div', { class: 'body shots' }, list.map((f) => el('figure', {}, thumb(ws, f), el('figcaption', {}, f.path.split('/').pop()), problems(s.checks[f.path], false, s.warnings[f.path])))));
       }));
   },
 
@@ -231,7 +236,7 @@ const views = {
         el('div', { class: 'body row', style: 'align-items:flex-start' }, icon ? el('div', { style: 'width:96px' }, thumb(ws, icon)) : null, el('div', { style: 'flex:1' }, el('div', { class: 'small muted' }, '1024 × 1024 PNG, no transparency. The Play icon (512 × 512) is made from it.'), icon ? problems(s.checks['images/icon.png'], true) : null))) : null,
       el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Made')), el('div', { class: 'body shots', style: 'grid-template-columns:repeat(auto-fill,minmax(220px,1fr))' }, s.imageTargets.map((t) => {
         const f = s.images.find((x) => x.path === `images/${t.id}.png`);
-        return el('figure', {}, f ? thumb(ws, f) : el('div', { class: 'thumb muted small', style: `aspect-ratio:${t.width}/${t.height};display:grid;place-items:center` }, 'Not made yet'), el('figcaption', {}, `${t.label} · ${t.width} × ${t.height}`), f ? problems(s.checks[f.path]) : null);
+        return el('figure', {}, f ? thumb(ws, f) : el('div', { class: 'thumb muted small', style: `aspect-ratio:${t.width}/${t.height};display:grid;place-items:center` }, 'Not made yet'), el('figcaption', {}, `${t.label} · ${t.width} × ${t.height}`), f ? problems(s.checks[f.path], false, s.warnings[f.path]) : null);
       }))));
   },
 
@@ -250,11 +255,30 @@ const views = {
   },
 };
 
-function problems(list, okLine) {
-  if (!list) return null;
-  if (!list.length) return okLine ? el('div', { class: 'checks', style: 'color:var(--g-fg)' }, 'Meets the stores’ rules') : null;
-  return el('div', { class: 'checks' }, list.map((p) => el('div', { class: 'p' }, p)));
+function problems(list, okLine, warns) {
+  if (!list && !warns?.length) return null;
+  if (!list?.length && !warns?.length) return okLine ? el('div', { class: 'checks', style: 'color:var(--g-fg)' }, 'Meets the stores’ rules') : null;
+  return el('div', { class: 'checks' }, (list ?? []).map((p) => el('div', { class: 'p' }, p)), (warns ?? []).map((p) => el('div', { class: 'w' }, p)));
 }
+
+/** Problems in red (they block approval) and things to look at in amber; a word in capitals can be allowed from its line. */
+function checkLines(c) {
+  const line = (cls, p) => {
+    const word = /^All capitals: "([^"]+)"/.exec(p)?.[1];
+    return el('div', { class: cls }, p, word ? el('button', { class: 'btn small', style: 'margin-left:8px', disabled: busy, onclick: () => act(() => tool('details', { workspace: ws, capsAllow: [...(s.release.capsAllow ?? []), word] }), `${word} is allowed in capitals.`) }, `Allow ${word}`) : null);
+  };
+  return el('div', { class: 'checks' }, c.problems.map((p) => line('p', p)), c.warnings.map((p) => line('w', p)));
+}
+
+/** "Text over 20% on Play: 3 of 5 frames", after a render of the current design. */
+function textHeavy() {
+  const play = Object.entries(s.warnings).filter(([p]) => /^renders\/play-/.test(p));
+  const over = play.filter(([, w]) => w.some((x) => /^Text covers about/.test(x))).length;
+  return over ? `Text over 20% on Play: ${over} of ${play.length} ${play.length === 1 ? 'image' : 'images'}` : '';
+}
+
+const capsFired = () => s.words.some((w) => w.checks.some((c) => [...c.problems, ...c.warnings].some((p) => /^All capitals:/.test(p))));
+const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 function wordCard(w) {
   const working = ['queued', 'writing'].includes(w.status);
@@ -267,14 +291,14 @@ function wordCard(w) {
   const counter = el('span', { class: 'small muted' }, count());
   ta.addEventListener('input', () => (counter.textContent = count()));
   return el('div', { class: 'card word' },
-    el('div', { class: 'head' }, el('h3', {}, w.label), w.max ? el('span', { class: 'small muted' }, `up to ${w.max}${w.unit === 'bytes' ? ' bytes' : ''}`) : null, w.optional ? el('span', { class: 'small muted' }, 'optional') : null, el('span', { class: 'spacer' }), tone !== undefined ? pill(tone, label) : null,
+    el('div', { class: 'head' }, el('h3', {}, w.label), w.max ? el('span', { class: 'small muted' }, `up to ${w.max}${w.unit === 'bytes' ? ' bytes' : ''}`) : null, w.optional ? el('span', { class: 'small muted' }, w.kind === 'keyword-ideas' ? 'For you, not sent to the store' : 'optional') : null, el('span', { class: 'spacer' }), tone !== undefined ? pill(tone, label) : null,
       el('button', { class: 'btn small', disabled: busy || working, onclick: () => act(() => tool('draft', { workspace: ws, kinds: [w.kind] })) }, w.options.length || w.text ? 'Rewrite' : 'Write')),
     el('div', { class: 'body' },
       w.error && w.status !== 'writing' ? el('div', { class: 'note r', style: 'margin-bottom:8px' }, w.error) : null,
-      w.text ? el('div', { style: 'margin-bottom:10px' }, el('div', { class: 'small muted', style: 'margin-bottom:4px' }, 'Approved'), el('div', { class: 'approved' }, w.text)) : null,
+      w.text ? el('div', { style: 'margin-bottom:10px' }, el('div', { class: 'small muted', style: 'margin-bottom:4px' }, 'Approved'), el('div', { class: 'approved' }, w.text), w.textChecks ? checkLines({ problems: [], warnings: w.textChecks.warnings }) : null) : null,
       w.options.length ? el('div', { role: 'radiogroup', 'aria-label': `${w.label} options` }, w.options.map((o, i) => el('label', { class: 'opt' },
         el('input', { type: 'radio', name: `o-${w.kind}`, checked: sel === i, onchange: () => { picked[w.kind] = i; delete edited[w.kind]; render(); } }),
-        el('div', {}, el('div', { class: 'txt' }, o), w.checks[i] ? el('div', { class: 'checks' }, w.checks[i].problems.map((p) => el('div', { class: 'p' }, p)), w.checks[i].warnings.map((p) => el('div', { class: 'w' }, p))) : null)))) : null,
+        el('div', {}, el('div', { class: 'txt' }, o), w.checks[i] ? checkLines(w.checks[i]) : null)))) : null,
       w.editorNote ? el('p', { class: 'small muted', style: 'margin:4px 0 8px' }, `Editor: ${w.editorNote}${w.by ? ` (${w.by})` : ''}`) : null,
       w.options.length || w.text ? el('div', { style: 'display:flex;flex-direction:column;gap:6px' }, ta, el('div', { class: 'row' }, counter, el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy || !ta.value.trim(), onclick: () => act(async () => { await tool('approve', { workspace: ws, kind: w.kind, text: ta.value }); delete edited[w.kind]; delete picked[w.kind]; }, `${w.label} approved.`) }, w.status === 'approved' && ta.value.trim() === w.text ? 'Approved' : 'Approve'))) : working ? el('div', { class: 'small muted' }, 'Writing options from the Brief…') : el('div', { class: 'small muted' }, w.guide)));
 }

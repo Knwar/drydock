@@ -1,12 +1,14 @@
 // Rendering: each image is one HTML page (fonts shipped with the package, screens as data URLs: nothing is
 // fetched), written to the package's folder in the workspace; Google Chrome, headless, run through `processes`
 // (the command guard checks it), writes the PNG beside it; the package reads it back, crops it to the exact size,
-// flattens it (the stores refuse transparency) and checks it against the store's rules.
+// flattens it (the stores refuse transparency) and checks it against the store's rules. On Play's images a script
+// in the page measures how much of it the text covers and logs it, which Chrome prints with its own log.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { frameHtml, type TemplateId } from './ported/frames.js';
 import { cropTopLeft, decodePng, encodePng, flattenPng, imageInfo, pngInfo } from './ported/png.js';
-import { screenshotTextProblems } from './ported/limits.js';
+import { screenshotTextProblems, type CopyCheck } from './ported/limits.js';
+import { plainness } from './ported/story.js';
 import { shotTarget, validateShot, type ShotTarget } from './ported/sizes.js';
 import { STORY_DESIGNS, storyFrameHtml, type StoryDesign } from './ported/story-designs.js';
 import { parseFrames, type ReleaseProps } from './release.js';
@@ -35,6 +37,16 @@ export function fontCss(design: string): string {
 
 const dataUrl = (buf: Buffer) => `data:image/${imageInfo(buf).format === 'jpeg' ? 'jpeg' : 'png'};base64,${buf.toString('base64')}`;
 
+/** Near white, near black, or a dark grey: what Google asks feature graphics not to use as their background. */
+export function dullBackground(hex: string): boolean {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return false;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+  const grey = Math.max(r, g, b) - Math.min(r, g, b) < 10;
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  return Math.min(r, g, b) >= 243 || Math.max(r, g, b) <= 12 || (grey && lum < 0.12);
+}
+
 /** Black or white, whichever reads on `hex`. */
 function inkOn(hex: string): string {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex);
@@ -54,8 +66,41 @@ export interface RenderHost {
   processes: { run(input: { workspace?: string; command: string[]; cwd?: string }): Promise<{ code: number | null; lines: { text: string }[] }> };
 }
 
+/** Above this share of one colour a screen looks blank (a starting point: measure real screens before trusting it). */
+export const PLAIN_WARN = 0.92;
+
+/** How much of a screen is one colour (0 to 1), or null for a JPEG or one too big to measure quickly. */
+export function plainOf(buf: Buffer): number | null {
+  try {
+    const i = imageInfo(buf);
+    if (i.format !== 'png' || i.width * i.height > 12_000_000) return null;
+    return plainness(decodePng(buf));
+  } catch {
+    return null;
+  }
+}
+
+export const blankWarning = (plain: number) => `Looks blank or nearly empty (${Math.round(plain * 100)}% one colour). The stores want the app in use, with content.`;
+
+/** Play asks for text on 20% or less of a screenshot it recommends (support.google.com/googleplay/android-developer/answer/9866151). */
+export const TEXT_SHARE_MAX = 0.2;
+const TEXT = '.h,.s,.tags span,.name,.sticky';
+// The text's own lines, not their boxes: the reading of Play's "taglines" rule most favourable to the developer.
+const MEASURE = `<script>document.fonts.ready.then(()=>{let a=0;const r=document.createRange();for(const e of document.querySelectorAll('${TEXT}')){r.selectNodeContents(e);for(const b of r.getClientRects())a+=b.width*b.height;}console.log('drydock-text-share='+(a/(innerWidth*innerHeight)).toFixed(3));});</script>`;
+
+/** The page with the text-measuring script at its end. */
+export const measured = (html: string) => html.replace(/<\/body>/i, `${MEASURE}</body>`);
+
+/** An opaque 32-bit PNG: flattened onto white, then every pixel's alpha 255. */
+function opaqueRgba(png: Buffer): Buffer {
+  const img = decodePng(flattenPng(png));
+  const out = new Uint8Array(img.width * img.height * 4);
+  for (let i = 0, j = 0; i < img.width * img.height; i++, j += img.channels) out.set([img.data[j], img.data[j + 1], img.data[j + 2], 255], i * 4);
+  return encodePng(out, img.width, img.height, 4);
+}
+
 /** Render one HTML page to a PNG of exactly w × h at `rel` in the package's folder; the page is removed after. */
-export async function shoot(host: RenderHost, ws: string, html: string, rel: string, w: number, h: number): Promise<Buffer> {
+export async function shoot(host: RenderHost, ws: string, html: string, rel: string, w: number, h: number, opts: { rgba?: boolean } = {}): Promise<{ png: Buffer; textShare: number | null }> {
   const chrome = chromePath();
   if (!existsSync(chrome)) throw new RenderError(`Google Chrome isn't installed (looked for ${chrome}). Install it from google.com/chrome, then render again.`);
   const dir = await host.own.path(ws);
@@ -79,6 +124,9 @@ export async function shoot(host: RenderHost, ws: string, html: string, rel: str
         '--force-device-scale-factor=1',
         `--window-size=${w},${h}`,
         '--virtual-time-budget=5000',
+        // the page's console, where the text share is logged
+        '--enable-logging=stderr',
+        '--v=0',
         `--screenshot=${join(dir.path, rel)}`,
         `file://${join(dir.path, page)}`,
       ],
@@ -91,9 +139,10 @@ export async function shoot(host: RenderHost, ws: string, html: string, rel: str
       const img = cropTopLeft(decodePng(png), w, h);
       png = encodePng(img.data, w, h, img.channels);
     }
-    png = flattenPng(png);
+    png = opts.rgba ? opaqueRgba(png) : flattenPng(png);
     await host.own.write(ws, rel, png);
-    return png;
+    const share = r.lines.map((l) => /drydock-text-share=([\d.]+)/.exec(l.text)?.[1]).find(Boolean);
+    return { png, textShare: share ? Number(share) : null };
   } finally {
     await host.own.remove(ws, page).catch(() => false);
   }
@@ -102,8 +151,10 @@ export async function shoot(host: RenderHost, ws: string, html: string, rel: str
 export interface Job {
   rel: string;
   label: string;
-  run: () => Promise<string[]>;
+  run: () => Promise<CopyCheck>;
 }
+
+const textShareWarning = (share: number | null) => (share !== null && share > TEXT_SHARE_MAX ? [`Text covers about ${Math.round(share * 100)}% of this image. Play asks for 20% or less on screenshots it recommends: shorten the headline or drop the subline.`] : []);
 
 /** The screenshots of a storyline, one job a frame and size. */
 export async function screenshotJobs(host: RenderHost, ws: string, r: ReleaseProps, iconPng: Buffer | null): Promise<Job[]> {
@@ -112,12 +163,12 @@ export async function screenshotJobs(host: RenderHost, ws: string, r: ReleasePro
   const missing = frames.filter((f) => !f.file).map((f) => f.id);
   if (missing.length) throw new RenderError(`pick a screen for ${missing.length === 1 ? 'frame' : 'frames'} ${missing.join(', ')}`);
   const css = fontCss(r.design);
-  const shots = new Map<string, { url: string; aspect: number }>();
+  const shots = new Map<string, { url: string; aspect: number; plain: number | null }>();
   for (const f of frames) {
     if (shots.has(f.file!)) continue;
     const buf = Buffer.from(await host.own.read(ws, f.file!));
     const i = imageInfo(buf);
-    shots.set(f.file!, { url: dataUrl(buf), aspect: i.width / i.height });
+    shots.set(f.file!, { url: dataUrl(buf), aspect: i.width / i.height, plain: plainOf(buf) });
   }
   const icon = iconPng ? dataUrl(iconPng) : undefined;
   const jobs: Job[] = [];
@@ -131,6 +182,7 @@ export async function screenshotJobs(host: RenderHost, ws: string, r: ReleasePro
         rel,
         label: `${t.label}: ${f.id}`,
         run: async () => {
+          const play = t.store === 'play';
           const html = storyFrameHtml({
             design: (r.design || 'edit') as StoryDesign,
             width: t.width,
@@ -152,8 +204,12 @@ export async function screenshotJobs(host: RenderHost, ws: string, r: ReleasePro
             brand: r.brand,
             fontCss: css,
           });
-          const png = await shoot(host, ws, html, rel, t.width, t.height);
-          return [...validateShot(png, t), ...screenshotTextProblems(`${f.headline} ${f.sub ?? ''}`.replace(/\*/g, ''), t.store === 'play' ? 'play' : 'apple')];
+          const { png, textShare } = await shoot(host, ws, play ? measured(html) : html, rel, t.width, t.height);
+          const words = screenshotTextProblems(`${f.headline} ${f.sub ?? ''}`.replace(/\*/g, ''), play ? 'play' : 'apple');
+          return {
+            problems: [...validateShot(png, t), ...words.problems],
+            warnings: [...words.warnings, ...(shot.plain !== null && shot.plain >= PLAIN_WARN ? [`Frame ${f.id} shows a screen that looks blank`] : []), ...(play ? textShareWarning(textShare) : [])],
+          };
         },
       });
     });
@@ -180,7 +236,8 @@ export function imageJobs(host: RenderHost, ws: string, r: ReleaseProps, targets
     const rel = `images/${tid}.png`;
     if (tid === 'play-icon') {
       if (!icon) continue;
-      jobs.push({ rel, label: t.label, run: async () => validateShot(await shoot(host, ws, `<!doctype html><html><head><style>html,body{margin:0;width:512px;height:512px;overflow:hidden}img{display:block;width:512px;height:512px}</style></head><body><img src="${icon}" alt=""></body></html>`, rel, 512, 512), t) });
+      // a 32-bit PNG, as Google asks; opaque, as the app icon it comes from is
+      jobs.push({ rel, label: t.label, run: async () => ({ problems: validateShot((await shoot(host, ws, `<!doctype html><html><head><style>html,body{margin:0;width:512px;height:512px;overflow:hidden}img{display:block;width:512px;height:512px}</style></head><body><img src="${icon}" alt=""></body></html>`, rel, 512, 512, { rgba: true })).png, t), warnings: [] }) });
       continue;
     }
     const template: TemplateId = tid === 'play-feature' ? 'feature-graphic' : 'og';
@@ -189,8 +246,9 @@ export function imageJobs(host: RenderHost, ws: string, r: ReleaseProps, targets
       label: t.label,
       run: async () => {
         const html = frameHtml({ template, width: t.width, height: t.height, headline: words.headline, sub: words.sub, screenshot: '', bg, fg, accent: fg, device: 'none', appName: r.appName || '', icon });
-        const png = await shoot(host, ws, html, rel, t.width, t.height);
-        return [...validateShot(png, t), ...(t.store === 'play' ? screenshotTextProblems(`${words.headline} ${words.sub ?? ''}`, 'play') : [])];
+        const { png } = await shoot(host, ws, html, rel, t.width, t.height);
+        const text = t.store === 'play' ? screenshotTextProblems(`${words.headline} ${words.sub ?? ''}`, 'play') : { problems: [], warnings: [] };
+        return { problems: [...validateShot(png, t), ...text.problems], warnings: [...text.warnings, ...(tid === 'play-feature' && dullBackground(bg) ? ['Google asks feature graphics to avoid pure white, black or dark grey backgrounds: pick a brand colour in Store details'] : [])] };
       },
     });
   }

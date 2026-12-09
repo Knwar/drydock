@@ -42,9 +42,9 @@ export const COPY_KINDS = {
   "asc-whats-new": { label: "What's New (App Store)", group: "App Store", max: 4000, rules: "apple", perRelease: true, guide: "What changed for the user in this version. Short, concrete, no internal names. Not allowed on version 1.0." },
   "asc-review-notes": { label: "App Review notes", group: "App Store", max: 4000, unit: "bytes", rules: "apple", perRelease: true, guide: "For Apple's reviewer: how to reach the features, demo account (never expiring), anything non-obvious." },
   "testflight-what-to-test": { label: "TestFlight: What to Test", group: "App Store", max: 4000, rules: "apple", perRelease: true, guide: "For testers: what changed and what to try." },
-  "play-title": { label: "Play title", group: "Google Play", max: 30, rules: "play", guide: "App name; no emoji, no ranking or price words." },
-  "play-short": { label: "Play short description", group: "Google Play", max: 80, rules: "play", guide: "One line on what it does. No emoji, superlatives, prices or calls to action." },
-  "play-full": { label: "Play full description", group: "Google Play", max: 4000, rules: "play", guide: "Plain text, short paragraphs. No keyword stuffing, no user testimonials, no ranking claims." },
+  "play-title": { label: "Play title", group: "Google Play", max: 30, rules: "play", guide: "App name; no emoji, no ranking or price words. No award or ranking words, no all-capitals words unless the brand is written that way, no quotes from users." },
+  "play-short": { label: "Play short description", group: "Google Play", max: 80, rules: "play", guide: "One line on what it does. No emoji, superlatives, prices or calls to action. No award or ranking words, no all-capitals words unless the brand is written that way, no quotes from users." },
+  "play-full": { label: "Play full description", group: "Google Play", max: 4000, rules: "play", guide: "Plain text, short paragraphs. No keyword stuffing, no user testimonials, no ranking claims. No award or ranking words, no all-capitals words unless the brand is written that way, no quotes from users." },
   "play-notes": { label: "Play release notes", group: "Google Play", max: 500, rules: "play", perRelease: true, guide: "What changed for the user, per language, max 500 characters." },
   "asc-cpp": { label: "Custom product page promo text", group: "App Store", max: 170, many: true, rules: "apple", guide: "Promotional text for a custom product page aimed at one search keyword (in the notes). Speak to what someone searching that word wants; it must still describe this app honestly." },
   "asc-event": { label: "In-app event", group: "App Store", max: 260, rules: "apple", guide: "An In-App Event card for a real update or event (from the notes or the changelog). Exactly three lines: 'Name: …' (up to 30 characters), 'Short description: …' (up to 50), 'Long description: …' (up to 120). No prices, no 'download now'." },
@@ -139,6 +139,11 @@ export const HUMAN_VOICE = [
   "Don't invent features, numbers, users, awards or quotes. If a fact isn't given, leave it out.",
 ].join(" ");
 
+/** When the stores' rules here were last read against their own pages. */
+export const RULES_CHECKED = "2026-12-08";
+
+// Bare "free", "best", "top" and "new" are stricter than Play's metadata policy, which lists phrases; they are the
+// words its automated review flags, so they stay (support.google.com/googleplay/android-developer/answer/9898842).
 const PLAY_BANNED = [/\bbest\b|#1\b|\bnumber one\b|\btop\b|\bno\.? ?1\b/i,/\b(free|sale|discount|cheap|% off)\b/i, /\b(new|hot|million downloads)\b/i, /\b(download|install|play|try|get) (it )?now\b/i];
 const APPLE_BANNED = [/\b(android|google play|play store)\b/i, /\$\s?\d|\bprice\b/i];
 const PLAY_OTHER_STORES = /\b(iphone|ipad|app store|ios)\b/i;
@@ -147,22 +152,60 @@ const LEAKS = [/\b[A-Z][A-Z0-9]+-\d+\b/, /\b(TODO|FIXME|lorem ipsum)\b/i, /(?:^|
 
 export type CopyCheck = { problems: string[]; warnings: string[] };
 
-/** Words a store won't accept in the text of a screenshot (Play: no rankings, prices, "new", calls to action or iOS). */
-export function screenshotTextProblems(text: string, store: "apple" | "play"): string[] {
+// Play's metadata policy: no store performance, ranking or programme words, no capitals for attention, no
+// unattributed testimonials (support.google.com/googleplay/android-developer/answer/9898842, read 8 Dec 2026)
+const PLAY_AWARDS = /\b(award[- ]winning|awards?|editor'?s'? choice|best of (play|20\d\d)|app of the (year|day|week)|top[- ]rated|popular|trending)\b/i;
+/** A quote of four or more words credited to nobody, star ratings, or "users love it". */
+function testimonial(t: string): boolean {
+  for (const m of t.matchAll(/["\u201c]([^"\u201c\u201d]{1,300})["\u201d](.{0,60})/g)) {
+    if (m[1].trim().split(/\s+/).length >= 4 && /^.{0,40}?[-\u2013\u2014]\s*(a |one )?(happy |satisfied |real )?(user|customer|reviewer|parent|player|client)s?\b/i.test(m[2])) return true;
+  }
+  return /\u2605|\u2b50|\b(5|five)[- ]stars?\b/i.test(t) || /\b(users|people|customers|reviewers|parents) (say|love|rave|are saying|call it)\b/i.test(t);
+}
+// Apple: no prices or terms in the name and subtitle (App Review Guidelines 2.3.7); "ad-free", "hands-free" pass
+const APPLE_PRICING = [/(?<![-\w])free(?![-\w])/i, /\b(sale|discount|trial)\b|% ?off\b/i];
+/** Acronyms that are written in capitals anyway. */
+export const CAPS_OK = new Set("AI AR VR XR 3D 2D HD 4K UHD PDF CSV GPS QR NFC USB VPN SMS MMS API UI UX OK ID TV FM AM DJ PC FAQ RSS DIY ETA HIIT BMI OCR EV UK US USA EU UAE NYC LA DNS IP HTTP HTTPS SSH SQL JSON CSS HTML RAW HDR ISO FPS RPG MMO PVP IQ ADHD CBT PTSD IBS GDPR CEO CV MP3 MP4 GIF PNG JPEG AAC MIDI BPM ECG SOS".split(" "));
+
+/** Words in capitals that aren't an acronym, the brand as typed, or a word the user allowed; and the first long run of them. */
+function capitals(text: string, ctx: { appName?: string; capsAllow?: string[] }): { words: string[]; run: string | null; share: number } {
+  const allowed = new Set([...(ctx.capsAllow ?? []).map((w) => w.toUpperCase()), ...(ctx.appName ?? "").split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}]/gu, "")).filter((w) => w && w === w.toUpperCase())]);
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const caps = tokens.map((tok) => {
+    const word = tok.replace(/[^\p{L}\p{N}]/gu, "");
+    const letters = word.replace(/[\p{N}]/gu, "");
+    return /^\p{Lu}{2,}$/u.test(letters) && !CAPS_OK.has(word) && !allowed.has(word) ? word : null;
+  });
+  let run: string | null = null;
+  for (let i = 0; i + 2 < caps.length && !run; i++) if (caps[i] && caps[i + 1] && caps[i + 2]) run = tokens.slice(i, i + 3).join(" ");
+  const words = [...new Set(caps.filter((w): w is string => !!w))];
+  return { words, run, share: tokens.length ? caps.filter(Boolean).length / tokens.length : 0 };
+}
+
+/** The word an all-capitals check is about, so the page can offer to allow it. */
+export const capsWordOf = (message: string): string | null => /^All capitals: "([^"]+)"/.exec(message)?.[1] ?? null;
+
+/** Words a store won't accept in the text of a screenshot (Play: no rankings, prices, "new", calls to action or iOS), and pricing words Apple asks screenshots not to carry. */
+export function screenshotTextProblems(text: string, store: "apple" | "play"): CopyCheck {
   const t = text.trim();
-  if (!t) return [];
+  if (!t) return { problems: [], warnings: [] };
   const rules = store === "play" ? [...PLAY_BANNED, PLAY_OTHER_STORES] : APPLE_BANNED;
-  return rules.flatMap((re) => {
+  const problems = rules.flatMap((re) => {
     const m = t.match(re);
     return m ? [`${store === "play" ? "Google Play" : "Apple"} doesn't allow "${m[0]}" in screenshots`] : [];
   });
+  const warnings = store === "apple" ? APPLE_PRICING.flatMap((re) => {
+    const m = t.match(re);
+    return m ? [`"${m[0]}" is a pricing word; Apple asks screenshots not to carry prices or terms`] : [];
+  }) : [];
+  return { problems, warnings };
 }
 
 /**
  * Hard problems block approval (over the limit, store-banned words, leaked internals). Warnings don't: stock AI
  * phrasing, being well under the limit for short fields.
  */
-export function checkCopy(kind: string, text: string, ctx: { appName?: string; isFirstVersion?: boolean } = {}): CopyCheck {
+export function checkCopy(kind: string, text: string, ctx: { appName?: string; isFirstVersion?: boolean; capsAllow?: string[] } = {}): CopyCheck {
   const d = kindDef(kind);
   const problems: string[] = [];
   const warnings: string[] = [];
@@ -183,9 +226,29 @@ export function checkCopy(kind: string, text: string, ctx: { appName?: string; i
     }
     if ((kind === "play-title" || kind === "play-short") && EMOJI.test(t)) problems.push("No emoji in the Play title or short description");
     if (PLAY_OTHER_STORES.test(t)) problems.push(`Mentions another platform: "${t.match(PLAY_OTHER_STORES)?.[0]}"`);
+    const short = kind === "play-title" || kind === "play-short";
+    const award = t.match(PLAY_AWARDS)?.[0];
+    if (award && short) problems.push(`Play doesn't allow "${award}" here (store performance, ranking or programme words)`);
+    else if (award) warnings.push(`"${award}" reads as a ranking or award claim; Play removes listings that suggest store performance`);
+    const caps = capitals(t, ctx);
+    if (short) for (const w of caps.words) problems.push(`All capitals: "${w}". Play allows capitals only in a brand name. If it is one, allow it.`);
+    else if (kind === "play-full" && (caps.run || caps.share > 0.1)) warnings.push(`Long runs of capitals: "${caps.run ?? caps.words.slice(0, 3).join(" ")}". Play treats capitals used for attention as a violation.`);
+    if ((kind === "play-full" || kind === "play-short") && testimonial(t)) warnings.push("Looks like a testimonial with no named source. Play doesn't allow unattributed or anonymous testimonials in the description.");
   }
   if (d.rules === "apple") {
     for (const re of APPLE_BANNED) if (re.test(t)) problems.push(`Apple doesn't allow "${t.match(re)?.[0]}" in store text`);
+    if (kind === "asc-name" || kind === "asc-subtitle") {
+      for (const re of APPLE_PRICING) {
+        const m = t.match(re);
+        if (m) problems.push(`Apple doesn't allow pricing words in the name or subtitle: "${m[0]}"`);
+      }
+    }
+    // capitals: house style only, Apple has no rule
+    if (kind === "asc-name" || kind === "asc-subtitle" || kind === "asc-description" || kind === "asc-promo") {
+      const caps = capitals(t, ctx);
+      if (kind === "asc-name" || kind === "asc-subtitle") for (const w of caps.words) warnings.push(`All capitals: "${w}"`);
+      else if (caps.run || caps.share > 0.1) warnings.push(`All capitals: "${caps.run ?? caps.words[0]}"`);
+    }
   }
   if (kind === "asc-keywords") {
     if (/,\s/.test(t)) problems.push("No spaces after commas (they waste bytes)");

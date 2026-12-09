@@ -4,15 +4,15 @@
 //
 // Writing and rendering take minutes, so a tool only queues them: it saves the record as queued and the
 // entity.save.after handler does the work (as Visual brief does), saying how far it got on the record.
-import { kindDef, checkCopy, type CopyKind } from './ported/limits.js';
+import { kindDef, checkCopy, RULES_CHECKED, type CopyKind } from './ported/limits.js';
 import { checkStory, type Frame } from './ported/story.js';
 import { STORY_DESIGNS } from './ported/story-designs.js';
 import { SHOT_TARGETS } from './ported/sizes.js';
 import { imageInfo } from './ported/png.js';
-import { COPY, DESIGNS, RELEASES, SCREENSHOT_TARGETS, defaultTargets, imageTargets, isCopyKind, isFirst, kindInfo, missingDetails, newRelease, nextStep, parseChecks, parseFrames, steps, wordKinds, type Platform, type ReleaseProps, type StoryFrame } from './release.js';
+import { COPY, DESIGNS, RELEASES, SCREENSHOT_TARGETS, copyContext, defaultTargets, storyWarnings, imageTargets, isCopyKind, isFirst, kindInfo, missingDetails, newRelease, nextStep, parseChecks, parseFrames, steps, wordKinds, type Platform, type ReleaseProps, type StoryFrame } from './release.js';
 import { writeWords } from './words.js';
 import { writeStoryline } from './storyline.js';
-import { chromePath, iconProblems, imageJobs, RenderError, screenshotJobs, type Job } from './render.js';
+import { blankWarning, chromePath, iconProblems, imageJobs, PLAIN_WARN, plainOf, RenderError, screenshotJobs, type Job } from './render.js';
 import { buildKit, kitFields } from './kit.js';
 import { existsSync } from 'node:fs';
 
@@ -62,6 +62,29 @@ async function approvedWords(ctx: any, ws: string): Promise<Partial<Record<CopyK
   return out;
 }
 
+// how plain each screen is, worked out once a file (by its path, time and size)
+const plainMemo = new Map<string, number | null>();
+
+/** A screen's size and what to look at on it (a blank-looking screen). */
+async function screenInfo(ctx: any, ws: string, f: { path: string; size: number; modifiedAt: string }) {
+  const key = `${ws}/${f.path}@${f.modifiedAt}@${f.size}`;
+  let plain = plainMemo.get(key);
+  let width = 0;
+  let height = 0;
+  try {
+    const buf = Buffer.from(await ctx.host.own.read(ws, f.path));
+    ({ width, height } = imageInfo(buf));
+    if (plain === undefined) {
+      plain = plainOf(buf);
+      if (plainMemo.size > 2000) plainMemo.clear();
+      plainMemo.set(key, plain);
+    }
+  } catch {
+    plain = null;
+  }
+  return { width, height, plain: plain ?? null, warnings: plain != null && plain >= PLAIN_WARN ? [blankWarning(plain)] : [] };
+}
+
 async function iconOf(ctx: any, ws: string): Promise<Buffer | null> {
   try {
     return Buffer.from(await ctx.host.own.read(ws, 'images/icon.png'));
@@ -81,28 +104,43 @@ async function state(ctx: any, ws: string) {
   const renders = (await files(ctx, ws, 'renders')).filter((f) => isImage(f.path));
   const images = (await files(ctx, ws, 'images')).filter((f) => isImage(f.path));
   const checks = parseChecks(r.checks);
+  const warnings = parseChecks(r.warnings);
   const icon = await iconOf(ctx, ws);
   if (icon) checks['images/icon.png'] = iconProblems(icon);
-  const facts = { release: r, copy: copy.map((c) => ({ kind: c.props.kind, status: c.props.status, text: c.props.text })), screens: screens.map((f) => f.path), renders: renders.map((f) => f.path), images: images.map((f) => f.path), checks };
-  const list = steps(facts);
+  const info: Record<string, Awaited<ReturnType<typeof screenInfo>>> = {};
+  for (const f of screens) info[f.path] = await screenInfo(ctx, ws, f);
+  const frames = parseFrames(r.frames);
+  const story = { problems: frames.length ? checkStory(frames as unknown as Frame[]) : [], warnings: storyWarnings(r, frames) };
   const shown = wordKinds(r);
+  // the checks run again on what is shown, so a word the user allowed since stops being a problem
+  const cc = copyContext(r);
+  const wordWarnings = copy.filter((c) => c.props.status === 'approved' && c.props.text && isCopyKind(c.props.kind) && shown.includes(c.props.kind)).filter((c) => checkCopy(c.props.kind, c.props.text, cc).warnings.length).length;
+  const count = (prefix: string) => Object.entries(warnings).filter(([p, x]) => p.startsWith(prefix) && x.length).length;
+  const lookAt = { words: wordWarnings, screens: Object.values(info).filter((i) => i.warnings.length).length, screenshots: count('renders/') + story.warnings.length, images: count('images/') };
+  const facts = { release: r, copy: copy.map((c) => ({ kind: c.props.kind, status: c.props.status, text: c.props.text })), screens: screens.map((f) => f.path), renders: renders.map((f) => f.path), images: images.map((f) => f.path), checks, lookAt };
+  const list = steps(facts);
   return {
     workspace: ws,
     name: w?.props.name ?? ws,
-    release: { ...r, frames: parseFrames(r.frames), checks: undefined },
+    release: { ...r, frames, checks: undefined, warnings: undefined },
     hash: rec.hash,
     steps: list,
     next: nextStep(list, facts),
     missing: missingDetails(r),
     words: shown.map((k) => {
       const c = copy.find((x) => x.props.kind === k);
-      return { ...kindInfo(k), id: c?.id ?? null, status: c?.props.status ?? 'none', text: c?.props.text ?? null, options: c?.props.options ?? [], checks: safeJson(c?.props.optionChecks, []), note: c?.props.note ?? null, editorNote: c?.props.editorNote ?? null, by: c?.props.by ?? null, error: c?.props.error ?? null, approvedAt: c?.props.approvedAt ?? null, updatedAt: c?.props.startedAt ?? null };
+      const options: string[] = c?.props.options ?? [];
+      return { ...kindInfo(k), id: c?.id ?? null, status: c?.props.status ?? 'none', text: c?.props.text ?? null, options, checks: options.map((o) => checkCopy(k, o, cc)), textChecks: c?.props.text ? checkCopy(k, c.props.text, cc) : null, note: c?.props.note ?? null, editorNote: c?.props.editorNote ?? null, by: c?.props.by ?? null, error: c?.props.error ?? null, approvedAt: c?.props.approvedAt ?? null, updatedAt: c?.props.startedAt ?? null };
     }),
     screens,
+    screenInfo: info,
     renders,
     images,
     checks,
-    storyProblems: parseFrames(r.frames).length ? checkStory(parseFrames(r.frames) as unknown as Frame[]) : [],
+    warnings,
+    storyProblems: story.problems,
+    storyWarnings: story.warnings,
+    rulesChecked: RULES_CHECKED,
     designs: STORY_DESIGNS.map((d) => ({ id: d.id, name: d.name, blurb: d.blurb })),
     targets: SCREENSHOT_TARGETS.map((t) => ({ id: t.id, store: t.store, label: t.label, width: t.width, height: t.height, required: Boolean(t.required), note: t.note ?? null })),
     imageTargets: imageTargets(r).map((id) => {
@@ -211,6 +249,7 @@ async function render(ctx: any, ws: string) {
   const r = rec.props as ReleaseProps;
   const what = r.renderWhat ?? 'all';
   const checks = parseChecks(r.checks);
+  const warnings = parseChecks(r.warnings);
   try {
     const icon = await iconOf(ctx, ws);
     const jobs: Job[] = [];
@@ -219,6 +258,7 @@ async function render(ctx: any, ws: string) {
       const keep = new Set(r.targets.flatMap((t) => parseFrames(r.frames).map((f) => `renders/${t}/${f.id}.png`)));
       for (const f of await files(ctx, ws, 'renders')) if (!keep.has(f.path)) await ctx.host.own.remove(ws, f.path);
       for (const k of Object.keys(checks)) if (k.startsWith('renders/')) delete checks[k];
+      for (const k of Object.keys(warnings)) if (k.startsWith('renders/')) delete warnings[k];
       jobs.push(...(await screenshotJobs(ctx.host, ws, r, icon)));
     }
     if (what !== 'screenshots') {
@@ -231,19 +271,22 @@ async function render(ctx: any, ws: string) {
     let failed = 0;
     for (const j of jobs) {
       try {
-        checks[j.rel] = await j.run();
+        const out = await j.run();
+        checks[j.rel] = out.problems;
+        warnings[j.rel] = out.warnings;
       } catch (e) {
         if (e instanceof RenderError && /isn't installed/.test(e.message)) throw e;
         checks[j.rel] = [`Could not render: ${String((e as Error)?.message ?? e).slice(0, 300)}`];
+        delete warnings[j.rel];
         failed++;
       }
       done++;
-      await patch(ctx, ws, { renderDone: done, checks: JSON.stringify(checks) });
+      await patch(ctx, ws, { renderDone: done, checks: JSON.stringify(checks), warnings: JSON.stringify(warnings) });
     }
-    await patch(ctx, ws, { renderStatus: failed === jobs.length && jobs.length ? 'failed' : 'done', renderedAt: now(), renderError: failed ? `${failed} of ${jobs.length} could not be rendered` : undefined, checks: JSON.stringify(checks) });
+    await patch(ctx, ws, { renderStatus: failed === jobs.length && jobs.length ? 'failed' : 'done', renderedAt: now(), renderError: failed ? `${failed} of ${jobs.length} could not be rendered` : undefined, checks: JSON.stringify(checks), warnings: JSON.stringify(warnings) });
     ctx.log('rendered release images', { workspace: ws, what, count: jobs.length, failed });
   } catch (e) {
-    await patch(ctx, ws, { renderStatus: 'failed', renderError: String((e as Error)?.message ?? e).slice(0, 500), checks: JSON.stringify(checks) });
+    await patch(ctx, ws, { renderStatus: 'failed', renderError: String((e as Error)?.message ?? e).slice(0, 500), checks: JSON.stringify(checks), warnings: JSON.stringify(warnings) });
   }
 }
 
@@ -300,6 +343,13 @@ export default {
       if (typeof args?.design === 'string') next.design = DESIGNS.includes(args.design) ? args.design : fail(`no design ${args.design}: ${DESIGNS.join(', ')}`);
       if (Array.isArray(args?.targets)) next.targets = args.targets.filter((t: string) => SCREENSHOT_TARGETS.some((x) => x.id === t));
       if (Array.isArray(args?.platforms)) next.platforms = args.platforms.filter((p: string) => PLATFORMS.includes(p as Platform));
+      if (Array.isArray(args?.capsAllow)) {
+        const words = [...new Set(args.capsAllow.map((w: unknown) => String(w).trim()).filter(Boolean))] as string[];
+        const bad = words.filter((w) => !/^[\p{L}\p{N}]{2,20}$/u.test(w));
+        if (bad.length) fail(`capsAllow: single words of 2 to 20 letters (not ${bad.join(', ')})`);
+        if (words.length > 20) fail('capsAllow: at most 20 words');
+        next.capsAllow = words;
+      }
       const bad = checkDetails(next);
       if (bad.length) fail(bad.join('; '));
       await ctx.host.save({ collection: RELEASES, id: ws, props: { ...cur.props, ...next }, ifHash: cur.hash });
@@ -335,7 +385,7 @@ export default {
       const r = (await releaseOrFail(ctx, ws)).props as ReleaseProps;
       const kind = isCopyKind(args?.kind) ? (args.kind as CopyKind) : fail('which field?');
       const text = typeof args?.text === 'string' ? args.text.trim() : '';
-      const c = checkCopy(kind, text, { appName: r.appName, isFirstVersion: isFirst(r) });
+      const c = checkCopy(kind, text, copyContext(r));
       if (c.problems.length) fail(`it can't be approved yet: ${c.problems.join('; ')}`);
       const id = `${ws}-${kind}`;
       const cur = await ctx.host.get(COPY, id);
@@ -370,8 +420,8 @@ export default {
         allow: f.allow ? String(f.allow).slice(0, 200) : undefined,
         file: f.file && shots.has(f.file) ? f.file : undefined,
       }));
-      await patch(ctx, ws, { frames: JSON.stringify(frames), storyStatus: 'ready' });
-      return { frames, problems: checkStory(frames as unknown as Frame[]) };
+      const saved = await patch(ctx, ws, { frames: JSON.stringify(frames), storyStatus: 'ready' });
+      return { frames, problems: checkStory(frames as unknown as Frame[]), warnings: storyWarnings(saved.props as ReleaseProps, frames) };
     },
 
     /** Add the app's screens from files in the workspace's folder (PNG or JPEG), e.g. ones a capture test wrote. */
@@ -382,6 +432,7 @@ export default {
       await ctx.host.processes.run({ workspace: ws, command: ['mkdir', '-p', `${dir.relative}/screens`] });
       const added: string[] = [];
       const problems: string[] = [];
+      const warnings: Record<string, string[]> = {};
       for (const p of paths.slice(0, 40)) {
         const rel = String(p).replace(/^\.?\/+/, '');
         if (!isImage(rel) || rel.split('/').some((s) => s === '..' || s.startsWith('.'))) {
@@ -395,14 +446,17 @@ export default {
           continue;
         }
         try {
-          imageInfo(Buffer.from(await ctx.host.own.read(ws, `screens/${name}`)));
+          const buf = Buffer.from(await ctx.host.own.read(ws, `screens/${name}`));
+          imageInfo(buf);
           added.push(`screens/${name}`);
+          const plain = plainOf(buf);
+          if (plain !== null && plain >= PLAIN_WARN) warnings[`screens/${name}`] = [blankWarning(plain)];
         } catch (e) {
           await ctx.host.own.remove(ws, `screens/${name}`);
           problems.push(`${p}: not a PNG or JPEG (${(e as Error).message})`);
         }
       }
-      return { added, problems };
+      return { added, problems, warnings };
     },
 
     /** Render the screenshots (the storyline at each size picked), the other images, or both. Takes a few minutes. */
@@ -420,7 +474,7 @@ export default {
     async kit(args: any, ctx: any) {
       const ws = workspaceOf(args, ctx);
       const r = (await releaseOrFail(ctx, ws)).props as ReleaseProps;
-      return buildKit(ctx.host, ws, r, await approvedWords(ctx, ws));
+      return buildKit(ctx.host, ws, r, await approvedWords(ctx, ws), parseChecks(r.warnings));
     },
   },
 };

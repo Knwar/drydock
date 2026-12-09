@@ -11,6 +11,10 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { Entity } from '@drydock/sdk';
 import { Sandbox, until, type Proc } from './helpers.js';
+// pure code ported as it was, read directly
+import { decodePng, encodePng } from '../packages/release/src/ported/png.js';
+import { shotTarget, validateShot } from '../packages/release/src/ported/sizes.js';
+import { dullBackground } from '../packages/release/src/render.js';
 
 const box = new Sandbox();
 const TSX = createRequire(import.meta.url).resolve('tsx');
@@ -27,10 +31,10 @@ const size = (file: string) => {
   return [b.readUInt32BE(16), b.readUInt32BE(20), b[25]];
 };
 
-/** A small opaque PNG of w × h. */
-function png(w: number, h: number): Buffer {
-  const out = join(box.dir, `tmp-${w}x${h}.png`);
-  execFileSync(process.execPath, [join(import.meta.dirname, 'fixtures', 'fake-chrome.mjs'), `--window-size=${w},${h - 20}`, `--screenshot=${out}`, `file://${join(import.meta.dirname, 'fixtures', 'fake-chrome.mjs')}`]);
+/** A small PNG of w × h: one flat colour, or (noise) pixels that vary, so it doesn't look blank. */
+function png(w: number, h: number, pattern: 'flat' | 'noise' = 'flat'): Buffer {
+  const out = join(box.dir, `tmp-${w}x${h}-${pattern}.png`);
+  execFileSync(process.execPath, [join(import.meta.dirname, 'fixtures', 'fake-chrome.mjs'), `--window-size=${w},${h - 20}`, `--pattern=${pattern}`, `--screenshot=${out}`, `file://${join(import.meta.dirname, 'fixtures', 'fake-chrome.mjs')}`]);
   return readFileSync(out);
 }
 
@@ -165,5 +169,108 @@ describe('Release', () => {
     assert.match(listed, /App Store\/iPhone 6\.9in 1320x2868\/01\.png/);
     assert.match(listed, /Your site and the launch\/Social card 1200x630/);
     assert.match(readFileSync(own('kit', 'tripsy-1-0-kit', 'README.txt'), 'utf8'), /\[NOT APPROVED YET\]/, 'what is missing says so');
+  });
+});
+
+describe('Release: the stores’ rules, checked (round 1)', () => {
+  const renderDone = (what: string) =>
+    until(async () => {
+      const x = await tool('state');
+      return x.release.renderStatus === 'done' && x.release.renderWhat === what ? x : x.release.renderStatus === 'failed' ? assert.fail(x.release.renderError) : null;
+    }, 60_000, `the ${what}`);
+
+  it('Play’s words: no award or ranking words, no capitals for attention unless allowed, testimonials flagged', async () => {
+    await tool('details', { platforms: ['ios', 'android'] });
+    await assert.rejects(tool('approve', { kind: 'play-title', text: 'Tripsy: Award-Winning Trips' }), /store performance/);
+    await assert.rejects(tool('approve', { kind: 'play-short', text: 'PLAN trips with friends' }), /All capitals: "PLAN"/);
+    await tool('details', { capsAllow: ['PLAN'] });
+    await tool('approve', { kind: 'play-short', text: 'PLAN trips with friends' });
+    await tool('approve', { kind: 'play-short', text: 'Plan trips with GPS and AI' });
+    await assert.rejects(tool('details', { capsAllow: ['two words'] }), /single words/);
+    await tool('details', { appName: 'TRIPSY' });
+    await tool('approve', { kind: 'play-title', text: 'TRIPSY' });
+    await tool('details', { appName: 'Tripsy' });
+    const full = await tool('approve', { kind: 'play-full', text: 'Tripsy keeps a group trip in one shared plan that works offline. "Great for our trips every summer" - a happy user. Add places, vote on them and see the day.' });
+    assert.ok(full.warnings.some((w: string) => /testimonial/.test(w)), full.warnings.join('; '));
+  });
+
+  it('the App Store’s name and subtitle carry no prices or terms', async () => {
+    await assert.rejects(tool('approve', { kind: 'asc-subtitle', text: 'Free trip planner' }), /pricing words/);
+    await tool('approve', { kind: 'asc-subtitle', text: 'Ad-free trip planner' });
+  });
+
+  it('keyword ideas are written for the user, kept apart from the store', async () => {
+    const q = await tool('draft', { kinds: ['keyword-ideas'] });
+    assert.deepEqual(q.queued, ['keyword-ideas']);
+    const s = await tool('state');
+    const w = s.words.find((x: any) => x.kind === 'keyword-ideas');
+    assert.ok(w && w.optional, 'shown, optional');
+    assert.ok(!s.kit.some((k: any) => k.fields.some((f: any) => f.kind === 'keyword-ideas')), 'not in the kit');
+    await until(async () => ((await words()).find((x) => x.props.kind === 'keyword-ideas')?.props.status === 'ready' ? true : null), 40_000, 'the ideas');
+    await idle();
+  });
+
+  it('a screen that looks blank is pointed out; one with content is not', async () => {
+    let s = await tool('state');
+    assert.match(s.screenInfo['screens/home.png'].warnings.join(' '), /blank/);
+    assert.ok(s.steps.find((x: any) => x.id === 'screens').status.includes('to look at'));
+    writeFileSync(join(folder, 'shots', 'trip.png'), png(1290, 2796, 'noise'));
+    const r = await tool('screens', { paths: ['shots/trip.png'] });
+    assert.deepEqual(r.warnings, {});
+    s = await tool('state');
+    assert.deepEqual(s.screenInfo['screens/trip.png'].warnings, []);
+  });
+
+  it('a storyline of three on Android is warned about, and still renders', async () => {
+    const frames = [
+      { id: '01-hook', role: 'hook', headline: 'TEXT-HEAVY *plans*', screen: 'The trip', file: 'screens/trip.png' },
+      { id: '02-how', role: 'how', headline: 'Everyone *adds ideas*', screen: 'Ideas', file: 'screens/home.png' },
+      { id: '03-trust', role: 'trust', headline: 'Plans stay *private*', screen: 'The private trip page', file: 'screens/trip.png' },
+    ];
+    const f = await tool('frames', { frames });
+    assert.deepEqual(f.problems, []);
+    assert.match(f.warnings.join(' '), /at least 4/);
+    assert.match((await tool('state')).storyWarnings.join(' '), /at least 4/);
+  });
+
+  it('renders with what to look at beside what blocks: text over 20% on Play, a blank screen', async () => {
+    await tool('render', { what: 'screenshots' });
+    const s = await renderDone('screenshots');
+    assert.match(s.warnings['renders/play-phone/01-hook.png'].join(' '), /about 27%/);
+    assert.ok(!s.warnings['renders/apple-iphone-69/01-hook.png'].some((w: string) => /covers/.test(w)), 'measured on Play only');
+    assert.ok(!s.warnings['renders/play-phone/03-trust.png'].some((w: string) => /covers/.test(w)), '12% is fine');
+    assert.match(s.warnings['renders/play-phone/02-how.png'].join(' '), /looks blank/);
+    assert.deepEqual(Object.entries(s.checks).filter(([p, x]: any) => p.startsWith('renders/') && x.length), [], 'warnings never block');
+    assert.ok(s.steps.find((x: any) => x.id === 'screenshots').done);
+  });
+
+  it('the Play icon is an opaque 32-bit PNG', async () => {
+    await tool('render', { what: 'images' });
+    const s = await renderDone('images');
+    assert.deepEqual(size(own('images', 'play-icon.png')), [512, 512, 6]);
+    const img = decodePng(readFileSync(own('images', 'play-icon.png')));
+    assert.equal(img.channels, 4);
+    for (let i = 3; i < img.data.length; i += 4) if (img.data[i] !== 255) assert.fail(`pixel ${(i - 3) / 4} is not opaque`);
+    assert.deepEqual(s.checks['images/play-icon.png'], []);
+  });
+
+  it('Play takes screenshots of any size within its limits, up to 8 MB and without transparency', () => {
+    const phone = shotTarget('play-phone')!;
+    const flat = (w: number, h: number) => encodePng(new Uint8Array(w * h * 3).fill(90), w, h, 3);
+    assert.deepEqual(validateShot(flat(1080, 2400), phone), []);
+    assert.match(validateShot(flat(1080, 2500), phone).join(' '), /2\.3 times/);
+    const big = new Uint8Array(1800 * 1800 * 3);
+    for (let i = 0; i < big.length; i++) big[i] = (Math.random() * 256) | 0;
+    assert.match(validateShot(encodePng(big, 1800, 1800, 3), phone).join(' '), /over 8192 KB/);
+    assert.match(validateShot(encodePng(new Uint8Array(1080 * 1920 * 4).fill(200), 1080, 1920, 4), phone).join(' '), /alpha/);
+    assert.equal(dullBackground('#ffffff'), true);
+    assert.equal(dullBackground('#1f6feb'), false);
+  });
+
+  it('the kit says when the rules were checked, and what to look at', async () => {
+    const k = await tool('kit');
+    const readme = readFileSync(join(own('kit', k.name.replace(/\.zip$/, '')), 'README.txt'), 'utf8');
+    assert.match(readme, /Store rules last checked 8 Dec 2026/);
+    assert.match(readme, /Things to look at:\n- [^\n]*(testimonial|covers about 27%)/);
   });
 });
