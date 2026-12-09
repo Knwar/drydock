@@ -192,14 +192,13 @@ export class Home {
     const working = sessions.filter((s) => s.props.status === 'running' || s.props.status === 'starting');
     const waiting = sessions.filter((s) => s.props.status === 'waiting');
     const finished = sessions.filter((s) => s.props.origin === 'delegate' && s.props.headline && Date.now() - s.updatedAt < 86_400_000).slice(0, 8);
-    const proposals = this.d.store.index.query('agent_proposals', { status: 'proposed' }, 200);
     const recent = this.feed('home', 8);
     const lines = (xs: string[], none: string) => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : `- ${none}`);
     return `## What is going on (kept by Drydock; look deeper with your tools)
 Working now:
 ${lines(working.map((s) => `${this.nameOf(s)}: ${s.props.title} (session ${s.id})`), 'nobody')}
 Waiting on the user:
-${lines([...waiting.map((s) => `${this.nameOf(s)} waits for a permission (session ${s.id})`), ...(proposals.length ? [`${proposals.length} memory proposal${proposals.length > 1 ? 's' : ''} to approve`] : [])], 'nothing')}
+${lines(waiting.map((s) => `${this.nameOf(s)} waits for a permission (session ${s.id})`), 'nothing')}
 Finished in the last day:
 ${lines(finished.map((s) => `${this.nameOf(s)}: ${s.props.headline} (session ${s.id}, ${ago(new Date(s.updatedAt).toISOString())})`), 'nothing')}
 Workspaces:
