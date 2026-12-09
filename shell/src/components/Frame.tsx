@@ -91,7 +91,7 @@ export function Frame({ pkg, source, params, context, fill = false }: { pkg: str
       } else if (m.drydock === 'open' && typeof m.url === 'string' && /^https?:\/\/[^\s]+$/.test(m.url)) {
         window.open(m.url, '_blank', 'noopener,noreferrer');
       } else if (m.drydock === 'height' && typeof m.px === 'number') {
-        setHeight(Math.max(200, Math.min(m.px, 4000)));
+        setHeight(Math.max(32, Math.min(m.px, 4000)));
       } else if (m.drydock === 'newWorkspace' && m.draft && typeof m.draft === 'object') {
         const d = m.draft as Record<string, unknown>;
         const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 20_000) : undefined);

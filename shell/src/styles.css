@@ -390,6 +390,7 @@ span.wiki { text-decoration: none; border-bottom: 1px dashed var(--muted); curso
 .hl-r.hatch { width: 8px; border-radius: 2px; background: repeating-linear-gradient(135deg, var(--a-fg) 0 4px, color-mix(in srgb, var(--a-fg) 18%, var(--bg)) 4px 8px); }
 .hl-r.dashed { width: 0; background: none; border-left: 2px dashed var(--border2); }
 .hl-trail { font-size: 13px; color: var(--text2); }
+.hl-past .hl-trail { position: relative; z-index: 1; background: var(--bg); padding: 0 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hl-strip .hl-gate { width: 100%; min-height: 48px; font-size: 15px; background: var(--a-bg); }
 .hl-strip .hl-gate[aria-expanded='true'] { background: var(--a-fg); }
 .hl-clear-box { min-height: 48px; border-radius: 10px; border: 1px solid var(--border2); padding: 0 14px; display: flex; align-items: center; gap: 10px; color: var(--text2); }

@@ -73,9 +73,9 @@ function render() {
   if (state.error) kids.push(el('div', { class: 'card' }, el('div', { class: 'note r', role: 'alert' }, state.error)));
   if (state.diagrams.length) kids.push(...state.diagrams.map(card));
   else if (state.brief && state.brief.text.trim())
-    kids.push(el('div', { class: 'card' }, el('div', { class: 'empty' },
-      el('span', { class: 'spacer' }, 'No diagram of this Brief yet.'),
-      el('button', { class: 'btn primary', disabled: state.asking.has('any'), onclick: () => redraw() }, state.asking.has('any') ? 'Drawing…' : 'Draw it'))));
+    // no diagram yet: a small link, not a panel
+    kids.push(el('div', { class: 'muted', style: 'font-size:13px' },
+      el('button', { class: 'btn', style: 'padding:2px 10px', disabled: state.asking.has('any'), onclick: () => redraw() }, state.asking.has('any') ? 'Drawing a diagram…' : 'Draw a diagram of it')));
   root.replaceChildren(...kids);
 }
 

@@ -40,7 +40,8 @@
       window.onChanged?.(m.change || {});
     }
   });
-  const fit = () => parent.postMessage({ drydock: 'height', px: document.documentElement.scrollHeight + 4 }, '*');
+  // its content's height (the page's own scrollHeight is never less than the frame, so a frame could only grow)
+  const fit = () => { const b = document.body; const m = parseFloat(getComputedStyle(b).marginTop) + parseFloat(getComputedStyle(b).marginBottom); parent.postMessage({ drydock: 'height', px: Math.ceil(b.getBoundingClientRect().height + m) + 4 }, '*'); };
   new ResizeObserver(fit).observe(document.body);
   window.go = (page, params) => parent.postMessage({ drydock: 'navigate', page, params }, '*');
 

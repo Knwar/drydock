@@ -65,8 +65,9 @@ function reading(s) {
   const r = s.reading;
   if (!r) return null;
   if (r.failed) return el('div', { class: 'box' }, el('b', {}, 'Not read by a fresh reader: '), r.failed);
-  return el('div', { class: 'box stack' },
-    el('div', { class: 'row' }, el('b', {}, 'How a fresh reader understood it'), el('span', { class: 'muted', style: 'font-size:12px' }, `${r.by}, given the spec alone${r.current ? '' : '; the text has changed since'}`)),
+  // folded, closed: a check on the spec, read when you like, never ahead of the spec itself
+  return el('details', { class: 'box stack' },
+    el('summary', {}, el('b', {}, r.guesses.length ? `A second agent read it alone and had ${r.guesses.length} question${r.guesses.length === 1 ? '' : 's'}` : 'A second agent read it alone and understood it'), el('span', { class: 'muted', style: 'font-size:12px' }, r.current ? '' : ' · the text has changed since')),
     el('div', {}, r.paraphrase),
     r.guesses.length ? el('div', {}, el('b', {}, 'It had to guess:'), el('ul', { style: 'margin:4px 0 0;padding-left:18px' }, ...r.guesses.map((g) => el('li', {}, g)))) : el('div', { class: 'muted' }, 'It guessed nothing.'));
 }

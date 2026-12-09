@@ -126,7 +126,6 @@ export function WorkspaceOverview({ ws, pick }: { ws: Entity; pick?: string }) {
           <div className="ov-two">
             {widgets.map((p) => (
               <section key={`${p.package}:${p.id}`} className="card ov-widget" aria-label={`${p.label ?? p.id}, from ${p.package}`}>
-                <div className="ov-src">{p.package}</div>
                 <View pkg={p.package} view={p.view!} context={{ workspace: id }} />
               </section>
             ))}

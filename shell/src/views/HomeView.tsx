@@ -747,17 +747,14 @@ function LineRow({ l, open, toggle, children }: { l: Line; open: boolean; toggle
         <div className="hl-name"><h2>{name}</h2>{status}</div>
         <div className="hl-cell hl-past">
           <span className="hl-rail" aria-hidden />
-          {l.happened.map((c, i) => (
-            <span key={i} className={`hl-chip${c.you ? ' you' : ''}`} title={`${c.who}: ${c.what}, ${c.when}`}><span className="hl-chip-top"><b>{c.who}</b><span className="hl-when">{c.when}</span></span><span className="hl-chip-what">{c.what}</span></span>
-          ))}
-          {!l.happened.length && <span className="hl-none">Nothing yet</span>}
-          {stopped && <span className="hl-wait" style={{ flexBasis: waitWidth(l.waitedMs) }}>{wait}</span>}
+          {/* the last thing that happened, as one sentence (cut-off chips said little) */}
+          {l.happened.length ? <span className="hl-trail" title={trail(l.happened)}>{trail(l.happened.slice(-1))}</span> : <span className="hl-none">Nothing yet</span>}
         </div>
         <div className="hl-cell hl-desk">
           {stopped ? (
             <button className="hl-gate" aria-expanded={open} onClick={toggle}>
               <span>{l.gate}</span>
-              {more > 0 && <span className="hl-more"><span aria-hidden>+{more}</span><span className="sr-only">and {more} more</span></span>}
+              <span className="hl-when">{more > 0 ? `and ${more} more · ` : ''}{wait.toLowerCase()}</span>
             </button>
           ) : (
             <>
@@ -768,7 +765,8 @@ function LineRow({ l, open, toggle, children }: { l: Line; open: boolean; toggle
         </div>
         <div className="hl-cell hl-next">
           <span className="hl-rail dashed" aria-hidden />
-          {l.next.map((n, i) => <span key={i} className={`hl-chip ${n.live ? 'live' : 'ghost'}`} title={n.text}>{n.live && <><span className="dot-live" aria-hidden /><span className="sr-only">Working now: </span></>}<span className="hl-chip-what">{n.text}</span></span>)}
+          {/* what an agent is doing now; what may come later is not guessed at here */}
+          {l.next.filter((n) => n.live).map((n, i) => <span key={i} className="hl-chip live" title={n.text}><span className="dot-live" aria-hidden /><span className="sr-only">Working now: </span><span className="hl-chip-what">{n.text}</span></span>)}
         </div>
       </div>
 
