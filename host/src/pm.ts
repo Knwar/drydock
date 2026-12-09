@@ -409,7 +409,8 @@ export class Pm {
       if (a.working.length) continue;
       // something waits on the user (a question, a spec or plan to approve, a change to review, a permission): it is recorded where they see it,
       // and their answer moves the work on (it wakes the PM itself). Waking the PM meanwhile only has it say again that it waits.
-      if (this.asking(w.id) || a.items.some((x) => x.waiting === 'you')) continue;
+      // (choosing the checks is a setting the user may make any time: no work waits on it, so it does not hold the keeper)
+      if (this.asking(w.id) || a.items.some((x) => x.waiting === 'you' && !x.href?.endsWith('/checks'))) continue;
       // what is under way is not fully known (a package's status check failed): never read that as stalled
       if (a.unchecked?.length) continue;
       for (const i of a.items.filter((x) => x.stalled)) {
