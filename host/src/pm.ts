@@ -279,27 +279,27 @@ export class Pm {
     // since when each waits, where it is known: the Brief from its card, Kickoff from the PM's last word
     const at = (p: Entity | undefined) => (p ? { since: String(p.props.at) } : {});
     if (phase !== 'active') {
-      if (cards('brief').length) items.push({ text: 'The Brief is ready: read it, and approve it to start the work', waiting: 'you', href: `workspaces/${wsId}/brief`, ...at(cards('brief').at(-1)), source: 'core' });
-      else items.push({ text: `${phase === 'discovery' ? 'Discovery' : 'Kickoff'}: answer ${pmName} in Chat; it writes the Brief from what you say`, waiting: 'you', href: `workspaces/${wsId}/chat`, ...at(pm ? posts.filter((p) => p.props.author === `agent:${pm.id}`).sort((x, y) => String(x.props.at).localeCompare(String(y.props.at))).at(-1) : undefined), source: 'core' });
+      if (cards('brief').length) items.push({ text: 'The Brief is ready: read it, and approve it to start the work', waiting: 'you', kind: 'brief', subject: wsId, href: `workspaces/${wsId}/brief`, ...at(cards('brief').at(-1)), source: 'core' });
+      else items.push({ text: `${phase === 'discovery' ? 'Discovery' : 'Kickoff'}: answer ${pmName} in Chat; it writes the Brief from what you say`, waiting: 'you', kind: 'chat', subject: wsId, href: `workspaces/${wsId}/chat`, ...at(pm ? posts.filter((p) => p.props.author === `agent:${pm.id}`).sort((x, y) => String(x.props.at).localeCompare(String(y.props.at))).at(-1) : undefined), source: 'core' });
     }
     for (const p of cards('team')) {
       const n = ((p.props.card as { data?: { members?: MemberCard[] } }).data?.members ?? []).filter((m) => m.status === 'proposed').length;
-      if (n) items.push({ text: `${n === 1 ? 'A proposed team member waits' : `${n} proposed team members wait`} for you to add or turn down`, waiting: 'you', href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at ?? ''), source: 'core' });
+      if (n) items.push({ text: `${n === 1 ? 'A proposed team member waits' : `${n} proposed team members wait`} for you to add or turn down`, waiting: 'you', kind: 'team', subject: p.id, href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at ?? ''), source: 'core' });
     }
     for (const p of cards('vertical')) {
       const d = (p.props.card as { data?: { name?: string; status?: string } }).data;
-      if (d?.status === 'proposed') items.push({ text: `A proposed vertical, ${d.name}, waits for you`, waiting: 'you', href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at ?? ''), source: 'core' });
+      if (d?.status === 'proposed') items.push({ text: `A proposed vertical, ${d.name}, waits for you`, waiting: 'you', kind: 'vertical', subject: p.id, href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at ?? ''), source: 'core' });
     }
     for (const p of cards('access')) {
       const d = (p.props.card as { data?: AccessCard }).data;
-      if (d?.status === 'asked') items.push({ text: `${p.props.authorName} asks to ${d.folder ? `change files in ${basename(d.folder)}` : `connect to ${d.domain}`}`, waiting: 'you', href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at ?? ''), source: 'core' });
+      if (d?.status === 'asked') items.push({ text: `${p.props.authorName} asks to ${d.folder ? `change files in ${basename(d.folder)}` : `connect to ${d.domain}`}`, waiting: 'you', kind: 'access', subject: p.id, href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at ?? ''), source: 'core' });
     }
     // what an agent asked on a card (ask_user) waits on the user until it is answered there, or in words after it
     const lastSaid = posts.filter((p) => p.props.author === 'user' && p.props.kind === 'text').map((p) => String(p.props.at)).sort().at(-1) ?? '';
     const questions = cards('question').filter((p) => (p.props.card as { data?: { status?: string } }).data?.status === 'open' && String(p.props.at) > lastSaid);
     for (const p of questions) {
       const qs = (p.props.card as { data: { questions: { question: string }[] } }).data.questions;
-      items.push({ text: `${p.props.authorName} asks you: ${qs[0]?.question ?? 'a question'}${qs.length > 1 ? ` (and ${qs.length - 1} more)` : ''}`, waiting: 'you', href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at), source: 'core' });
+      items.push({ text: `${p.props.authorName} asks you: ${qs[0]?.question ?? 'a question'}${qs.length > 1 ? ` (and ${qs.length - 1} more)` : ''}`, waiting: 'you', kind: 'question', subject: p.id, href: `workspaces/${wsId}/chat/${p.id}`, since: String(p.props.at), source: 'core' });
     }
     const team = scopes.assignmentsOf(home).filter((a) => a.props.role !== 'lead');
     if (phase === 'active' && pm && !team.length && !cards('team').some((p) => ((p.props.card as { data?: { members?: MemberCard[] } }).data?.members ?? []).length)) {
@@ -309,14 +309,14 @@ export class Pm {
     // how changes are tested is not asked: the first change checked uses the checks the project suggests, and says so (changes.ts)
     for (const c of this.d.store.index.query('changesets', { workspace: home }, 500)) {
       const card = scopes.title(String(c.props.scope));
-      if (c.props.status === 'ready') items.push({ text: `Changes on “${card}” are ready for your review`, waiting: 'you', href: `pr/${c.id}`, since: new Date(c.updatedAt).toISOString(), source: 'core' });
+      if (c.props.status === 'ready') items.push({ text: `Changes on “${card}” are ready for your review`, waiting: 'you', kind: 'change', subject: c.id, href: `pr/${c.id}`, since: new Date(c.updatedAt).toISOString(), source: 'core' });
       else if (c.props.status === 'in_review') items.push({ text: `The reviewer reads the changes on “${card}”`, waiting: 'agent', agent: 'The reviewer', scope: String(c.props.scope), since: new Date(c.updatedAt).toISOString(), source: 'core' });
       else if (c.props.status === 'changes_requested') items.push({ text: `Changes were asked for on “${card}”`, waiting: 'agent', agent: 'Its agent', scope: String(c.props.scope), since: new Date(c.updatedAt).toISOString(), source: 'core' });
     }
     // a permission names the run that asks: the shell answers it in its permission tray
     for (const r of working.filter((r) => r.status === 'waiting')) {
       const s = sessions.find((x) => x.id === r.session);
-      items.push({ text: `${r.agent} asks your permission to ${r.doing?.replace(/^Waits for you to allow it to /, '') ?? 'take its next step'}`, waiting: 'you', href: `agents/${r.session}`, ...(s ? { since: new Date(s.updatedAt).toISOString() } : {}), source: 'core' });
+      items.push({ text: `${r.agent} asks your permission to ${r.doing?.replace(/^Waits for you to allow it to /, '') ?? 'take its next step'}`, waiting: 'you', kind: 'permission', subject: r.session, href: `agents/${r.session}`, ...(s ? { since: new Date(s.updatedAt).toISOString() } : {}), source: 'core' });
     }
 
     // and what packages know (a spec with its architect, a plan to approve)
@@ -335,7 +335,7 @@ export class Pm {
       const said = posts.filter((p) => p.props.kind !== 'line' || p.props.author === 'user').sort((x, y) => String(x.props.at).localeCompare(String(y.props.at))).at(-1);
       const text = String(said?.props.text ?? '');
       const asked = !questions.length && said && String(said.props.author) === `agent:${pm.id}` && !working.some((r) => r.scope === home) && (/\?\s*$|\?\s*\n|\?[*_]*\s*$/m.test(text) || /\b(decision for you|your decision)\b/i.test(text));
-      if (asked) all = [...all, { text: `${pmName} asked you something in Chat and waits for your answer`, waiting: 'you', href: `workspaces/${wsId}/chat`, since: String(said!.props.at), source: 'core' }];
+      if (asked) all = [...all, { text: `${pmName} asked you something in Chat and waits for your answer`, waiting: 'you', kind: 'chat', subject: wsId, href: `workspaces/${wsId}/chat`, since: String(said!.props.at), source: 'core' }];
       else if (!all.length && !working.length && !unchecked.length) all = [...all, { text: `Nothing is under way: ${pmName} decides the next step from the Brief`, waiting: 'agent', agent: pmName, scope: home, ...(said ? { since: String(said.props.at) } : {}), source: 'core' }];
     }
     const busy = (scope: string) => working.some((r) => r.scope === scope || inside(r.scope) && scopes.chain(r.scope).includes(scope)) || working.some((r) => r.scope === home && r.agent === pmName);

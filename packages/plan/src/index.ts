@@ -201,11 +201,11 @@ export default {
       const tab = `workspaces/${ws}/plan.plan`;
       const items: any[] = [];
       for (const p of await ctx.host.query('plans', { workspace: ws, status: 'proposed' }, { limit: 20 }))
-        items.push({ text: `${p.props.revision ? 'A revised plan' : 'The plan'} “${p.props.title}” waits for your approval`, waiting: 'you', href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' });
+        items.push({ text: `${p.props.revision ? 'A revised plan' : 'The plan'} “${p.props.title}” waits for your approval`, waiting: 'you', kind: 'plan', subject: p.id, href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' });
       for (const p of await phasesOf(ctx, ws)) {
         const at = { href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' };
-        if (p.props.status === 'ready') items.push({ text: `${p.props.name} is ready: start it from its card on the plan`, waiting: 'you', ...at });
-        else if (p.props.status === 'review') items.push({ text: `${p.props.name} is in review: its changes wait for you`, waiting: 'you', ...at });
+        if (p.props.status === 'ready') items.push({ text: `${p.props.name} is ready: start it from its card on the plan`, waiting: 'you', kind: 'phase', subject: p.id, ...at });
+        else if (p.props.status === 'review') items.push({ text: `${p.props.name} is in review: its changes wait for you`, waiting: 'you', kind: 'phase', subject: p.id, ...at });
         else if (p.props.status === 'active') {
           const cards = await ctx.host.query('cards', { phase: p.id }, { limit: 500 });
           const done = cards.filter((c: any) => c.props.lane === 'done').length;

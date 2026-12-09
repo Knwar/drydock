@@ -91,7 +91,7 @@ export default {
       const text = stuck.length === 1
         ? `“${first.props.title}” is stuck on the Board: ${LANE_NAME[first.props.lane]} for ${days(now - since(first))}`
         : `${stuck.length} cards are stuck on the Board: “${first.props.title}” (${LANE_NAME[first.props.lane]} for ${days(now - since(first))})${stuck.length > 2 ? `, “${stuck[1].props.title}” and ${stuck.length - 2} more` : ` and “${stuck[1].props.title}”`}`;
-      const item = { text, waiting: 'you', href: `workspaces/${ws}/board.board`, since: new Date(since(first)).toISOString(), source: 'board' };
+      const item = { text, waiting: 'you', kind: 'stuck', subject: ws, href: `workspaces/${ws}/board.board`, since: new Date(since(first)).toISOString(), source: 'board' };
       return { value: { ...payload, items: [...payload.items, item] } };
     },
 

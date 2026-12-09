@@ -89,6 +89,10 @@ export const StatusItem = z.object({
   text: z.string().min(1).max(400),
   /** you: only the user moves it on; agent: the agent named in `agent` has it */
   waiting: z.enum(['you', 'agent']),
+  /** what kind of thing waits on the user, said by whoever adds it (never guessed from its words): what its button does */
+  kind: z.enum(['permission', 'question', 'access', 'change', 'plan', 'spec', 'brief', 'chat', 'team', 'vertical', 'checks', 'stuck', 'phase', 'memories', 'deploy', 'other']).optional(),
+  /** the record it is about (a post, a change set, a session, a spec, a plan, a phase): one item per thing, wherever it is shown */
+  subject: z.string().max(200).optional(),
   /** the agent who has it, by name, when waiting on an agent */
   agent: z.string().max(200).optional(),
   /** the shell route that opens it, e.g. workspaces/<id>/brief or p/techspec/spec/<id> */

@@ -359,10 +359,10 @@ export default {
         if (p.status === 'draft') items.push({ text: `${author} writes ${t}`, waiting: 'agent', agent: author, scope: `specs/${s.id}`, ...at });
         else if (p.status === 'checking') items.push({ text: `A fresh reader reads ${t}, to see whether it says enough on its own`, waiting: 'agent', agent: 'A fresh reader', ...at });
         else if (p.status === 'checked') items.push({ text: `${t[0].toUpperCase()}${t.slice(1)} is back with ${author}, to compare its ${ordinal(Number(p.readings ?? 1))} fresh reading with what was meant`, waiting: 'agent', agent: author, scope: `specs/${s.id}`, ...at });
-        else if (p.status === 'reader_failed') items.push({ text: `A fresh reader could not read ${t}: ${cut(String(p.comprehension?.failed ?? ''), 300)} Fix the reader's provider, then tell ${pmName} to have it submitted again`, waiting: 'you', ...at });
+        else if (p.status === 'reader_failed') items.push({ text: `A fresh reader could not read ${t}: ${cut(String(p.comprehension?.failed ?? ''), 300)} Fix the reader's provider, then tell ${pmName} to have it submitted again`, waiting: 'you', kind: 'spec', subject: s.id, ...at });
         else if (p.status === 'in_review') items.push({ text: `${reviewer} reviews ${t}`, waiting: 'agent', agent: reviewer, scope: `specs/${s.id}`, ...at });
         else if (p.status === 'changes') items.push({ text: `${author} revises ${t}: changes were asked for`, waiting: 'agent', agent: author, scope: `specs/${s.id}`, ...at });
-        else if (p.status === 'awaiting_user') items.push({ text: `${t[0].toUpperCase()}${t.slice(1)} waits for your approval; plans start from it`, waiting: 'you', ...at });
+        else if (p.status === 'awaiting_user') items.push({ text: `${t[0].toUpperCase()}${t.slice(1)} waits for your approval; plans start from it`, waiting: 'you', kind: 'spec', subject: s.id, ...at });
         else if (p.status === 'approved' && !p.planned) items.push({ text: `${pmName} plans the work from ${t}`, waiting: 'agent', agent: pmName, scope: `workspaces/${ws}`, ...at, href: `workspaces/${ws}` });
       }
       if (!items.length) return;

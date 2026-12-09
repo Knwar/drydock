@@ -32,9 +32,9 @@ export default {
       const items: any[] = [];
       for (const e of await ctx.host.query('environments', { workspace: ws }, { limit: 100 })) {
         const at = { href: `p/deploy/env/${ws}/${e.props.key}`, source: 'deploy' };
-        if (e.props.status === 'down') items.push({ text: `${e.props.name} is down${e.props.lastError ? `: ${String(e.props.lastError).split('\n')[0].slice(0, 120)}` : ''}`, waiting: 'you', since: e.props.incidentSince ?? undefined, ...at });
-        else if (e.props.status === 'failed' && e.props.key !== 'local') items.push({ text: `The last deploy to ${e.props.name} failed`, waiting: 'you', ...at });
-        if (e.props.proposal) items.push({ text: `An agent proposes deploying to ${e.props.name}: ${String(e.props.proposal.why ?? '').slice(0, 160)}`, waiting: 'you', since: e.props.proposal.at, ...at });
+        if (e.props.status === 'down') items.push({ text: `${e.props.name} is down${e.props.lastError ? `: ${String(e.props.lastError).split('\n')[0].slice(0, 120)}` : ''}`, waiting: 'you', kind: 'deploy', subject: e.id, since: e.props.incidentSince ?? undefined, ...at });
+        else if (e.props.status === 'failed' && e.props.key !== 'local') items.push({ text: `The last deploy to ${e.props.name} failed`, waiting: 'you', kind: 'deploy', subject: e.id, ...at });
+        if (e.props.proposal) items.push({ text: `An agent proposes deploying to ${e.props.name}: ${String(e.props.proposal.why ?? '').slice(0, 160)}`, waiting: 'you', kind: 'deploy', subject: e.id, since: e.props.proposal.at, ...at });
       }
       if (!items.length) return;
       return { value: { ...payload, items: [...payload.items, ...items] } };

@@ -31,7 +31,7 @@ export const RemoteHost = z
   .transform((h) => h.replace(/:443$/, ''));
 
 /** Something on Home that waits on the user, as Home says it, with a stable kind and id for home.item. */
-export const WaitKind = z.enum(['permission', 'question', 'access', 'change', 'plan', 'spec', 'brief', 'chat', 'team', 'vertical', 'checks', 'stuck', 'phase', 'memories', 'other']);
+export const WaitKind = z.enum(['permission', 'question', 'access', 'change', 'plan', 'spec', 'brief', 'chat', 'team', 'vertical', 'checks', 'stuck', 'phase', 'memories', 'deploy', 'other']);
 export type WaitKind = z.infer<typeof WaitKind>;
 /** The kinds home.item explains; the rest are decided on the computer (or by answering in Chat). */
 export const ITEM_KINDS = ['permission', 'question', 'access', 'change', 'plan', 'spec', 'agent', 'team', 'vertical', 'brief', 'memories', 'checks'] as const;
