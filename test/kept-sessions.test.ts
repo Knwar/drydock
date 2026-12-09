@@ -44,11 +44,26 @@ describe('kept sessions', () => {
     const said = (await d.client.call('agents.transcript', { session })).entries.filter((e) => e.kind === 'text').map((e) => e.text).join('');
     assert.match(said, new RegExp(`Resumed: ${String(first.props.engineSession)}; told the workspace again: no; since: yes`));
   });
-  it('a run asked to be fresh does not', async () => {
+  it('a run with no conversation to carry on (an agent run by hand) does not', async () => {
     const pm = (await sessions()).find((s) => s.props.scope === `workspaces/${ws}`)!.props.profile as string;
     const { session } = await d.client.call('agents.run', { prompt: 'resume-check', profile: pm });
     await until(async () => ((await d.client.call('agents.transcript', { session })).entries.some((e) => e.kind === 'text' && /Resumed:/.test(e.text ?? '')) ? true : null), 30_000, 'answered');
     const said = (await d.client.call('agents.transcript', { session })).entries.filter((e) => e.kind === 'text').map((e) => e.text).join('');
-    assert.match(said, /Resumed: no/, 'a run on Home, not a workspace, starts fresh');
+    assert.match(said, /Resumed: no/, 'a run that is not a conversation starts fresh');
+    await d.client.call('agents.close', { session });
+  });
+});
+
+describe('the main agent', () => {
+  it('carries on its conversation on Home', async () => {
+    const a = (await d.client.call('home.send', { text: 'resume-check' })).session;
+    await idle();
+    const b = (await d.client.call('home.send', { text: 'resume-check' })).session;
+    await idle();
+    const all = await sessions();
+    const first = all.find((s) => s.id === a)!;
+    assert.equal(all.find((s) => s.id === b)!.props.resumedFrom, a);
+    const said = (await d.client.call('agents.transcript', { session: b })).entries.filter((e) => e.kind === 'text').map((e) => e.text).join('');
+    assert.match(said, new RegExp(`Resumed: ${String(first.props.engineSession)}`));
   });
 });

@@ -214,7 +214,17 @@ When the user floats a new idea, capture it on an idea board if a package offers
     const profile = this.d.store.index.get('agent_profiles', to ?? MAIN);
     if (!profile) throw new HomeError(`no agent ${to}`, 'not-found');
     // the digest first: it tells what was going on before this message, not the message again
-    const out = await this.converse({ scope, profile: profile.id, context: profile.props.main ? this.digest() : null, text, attachments });
+    // carrying on its conversation here (agents.ts keptFor): what is going on now, then the user's words; it remembers the rest
+    const resume = (since: string, upto: string) => {
+      const posts = this.d.store.index
+        .query('posts', { scope }, 500)
+        .filter((p) => String(p.props.at) > since && String(p.props.at) < upto && p.props.author !== `agent:${profile.id}`)
+        .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
+        .slice(-20)
+        .map((p) => `- ${p.props.authorName}: ${cut(String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' '), 300)}`);
+      return [`(Drydock: you are carrying on your conversation with the user here.)`, profile.props.main ? this.digest() : '', posts.length ? `Posted here since your last turn, by others:\n${posts.join('\n')}` : ''].filter(Boolean).join('\n\n');
+    };
+    const out = await this.converse({ scope, profile: profile.id, context: profile.props.main ? this.digest() : null, text, attachments, resume });
     return { post: out.post!, session: out.session };
   }
 

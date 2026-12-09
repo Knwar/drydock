@@ -1009,7 +1009,7 @@ export class Agents {
 
   /** The last conversation an agent may carry on here: its own, on this scope, in this folder, on this engine, ended lately and not too long. */
   private keptFor(profile: RunProfile | null, option: string, cwd: string, scope: string, fresh: boolean): Entity | null {
-    if (!profile || fresh || scope === 'home') return null;
+    if (!profile || fresh) return null;
     const now = Date.now();
     return (
       this.d.store.index
