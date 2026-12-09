@@ -13,6 +13,7 @@ let cancelled: (() => void) | null = null;
 let system: string | null = null;
 let model = 'default';
 let mode = 'default';
+let resumed: string | null = null;
 const modelOption = () => ({ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'default', name: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks' }, { value: 'fast', name: 'Fast' }] });
 
 /** Call Drydock's API with the session's own token (as the MCP server would). */
@@ -28,14 +29,21 @@ async function drydock(method: string, params: object) {
 
 agent({ name: 'fake' })
   // a folder named "nosys" plays an engine that takes no system prompt
-  .onRequest(methods.agent.initialize, () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: process.cwd().includes('nosys') ? {} : { sessionCapabilities: { systemPrompt: {} } } }))
+  // --resume plays an engine that carries a conversation on (session/resume); its sessions get their own ids then
+  .onRequest(methods.agent.initialize, () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: process.cwd().includes('nosys') ? {} : { sessionCapabilities: { systemPrompt: {}, ...(process.argv.includes('--resume') ? { resume: {} } : {}) } } }))
+  .onRequest(methods.agent.session.resume, ({ params }) => {
+    cwd = params.cwd;
+    mcp = (params.mcpServers ?? []).find((s): s is McpServerStdio => 'command' in s && s.name === 'drydock');
+    resumed = params.sessionId;
+    return { configOptions: [modelOption()], modes: { currentModeId: mode, availableModes: [{ id: 'default', name: 'Default' }] } } as never;
+  })
   .onRequest(methods.agent.session.new, ({ params }) => {
     cwd = params.cwd;
     mcp = params.mcpServers.find((s): s is McpServerStdio => 'command' in s && s.name === 'drydock');
     const sp = params.systemPrompt;
     system = sp ? `${sp.mode}:${sp.content.map((c) => (c.type === 'text' ? c.text : '')).join('')}` : null;
     return {
-      sessionId: 'fake-1',
+      sessionId: process.argv.includes('--resume') ? `fake-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : 'fake-1',
       configOptions: [modelOption()],
       modes: { currentModeId: mode, availableModes: [{ id: 'default', name: 'Default' }, { id: 'acceptEdits', name: 'Accept edits' }, { id: 'plan', name: 'Plan' }] },
     } as never;
@@ -53,6 +61,7 @@ agent({ name: 'fake' })
     const say = (text: string) => client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } });
     const texts = params.prompt.map((b) => (b.type === 'text' ? b.text : ''));
     const prompt = texts.at(-1)!;
+    if (prompt.includes('resume-check')) await say(`Resumed: ${resumed ?? 'no'}; told the workspace again: ${texts.some((t) => t.includes('Recent in this workspace:')) ? 'yes' : 'no'}; since: ${texts.some((t) => t.includes('carrying on your last conversation')) ? 'yes' : 'no'}\n`);
     // cues come from what the user said, not from a digest of earlier posts around it
     // a wake carries the workspace's thread first: its cue is what follows "Since you last looked:"
     const said = prompt.includes('The user says:') ? prompt.slice(prompt.lastIndexOf('The user says:')) : prompt.includes('Since you last looked:') ? prompt.slice(prompt.lastIndexOf('Since you last looked:')) : prompt.includes('Ideaboard: the user answered') ? prompt.slice(prompt.indexOf('Ideaboard: the user answered')) : prompt;

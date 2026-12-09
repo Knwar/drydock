@@ -1,6 +1,6 @@
 # A calm Drydock: nothing hangs on you, nothing repeats, agents keep their context
 
-Planned 9 Dec 2026, from three audits of the live system (6 to 9 Dec: 395 agent runs, $149.67 recorded) and of every screen. Waits for the user's approval before it is built.
+Planned 9 Dec 2026, from three audits of the live system (6 to 9 Dec: 395 agent runs, $149.67 recorded) and of every screen. Approved 9 Dec; being built on branch `calm-agents`.
 
 ## Built already (branch `calm-agents`, 9 Dec)
 
@@ -11,6 +11,12 @@ Planned 9 Dec 2026, from three audits of the live system (6 to 9 Dec: 395 agent 
 - An approved plan's phases start in order by themselves (`docs/plan.md`).
 - Memory proposals no longer post chat cards or count as decisions.
 - Agents cannot merge into the project's checkout around review (`docs/agent-safety-plan.md`).
+- Checks: a project's suggested checks are applied on its first change, and the user is told in one line (`docs/git-plan.md`).
+- Every item that waits on the user carries its `kind` and `subject`, and Home, Overview and the phone choose buttons from the kind (part of §1; the `waits` collection itself is still to build).
+- Reports that reach a PM while all its workspace's work waits on the user are held and handed to it on its next run, not waking it (`docs/workspaces-plan.md`).
+- Chat folds what repeats: one card per spec, plan, phase or review; progress folded (`shell/src/lib/fold.ts`). Quieter screens: Home rows in one sentence, no empty widgets or package tags, one-line counters, the reading and diagram folded (§4 in part).
+- **Scored learning** (§3): every half hour, proposals are dropped in code (danger, Drydock's own tools) or scored 0 to 10 by the light model, +2 each time proposed again; 8+ kept, under 5 dropped, between held 30 days. Settings › Agents › an agent: **Learned by itself**, with Remove; Remove on every kept line (`docs/agents.md`, `host/src/learning.ts`). Not built: user corrections and refusals as score bonuses, an all-agents view, the line a day on Home, and a lesson about one project going to its workspace (they go where the agent proposed them).
+- **Kept sessions** (§2): every run records the engine's session id. The next run of the same agent on the same scope, in the same folder and on the same engine, within 12 hours and under 120k context tokens, resumes it (`session/resume`, where the engine offers it) and is told only what is new: posts since, held reports, the phase, the Brief if it changed (`pm.since`). A wake, an answer, a question and work handed out on a card do the same. A reviewer, or a run asked to be fresh, never resumes; if resuming fails it starts fresh with the full context (`host/src/agents.ts` `keptFor`). Checked against the stand-in agent only: a real Claude session resumed through the sandbox is still to check on the live daemon.
 
 ## 1. Waits: record, then resume (larger)
 

@@ -65,6 +65,9 @@ const CLAUDE_ADAPTER = join(createRequire(import.meta.url).resolve('@agentclient
 /** agent.run.before: at most this many characters from one package, and in all. */
 export const CONTEXT_PER_SOURCE = 4000;
 export const CONTEXT_TOTAL = 12000;
+/** How long a finished conversation may be carried on, and how big it may have grown (past it, a fresh start is also the cheaper one). */
+const KEPT_FOR_MS = 12 * 3_600_000;
+const KEPT_MAX_TOKENS = 120_000;
 const TOKEN_TTL_MS = 24 * 3600_000;
 const INTERRUPTED = 'Drydock stopped while it was working';
 /** Runs that may be run again after they were cut off: a conversation's, or a wake's (a delegated task follows its own run). */
@@ -864,7 +867,7 @@ export class Agents {
    * without letting it act on anything.
    */
   async run(
-    input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean; level?: ModelLevel },
+    input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean; level?: ModelLevel; resume?: (since: string) => string },
     caller: Caller,
     owner: boolean,
     /** why an automated run may not start now (providers.ts), or null */
@@ -966,21 +969,35 @@ export class Agents {
       // an agent's instructions: added to the engine's system prompt where it takes one (ACP's systemPrompt, unstable), else to the first prompt
       const systemPrompt = Boolean(init.agentCapabilities?.sessionCapabilities?.systemPrompt);
       if (profile && !systemPrompt) l.preamble = profile.instructions;
-      const created: NewSessionResponse = await l.conn.agent.request(methods.agent.session.new, {
+      const setup = {
         cwd,
         mcpServers: tools ? [{ name: 'drydock', command: process.execPath, args: [BIN, 'mcp'], env: [{ name: 'DRYDOCK_MCP_TOKEN', value: token }, { name: 'DRYDOCK_HOME', value: this.d.home }, { name: 'DRYDOCK_MCP_URL', value: this.d.url() }] }] : [],
-        ...(profile && systemPrompt ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: profile.instructions }] } } : {}),
+        ...(profile && systemPrompt ? { systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: profile.instructions }] } } : {}),
         // Claude Code reads without asking: its own deny rules keep files with keys out of the model's context
         _meta: { claudeCode: { options: { settings: { permissions: { deny: keyReadRules() } } } } },
-      });
-      l.acpSession = created.sessionId;
-      const engineModel = modelName(created.configOptions);
+      };
+      // kept sessions (docs/calm-plan.md): the same agent on the same scope, in the same folder, carries on its last
+      // conversation where the engine can resume one, and is told only what is new; else (or if resuming fails) fresh
+      const prior = input.resume && init.agentCapabilities?.sessionCapabilities?.resume ? this.keptFor(profile, option.id, cwd, scope, opts.props?.fresh === true) : null;
+      let created: NewSessionResponse | null = null as NewSessionResponse | null;
+      if (prior) {
+        created = (await l.conn.agent.request(methods.agent.session.resume, { ...setup, sessionId: String(prior.props.engineSession) }).catch((e: Error) => (this.d.log('could not resume a session; starting fresh', { session: id, from: prior.id, error: e.message }), null))) as NewSessionResponse | null;
+        if (created) {
+          created = { ...created, sessionId: String(prior.props.engineSession) };
+          input = { ...input, prompt: input.resume!(String(prior.props.endedAt ?? new Date(prior.updatedAt).toISOString())) };
+          this.record(id, { resumedFrom: prior.id });
+        }
+      }
+      const started: NewSessionResponse = created ?? (await l.conn.agent.request(methods.agent.session.new, setup));
+      l.acpSession = started.sessionId;
+      this.record(id, { engineSession: started.sessionId, ...(input.resume && !opts.props?.fresh ? { keep: true } : {}) });
+      const engineModel = modelName(started.configOptions);
       if (engineModel) this.record(id, { model: engineModel });
       // after the engine's own model: the agent's choice replaces it on the record
       // (an OpenRouter option's model was set when it started: the engine's own list does not have it)
       const routed = launch.env.DRYDOCK_MODEL;
-      if (profile) await this.applyProfile(l, routed ? { ...profile, model: null } : profile, created);
-      else if (model && !routed) await this.chooseModel(l, model, created);
+      if (profile) await this.applyProfile(l, routed ? { ...profile, model: null } : profile, started);
+      else if (model && !routed) await this.chooseModel(l, model, started);
       if (routed) this.record(id, { model: routed });
     } catch (e) {
       this.end(l, 'failed', `the agent did not start: ${(e as Error).message}${stderr ? ` (${stderr.trim().split('\n').slice(-2).join(' ')})` : ''}`);
@@ -988,6 +1005,19 @@ export class Agents {
     }
     void this.turn(l, input.prompt);
     return { session: id, option: option.id };
+  }
+
+  /** The last conversation an agent may carry on here: its own, on this scope, in this folder, on this engine, ended lately and not too long. */
+  private keptFor(profile: RunProfile | null, option: string, cwd: string, scope: string, fresh: boolean): Entity | null {
+    if (!profile || fresh || scope === 'home') return null;
+    const now = Date.now();
+    return (
+      this.d.store.index
+        .query('sessions', { profile: profile.id }, 500)
+        .filter((s) => s.props.keep === true && s.props.scope === scope && s.props.option === option && s.props.cwd === cwd && typeof s.props.engineSession === 'string' && !this.live.has(s.id))
+        .filter((s) => ['closed', 'ready'].includes(String(s.props.status)) && now - s.updatedAt < KEPT_FOR_MS && Number(s.props.contextTokens ?? 0) < KEPT_MAX_TOKENS)
+        .sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null
+    );
   }
 
   /** An agent's model and autonomy, set through the engine's own options where it has them. */

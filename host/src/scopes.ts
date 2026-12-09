@@ -35,6 +35,8 @@ export interface ScopesDeps {
   automated: () => string | null;
   /** what an agent in a workspace is told before anything else (the Brief, the team, the recent thread, what the user said): pm.ts */
   context?: (wsId: string, profile: string) => string;
+  /** what is new in a workspace for an agent carrying on its last conversation there (pm.since) */
+  since?: (wsId: string, profile: string, since: string) => string;
   /** is this workspace parked on the user: all that is left in it waits on them (as its live panel last said): pm.ts */
   waitsOnUser?: (wsId: string) => boolean;
   env: NodeJS.ProcessEnv;
@@ -238,7 +240,7 @@ export class Scopes {
   // ── running agents on scopes ──
 
   /** Run an agent on a scope, in its role there, within the budget. */
-  async run(scope: string, profile: string, prompt: string, origin: 'wake' | 'delegate', caller: Caller, title: string, extra: Record<string, unknown> = {}): Promise<string> {
+  async run(scope: string, profile: string, prompt: string, origin: 'wake' | 'delegate', caller: Caller, title: string, extra: Record<string, unknown> = {}, resume?: (since: string) => string): Promise<string> {
     const a = this.assignment(scope, profile);
     if (!a) throw new ScopeError(`${this.nameOf(profile)} is not assigned to ${this.title(scope)}`, 'not-found');
     const b = this.budget(scope);
@@ -253,7 +255,8 @@ export class Scopes {
     const reviewer = role === 'reviewer' || [scope, ...this.chain(scope)].some((s) => this.assignmentsOf(s).some((x) => x.props.profile === profile && x.props.role === 'reviewer'));
     // on a card of a workspace whose folder is a git repository: the card's own branch, in its own worktree
     const cwd = this.d.changes().workdir(scope, profile) ?? undefined;
-    const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}) }, caller, false, null, {
+    // the same agent on the same scope carries on its last conversation (agents.ts keptFor); a reviewer never does
+    const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}), resume: resume ?? (() => prompt) }, caller, false, null, {
       title,
       delegates: role === 'lead' || role === 'senior',
       props: { scope, role, origin, startedAt: new Date().toISOString(), ...extra, ...(reviewer ? { fresh: true } : {}) },
@@ -287,6 +290,11 @@ export class Scopes {
     return out;
   }
 
+  /** What is held for an agent, left in place (taken once its run has started). */
+  peekHeld(profile: string, scope: string): string[] {
+    return this.held.get(`${profile}@${scope}`) ?? [];
+  }
+
   private hold(profile: string, scope: string, reason: string): void {
     const key = `${profile}@${scope}`;
     this.held.set(key, [...(this.held.get(key) ?? []), reason].slice(-20));
@@ -317,9 +325,17 @@ export class Scopes {
     } catch (e) {
       this.d.log('wake: no context', { profile, scope, error: String(e) });
     }
-    const prompt = `${context ? `${context}\n\n` : ''}You are the ${role} of ${this.title(scope)}. Since you last looked:\n${w.reasons.map((r) => `- ${r}`).join('\n')}\n\nDecide what to do next. ${role === 'lead' || role === 'senior' ? 'Hand out follow-up work with `delegate` (an agent, on a card below you), ' : ''}Answer in your scope with \`post\` if needed, and report up to ${this.nameOf(to.profile)} with \`report\`: one headline, and only the issues they must handle. Never ask the user again for what they already told you above, or for a decision they already made: act on it. If something still waits on the user and you have asked already, do not ask again: say it waits on them in one line.`;
+    const body = `You are the ${role} of ${this.title(scope)}. Since you last looked:\n${w.reasons.map((r) => `- ${r}`).join('\n')}\n\nDecide what to do next. ${role === 'lead' || role === 'senior' ? 'Hand out follow-up work with `delegate` (an agent, on a card below you), ' : ''}Answer in your scope with \`post\` if needed, and report up to ${this.nameOf(to.profile)} with \`report\`: one headline, and only the issues they must handle. Never ask the user again for what they already told you above, or for a decision they already made: act on it. If something still waits on the user and you have asked already, do not ask again: say it waits on them in one line.`;
+    const prompt = `${context ? `${context}\n\n` : ''}${body}`;
+    const resume = (since: string) => {
+      let news = '';
+      try {
+        news = ws && this.d.since ? this.d.since(ws, profile, since) : '';
+      } catch {}
+      return `${news ? `${news}\n\n` : ''}${body}`;
+    };
     try {
-      await this.run(scope, profile, prompt, 'wake', { kind: 'daemon' }, `${this.nameOf(profile)} catches up`);
+      await this.run(scope, profile, prompt, 'wake', { kind: 'daemon' }, `${this.nameOf(profile)} catches up`, {}, resume);
     } catch (e) {
       this.d.log('wake failed', { profile, scope, error: String(e) });
     }

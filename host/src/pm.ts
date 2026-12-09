@@ -495,7 +495,7 @@ export class Pm {
     const brief = this.brief(wsId).trim();
     const phase = this.phaseOf(w);
     // reports that came in while all that was left waited on the user: handed over now, once
-    const held = isPm ? scopes.takeHeld(profile, scope) : [];
+    const held = isPm ? scopes.peekHeld(profile, scope) : [];
     const from = phase !== 'active' && typeof w.props.startedFrom === 'string' ? `What the user already settled before this workspace started (from their talk with the main agent; build on it, do not ask it again):\n${w.props.startedFrom.slice(0, 8000)}` : '';
     return [
       `Workspace: ${w.props.name}${w.props.description ? ` — ${w.props.description}` : ''}`,
@@ -513,6 +513,35 @@ export class Pm {
       .join('\n\n');
   }
 
+  /**
+   * What an agent carrying on its last conversation here is told instead of `context`: what was posted since (before
+   * `upto`, the user's own message), reports held for it, the phase now, and the Brief if it changed.
+   */
+  since(wsId: string, profile: string, since: string, upto = new Date().toISOString()): string {
+    const w = this.ws(wsId);
+    const scope = `workspaces/${wsId}`;
+    const isPm = this.pmOf(wsId)?.id === profile;
+    const posts = this.d.store.index
+      .query('posts', { scope }, 500)
+      .filter((p) => String(p.props.at) > since && String(p.props.at) < upto)
+      .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
+      .slice(-30)
+      .map((p) => `- ${p.props.authorName}: ${String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' ').slice(0, p.props.author === 'user' ? 1200 : 400)}`);
+    const held = isPm ? this.d.scopes().peekHeld(profile, scope) : [];
+    const phase = this.phaseOf(w);
+    const b = this.briefOf(wsId);
+    const brief = b.changedAt && b.changedAt > since ? `The Brief changed since; it now reads:\n${b.text.slice(0, 12_000)}` : '';
+    return [
+      `(Drydock: you are carrying on your last conversation in ${w.props.name}. What happened since your last turn follows; act on it as before.)`,
+      isPm ? `Phase now: ${phase}. ${phase === 'kickoff' ? KICKOFF : phase === 'discovery' ? DISCOVERY : ACTIVE}` : `Phase now: ${phase}.`,
+      brief,
+      posts.length ? `Posted in this workspace since:\n${posts.join('\n')}` : 'Nothing was posted in this workspace since.',
+      held.length ? `Reports that came in while the work waited on the user (you were not woken for them):\n${held.map((r) => `- ${r}`).join('\n')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  }
+
   private cwdOf(w: Entity): string | null {
     return typeof w.props.folder === 'string' && existsSync(w.props.folder) ? w.props.folder : null;
   }
@@ -523,7 +552,10 @@ export class Pm {
     const profile = to ? (this.d.store.index.get('agent_profiles', to) ?? this.d.store.index.list('agent_profiles', 10_000, 0).find((p) => String(p.props.name).toLowerCase() === to.toLowerCase())) : this.ensure(wsId);
     if (!profile) throw new PmError(`no agent ${to}`, 'not-found');
     const isPm = profile.props.pm === wsId;
-    const out = await this.d.home().converse({ scope, profile: profile.id, context: this.context(wsId, profile.id), text, attachments, cwd: this.cwdOf(w), ...(isPm ? { role: 'lead' } : {}) });
+    // reports held for the PM are in what it is told now (context or since): handed over once
+    const handed = () => isPm && this.d.scopes().takeHeld(profile.id, `workspaces/${wsId}`);
+    const out = await this.d.home().converse({ scope, profile: profile.id, context: this.context(wsId, profile.id), text, attachments, cwd: this.cwdOf(w), ...(isPm ? { role: 'lead' } : {}), ...(scope === `workspaces/${wsId}` ? { resume: (since: string, upto: string) => this.since(wsId, profile.id, since, upto) } : {}) });
+    handed();
     return { post: out.post!, session: out.session };
   }
 
@@ -531,7 +563,8 @@ export class Pm {
   async prompt(wsId: string, words: string, title: string): Promise<string> {
     const w = this.ws(wsId);
     const pm = this.ensure(wsId);
-    const { session } = await this.d.home().converse({ scope: `workspaces/${wsId}`, profile: pm.id, context: `${this.context(wsId, pm.id)}\n\n${words}`, text: null, cwd: this.cwdOf(w), role: 'lead', title });
+    const { session } = await this.d.home().converse({ scope: `workspaces/${wsId}`, profile: pm.id, context: `${this.context(wsId, pm.id)}\n\n${words}`, text: null, cwd: this.cwdOf(w), role: 'lead', title, resume: (since, upto) => `${this.since(wsId, pm.id, since, upto)}\n\n${words}` });
+    this.d.scopes().takeHeld(pm.id, `workspaces/${wsId}`);
     return session;
   }
 

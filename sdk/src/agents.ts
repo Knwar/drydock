@@ -44,7 +44,7 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
   name: 'sessions',
   title: 'Agent sessions',
   owner: 'core',
-  version: 7,
+  version: 8,
   views: [],
   fields: {
     title: { type: 'text', required: true, multiple: false, description: 'The first prompt, shortened' },
@@ -63,6 +63,9 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
     startedBy: { type: 'text', required: true, multiple: false, description: 'user, local, package:<name> or agent:<id>' },
     turns: { type: 'number', required: true, multiple: false, description: 'Prompts sent' },
     contextTokens: { type: 'number', required: false, multiple: false, description: 'Tokens in its context, as the agent last reported' },
+    engineSession: { type: 'text', required: false, multiple: false, description: 'The engine’s own id for the conversation (ACP), to carry it on later' },
+    keep: { type: 'boolean', required: false, multiple: false, description: 'A later run of the same agent on the same scope may carry this conversation on' },
+    resumedFrom: { type: 'text', required: false, multiple: false, description: 'The session whose conversation this one carried on' },
     cost: { type: 'number', required: false, multiple: false, description: 'Cost so far in US dollars, when the agent reports it' },
     contextChars: { type: 'number', required: true, multiple: false, description: 'Characters packages added through agent.run.before' },
     contextSources: { type: 'text', required: false, multiple: true, description: 'Packages that added context' },

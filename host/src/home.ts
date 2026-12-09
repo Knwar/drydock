@@ -225,14 +225,17 @@ When the user floats a new idea, capture it on an idea board if a package offers
    * posted back there. With no text, the agent speaks first (a workspace's PM
    * opening its first phase).
    */
-  async converse(c: { scope: string; profile: string; context: string | null; text: string | null; attachments?: string[]; cwd?: string | null; role?: string; title?: string }): Promise<{ post: string | null; session: string }> {
+  async converse(c: { scope: string; profile: string; context: string | null; text: string | null; attachments?: string[]; cwd?: string | null; role?: string; title?: string; resume?: (since: string, upto: string) => string }): Promise<{ post: string | null; session: string }> {
     const attachments = c.attachments ?? [];
+    const upto = new Date().toISOString();
     for (const a of attachments) if (!existsSync(a)) throw new HomeError(`${a} is not there`, 'not-found');
     const post = c.text === null ? null : this.post(c.scope, { author: 'user', authorName: 'You', kind: 'text', text: attachments.length ? `${c.text}\n\n${attachments.map((a) => `📎 ${basename(a)}`).join('\n')}` : c.text });
     const said = c.text === null ? '' : `The user says:\n${c.text}${attachments.length ? `\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}` : ''}`;
     const prompt = [c.context, said].filter(Boolean).join('\n\n');
     const title = c.title ?? cut((c.text ?? 'Starts').replace(/\s+/g, ' '), 80);
-    const { session } = await this.d.agents.run({ prompt, profile: c.profile, worktree: false, ...(c.cwd ? { cwd: c.cwd } : {}) }, { kind: 'user' }, true, null, { title, props: { scope: c.scope, origin: 'home', ...(c.role ? { role: c.role } : {}) }, ...(c.role === 'lead' ? { delegates: true } : {}) });
+    // carrying on its last conversation here: only what is new, then the user's words
+    const resume = c.resume ? (since: string) => [c.resume!(since, upto), said].filter(Boolean).join('\n\n') : undefined;
+    const { session } = await this.d.agents.run({ prompt, profile: c.profile, worktree: false, ...(c.cwd ? { cwd: c.cwd } : {}), ...(resume ? { resume } : {}) }, { kind: 'user' }, true, null, { title, props: { scope: c.scope, origin: 'home', ...(c.role ? { role: c.role } : {}) }, ...(c.role === 'lead' ? { delegates: true } : {}) });
     if (post) this.d.store.write('posts', post, { ...this.d.store.index.get('posts', post)!.props, session }, null, { kind: 'daemon' });
     return { post, session };
   }
