@@ -21,31 +21,15 @@ const firstSentence = (s: unknown) => {
   return (/^[^.!?]+[.!?]/.exec(t)?.[0] ?? t).slice(0, 200);
 };
 
-/** The four numbers under "Where things stand". */
-export function Counters({ cards, a, waiting }: { cards: Entity[]; a: { working: ActivityRun[]; recent: ActivityRun[] }; waiting: number }) {
+/**
+ * One line under "Where things stand": the tasks done this week. (It was four numbers: agents working repeated
+ * "Happening now", waiting on you repeated the badge and the list, and agent time today was for nobody.)
+ */
+export function Counters({ cards }: { cards: Entity[]; a?: { working: ActivityRun[]; recent: ActivityRun[] }; waiting?: number }) {
   const now = Date.now();
   const done = cards.filter((c) => c.props.lane === 'done' && now - Date.parse(String(c.props.laneSince ?? '')) < WEEK).length;
-  const today = new Date().setHours(0, 0, 0, 0);
-  const ms = [...a.working, ...a.recent].reduce((sum, r) => {
-    const from = Math.max(Date.parse(r.started ?? '') || now, today);
-    const to = r.ended ? Date.parse(r.ended) : now;
-    return sum + Math.max(0, to - from);
-  }, 0);
-  const h = Math.floor(ms / 3_600_000);
-  const m = Math.round((ms % 3_600_000) / 60_000);
-  const figures: [string, string, string][] = [
-    [String(done), done === 1 ? 'task done this week' : 'tasks done this week', ''],
-    [String(a.working.length), 'agents working', 'blue'],
-    [String(waiting), 'waiting on you', waiting ? 'amber' : ''],
-    [h ? `${h}h ${m}m` : `${m}m`, 'agent time today', ''],
-  ];
-  return (
-    <div className="ol-counters">
-      {figures.map(([n, label, tone]) => (
-        <div key={label}><div className={`ol-figure ${tone}`}>{n}</div><div className="muted ol-label">{label}</div></div>
-      ))}
-    </div>
-  );
+  if (!done) return null;
+  return <div className="muted ol-label">{done} {done === 1 ? 'task' : 'tasks'} done this week</div>;
 }
 
 /** A task being done now: why it matters, its checklist, and what its agent says as it goes. */
@@ -104,10 +88,11 @@ export function HappeningNow({ runs, cards }: { runs: ActivityRun[]; cards: Enti
   }, [onCards.map((r) => r.session).join()]);
   const cardOf = (r: ActivityRun) => cards.find((c) => `cards/${c.id}` === r.scope) ?? null;
   const shown = [...onCards.map((r) => ({ r, leaving: false })), ...gone.map((r) => ({ r, leaving: true }))];
+  // nothing being done: no panel to say so
+  if (!shown.length) return null;
   return (
     <section className="ol-section" aria-labelledby="ol-now">
       <div className="ol-head"><h2 id="ol-now">Happening now</h2>{onCards.length > 0 && <span className="ol-live"><span className="dot-live" aria-hidden /> Live</span>}</div>
-      {shown.length === 0 && <div className="muted ol-quiet">No task is being worked on right now.</div>}
       {shown.map(({ r, leaving }) => <TaskCard key={r.session} run={r} card={cardOf(r)} leaving={leaving} />)}
     </section>
   );
@@ -212,9 +197,8 @@ export function DoneCarousel({ ws }: { ws: string }) {
           <button key={c.card} className={`card ol-done${picked === c.card ? ' sel' : ''}${fresh(c) ? ' fresh' : ''}`} aria-pressed={picked === c.card} onClick={() => setPicked(picked === c.card ? null : c.card)}>
             <span className="ol-done-when">✓ {c.finished ? `${ago(c.finished)} ago` : 'Done'}</span>
             <b>{c.title}</b>
+            {/* its title and why, closed: what it checked and changed open on a click */}
             {c.why ? <span className="muted ol-small">{c.why}</span> : null}
-            {c.criteria.slice(0, 2).map((x, i) => <span key={i} className="muted ol-small">· {x.text}</span>)}
-            {c.changes.length > 0 && <span className="mono muted ol-small">{c.changes.length} change{c.changes.length === 1 ? '' : 's'} added</span>}
           </button>
         ))}
       </div>

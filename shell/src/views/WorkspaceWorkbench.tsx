@@ -30,6 +30,8 @@ export function Workbench({ ws }: { ws: Entity }) {
   // following: the newest run at work (one that asks you first); else the one picked
   const newest = [...working].sort((a, b) => (a.status === 'waiting' ? -1 : b.status === 'waiting' ? 1 : String(b.started).localeCompare(String(a.started))))[0];
   const run = follow ? newest : working.find((r) => r.session === picked) ?? newest;
+  // closed until an agent is at work: Board, specs and changes have their own places; an empty panel beside the chat is noise
+  if (!working.length) return null;
   const tabs: [Tab, string, boolean][] = [['live', working.length ? `Live · ${working.length}` : 'Live', true], ['board', 'Board', !!board], ['spec', 'Tech spec', !!spec], ['changes', reviews.length ? `Changes · ${reviews.length}` : 'Changes', true]];
 
   return (

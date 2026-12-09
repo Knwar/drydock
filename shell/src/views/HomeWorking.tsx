@@ -11,7 +11,8 @@ export function HomeWorking() {
   const tick = useTick(10_000);
   const w = useQuery(() => api.call('home.working', {}), [tick], ['sessions', 'posts', 'cards', 'changesets', 'workspaces']).data as WorkingNow | undefined;
   if (!w) return null;
-  const quiet = !w.tasks.length && !w.others.length;
+  // nothing under way: no panel to say so (the header already says no agent is working)
+  if (!w.tasks.length && !w.others.length) return null;
   return (
     <div className="hw">
       <section className="ol-section" aria-labelledby="hw-now">
@@ -20,7 +21,6 @@ export function HomeWorking() {
           {w.tasks.length > 0 && <span className="ol-live"><span className="dot-live" aria-hidden /> {w.tasks.length} {w.tasks.length === 1 ? 'agent' : 'agents'}</span>}
           <span className="muted ol-small">across your projects</span>
         </div>
-        {quiet && <div className="muted ol-quiet">Nothing is under way in any project right now.</div>}
         <div className="hw-grid">
           {w.tasks.map((t) => (
             <article key={t.session} className={`card hw-task${t.waiting ? ' asks' : ''}`} aria-label={`${t.agent} on ${t.title}, in ${t.project}`}>

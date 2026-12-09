@@ -895,8 +895,6 @@ export function HomeView({ open }: { open?: string }) {
             <span style={{ fontSize: 20, fontWeight: 600 }}>{greeting()}</span>
             <span className="muted" aria-live="polite"><span className={sum.desk.startsWith('Nothing') ? '' : 'hl-you'}>{sum.desk}</span> · {sum.work}</span>
           </div>
-          <h1 className="hl-title">Work runs until it reaches you.</h1>
-          <p className="hl-lede">Each project is a line. Agents carry it forward, and it waits on you only when you must decide.</p>
         </header>
 
         {!d.loaded ? (
@@ -935,10 +933,7 @@ export function HomeView({ open }: { open?: string }) {
 
         {d.loaded && d.lines.length > 0 && (
           <div className="hl-legend">
-            <span><span className="hl-chip hl-key" aria-hidden />Done by an agent</span>
-            <span><span className="hl-wait hl-key" aria-hidden />Stopped, waiting on you</span>
-            <span><span className="dot-live" aria-hidden />Working right now</span>
-            <button className="ov-ask hl-done" onClick={() => setDock('activity')}>Cards done today: {d.done}</button>
+            {d.done > 0 && <button className="ov-ask hl-done" onClick={() => setDock('activity')}>{d.done} {d.done === 1 ? 'card' : 'cards'} done today</button>}
             {!dock && <button className="ov-ask" onClick={() => setDock('chat')}>Your conversation with {main}</button>}
           </div>
         )}
