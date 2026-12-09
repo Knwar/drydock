@@ -408,6 +408,9 @@ describe('the reviewer agent approves for the workspace', () => {
       await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.lane === 'done' ? true : null), 10_000, 'the card done');
       const roles = (await d.client.call('scopes.get', { scope: `cards/${card}` })).assignments.map((a) => [a.name, a.role]);
       assert.deepEqual(roles.sort(), [['Dev', 'worker'], ['Rev', 'reviewer']]);
+      // the reviewer read it fresh: its soul and skill, without what it remembers
+      const reviews = (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).filter((x) => x.props.scope === `cards/${card}` && x.props.role === 'reviewer');
+      assert.ok(reviews.length && reviews.every((x) => x.props.fresh === true), 'every review run is fresh');
       // nothing asked the user for it
       assert.ok(!(await both()).some((p) => p.card?.kind === 'review' && (p.card.data as { title: string }).title === 'Opening hours'));
     } finally {

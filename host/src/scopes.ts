@@ -247,12 +247,14 @@ export class Scopes {
     const refused = this.d.automated();
     if (refused) throw new ScopeError(refused, 'forbidden');
     const role = a.props.role as Role;
+    // a reviewer always reads with fresh eyes: its soul and skill, not what it remembers (a reviewer here, or on the workspace above, whoever asked)
+    const reviewer = role === 'reviewer' || [scope, ...this.chain(scope)].some((s) => this.assignmentsOf(s).some((x) => x.props.profile === profile && x.props.role === 'reviewer'));
     // on a card of a workspace whose folder is a git repository: the card's own branch, in its own worktree
     const cwd = this.d.changes().workdir(scope, profile) ?? undefined;
     const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}) }, caller, false, null, {
       title,
       delegates: role === 'lead' || role === 'senior',
-      props: { scope, role, origin, startedAt: new Date().toISOString(), ...extra },
+      props: { scope, role, origin, startedAt: new Date().toISOString(), ...extra, ...(reviewer ? { fresh: true } : {}) },
     });
     return session;
   }
