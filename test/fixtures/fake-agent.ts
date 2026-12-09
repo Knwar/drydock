@@ -62,6 +62,12 @@ agent({ name: 'fake' })
       await say(JSON.stringify({ memory: facts.slice(0, 1), learnings: ['When tests fail, read the whole error before changing code, because the first line is rarely the cause.'] }));
       return { stopReason: 'end_turn' };
     }
+    // scoring what agents learned (learning.ts): 9 for what says IMPORTANT, 6 for MAYBE, 2 for the rest
+    if (prompt.startsWith('AI coding agents proposed these to keep')) {
+      const scores = [...prompt.matchAll(/^(\d+)\. \[[^\]]*\] (.*)$/gm)].map((m) => ({ n: Number(m[1]), score: /IMPORTANT/.test(m[2]) ? 9 : /MAYBE/.test(m[2]) ? 6 : 2 }));
+      await say(JSON.stringify(scores));
+      return { stopReason: 'end_turn' };
+    }
     // reflecting after trouble: keep one lesson
     if (prompt.startsWith('Before you finish')) {
       const r = await drydock('profiles.propose', { kind: 'learning', text: 'When the build tool fails, run it again with --verbose before guessing.', why: 'the build failed' });

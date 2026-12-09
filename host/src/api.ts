@@ -68,6 +68,7 @@ export interface Services {
   changes: Changes;
   workspaces: Workspaces;
   pm: Pm;
+  learning?: import('./learning.js').Learning;
   backup: Backup;
   processes: Processes;
   packageFiles: PackageFiles;
@@ -951,6 +952,9 @@ Answer with the files and nothing else, each as:
   'profiles.models': ({ engine }, _p, s) => agentCall(() => s.agents.models(engine)),
   'profiles.decide': ({ proposal, approve, text }, _p, s) => ({ status: profileCall(() => s.profiles.decide(proposal, approve, text)) }),
   'profiles.pin': ({ id, text, pinned }, _p, s) => (profileCall(() => s.profiles.pin(id, text, pinned)), { ok: true as const }),
+  'profiles.forget': ({ id, kind, text, workspace }, _p, s) => (profileCall(() => s.profiles.forget(id, kind, text, workspace ?? null)), { ok: true as const }),
+  'profiles.scoreLearning': async (_a, _p, s) => (s.learning ? s.learning.score() : { kept: 0, held: 0, dropped: 0 }),
+  'profiles.learned': ({ id }, _p, s) => profileCall(() => s.profiles.learned(id ?? null)),
   'profiles.compact': ({ id }, _p, s) => profileCall(() => agentCall(() => s.profiles.compact(id))),
   'profiles.undoCompact': ({ id }, _p, s) => ({ restored: profileCall(() => s.profiles.undoCompact(id)) }),
   'profiles.me': (_params, p, s) => {

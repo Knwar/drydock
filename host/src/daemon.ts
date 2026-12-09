@@ -38,6 +38,7 @@ import { Store } from './store.js';
 import { Watcher } from './watcher.js';
 import { Workspaces } from './workspaces.js';
 import { Pm } from './pm.js';
+import { Learning } from './learning.js';
 import { Processes } from './processes.js';
 import { PackageFiles } from './package-files.js';
 import { Previews } from './previews.js';
@@ -231,7 +232,9 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       return sandbox.status();
     },
   };
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, packageFiles: new PackageFiles((id) => { const f = store.index.get('workspaces', id)?.props.folder; return typeof f === 'string' ? f : null; }), previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), flutter, devices, live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
+  // what agents learned: scored, kept or dropped without the user (learning.ts), every half hour
+  const learning = new Learning({ store, profiles: () => profiles, agents: () => agents, automated, log });
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, learning, backup, processes, packageFiles: new PackageFiles((id) => { const f = store.index.get('workspaces', id)?.props.folder; return typeof f === 'string' ? f : null; }), previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), flutter, devices, live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
 
   packages.load();
   // after packages: a task's or spec's project is known only from its package's scopes
@@ -250,6 +253,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     log('git housekeeping failed', { error: String(e) });
   }
   // the keeper: work an agent has and nobody is on wakes the PM, so workspaces move on by themselves
+  const scorer = setInterval(() => void learning.score().catch((e) => log('scoring what agents learned failed', { error: String(e) })), Number(env.DRYDOCK_LEARN_MS ?? 30 * 60_000));
   const keeper = setInterval(() => void pm.keep().catch((e) => log('keeper failed', { error: String(e) })), Number(env.DRYDOCK_KEEP_MS ?? 60_000));
   keeper.unref();
 
@@ -324,6 +328,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         clearInterval(scheduled);
         clearInterval(rescan);
         clearInterval(keeper);
+        clearInterval(scorer);
         backup.stop();
         agents.stopAll();
         devices.stopAll();

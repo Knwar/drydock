@@ -864,7 +864,7 @@ export class Agents {
    * without letting it act on anything.
    */
   async run(
-    input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean },
+    input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean; level?: ModelLevel },
     caller: Caller,
     owner: boolean,
     /** why an automated run may not start now (providers.ts), or null */
@@ -885,7 +885,7 @@ export class Agents {
     if ('veto' in sel) throw new AgentError(sel.veto.message, 'vetoed');
     let option = options.find((o) => o.id === sel.value.chosen && o.available) ?? wanted;
     // an agent's own model, else its option's model for its level; a run with no agent (a package's ask, a review), its option's model for moderate
-    const model = profile ? (profile.model ?? this.d.levels()[option.id]?.[profile.level] ?? null) : (this.d.levels()[option.id]?.moderate ?? null);
+    const model = profile ? (profile.model ?? this.d.levels()[option.id]?.[profile.level] ?? null) : (this.d.levels()[option.id]?.[input.level ?? 'moderate'] ?? null);
     if (profile) profile = { ...profile, model };
     // OpenRouter: the engine for the model it runs on
     const routedModel = this.gatewayOf(option) ? model || this.gatewayOf(option)!.model : null;
@@ -1126,12 +1126,12 @@ export class Agents {
   private turnEnded = new Map<string, () => void>();
 
   /** One prompt, no tools: the agent's answer as text. The session is closed after; its record stays. */
-  async ask(option: string | undefined, prompt: string, title: string, timeoutMs = 5 * 60_000): Promise<{ text: string; option: AgentOption }> {
+  async ask(option: string | undefined, prompt: string, title: string, timeoutMs = 5 * 60_000, level: ModelLevel = 'moderate'): Promise<{ text: string; option: AgentOption }> {
     // an empty folder of its own in the agents' home: it has no tools, but its CLI must be able to start
     // there, and the sandbox hides the library's data (where these runs used to start, and could not)
     mkdirSync(join(this.agentHome(), 'asks'), { recursive: true });
     const cwd = mkdtempSync(join(this.agentHome(), 'asks', 'run-'));
-    const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false }, { kind: 'daemon' }, true, null, { tools: false, title }).catch((e) => {
+    const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false, level }, { kind: 'daemon' }, true, null, { tools: false, title }).catch((e) => {
       rmSync(cwd, { recursive: true, force: true });
       throw e;
     });

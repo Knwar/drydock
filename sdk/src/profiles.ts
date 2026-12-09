@@ -71,7 +71,7 @@ export const PROPOSALS_SCHEMA: CollectionSchema = {
   name: 'agent_proposals',
   title: 'Agent memory proposals',
   owner: 'core',
-  version: 3,
+  version: 4,
   views: [],
   fields: {
     profile: { type: 'text', required: true, multiple: false, description: 'The agent (an agent_profiles id)' },
@@ -84,6 +84,11 @@ export const PROPOSALS_SCHEMA: CollectionSchema = {
     status: { type: 'select', required: true, options: ['proposed', 'approved', 'rejected'], multiple: false, description: 'Waiting, kept, or turned down' },
     risk: { type: 'select', required: true, options: ['none', 'low', 'medium', 'high', 'critical'], multiple: false, description: 'What the danger checks found in it' },
     findings: { type: 'text', required: false, multiple: true, description: 'What the danger checks flagged' },
+    score: { type: 'number', required: false, multiple: false, description: 'How much it is worth keeping, 0 to 10 (learning.ts): 8 and up kept, under 5 dropped, between held' },
+    scoredAt: { type: 'text', required: false, multiple: false, description: 'When it was scored' },
+    seen: { type: 'number', required: false, multiple: false, description: 'How many times agents proposed it (the same thing in other words counts)' },
+    decidedBy: { type: 'select', required: false, options: ['you', 'score'], multiple: false, description: 'Who kept or dropped it' },
+    reason: { type: 'text', required: false, multiple: false, description: 'Why it was dropped or kept, in a line' },
   },
 };
 
