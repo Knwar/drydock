@@ -195,16 +195,19 @@ export class HookBus {
   }
 
   /** Run a filter point's pipeline over `payload`. */
-  async filter<T>(point: string, payload: T): Promise<{ value: T } | { veto: Veto & { package: string } }> {
+  async filter<T>(point: string, payload: T): Promise<{ value: T; skipped?: string[] } | { veto: Veto & { package: string } }> {
     if (this.kind(point) !== 'filter') throw new Error(`${point} is not a filter`);
     const check = this.points.get(point)!.check;
     let value = payload;
+    // packages whose handler failed, timed out or returned something invalid: their part is missing from the value
+    const skipped: string[] = [];
     for (const r of this.handlers(point)) {
       try {
         await this.invoker.ready?.(r.package);
       } catch (e) {
         this.record(point, r.package, 0, 'error');
         this.log('filter package failed to activate, skipped', { point, package: r.package, error: String(e) });
+        skipped.push(r.package);
         continue;
       }
       const started = performance.now();
@@ -215,6 +218,7 @@ export class HookBus {
         const timeout = e instanceof TimeoutError;
         this.record(point, r.package, performance.now() - started, timeout ? 'timeout' : 'error');
         this.log(`filter ${timeout ? 'timed out' : 'failed'}, skipped`, { point, package: r.package, error: String(e) });
+        skipped.push(r.package);
         continue;
       }
       const ms = performance.now() - started;
@@ -227,13 +231,14 @@ export class HookBus {
         if (problem) {
           this.record(point, r.package, ms, 'error');
           this.log('filter returned an invalid value, skipped', { point, package: r.package, error: problem });
+          skipped.push(r.package);
           continue;
         }
         value = result.value as T;
       }
       this.record(point, r.package, ms, 'ok');
     }
-    return { value };
+    return skipped.length ? { value, skipped } : { value };
   }
 
   /** Push a stream item to every subscriber; one whose queue is full is dropped. */

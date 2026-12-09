@@ -103,6 +103,10 @@ export interface PmDeps {
 }
 
 const LIVE = ['starting', 'running', 'waiting'];
+/** Packages by the name the user knows them by. */
+const PACKAGE_NAMES: Record<string, string> = { techspec: 'Tech spec', plan: 'Plan', board: 'Board', deploy: 'Deploy', release: 'Release' };
+/** What the keeper counts nudges by: the thing itself (its scope or link), not its wording, which changes with its counts ("1 of 3 cards done"). */
+const keyOf = (i: { text: string; scope?: string; href?: string }) => i.scope ?? i.href ?? i.text.replace(/\d+/g, '#');
 /** The keeper wakes the PM for a stalled item this many times, then says it needs the user. */
 const NUDGE_MAX = 3;
 
@@ -328,6 +332,9 @@ export class Pm {
       const ok = StatusItem.safeParse(i);
       return ok.success ? [ok.data] : [];
     });
+    // a package that could not say what it has is unknown, never "nothing": say so, and nothing below reads its silence as idle
+    const unchecked = 'value' in out ? (out.skipped ?? []) : [];
+    for (const pkg of unchecked) all = [...all, { text: `Drydock could not check ${PACKAGE_NAMES[pkg] ?? pkg} just now; it tries again in a moment`, waiting: 'agent', agent: 'Drydock', source: 'core' }];
     // whoever spoke last in Chat is waited on: the PM's question (or "Decision for you") waits on you, whatever else does, unless it is answering already;
     // with nothing under way and nothing waiting, the PM decides the next step
     if (phase === 'active' && pm) {
@@ -335,12 +342,13 @@ export class Pm {
       const text = String(said?.props.text ?? '');
       const asked = !questions.length && said && String(said.props.author) === `agent:${pm.id}` && !working.some((r) => r.scope === home) && (/\?\s*$|\?\s*\n|\?[*_]*\s*$/m.test(text) || /\b(decision for you|your decision)\b/i.test(text));
       if (asked) all = [...all, { text: `${pmName} asked you something in Chat and waits for your answer`, waiting: 'you', href: `workspaces/${wsId}/chat`, since: String(said!.props.at), source: 'core' }];
-      else if (!all.length && !working.length) all = [...all, { text: `Nothing is under way: ${pmName} decides the next step from the Brief`, waiting: 'agent', agent: pmName, scope: home, ...(said ? { since: String(said.props.at) } : {}), source: 'core' }];
+      else if (!all.length && !working.length && !unchecked.length) all = [...all, { text: `Nothing is under way: ${pmName} decides the next step from the Brief`, waiting: 'agent', agent: pmName, scope: home, ...(said ? { since: String(said.props.at) } : {}), source: 'core' }];
     }
     const busy = (scope: string) => working.some((r) => r.scope === scope || inside(r.scope) && scopes.chain(r.scope).includes(scope)) || working.some((r) => r.scope === home && r.agent === pmName);
     return {
       working,
-      items: all.map((i) => ({ ...i, nudged: this.nudged(wsId, i.text), stalled: i.waiting === 'agent' && !!i.scope && !busy(i.scope) && (!i.since || Date.now() - Date.parse(i.since) > this.d.stallMs) })),
+      ...(unchecked.length ? { unchecked } : {}),
+      items: all.map((i) => ({ ...i, nudged: this.nudged(wsId, keyOf(i)), stalled: i.waiting === 'agent' && !!i.scope && !busy(i.scope) && (!i.since || Date.now() - Date.parse(i.since) > this.d.stallMs) })),
       recent,
     };
   }
@@ -353,7 +361,34 @@ export class Pm {
 
   // ── keeping workspaces moving ──
 
-  private nudges = new Map<string, { count: number; at: number }>();
+  private nudgeMap: Map<string, { count: number; at: number }> | null = null;
+
+  /** How often the keeper woke the PM for each thing, kept on disk so a restart does not start the count again. */
+  private get nudges(): Map<string, { count: number; at: number }> {
+    if (!this.nudgeMap) {
+      this.nudgeMap = new Map();
+      try {
+        const saved = JSON.parse(readFileSync(this.nudgeFile(), 'utf8')) as Record<string, { count: number; at: number }>;
+        // a week on, a thing nudged before counts afresh
+        for (const [k, v] of Object.entries(saved)) if (Date.now() - v.at < 7 * 86_400_000) this.nudgeMap.set(k, v);
+      } catch {
+        /* none yet */
+      }
+    }
+    return this.nudgeMap;
+  }
+
+  private nudgeFile(): string {
+    return join(this.d.store.lib.data, 'keeper-nudges.json');
+  }
+
+  private saveNudges(): void {
+    try {
+      writeAtomic(this.nudgeFile(), JSON.stringify(Object.fromEntries(this.nudges)));
+    } catch (e) {
+      this.d.log('keeper: nudges not saved', { error: String(e) });
+    }
+  }
 
   /**
    * The keeper, every minute: in each workspace under way, work an agent has
@@ -372,20 +407,25 @@ export class Pm {
         continue;
       }
       if (a.working.length) continue;
-      // a question to the user is open: what is stuck waits on their answer, and waking the PM only has it ask again
-      if (this.asking(w.id)) continue;
+      // something waits on the user (a question, a spec or plan to approve, a change to review, a permission): it is recorded where they see it,
+      // and their answer moves the work on (it wakes the PM itself). Waking the PM meanwhile only has it say again that it waits.
+      if (this.asking(w.id) || a.items.some((x) => x.waiting === 'you')) continue;
+      // what is under way is not fully known (a package's status check failed): never read that as stalled
+      if (a.unchecked?.length) continue;
       for (const i of a.items.filter((x) => x.stalled)) {
-        const key = `${w.id}|${i.text}`;
+        const key = `${w.id}|${keyOf(i)}`;
         const n = this.nudges.get(key) ?? { count: 0, at: 0 };
         if (Date.now() - n.at < this.d.nudgeGapMs) continue;
         if (n.count >= NUDGE_MAX) {
           if (n.count === NUDGE_MAX) {
             this.d.home().post(`workspaces/${w.id}`, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `Drydock woke ${pm.props.name} ${NUDGE_MAX} times for “${i.text}”, and it has not moved: it needs you. Tell ${pm.props.name} in Chat what to do with it.`, attention: 'needs-you' });
             this.nudges.set(key, { count: n.count + 1, at: Date.now() });
+            this.saveNudges();
           }
           continue;
         }
         this.nudges.set(key, { count: n.count + 1, at: Date.now() });
+        this.saveNudges();
         this.d.scopes().wake(pm.id, `workspaces/${w.id}`, `Stalled: ${i.text}${i.since ? ` (nobody has worked on it since ${i.since})` : ''}. Move it on now: hand it to whoever has it with delegate, or do it yourself.`, true);
       }
     }
@@ -402,8 +442,8 @@ export class Pm {
   }
 
   /** How many times the keeper woke the PM for an item. */
-  private nudged(wsId: string, text: string): number {
-    return Math.min(this.nudges.get(`${wsId}|${text}`)?.count ?? 0, NUDGE_MAX);
+  private nudged(wsId: string, key: string): number {
+    return Math.min(this.nudges.get(`${wsId}|${key}`)?.count ?? 0, NUDGE_MAX);
   }
 
   /** The user asks the PM to pick up something that stalled. */

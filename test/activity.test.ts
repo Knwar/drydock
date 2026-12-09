@@ -128,7 +128,7 @@ describe('moving on by itself', () => {
     await idle();
   });
 
-  it('while its question to the user is open, the keeper does not wake the PM to ask again; once the user writes, it may', async () => {
+  it('while anything waits on the user (its question, the PM asking in Chat), the keeper does not wake the PM to ask again', async () => {
     const kiln = (await d.client.call('workspaces.create', { name: 'Kiln', folder: { mode: 'new', path: join(box.dir, 'kiln') } })).id;
     await idle();
     await d.client.call('workspaces.send', { id: kiln, text: 'brief:Pottery' });
@@ -153,9 +153,12 @@ describe('moving on by itself', () => {
     const before = await stalled();
     await new Promise((r) => setTimeout(r, 3000)); // the keeper looks every 300 ms, and may nudge every 800
     assert.equal(await stalled(), before, 'not woken while the question waits');
-    // the user writes (perhaps answering in their own words): the keeper may wake the PM again
+    // the user writes; the PM answers with a question of its own: that waits on the user too, so still no nudge
     await d.client.call('workspaces.send', { id: kiln, text: 'Postgres, and I sign off.' });
-    await until(async () => ((await stalled()) > before ? true : null), 20_000, 'woken again once the user wrote');
+    await idle();
+    assert.ok((await d.client.call('workspaces.activity', { id: kiln })).items.some((i) => i.waiting === 'you'), 'the PM’s question waits on the user');
+    await new Promise((r) => setTimeout(r, 3000));
+    assert.equal(await stalled(), before, 'not woken while anything waits on the user');
     await idle();
   });
 

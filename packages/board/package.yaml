@@ -43,6 +43,7 @@ hooks:
   - point: entity.save.after
   # cards it flags stuck (over their lane's time) are among what waits on the user
   - point: workspace.status
+    timeout_ms: 2000
 
 provides:
   review:

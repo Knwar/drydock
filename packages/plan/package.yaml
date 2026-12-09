@@ -58,6 +58,7 @@ hooks:
   - point: entity.save.after
   # on the workspace's live panel: a plan or a phase that waits for you, and how far the phase under way is
   - point: workspace.status
+    timeout_ms: 2000
 
 provides:
   cards:

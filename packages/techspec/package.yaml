@@ -43,6 +43,7 @@ hooks:
   - point: entity.save.after
   # each spec in progress on the workspace's live panel: who has it, or that it waits for your approval
   - point: workspace.status
+    timeout_ms: 2000
 
 provides:
   scopes:

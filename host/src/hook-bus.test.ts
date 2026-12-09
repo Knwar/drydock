@@ -68,6 +68,8 @@ describe('filters', () => {
     f.filters.set('good entity.save.before', (p) => ({ value: { ...p, input: { ...p.input, props: { ok: true } } } }));
     const out = await bus.filter('entity.save.before', input({}));
     assert.ok('value' in out && (out.value.input.props as { ok?: boolean }).ok);
+    // the caller is told whose part is missing, so it can say "could not check" rather than read silence as nothing
+    assert.deepEqual('value' in out && out.skipped, ['slow', 'broken', 'junk']);
     const stats = Object.fromEntries(bus.registered().map((r) => [r.package, r]));
     assert.equal(stats.slow.timeouts, 1);
     assert.equal(stats.broken.errors, 1);

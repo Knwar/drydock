@@ -358,7 +358,7 @@ export default {
         else if (p.status === 'approved' && !p.planned) items.push({ text: `${pmName} plans the work from ${t}`, waiting: 'agent', agent: pmName, scope: `workspaces/${ws}`, ...at, href: `workspaces/${ws}` });
       }
       if (!items.length) return;
-      return { value: { ...payload, items: [...payload.items, ...items] } };
+      return { value: { ...payload, items: [...payload.items, ...items.map((i) => ({ ...i, text: cut(i.text, 400) }))] } };
     },
 
     async 'tool.call.before'(payload: any, ctx: any) {

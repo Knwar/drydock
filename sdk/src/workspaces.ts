@@ -220,6 +220,8 @@ export const WorkspaceActivity = z.object({
   working: z.array(ActivityRun),
   items: z.array(StatusItem.extend({ stalled: z.boolean(), nudged: z.number().int() })),
   recent: z.array(ActivityRun),
+  /** packages that could not say what they have just now (their status check failed): what is under way is not fully known */
+  unchecked: z.array(z.string()).optional(),
 });
 export type WorkspaceActivity = z.infer<typeof WorkspaceActivity>;
 
