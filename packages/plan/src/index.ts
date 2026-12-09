@@ -8,7 +8,7 @@
 
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'] as const;
 type Size = (typeof SIZES)[number];
-const DEFAULTS = { scale: { XS: 1, S: 2, M: 3, L: 5, XL: 8 } as Record<Size, number>, maxCard: 'M' as Size, phaseCap: 20, parallel: true };
+const DEFAULTS = { scale: { XS: 1, S: 2, M: 3, L: 5, XL: 8 } as Record<Size, number>, maxCard: 'M' as Size, phaseCap: 20, parallel: true, askToStart: false };
 type Settings = typeof DEFAULTS & { overridden: boolean };
 
 interface DraftCard {
@@ -48,7 +48,7 @@ async function settingsOf(ctx: any, workspace: string | null): Promise<Settings>
   const base = (await ctx.host.get('plan_settings', 'defaults'))?.props ?? {};
   const own = workspace ? (await ctx.host.get('plan_settings', workspace))?.props : null;
   const pick = (k: string) => (own && own[k] !== undefined ? own[k] : base[k] !== undefined ? base[k] : (DEFAULTS as any)[k]);
-  return { scale: { ...DEFAULTS.scale, ...(base.scale ?? {}), ...(own?.scale ?? {}) }, maxCard: pick('maxCard'), phaseCap: pick('phaseCap'), parallel: pick('parallel'), overridden: Boolean(own) };
+  return { scale: { ...DEFAULTS.scale, ...(base.scale ?? {}), ...(own?.scale ?? {}) }, maxCard: pick('maxCard'), phaseCap: pick('phaseCap'), parallel: pick('parallel'), askToStart: pick('askToStart'), overridden: Boolean(own) };
 }
 
 /** Checks a list of phases: sizes, the largest card, the cap, keys and what they depend on (no loops). */
@@ -149,9 +149,13 @@ async function start(ctx: any, phase: any) {
   await post(ctx, `workspaces/${phase.props.workspace}`, `Started ${phase.props.name}: ${made.length} card${made.length === 1 ? '' : 's'} on the board (${phase.props.points} points)`, null, undefined, `${phase.props.name} has started: ${made.length} cards are queued on the board (${made.map((id) => `cards/${id}`).join(', ')}). Hand each to an agent by what it is good at, with \`delegate\` on its card.`);
 }
 
-/** Phases whose dependencies are done: the first wave starts at once, later ones are ready for the user to start. */
-async function advance(ctx: any, workspace: string, startNow: boolean) {
+/**
+ * Phases whose dependencies are done start: the user approved the whole plan, so a later phase starts by itself when
+ * the one before is done. With "ask before each phase" set, a later one waits as ready for the user to start it.
+ */
+async function advance(ctx: any, workspace: string, approved: boolean) {
   const s = await settingsOf(ctx, workspace);
+  const startNow = approved || !s.askToStart;
   const all = await phasesOf(ctx, workspace);
   const done = new Set(all.filter((p: any) => p.props.status === 'done').map((p: any) => p.props.key));
   const busy = all.some((p: any) => ['ready', 'active', 'review'].includes(p.props.status));
@@ -205,7 +209,8 @@ export default {
         else if (p.props.status === 'active') {
           const cards = await ctx.host.query('cards', { phase: p.id }, { limit: 500 });
           const done = cards.filter((c: any) => c.props.lane === 'done').length;
-          items.push({ text: `${p.props.name} is under way: ${done} of ${cards.length} card${cards.length === 1 ? '' : 's'} done`, waiting: 'agent', agent: 'The PM', scope: `workspaces/${ws}`, ...at });
+          // progress only: its cards' own agents have the work (and the Board says when one stalls), so it never counts as the PM's stall
+          items.push({ text: `${p.props.name} is under way: ${done} of ${cards.length} card${cards.length === 1 ? '' : 's'} done`, waiting: 'agent', agent: 'The team', ...at });
         }
       }
       if (!items.length) return;
@@ -251,7 +256,7 @@ export default {
       if (!SIZES.includes(maxCard as Size)) fail(`the largest card must be one of ${SIZES.join(', ')}`);
       const phaseCap = Number(args?.phaseCap ?? DEFAULTS.phaseCap);
       if (!Number.isFinite(phaseCap) || phaseCap < scale[maxCard as Size]) fail(`a phase must hold at least one ${maxCard} card (${scale[maxCard as Size]} points)`);
-      await ctx.host.save({ collection: 'plan_settings', id, props: { scale, maxCard, phaseCap, parallel: args?.parallel !== false } });
+      await ctx.host.save({ collection: 'plan_settings', id, props: { scale, maxCard, phaseCap, parallel: args?.parallel !== false, askToStart: args?.askToStart === true } });
       return settingsOf(ctx, id === 'defaults' ? null : id);
     },
 

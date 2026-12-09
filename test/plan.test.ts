@@ -49,7 +49,7 @@ after(async () => {
 describe('sizing', () => {
   it('defaults: points per size, the largest card M, a phase at most 20 points, parallel phases', async () => {
     const s = await tool('settings', { workspace: ws });
-    assert.deepEqual(s, { scale: { XS: 1, S: 2, M: 3, L: 5, XL: 8 }, maxCard: 'M', phaseCap: 20, parallel: true, overridden: false });
+    assert.deepEqual(s, { scale: { XS: 1, S: 2, M: 3, L: 5, XL: 8 }, maxCard: 'M', phaseCap: 20, parallel: true, askToStart: false, overridden: false });
   });
 
   it('a card above the largest size is refused, and the PM is told to split it', async () => {
@@ -106,16 +106,19 @@ describe('a plan', () => {
     await idle();
   });
 
-  it('done, a phase lets the next become ready; the user starts it from its card', async () => {
+  it('done, a phase lets the next start by itself: the user approved the whole plan', async () => {
     await finish(await cardsOf((await phases())[0].id));
-    await until(async () => ((await status()).booking === 'ready' ? true : null), 10_000, 'booking ready');
+    await until(async () => ((await status()).booking === 'active' ? true : null), 10_000, 'booking started');
     assert.equal((await status()).foundations, 'done');
     assert.ok((await feed()).some((p) => p.text?.startsWith('Foundations is done: 2 cards, 5 points; it took 0 agent runs')));
-    const ready = await until(async () => (await feed()).find((p) => p.card?.kind === 'phase') ?? null, 10_000, 'the phase card');
-    assert.equal(ready.summary, 'Customer booking can start: 2 cards, 6 points');
+    assert.ok(!(await d.client.call('workspaces.activity', { id: ws })).items.some((i) => /is ready: start it/.test(i.text)), 'nothing asks the user to start it');
     await idle();
-    await tool('start_phase', { phase: (ready.card!.data as { phase: string }).phase });
-    assert.equal((await status()).booking, 'active');
+  });
+
+  it('asked to, a later phase waits as ready for the user to start it from its card', async () => {
+    const s = await tool('settings', { workspace: ws });
+    await tool('save_settings', { workspace: ws, scale: s.scale, maxCard: s.maxCard, phaseCap: s.phaseCap, parallel: s.parallel, askToStart: true });
+    assert.equal((await tool('settings', { workspace: ws })).askToStart, true);
     await idle();
   });
 

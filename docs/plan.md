@@ -7,7 +7,8 @@ The Plan package (`packages/plan`) lets a workspace's PM split work into **phase
 - **The PM plans.** When a piece of work is bigger than a few cards, the PM proposes a plan (`plan.propose`). A plan is a list of phases. Each phase has a goal (what is true when it is done), what it waits for (`dependsOn`), and its cards. Each card has what to do, when it is done, a size, an optional vertical, and a suggested agent.
 - **The user approves the outline.** The plan is posted as a card in the workspace's chat. You approve it there or send it back with comments.
   - On approval, the phases that wait for nothing start at once: their cards go on Board.
-  - A later phase becomes **ready** when what it waits for is done, and you start it from its card. So its cards are confirmed when it starts.
+  - A later phase **starts by itself** when what it waits for is done (changed 9 Dec 2026: you approved the whole plan, and each phase waiting for a click left the work, and the PM, waiting on you). With **Ask me before each later phase starts** (Planning settings, or the Plan tab's Sizing), it becomes **ready** instead and you start it from its card.
+  - A phase under way shows its progress ("2 of 5 cards done"), held by the team: it never counts as the PM's stall, since its cards' agents have the work.
   - Phases with nothing between them run **in parallel** (a setting).
 - **A phase is done when its cards are.** Board moves a card as its held changes go: submitted for review → in review, sent back → in progress, approved → done. When the phase is done, Drydock posts what it took (agent runs, prompts) beside its size, and the PM is asked to learn from it.
 - **Replanning.** The PM proposes changes to the phases not started yet (`plan.revise`). Started and finished phases stay as they are.
