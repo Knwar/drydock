@@ -74,6 +74,10 @@ tools:
     ask: false
     schema: schema/tools/screens.json
     description: "Add the app's real screens from PNG or JPEG files in the workspace's folder, for example ones its integration test wrote on a simulator with demo data. Paths relative to the workspace's folder. Files named <device>_<frame id>.png (iphone-6.9_01-hook.png) or <frame id>.png attach to their frames."
+  - name: release.keywords
+    ask: false
+    schema: schema/tools/keywords.json
+    description: "Keyword coverage for the App Store: each keyword idea kept, where it is already covered (the name, the subtitle, the keyword field, or nowhere), the bytes adding it would cost, and its popularity when the user has pasted numbers from their own keyword tool (popularity). Nothing is looked up anywhere."
   - name: release.capture
     ask: false
     schema: schema/tools/capture.json

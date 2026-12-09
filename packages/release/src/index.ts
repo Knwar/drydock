@@ -15,8 +15,9 @@ import { writeStoryline } from './storyline.js';
 import { blankWarning, chromePath, iconProblems, imageJobs, PLAIN_WARN, plainOf, RenderError, screenshotJobs, type Job } from './render.js';
 import { buildKit, kitFields } from './kit.js';
 import { buildFastlane } from './export.js';
-import { calloutOf, parseIntro, shotIds, type Intro } from './release.js';
+import { calloutOf, LAUNCH_IMAGES, parseIntro, shotIds, type Intro } from './release.js';
 import { HEADLINE_MAX, INTRO_TAG_MAX, headlineMarks } from './ported/story.js';
+import { coverage, ideasOf, parsePopularity } from './keywords.js';
 import { attachShots, captureBrief, captureTargets, captureView, fitWarnings } from './capture.js';
 import { parseShotName } from './ported/story.js';
 import { crossChecks, FORMS, formsFacts, formsFiles, formsOf, INVENTORY, inventoryApprove, inventoryOf, inventorySet, inventoryTool, inventoryView, isApproved, ratingSet, ratingTool, scan, writeRating, type Inventory } from './formstep.js';
@@ -143,6 +144,21 @@ function policyOf(inv: Inventory | null, r: ReleaseProps) {
 }
 const POLICY_KINDS = ['privacy-policy', 'page-delete-account'];
 
+/** The keyword ideas' coverage, from the approved name, subtitle and keywords (the drafts when not approved yet). */
+function keywordTable(r: ReleaseProps, copy: any[]) {
+  const text = (k: CopyKind) => {
+    const c = copy.find((x) => x.props.kind === k);
+    return c?.props.status === 'approved' ? c.props.text : c?.props.text ?? c?.props.options?.[0];
+  };
+  let pop: Record<string, number> = {};
+  try {
+    pop = r.keywordPopularity ? JSON.parse(r.keywordPopularity) : {};
+  } catch {
+    pop = {};
+  }
+  return coverage(ideasOf(text('keyword-ideas')), { name: text('asc-name') ?? r.appName, subtitle: text('asc-subtitle'), keywords: text('asc-keywords') }, pop);
+}
+
 async function state(ctx: any, ws: string) {
   const rec = await release(ctx, ws);
   const w = await ctx.host.get('workspaces', ws);
@@ -185,6 +201,7 @@ async function state(ctx: any, ws: string) {
     next: nextStep(list, facts),
     missing: missingDetails(r, reviewer),
     capture: captureView(r, frames),
+    keywords: r.platforms.includes('ios') ? keywordTable(r, copy) : null,
     // the contact is the user's own: shown to them, not to agents or models
     reviewer: { ...reviewer, gated: gatedOf(r), ...(byUser(ctx) ? { contactDetails: await contactOf(ctx) } : {}) },
     words: shown.map((k) => {
@@ -205,9 +222,9 @@ async function state(ctx: any, ws: string) {
     rulesChecked: RULES_CHECKED,
     designs: STORY_DESIGNS.map((d) => ({ id: d.id, name: d.name, blurb: d.blurb, callout: USES_CALLOUT.includes(d.id) })),
     targets: SCREENSHOT_TARGETS.map((t) => ({ id: t.id, store: t.store, label: t.label, width: t.width, height: t.height, required: Boolean(t.required), note: t.note ?? null })),
-    imageTargets: imageTargets(r).map((id) => {
+    imageTargets: [...imageTargets(r), ...LAUNCH_IMAGES].map((id) => {
       const t = SHOT_TARGETS.find((x) => x.id === id)!;
-      return { id, label: t.label, width: t.width, height: t.height };
+      return { id, label: t.label, width: t.width, height: t.height, ...(LAUNCH_IMAGES.includes(id) ? { launch: true } : {}) };
     }),
     kit: kitFields(r, await approvedWords(ctx, ws)),
     chrome: existsSync(chromePath()),
@@ -334,7 +351,10 @@ async function render(ctx: any, ws: string) {
     if (what !== 'screenshots') {
       const words = await approvedWords(ctx, ws);
       const headline = words.tagline || words['short-description'] || r.appName || '';
-      jobs.push(...imageJobs(ctx.host, ws, r, imageTargets(r), { headline, sub: words.tagline ? words['short-description'] : undefined }, icon));
+      // Product Hunt's gallery shows the storyline's first screen
+      const first = parseFrames(r.frames).find((f) => f.file)?.file;
+      const screen = first ? Buffer.from(await ctx.host.own.read(ws, first).catch(() => new Uint8Array())) : null;
+      jobs.push(...imageJobs(ctx.host, ws, r, [...imageTargets(r), ...LAUNCH_IMAGES], { headline, sub: words.tagline ? words['short-description'] : undefined }, icon, screen?.length ? screen : null));
     }
     await patch(ctx, ws, { renderTotal: jobs.length });
     let done = 0;
@@ -601,6 +621,17 @@ export default {
      * Ask an agent in the workspace to capture the storyline's screens (the brief goes in the workspace's
      * thread and wakes its lead); or, as that agent, say it could not (`failed`).
      */
+    async keywords(args: any, ctx: any) {
+      const ws = workspaceOf(args, ctx);
+      let cur = await releaseOrFail(ctx, ws);
+      if (args?.popularity !== undefined) {
+        const raw = typeof args.popularity === 'string' ? parsePopularity(args.popularity) : args.popularity && typeof args.popularity === 'object' ? args.popularity : fail('popularity: an object of numbers, or the pasted text');
+        const clean = Object.fromEntries(Object.entries(raw).filter(([k, v]) => k.trim() && typeof v === 'number' && Number.isFinite(v)).slice(0, 200).map(([k, v]) => [k.trim().toLowerCase().slice(0, 60), v as number]));
+        cur = await patch(ctx, ws, { keywordPopularity: JSON.stringify(clean) });
+      }
+      return { table: keywordTable(cur.props as ReleaseProps, await copyRecords(ctx, ws)) };
+    },
+
     async capture(args: any, ctx: any) {
       const ws = workspaceOf(args, ctx);
       const cur = await releaseOrFail(ctx, ws);

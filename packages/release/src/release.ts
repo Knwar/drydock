@@ -124,6 +124,8 @@ export interface ReleaseProps {
   captureStatus?: 'none' | 'asked' | 'arrived' | 'failed';
   captureAskedAt?: string;
   captureNote?: string;
+  /** pasted keyword popularity (JSON: idea → number, from the user's own keyword tool) */
+  keywordPopularity?: string;
   /** the intro image (JSON: on, headline, tags) */
   intro?: string;
 }
@@ -140,6 +142,11 @@ export function defaultTargets(platforms: Platform[]): string[] {
 /** The store sizes screenshots can be rendered at (no Play icon or feature graphic: those are Images). */
 export const SCREENSHOT_TARGETS = SHOT_TARGETS.filter((t) => (t.store === 'apple' || t.store === 'play') && !['play-feature', 'play-icon'].includes(t.id));
 export const DESIGNS = STORY_DESIGN_IDS;
+
+/** Product Hunt's gallery image and thumbnail: made for every release, optional (no step waits on them). */
+export const LAUNCH_IMAGES = ['ph-gallery', 'ph-thumb'];
+/** Product Hunt takes images up to 3 MB (UNVERIFIED in this pass: from the gap research). */
+export const PH_MAX_BYTES = 3 * 1024 * 1024;
 
 /** The images a release makes besides screenshots, by platform. */
 export function imageTargets(r: ReleaseProps): string[] {

@@ -208,6 +208,10 @@
     "intro": {
       "type": "text",
       "description": "The optional first image: JSON {on, headline, tags}"
+    },
+    "keywordPopularity": {
+      "type": "text",
+      "description": "Pasted keyword popularity: JSON idea \u2192 number"
     }
   }
 }

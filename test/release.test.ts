@@ -21,6 +21,7 @@ import { applePrivacy, applePrivacyJson, BUNDLED_TEMPLATE, dataSafety } from '..
 import { parseFile, rowsOf, type Row } from '../packages/release/src/inventory.js';
 import { steps as stepsOf, newRelease, storyWarnings } from '../packages/release/src/release.js';
 import { storyFrameHtml } from '../packages/release/src/ported/story-designs.js';
+import { coverage, ideasOf, parsePopularity } from '../packages/release/src/keywords.js';
 
 const box = new Sandbox();
 const TSX = createRequire(import.meta.url).resolve('tsx');
@@ -168,6 +169,9 @@ describe('Release', () => {
     assert.deepEqual(size(own('images', 'play-icon.png')).slice(0, 2), [512, 512]);
     assert.deepEqual(size(own('images', 'web-og.png')).slice(0, 2), [1200, 630]);
     assert.deepEqual(size(own('images', 'web-blog.png')).slice(0, 2), [1600, 900]);
+    // Product Hunt's, for every release and optional: the gallery shows the first frame's screen, the thumbnail the icon
+    assert.deepEqual(size(own('images', 'ph-gallery.png')).slice(0, 2), [1270, 760]);
+    assert.deepEqual(size(own('images', 'ph-thumb.png')).slice(0, 2), [240, 240]);
     const k = await tool('kit');
     assert.match(k.path, /^kit\/tripsy-1-0-kit\.zip$/);
     assert.ok(k.size > 1000 && k.images >= 14, `${k.images} images`);
@@ -598,6 +602,19 @@ describe('Release: keyword coverage and launch posts (round 4)', () => {
     assert.match(w, /Plural.*trips/);
     assert.match(w, /one by one: group trip/);
     assert.match(w, /plain ASCII/);
+  });
+  it('a coverage table: where each idea is found, the bytes to add it, and pasted popularity', async () => {
+    const t = coverage(ideasOf('- group trips\n- itinerary planner — core\nsplit costs, packing list'), { name: 'Tripsy', subtitle: 'Group trip planner', keywords: 'itinerary,travel' }, parsePopularity('split costs: 41\ngroup trips\t60'));
+    assert.deepEqual(t.map((x) => [x.idea, x.where, x.bytes, x.popularity]), [
+      ['group trips', 'subtitle', 0, 60],
+      ['itinerary planner', 'keywords', 0, null],
+      ['split costs', 'nowhere', 12, 41],
+      ['packing list', 'nowhere', 13, null],
+    ]);
+    await tool('keywords', { popularity: 'group trips: 60\nnot a line' });
+    const s = await tool('state');
+    assert.equal(s.release.keywordPopularity, JSON.stringify({ 'group trips': 60 }));
+    assert.ok(Array.isArray(s.keywords));
   });
   it('every release shows the launch posts, optional, under Launch', async () => {
     const s = await tool('state');

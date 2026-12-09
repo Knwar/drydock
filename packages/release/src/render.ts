@@ -11,7 +11,7 @@ import { screenshotTextProblems, type CopyCheck } from './ported/limits.js';
 import { plainness } from './ported/story.js';
 import { shotTarget, validateShot, type ShotTarget } from './ported/sizes.js';
 import { STORY_DESIGNS, storyFrameHtml, type StoryDesign } from './ported/story-designs.js';
-import { INTRO_ID, parseFrames, parseIntro, type ReleaseProps } from './release.js';
+import { INTRO_ID, PH_MAX_BYTES, parseFrames, parseIntro, type ReleaseProps } from './release.js';
 
 const FONTS = join(import.meta.dirname, '..', 'fonts');
 export const CHROME_MAC = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -261,7 +261,7 @@ export function iconProblems(png: Buffer): string[] {
 }
 
 /** The images besides screenshots: the Play icon (from the app icon), the feature graphic, the social card, the blog header. */
-export function imageJobs(host: RenderHost, ws: string, r: ReleaseProps, targets: string[], words: { headline: string; sub?: string }, iconPng: Buffer | null): Job[] {
+export function imageJobs(host: RenderHost, ws: string, r: ReleaseProps, targets: string[], words: { headline: string; sub?: string }, iconPng: Buffer | null, screen: Buffer | null = null): Job[] {
   const bg = /^#[0-9a-f]{6}$/i.test(r.brand ?? '') ? r.brand! : '#1f2a44';
   const fg = inkOn(bg);
   const icon = iconPng ? dataUrl(iconPng) : undefined;
@@ -274,6 +274,25 @@ export function imageJobs(host: RenderHost, ws: string, r: ReleaseProps, targets
       if (!icon) continue;
       // a 32-bit PNG, as Google asks; opaque, as the app icon it comes from is
       jobs.push({ rel, label: t.label, run: async () => ({ problems: validateShot((await shoot(host, ws, `<!doctype html><html><head><style>html,body{margin:0;width:512px;height:512px;overflow:hidden}img{display:block;width:512px;height:512px}</style></head><body><img src="${icon}" alt=""></body></html>`, rel, 512, 512, { rgba: true })).png, t), warnings: [] }) });
+      continue;
+    }
+    const heavy = (png: Buffer) => (png.length > PH_MAX_BYTES ? [`${(png.length / 1024 / 1024).toFixed(1)} MB: Product Hunt takes up to 3 MB`] : []);
+    if (tid === 'ph-thumb') {
+      if (!icon) continue;
+      jobs.push({ rel, label: t.label, run: async () => {
+        const { png } = await shoot(host, ws, `<!doctype html><html><head><style>html,body{margin:0;width:240px;height:240px;overflow:hidden}img{display:block;width:240px;height:240px}</style></head><body><img src="${icon}" alt=""></body></html>`, rel, 240, 240);
+        return { problems: [...validateShot(png, t), ...heavy(png)], warnings: [] };
+      } });
+      continue;
+    }
+    if (tid === 'ph-gallery') {
+      if (!screen) continue;
+      const shot = dataUrl(screen);
+      jobs.push({ rel, label: t.label, run: async () => {
+        const html = frameHtml({ template: 'ph-gallery', width: t.width, height: t.height, headline: words.headline, sub: words.sub, screenshot: shot, bg, fg, accent: fg, device: r.platforms.includes('ios') || !r.platforms.includes('android') ? 'iphone' : 'android', appName: r.appName || '', icon });
+        const { png } = await shoot(host, ws, html, rel, t.width, t.height);
+        return { problems: [...validateShot(png, t), ...heavy(png)], warnings: [] };
+      } });
       continue;
     }
     const template: TemplateId = tid === 'play-feature' ? 'feature-graphic' : 'og';

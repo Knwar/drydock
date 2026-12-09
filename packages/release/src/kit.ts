@@ -72,7 +72,7 @@ export function kitFields(r: ReleaseProps, words: Partial<Record<CopyKind, strin
       // launch posts: only the ones written and approved
       ...LAUNCH_KIT.filter((k) => words[k]).map((k) => word(kindDef(k).label, k)),
     ],
-    targets: ['web-og', 'web-blog'],
+    targets: ['web-og', 'web-blog', 'ph-gallery', 'ph-thumb'],
   });
   return out;
 }

@@ -522,7 +522,7 @@ const views = {
         el('div', { class: 'body row', style: 'align-items:flex-start' }, icon ? el('div', { style: 'width:96px' }, thumb(ws, icon)) : null, el('div', { style: 'flex:1' }, el('div', { class: 'small muted' }, '1024 × 1024 PNG, no transparency. The Play icon (512 × 512) is made from it.'), icon ? problems(s.checks['images/icon.png'], true) : null))) : null,
       el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Made')), el('div', { class: 'body shots', style: 'grid-template-columns:repeat(auto-fill,minmax(220px,1fr))' }, s.imageTargets.map((t) => {
         const f = s.images.find((x) => x.path === `images/${t.id}.png`);
-        return el('figure', {}, f ? thumb(ws, f) : el('div', { class: 'thumb muted small', style: `aspect-ratio:${t.width}/${t.height};display:grid;place-items:center` }, 'Not made yet'), el('figcaption', {}, `${t.label} · ${t.width} × ${t.height}`), f ? problems(s.checks[f.path], false, s.warnings[f.path]) : null);
+        return el('figure', {}, f ? thumb(ws, f) : el('div', { class: 'thumb muted small', style: `aspect-ratio:${t.width}/${t.height};display:grid;place-items:center` }, 'Not made yet'), el('figcaption', {}, `${t.label} · ${t.width} × ${t.height}${t.launch ? ' · optional' : ''}`), f ? problems(s.checks[f.path], false, s.warnings[f.path]) : null);
       }))));
   },
 
@@ -585,6 +585,30 @@ const capsFired = () => s.words.some((w) => w.checks.some((c) => [...c.problems,
 const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 function wordCard(w) {
+  const card = wordCardBody(w);
+  if (w.kind === 'keyword-ideas' && s.keywords?.length) card.append(keywordTable());
+  return card;
+}
+
+/** Each idea: where the App Store already finds it, what adding it costs, and pasted popularity. */
+function keywordTable() {
+  const where = { name: 'In the name', subtitle: 'In the subtitle', keywords: 'In the keywords', nowhere: 'Nowhere yet' };
+  const paste = el('textarea', { rows: 3, placeholder: 'Paste popularity from your keyword tool, a line each: group trips: 45', 'aria-label': 'Keyword popularity' });
+  return el('div', { class: 'body', style: 'border-top:1px solid var(--line, #e5e7eb)' },
+    el('h4', { style: 'margin:0 0 6px' }, 'Where each idea is covered'),
+    el('table', { class: 'small', style: 'width:100%;border-collapse:collapse' },
+      el('thead', {}, el('tr', {}, ['Idea', 'Covered', 'Bytes to add', 'Popularity'].map((h) => el('th', { style: 'text-align:left;padding:4px 6px' }, h)))),
+      el('tbody', {}, s.keywords.map((k) => el('tr', {},
+        el('td', { style: 'padding:4px 6px' }, k.idea),
+        el('td', { style: `padding:4px 6px;${k.where === 'nowhere' ? 'color:var(--a-fg)' : ''}` }, where[k.where]),
+        el('td', { style: 'padding:4px 6px' }, k.where === 'nowhere' ? String(k.bytes) : '–'),
+        el('td', { style: 'padding:4px 6px' }, k.popularity ?? '–'))))),
+    el('p', { class: 'small muted' }, 'The App Store finds words in the name, the subtitle and the keyword field, so each needs to be in only one of them. Drydock looks nothing up: popularity is what you paste.'),
+    paste,
+    el('div', { class: 'row' }, el('button', { class: 'btn small', disabled: busy, onclick: () => act(() => tool('keywords', { workspace: ws, popularity: paste.value }), 'Popularity saved.') }, 'Save popularity')));
+}
+
+function wordCardBody(w) {
   const working = ['queued', 'writing'].includes(w.status);
   const tone = { approved: 'g', ready: 'a', failed: 'r', queued: 'b', writing: 'b', none: '' }[w.status];
   const label = { approved: 'Approved', ready: 'To approve', failed: 'Failed', queued: 'Waiting', writing: 'Writing', none: 'Not written' }[w.status];
