@@ -79,7 +79,7 @@ describe('the command guard', () => {
     const out = await run('git push --force origin main');
     assert.ok('card' in out, 'asked');
     assert.match(String((out.card.card!.data as { guard?: string }).guard), /force-pushes/);
-    assert.match(out.card.summary ?? '', /asks your permission to run a command\. Drydock’s safety check: it force-pushes/);
+    assert.match(out.card.summary ?? '', /asks your permission to overwrite or delete work in the project’s online copy \(such as GitHub\)\. Work others sent there can be lost for good$/, 'in everyday words, with what could go wrong');
     assert.match(out.card.detail ?? '', /git push --force origin main/, 'the exact command is in the detail');
     await reject(out.card);
   });

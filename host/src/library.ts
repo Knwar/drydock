@@ -20,6 +20,8 @@ export interface HomeConfig {
   projects?: string;
   /** must agents run sandboxed? required (the default): a session that cannot be is refused; preferred: it runs and says so; off */
   sandbox?: 'required' | 'preferred' | 'off';
+  /** does the safety check read each permission before the user does, and let harmless ones through (safety-check.ts)? On unless false */
+  safetyCheck?: boolean;
   /** must automated runs have two separate providers (providers.ts)? Off by default: they run on what there is */
   requireTwoProviders?: boolean;
   /** remote access (remote.ts): the hostnames Drydock may be reached at through a tunnel; none by default */

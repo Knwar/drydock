@@ -423,7 +423,7 @@ export function homeItem(s: S, kind: string, id: string): HomeItem {
       const p = s.home.waiting().find((x) => x.session === id || `${x.session}:${x.id}` === id);
       if (!p) throw new HomeError('nothing waits on your permission there now', 'not-found');
       const answer = (label: string, optionId: string | null): ItemAction => ({ label, method: 'agents.permit', params: { session: p.session, request: p.id, optionId }, fill: [] });
-      return { kind, id, session: p.session, request: p.id, agent: p.agent, project: p.project, on: p.on, title: p.title, command: p.detail || p.title, toolKind: p.kind, guard: p.guard, at: p.at, options: p.options, actions: [...p.options.map((o) => answer(o.name, o.optionId)), answer('Refuse', null)] };
+      return { kind, id, session: p.session, request: p.id, agent: p.agent, project: p.project, on: p.on, title: p.title, command: p.detail || p.title, toolKind: p.kind, guard: p.guard, plain: p.plain ?? null, at: p.at, options: p.options, actions: [...p.options.map((o) => answer(o.name, o.optionId)), answer('Refuse', null)] };
     }
     case 'question': {
       const post = ix.get('posts', id);

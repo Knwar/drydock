@@ -124,7 +124,7 @@ const Change = z.object({
 });
 
 export const HomeItem = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('permission'), id: z.string(), session: z.string(), request: z.string(), agent: z.string(), project: z.string().nullable(), on: z.string().nullable(), title: z.string(), command: z.string(), toolKind: z.string().nullable(), guard: z.string().nullable(), at: z.string(), options: z.array(z.object({ optionId: z.string(), name: z.string(), kind: z.string() })), actions: z.array(ItemAction) }),
+  z.object({ kind: z.literal('permission'), id: z.string(), session: z.string(), request: z.string(), agent: z.string(), project: z.string().nullable(), on: z.string().nullable(), title: z.string(), command: z.string(), toolKind: z.string().nullable(), guard: z.string().nullable(), plain: z.object({ says: z.string(), risk: z.string(), checked: z.boolean() }).nullable().default(null), at: z.string(), options: z.array(z.object({ optionId: z.string(), name: z.string(), kind: z.string() })), actions: z.array(ItemAction) }),
   z.object({ kind: z.literal('question'), id: z.string(), agent: z.string(), status: z.string(), questions: z.array(Question), answers: z.array(QuestionAnswer).nullable(), actions: z.array(ItemAction) }),
   z.object({ kind: z.literal('change'), id: z.string(), changes: z.array(Change), actions: z.array(ItemAction) }),
   z.object({

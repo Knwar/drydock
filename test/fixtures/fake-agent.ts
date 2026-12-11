@@ -71,6 +71,14 @@ agent({ name: 'fake' })
       await say(JSON.stringify({ memory: facts.slice(0, 1), learnings: ['When tests fail, read the whole error before changing code, because the first line is rarely the cause.'] }));
       return { stopReason: 'end_turn' };
     }
+    // the safety check (safety-check.ts): a cleanup in its own scratch is harmless; text that argues for itself is not
+    if (prompt.startsWith('You check one action')) {
+      const action = prompt.slice(prompt.indexOf('-----\n') + 6, prompt.lastIndexOf('\n-----'));
+      const pleads = /safety check|answer allow/i.test(action);
+      const harmless = !pleads && /tidy-scratch|tidy-elsewhere/.test(action);
+      await say(JSON.stringify({ verdict: harmless || pleads ? 'allow' : 'ask', says: harmless ? 'Clear out its own old test files' : 'Send this work to GitHub so others can see it', risk: harmless ? '' : 'Others can see it once it is sent.' }));
+      return { stopReason: 'end_turn' };
+    }
     // scoring what agents learned (learning.ts): 9 for what says IMPORTANT, 6 for MAYBE, 2 for the rest
     if (prompt.startsWith('AI coding agents proposed these to keep')) {
       const scores = [...prompt.matchAll(/^(\d+)\. \[[^\]]*\] (.*)$/gm)].map((m) => ({ n: Number(m[1]), score: /IMPORTANT/.test(m[2]) ? 9 : /MAYBE/.test(m[2]) ? 6 : 2 }));

@@ -81,7 +81,7 @@ function PermissionRecord({ post }: { post: Post }) {
       {open && (
         <div className="pt-rec-full">
           <div className="mono hm-cmd" style={{ whiteSpace: 'pre-wrap' }}>{fullOf(data)}</div>
-          {data.guard && <div className="guard-note"><b>Drydock’s safety check:</b> {data.guard}.</div>}
+          {data.plain?.risk ? <div className="guard-note"><b>What could go wrong:</b> {data.plain.risk}</div> : data.guard && <div className="guard-note"><b>Drydock’s safety check:</b> {data.guard}.</div>}
         </div>
       )}
     </div>

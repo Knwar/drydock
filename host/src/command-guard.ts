@@ -21,6 +21,14 @@ export interface GuardContext {
   cwd: string;
   /** the user's home folder */
   home: string;
+  /**
+   * The agents' own home, when the run is sandboxed: its HOME, so ~ and $HOME
+   * there mean this folder, not the user's. Drydock's, not the user's: writing
+   * and deleting in it never asks, except where the agents' own sign-ins are.
+   */
+  agentHome?: string | null;
+  /** Whether the processes a kill would stop are all the agents' own (started in their folders): then it does not ask. */
+  owns?: (prog: string, args: string[]) => boolean;
   /** the folder is a worktree Drydock made for this work (held for review) */
   worktree: boolean;
   /** commands the workspace lets skip asking (each a command's start, e.g. "rm -rf ./dist") */
@@ -44,6 +52,9 @@ const refuse = (rule: string, reason: string): Verdict => ({ level: 'refuse', ru
 const ask = (rule: string, reason: string): Verdict => ({ level: 'ask', rule, reason });
 const worst = (vs: (Verdict | null)[]): Verdict | null => vs.find((v) => v?.level === 'refuse') ?? vs.find((v) => v?.level === 'ask') ?? null;
 
+/** The home ~ and $HOME stand for in the agent's shell: its own when sandboxed. */
+const shellHome = (c: GuardContext) => c.agentHome || c.home;
+
 /** A path as the shell would see it from `at`: ~ and $HOME expanded, made absolute, . and .. resolved. */
 function pathOf(word: string, at: string, home: string): string {
   let p = bare(word).replace(/^\$\{?HOME\}?(?=\/|$)/, home).replace(/^~(?=\/|$)/, home);
@@ -55,6 +66,12 @@ function pathOf(word: string, at: string, home: string): string {
 function placeOf(abs: string, c: GuardContext): 'secret' | 'profile' | 'outside' | 'inside' {
   // as written and as the disk spells it (case, symlinks): a key folder either way is a key folder
   const real = onDisk(abs);
+  // the agents' own home (inside ~/.drydock): its sign-ins and keys are secret, the folder itself too; the rest is theirs
+  const ah = c.agentHome ? [c.agentHome, onDisk(c.agentHome)] : [];
+  if (ah.some((h) => [abs, real].some((p) => under(p, h)))) {
+    if (ah.some((h) => [abs, real].some((p) => p === h || SECRET_DIRS.some((d) => under(p, posix.join(h, d))) || PROFILES.some((f) => p === posix.join(h, f))))) return 'secret';
+    return 'inside';
+  }
   const homes = [c.home, onDisk(c.home)];
   const either = (test: (p: string, home: string) => boolean) => [abs, real].some((p) => homes.some((h) => test(p, h)));
   if (either((p, h) => SECRET_DIRS.some((d) => under(p, posix.join(h, d))))) return 'secret';
@@ -67,7 +84,10 @@ function placeOf(abs: string, c: GuardContext): 'secret' | 'profile' | 'outside'
 /** A file with keys: in KEY_FILES, or named like one anywhere (.env, *.pem, id_rsa, credentials.json). */
 const isKeyFile = (abs: string, c: GuardContext) => {
   const real = onDisk(abs);
-  return [abs, real].some((p) => [c.home, onDisk(c.home)].some((h) => KEY_FILES.some((f) => under(p, posix.join(h, f)))) || SECRET_FILE.test(p));
+  // in the agents' own home only its own keys count (it sits inside ~/.drydock, which is one of the user's)
+  const ah = c.agentHome ? [c.agentHome, onDisk(c.agentHome)] : [];
+  const homes = ah.some((h) => [abs, real].some((p) => under(p, h))) ? ah : [c.home, onDisk(c.home)];
+  return [abs, real].some((p) => homes.some((h) => KEY_FILES.some((f) => under(p, posix.join(h, f)))) || SECRET_FILE.test(p));
 };
 
 /**
@@ -91,12 +111,12 @@ export function guard(call: { kind?: string | null; title?: string | null; rawIn
   }
   if (call.kind === 'read') {
     const file = [input.file_path, input.path, input.notebook_path].find((x) => typeof x === 'string') as string | undefined;
-    if (file && isKeyFile(pathOf(file, c.cwd, c.home), c)) return refuse('key-read', `it reads ${file}, which holds keys or sign-ins`);
+    if (file && isKeyFile(pathOf(file, c.cwd, shellHome(c)), c)) return refuse('key-read', `it reads ${file}, which holds keys or sign-ins`);
   }
   if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') {
     const file = [input.file_path, input.path, input.notebook_path].find((x) => typeof x === 'string') as string | undefined;
     if (!file) return null;
-    const where = placeOf(pathOf(file, c.cwd, c.home), c);
+    const where = placeOf(pathOf(file, c.cwd, shellHome(c)), c);
     if (where === 'secret' || where === 'profile') return refuse('secret-write', `it would change ${file}, where keys, sign-ins or your shell's settings live`);
     if (where === 'outside') return ask('outside-edit', `it changes ${file}, outside the folder it works in`);
   }
@@ -127,7 +147,7 @@ function scan(command: string, c: GuardContext, at: string, depth: number): Verd
   for (const part of partsOf(outer)) {
     // where a redirection writes
     for (const m of part.matchAll(/(?:^|[^0-9&<>])\d?>{1,2}\s*(?!&)(\S+)/g)) {
-      const target = pathOf(m[1], here, c.home);
+      const target = pathOf(m[1], here, shellHome(c));
       const where = placeOf(target, c);
       if (where === 'secret' || where === 'profile') found.push(refuse('secret-write', `it writes into ${bare(m[1])}, where keys, sign-ins or your shell's settings live`));
     }
@@ -140,7 +160,7 @@ function scan(command: string, c: GuardContext, at: string, depth: number): Verd
     const name = prog.split('/').pop()!;
     const v = checkProgram(name, args, c, here, depth);
     if (v) found.push(v);
-    if (name === 'cd' && args[0] && args[0] !== '-') here = pathOf(args[0], here, c.home);
+    if (name === 'cd' && args[0] && args[0] !== '-') here = pathOf(args[0], here, shellHome(c));
   }
   return worst(found);
 }
@@ -150,7 +170,7 @@ function checkProgram(prog: string, args: string[], c: GuardContext, at: string,
   const operands = args.filter((a) => !a.startsWith('-'));
   const short = flags.filter((f) => /^-[a-zA-Z]+$/.test(f)).join('');
   const has = (letter: string, long?: string) => short.includes(letter) || (!!long && flags.includes(long));
-  const paths = (list: string[]) => list.map((p) => ({ word: p, abs: pathOf(p, at, c.home) }));
+  const paths = (list: string[]) => list.map((p) => ({ word: p, abs: pathOf(p, at, shellHome(c)) }));
 
   // commands inside commands
   if (SHELLS.test(prog) && args.includes('-c')) return scan(args[args.indexOf('-c') + 1] ?? '', c, at, depth + 1);
@@ -184,7 +204,11 @@ function checkProgram(prog: string, args: string[], c: GuardContext, at: string,
   if (/^mkfs/.test(prog) || (prog === 'diskutil' && /^(erase|partition|zero|randomize|reformat)/i.test(operands[0] ?? ''))) return refuse('disk', 'it would erase a disk');
   if (prog === 'dd' && args.some((a) => /^of=\/dev\//.test(a))) return refuse('disk', 'it would write straight onto a disk');
   if (['shutdown', 'reboot', 'halt', 'launchctl', 'crontab', 'systemctl'].includes(prog)) return ask('system', `it changes the machine itself (${prog})`);
-  if (prog === 'killall' || prog === 'pkill' || (prog === 'kill' && (args.includes('-9') || args.includes('-KILL') || args.includes('-1') || operands.includes('-1')))) return ask('kill', 'it stops processes that may not be its own');
+  if (prog === 'killall' || prog === 'pkill' || (prog === 'kill' && (args.includes('-9') || args.includes('-KILL') || args.includes('-1') || operands.includes('-1')))) {
+    // stopping what agents started themselves (a dev server, a test runner) is theirs to do
+    if (c.owns && !args.includes('-1') && c.owns(prog, args)) return null;
+    return ask('kill', 'it stops processes that may not be its own');
+  }
 
   // deleting
   if (prog === 'rm' || prog === 'rmdir' || prog === 'unlink' || prog === 'trash') {

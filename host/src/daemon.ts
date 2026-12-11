@@ -121,6 +121,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     home: drydockHome(env),
     env,
     sandbox: () => sandboxMode(env, readConfig(env).sandbox),
+    safetyCheck: () => env.DRYDOCK_SAFETY_CHECK !== '0' && readConfig(env).safetyCheck !== false,
     egress,
     gate,
     flutter,
@@ -256,6 +257,17 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const scorer = setInterval(() => void learning.score().catch((e) => log('scoring what agents learned failed', { error: String(e) })), Number(env.DRYDOCK_LEARN_MS ?? 30 * 60_000));
   const keeper = setInterval(() => void pm.keep().catch((e) => log('keeper failed', { error: String(e) })), Number(env.DRYDOCK_KEEP_MS ?? 60_000));
   keeper.unref();
+  // scratch folders agents left untouched for days are cleared, now and every few hours
+  const sweep = () => {
+    try {
+      agents.sweepScratch();
+    } catch (e) {
+      log('clearing old scratch folders failed', { error: String(e) });
+    }
+  };
+  sweep();
+  const sweeper = setInterval(sweep, 6 * 3600_000);
+  sweeper.unref();
 
   const server = new ApiServer(auth, services, join(lib.data, 'log'), log, opts.webPort);
   await egress.start();
@@ -328,6 +340,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
         clearInterval(scheduled);
         clearInterval(rescan);
         clearInterval(keeper);
+        clearInterval(sweeper);
         clearInterval(scorer);
         backup.stop();
         agents.stopAll();

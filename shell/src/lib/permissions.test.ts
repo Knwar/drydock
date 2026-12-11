@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
 import type { StatusItem, WaitingPermission } from '@drydock/sdk';
-import { clip, fullOf, isDangerous, isLong, optionLabel, ordered, phraseOf, pillOf, recordOf, requestFor, shownWhole, titleWith, whatOf, whereOf, type ApprovalData } from './permissions';
+import { clip, explained, fullOf, isDangerous, riskOf, isLong, optionLabel, ordered, phraseOf, pillOf, recordOf, requestFor, shownWhole, titleWith, whatOf, whereOf, type ApprovalData } from './permissions';
 
 const options = [
   { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -113,5 +113,19 @@ describe('the answers to a permission, in Drydock’s words', () => {
     assert.equal(o('exit-plan-auto', 'Yes, and use auto mode', 'allow_always'), 'Start building: ask me only when it is risky');
     assert.equal(o('exit-plan-clear-auto', 'Yes, clear context (40% used) and use auto mode', 'allow_always'), 'Start fresh from the plan, without asking me');
     assert.equal(o('reject', 'No, keep planning', 'reject_once'), 'Keep planning');
+  });
+});
+
+describe('in everyday words', () => {
+  const push = { title: 'git push origin feat/x', detail: 'git push origin feat/x', kind: 'execute', guard: 'it publishes to the remote', plain: { says: 'Send the draft saving work to GitHub', risk: 'Others can see it.', checked: true } };
+  it('says what it does in the safety check’s words, not the command', () => {
+    assert.equal(whatOf(push), 'send the draft saving work to GitHub');
+    assert.equal(phraseOf(push), 'send the draft saving work to GitHub');
+    assert.equal(riskOf(push), 'Others can see it.');
+  });
+  it('an explained command opens on request; an unexplained dangerous one is shown whole', () => {
+    assert.ok(explained(push));
+    assert.equal(shownWhole({ ...push, detail: 'x'.repeat(400) }, false), false);
+    assert.equal(shownWhole({ ...push, detail: 'x'.repeat(400), plain: null }, false), true);
   });
 });

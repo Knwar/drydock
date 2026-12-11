@@ -117,6 +117,8 @@ export const PendingPermission = z.object({
   options: z.array(z.object({ optionId: z.string(), name: z.string(), kind: z.string() })),
   /** why the command guard brings it to the user, when it does (a risky command: it always asks) */
   guard: z.string().nullable().default(null),
+  /** what it does and what could go wrong, in everyday words: the safety check's (checked), else the guard rule's own */
+  plain: z.object({ says: z.string(), risk: z.string(), checked: z.boolean() }).nullable().default(null),
 });
 export type PendingPermission = z.infer<typeof PendingPermission>;
 

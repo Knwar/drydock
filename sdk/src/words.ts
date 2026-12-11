@@ -17,7 +17,9 @@ const DRYDOCK_TOOLS: Record<string, string> = {
 const KINDS: Record<string, string> = { execute: 'run a command', edit: 'change a file', delete: 'delete a file', move: 'move a file', fetch: 'fetch something from the web', read: 'read a file' };
 
 /** What an agent asks to do, in words: Drydock's own tools as what they do ("hand work to another agent", not mcp__drydock__delegate), another server's tools with where they come from, else by kind. */
-export function actionOf(a: { title: string; kind?: string | null }): string {
+export function actionOf(a: { title: string; kind?: string | null; plain?: { says: string } | null }): string {
+  // the safety check's own words, when it read the request (agents.ts)
+  if (a.plain?.says) return a.plain.says.charAt(0).toLowerCase() + a.plain.says.slice(1);
   const tool = /^(mcp__drydock__|mcp\.drydock\.)(.+)$/.exec(a.title);
   if (tool) return DRYDOCK_TOOLS[tool[2]] ?? `use one of Drydock’s tools (${tool[2].replace(/_/g, ' ')})`;
   const other = /^mcp__(.+?)__(.+)$/.exec(a.title);

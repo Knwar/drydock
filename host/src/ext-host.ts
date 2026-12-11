@@ -113,6 +113,8 @@ export class ExtensionHost implements Invoker {
           else p.resolve(m.result);
         }
       });
+      // a send to a host that is going away fails here (EPIPE): the call that sent it is rejected by its callback, and exit does the rest
+      child.on('error', (e) => this.log('extension host channel failed', { error: e.message }));
       child.on('exit', (code, signal) => {
         const wasReady = this.child === child;
         this.child = null;
@@ -145,7 +147,18 @@ export class ExtensionHost implements Invoker {
         reject(new Error(`${method} timed out after ${timeoutMs} ms`));
       }, timeoutMs);
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
-      child.send({ id, method, params });
+      const failed = (e: Error | null) => {
+        if (!e || !this.pending.has(id)) return;
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(new Error(`${method} could not reach the extension host: ${e.message}`));
+      };
+      try {
+        if (!child.connected) return failed(new Error('it has exited'));
+        child.send({ id, method, params }, failed);
+      } catch (e) {
+        failed(e as Error);
+      }
     });
   }
 

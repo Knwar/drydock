@@ -916,6 +916,8 @@ button.ov-fold:hover { background: var(--hover); }
 .pt-body { padding: 10px 14px 14px; overflow-y: auto; }
 .pt-who { font-size: 14px; }
 .pt-where { font-size: 12.5px; margin-top: 2px; }
+.pt-risk { font-size: 12.5px; margin-top: 8px; }
+.pt-risk b { font-weight: 600; }
 .pt-where a { color: inherit; }
 .pt-cmd { white-space: pre-wrap; font-size: 12.5px; }
 .pt .guard-note svg { vertical-align: -2px; }

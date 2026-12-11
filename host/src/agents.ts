@@ -19,6 +19,8 @@ import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { readOnlyCommand, staysInside } from './command-check.js';
 import { guard, keyReadRules } from './command-guard.js';
+import { ownsProcesses, scratchOf, sweepScratch } from './agent-folders.js';
+import { checkMayAllow, checkPrompt, parseCheck, plainOf, type Plain } from './safety-check.js';
 import { onDisk } from './on-disk.js';
 import { homedir } from 'node:os';
 import { Readable, Writable } from 'node:stream';
@@ -81,6 +83,7 @@ export function sandboxNote(network: boolean, flutter: string | null): string {
     'Your sandbox: you run inside an operating-system sandbox. You write only in your working folder, your home folder (HOME) and what this workspace adds; elsewhere writes fail with "Operation not permitted". Tools keep their caches and global installs in your home (npm install -g, go install, cargo install, pub global): use them as usual.',
     ...(network ? ['The network reaches package registries, build tool downloads and your model provider; other sites are refused. Servers on this machine (localhost) are reachable: run a dev server and test it there.'] : []),
     ...(flutter ? [`Flutter: this workspace has its own Flutter SDK at ${flutter} (on your PATH, FLUTTER_ROOT), which you may write; never point to another one or copy one into your home. It is at the version the workspace asks for (Workspace settings › Flutter, else the project's .fvmrc or .tool-versions, else the one installed): when the project needs another release, add a .fvmrc with it ({"flutter": "3.44.9"}) and say so; Drydock makes the copy at that release, engine included, when an agent next starts. Build and test on the iOS simulator (flutter build ios --simulator, xcrun simctl install/launch, screenshots with xcrun simctl io <device> screenshot) and in tests. A real phone is not reachable from the sandbox: when the work is ready to try on a phone, say so; the user runs it from Workspace settings › Run on a device.`] : []),
+    'Scratch: throwaway copies, experiments, review checkouts and notes go in $DRYDOCK_SCRATCH, a folder of your own for this work (kept a few days after it is last touched), never loose in your home. Writing and deleting there never asks the user.',
     'Browsers: launch them headless with --no-sandbox (the sandbox holds them; Playwright does this by default) and test pages served on localhost.',
     'When the sandbox refuses something the work truly needs, do not work around it (no copies of whole toolchains, no other paths in): ask with `request_access` for one folder or one domain, say why, and end your turn.',
   ].join('\n');
@@ -199,6 +202,10 @@ const who = (c: Caller) => (c.kind === 'package' || c.kind === 'agent' ? `${c.ki
 
 interface Live {
   id: string;
+  /** runs in the sandbox, with the agents' own home as HOME */
+  boxed?: boolean;
+  /** its scratch folder in the agents' home (a sandboxed run's DRYDOCK_SCRATCH) */
+  scratch?: string;
   /** takes its sandbox's way out and its temp folder away */
   unbox?: () => void;
   option: AgentOption;
@@ -341,6 +348,8 @@ export interface AgentDeps {
   env: NodeJS.ProcessEnv;
   /** must agents be sandboxed? (config.json; DRYDOCK_SANDBOX overrides it) */
   sandbox: () => SandboxMode;
+  /** does the safety check read a permission before the user does (safety-check.ts)? On unless config.json says safetyCheck: false */
+  safetyCheck?: () => boolean;
   egress: Egress;
   /** where a sandboxed Claude Code's placeholder becomes the token Drydock keeps (model-gate.ts) */
   gate: ModelGate;
@@ -453,7 +462,10 @@ export class Agents {
     const scope = String(this.d.store.index.get('sessions', l.id)?.props.scope ?? 'home');
     const ws = this.d.workspaceOf?.(scope) ?? null;
     const inTree = (run.cwd + sep).startsWith(join(this.d.store.lib.data, 'worktrees') + sep);
-    const verdict = guard(call, { cwd: run.cwd, home: homedir(), worktree: inTree, allow: ws?.allow });
+    const agentHome = l.boxed ? this.agentHome() : null;
+    // the agents' own processes run in their home, their worktrees or a temp folder
+    const theirs = [...(agentHome ? [agentHome] : []), join(this.d.store.lib.data, 'worktrees'), '/tmp', '/private/tmp', '/private/var/folders'];
+    const verdict = guard(call, { cwd: run.cwd, home: homedir(), agentHome, worktree: inTree, allow: ws?.allow, owns: (prog, args) => ownsProcesses(prog, args, theirs) });
     if (verdict) this.d.log('command guard', { session: l.id, scope, level: verdict.level, rule: verdict.rule, title });
     if (verdict?.level === 'refuse') return answer('refuse', `the command guard: ${verdict.reason}`);
     // what answers without the user (never what the guard marks risky); keeping its memory is only ever a proposal to the user, so it is always allowed
@@ -469,6 +481,12 @@ export class Agents {
       if (auto === 'ask' && ws?.auto) (auto = 'allow'), (why = 'auto mode');
     }
     if (auto !== 'ask') return answer(auto, why);
+    // the safety check reads it first: in plain words for the user, and where the rules leave room, harmless goes ahead
+    const plain = await this.safetyCheck(l, call, params, run.cwd, inTree, verdict);
+    if (plain?.allow) {
+      this.d.log('safety check allowed', { session: l.id, scope, rule: verdict?.rule ?? null, says: plain.says });
+      return answer('allow', `the safety check: ${plain.says}`);
+    }
     return new Promise((resolve) => {
       const pid = newId();
       l.pending.set(pid, {
@@ -477,6 +495,7 @@ export class Agents {
         detail: detailOf(call.rawInput),
         options: params.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })),
         guard: verdict?.reason ?? null,
+        plain: plain ? { says: plain.says, risk: plain.risk, checked: plain.checked } : null,
         kind: call.kind ?? null,
         at: new Date().toISOString(),
         answer: (optionId, by) => {
@@ -493,8 +512,37 @@ export class Agents {
       this.record(l.id, { status: 'waiting' });
       this.updated(l.id);
       const waiting = l.pending.get(pid)!;
-      for (const fn of this.waitListeners) fn(l.id, { id: waiting.id, title: waiting.title, detail: waiting.detail, options: waiting.options, guard: waiting.guard, kind: waiting.kind });
+      for (const fn of this.waitListeners) fn(l.id, { id: waiting.id, title: waiting.title, detail: waiting.detail, options: waiting.options, guard: waiting.guard, plain: waiting.plain, kind: waiting.kind });
     });
+  }
+
+  /**
+   * What the safety check makes of a request that would come to the user:
+   * plain words always (its own, else the guard rule's), and `allow` when it
+   * found it harmless where the rules let it decide. Only for commands and
+   * file changes with an allow option; any failure leaves it to the user.
+   */
+  private async safetyCheck(l: Live, call: RequestPermissionRequest['toolCall'], params: RequestPermissionRequest, cwd: string, worktree: boolean, verdict: ReturnType<typeof guard>): Promise<(Plain & { allow: boolean }) | null> {
+    const fallback = plainOf(verdict);
+    const kind = call.kind ?? '';
+    if (!['execute', 'edit', 'delete', 'move'].includes(kind) || !params.options.some((o) => o.kind.startsWith('allow')) || this.d.safetyCheck?.() === false) return fallback && { ...fallback, allow: false };
+    const raw = (call.rawInput ?? {}) as Record<string, unknown>;
+    const action = typeof raw.command === 'string' ? raw.command : (detailOf(call.rawInput) ?? call.title ?? '');
+    const projects = this.d.store.index.list('workspaces', 500).map((w) => w.props.folder).filter((f): f is string => typeof f === 'string' && !!f);
+    // the user's own project folders: changed there, it is always the user's call (compared without case, as a Mac's disk does)
+    const low = action.toLowerCase();
+    const file = [raw.file_path, raw.path, raw.notebook_path].find((x) => typeof x === 'string') as string | undefined;
+    const touchesProject = projects.some((f) => low.includes(f.toLowerCase())) || (!worktree && kind !== 'execute' && (!file || !isAbsolute(file) || projects.some((f) => (file.toLowerCase() + sep).startsWith(f.toLowerCase() + sep))));
+    try {
+      const prompt = checkPrompt({ kind, action, cwd, worktree, agentHome: l.boxed ? this.agentHome() : null, scratch: l.scratch ?? null, projects, verdict });
+      const { text } = await this.ask(undefined, prompt, 'Safety check', 90_000, 'light');
+      const c = parseCheck(text);
+      if (!c) return fallback && { ...fallback, allow: false };
+      return { says: c.says, risk: c.risk, checked: true, allow: c.verdict === 'allow' && checkMayAllow(verdict, touchesProject) };
+    } catch (e) {
+      this.d.log('safety check failed; the user decides', { session: l.id, error: (e as Error).message });
+      return fallback && { ...fallback, allow: false };
+    }
   }
 
   private unasked(title: string): boolean {
@@ -672,7 +720,7 @@ export class Agents {
    * wall, the session is refused, or (when the user lets agents run without
    * one) runs as before and says so.
    */
-  private box(id: string, option: AgentOption, cwd: string, scope: string, launch: Launch, flutter: string | null = null): { launch: Launch; state: 'on' | 'partial' | 'off'; note: string | null; undo: () => void; onDenied: (fn: (host: string) => void) => void } {
+  private box(id: string, option: AgentOption, cwd: string, scope: string, launch: Launch, flutter: string | null = null): { launch: Launch; state: 'on' | 'partial' | 'off'; note: string | null; scratch?: string; undo: () => void; onDenied: (fn: (host: string) => void) => void } {
     const mode = this.d.sandbox();
     const none = (note: string) => ({ launch, state: 'off' as const, note, undo: () => {}, onDenied: () => {} });
     if (mode === 'off') return none('The safety box is switched off (Settings › Safety).');
@@ -687,6 +735,9 @@ export class Agents {
     const agentHome = this.agentHome();
     const tmp = join(agentHome, 'tmp', id);
     mkdirSync(tmp, { recursive: true });
+    // where throwaway copies and experiments go, one folder per card or project, kept a few days (agent-folders.ts)
+    const scratch = scratchOf(agentHome, scope);
+    mkdirSync(scratch, { recursive: true });
     const lib = this.d.store.lib;
     const inLibrary = cwd === lib.root || (cwd + sep).startsWith(lib.root + sep);
     const worktree = (cwd + sep).startsWith(join(lib.data, 'worktrees') + sep);
@@ -737,6 +788,7 @@ export class Agents {
       HOME: agentHome,
       TMPDIR: tmp,
       CLAUDE_CODE_TMPDIR: tmp,
+      DRYDOCK_SCRATCH: scratch,
       // these would point the agent back at the user's own home
       CLAUDE_CONFIG_DIR: null,
       CODEX_HOME: null,
@@ -749,6 +801,7 @@ export class Agents {
     return {
       launch: { ...wrapped, env },
       state: proxy ? 'on' : 'partial',
+      scratch,
       note: proxy ? null : 'Files are walled in; the network is not (on Linux the sandbox cannot yet limit it to a list of domains).',
       undo: () => {
         this.d.egress.close(id);
@@ -954,7 +1007,7 @@ export class Agents {
     let stderr = '';
     proc.stderr!.on('data', (b) => (stderr = (stderr + b).slice(-4000)));
 
-    const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {}, profile, preamble: null, signals: new Set(), reflecting: false, turnStart: 0, unbox: box.undo } as unknown as Live;
+    const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {}, profile, preamble: null, signals: new Set(), reflecting: false, turnStart: 0, unbox: box.undo, boxed: box.state !== 'off', scratch: box.scratch } as unknown as Live;
     box.onDenied((host) => this.add(l, { kind: 'status', text: `Blocked a connection to ${host}: it is not one of the sites agents here may reach. The agent can ask you for it; you can also add it in Workspace settings › What agents can reach.` }));
     const app = client({ name: 'drydock' })
       .onNotification(methods.client.session.update, ({ params }) => this.onUpdate_(l, params.update))
@@ -1282,6 +1335,12 @@ export class Agents {
 
   close(id: string, caller: Caller, owner: boolean): void {
     this.end(this.get(id, caller, owner), 'closed');
+  }
+
+  /** Clears the scratch folders nothing has touched for a few days (agent-folders.ts), never one a live run has. */
+  sweepScratch(): void {
+    const cleared = sweepScratch(this.agentHome(), new Set([...this.live.values()].map((l) => l.scratch).filter((x): x is string => !!x)));
+    if (cleared.length) this.d.log('cleared old scratch folders', { count: cleared.length });
   }
 
   /**
