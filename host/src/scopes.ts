@@ -332,6 +332,11 @@ export class Scopes {
       return;
     }
     this.wakes.delete(key);
+    // reports that arrived while it worked may be done already (it handed the cards out, started the check): waking it for those only costs a run
+    const fresh = w.reasons.filter((r) => !this.done(r));
+    if (fresh.length < w.reasons.length) this.d.log('wake: dropped what was done already', { profile, scope, dropped: w.reasons.length - fresh.length, left: fresh.length });
+    if (!fresh.length) return;
+    w.reasons = fresh;
     const a = this.assignment(scope, profile);
     if (!a) return;
     const role = a.props.role as Role;
@@ -358,6 +363,24 @@ export class Scopes {
     } catch (e) {
       this.d.log('wake failed', { profile, scope, error: String(e) });
     }
+  }
+
+  /**
+   * A report that asks for what has happened since: cards it says are queued
+   * that are all out of the queue now (handed out), or a drift check that has
+   * a run already. Anything it cannot tell is not done.
+   */
+  private done(reason: string): boolean {
+    if (/\bqueued\b/.test(reason)) {
+      const ids = [...reason.matchAll(/cards\/([0-9a-z]{10,})/g)].map((m) => m[1]);
+      if (ids.length && ids.every((id) => {
+        const c = this.d.store.index.get('cards', id);
+        return !!c && c.props.lane !== 'queued' && c.props.lane !== 'backlog';
+      })) return true;
+    }
+    const drift = /with the task "(Drift check for [^"]+)"/.exec(reason);
+    if (drift) return this.d.store.index.list('sessions', 500, 0).some((s) => String(s.props.title ?? '').includes(drift[1]));
+    return false;
   }
 
   // ── reports ──
