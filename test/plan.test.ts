@@ -142,7 +142,7 @@ describe('a plan', () => {
     // as it was live: changes to the plan proposed for a phase that then started (and here, under another key) by another plan
     const again = (await d.client.call('entities.save', { collection: 'plans', props: { workspace: ws, title: 'Reminders, sooner', status: 'proposed', revision: true, points: 2, by: 'Garage PM', draft: [{ key: 'rem3', name: 'Reminders', goal: 'Customers get a reminder.', dependsOn: ['foundations'], cards: [{ title: 'Send the SMS', size: 'S' }] }] } })).id;
     await idle();
-    assert.ok((await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.kind === 'plan' && i.waiting === 'you'));
+    assert.ok(!(await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.kind === 'plan'), 'out of date before anyone clicks it: nothing waits on the user');
     await assert.rejects(tool('approve', { plan: again }), /out of date: Reminders started after they were proposed/);
     assert.equal((await d.client.call('entities.get', { collection: 'plans', id: again }))!.props.status, 'superseded');
     assert.deepEqual(await status(), { foundations: 'done', booking: 'done', reminders2: 'active' }, 'nothing started twice');

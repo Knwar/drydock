@@ -223,6 +223,8 @@ export default {
       const phases = await phasesOf(ctx, ws);
       const finished = new Set(phases.filter((p: any) => p.props.status === 'done').map((p: any) => p.props.key));
       for (const p of await ctx.host.query('plans', { workspace: ws, status: 'proposed' }, { limit: 20 })) {
+        // changes overtaken by a step that started since wait on nobody (approving them is refused)
+        if (p.props.revision && staleIn(p, phases).length) continue;
         // what it holds back: the steps approving starts at once, and their tasks
         const first = ((p.props.draft ?? []) as DraftPhase[]).filter((d) => (d.dependsOn ?? []).every((k) => finished.has(k)));
         const n = first.reduce((k, d) => k + d.cards.length, 0);
@@ -272,6 +274,7 @@ export default {
       }
       const waiting: any[] = [];
       for (const plan of (await ctx.host.query('plans', { workspace: ws, status: 'proposed' }, { limit: 20 })).sort((a: any, b: any) => a.updatedAt - b.updatedAt)) {
+        if (plan.props.revision && staleIn(plan, all).length) continue;
         const draft: DraftPhase[] = plan.props.draft ?? [];
         const done = new Set(all.filter((p: any) => p.props.status === 'done').map((p: any) => p.props.key));
         // what approving starts at once: its phases that wait for nothing not done
