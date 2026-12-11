@@ -753,7 +753,7 @@ export class Agents {
       undo: () => {
         this.d.egress.close(id);
         gate?.close();
-        rmSync(tmp, { recursive: true, force: true });
+        this.sweep(tmp);
       },
       onDenied: (fn) => void listeners.push(fn),
     };
@@ -1165,7 +1165,7 @@ export class Agents {
     mkdirSync(join(this.agentHome(), 'asks'), { recursive: true });
     const cwd = mkdtempSync(join(this.agentHome(), 'asks', 'run-'));
     const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false, level }, { kind: 'daemon' }, true, null, { tools: false, title }).catch((e) => {
-      rmSync(cwd, { recursive: true, force: true });
+      this.sweep(cwd);
       throw e;
     });
     const l = this.live.get(session);
@@ -1186,7 +1186,7 @@ export class Agents {
     } finally {
       this.turnEnded.delete(session);
       if (this.live.has(session)) this.end(this.live.get(session)!, 'closed');
-      rmSync(cwd, { recursive: true, force: true });
+      this.sweep(cwd);
     }
   }
 
@@ -1282,6 +1282,19 @@ export class Agents {
 
   close(id: string, caller: Caller, owner: boolean): void {
     this.end(this.get(id, caller, owner), 'closed');
+  }
+
+  /**
+   * Remove a run's scratch folder. A process the agent left running (a test
+   * runner, a dev server) can still be writing into it: then the folder stays,
+   * and that is logged, never thrown — a leftover folder must not stop Drydock.
+   */
+  private sweep(dir: string): void {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch (e) {
+      this.d.log('could not remove a run folder; left in place', { dir, error: (e as Error).message });
+    }
   }
 
   private end(l: Live, status: 'closed' | 'failed', error?: string, interrupted = false): void {

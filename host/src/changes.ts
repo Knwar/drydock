@@ -382,7 +382,11 @@ export class Changes {
       } catch {
         // gone already
       }
-      rmSync(tmp, { recursive: true, force: true });
+      try {
+        rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } catch {
+        // something still writes there; the folder stays, Drydock does not stop
+      }
     }
   }
 
