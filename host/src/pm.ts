@@ -108,6 +108,8 @@ const PACKAGE_NAMES: Record<string, string> = { techspec: 'Tech spec', plan: 'Pl
 /** What the keeper counts nudges by: the thing itself (its scope or link), not its wording, which changes with its counts ("1 of 3 cards done"). */
 const keyOf = (i: { text: string; scope?: string; href?: string }) => i.scope ?? i.href ?? i.text.replace(/\d+/g, '#');
 /** The keeper wakes the PM for a stalled item this many times, then says it needs the user. */
+/** What waits on the user and holds the whole project (the keeper wakes no PM meanwhile): the rest waits on them for one thing only. */
+const HOLDS = new Set(['plan', 'spec', 'brief', 'chat', 'team', 'vertical', 'question']);
 const NUDGE_MAX = 3;
 
 /** A transcript step in words: what a run is doing now (the exact step is the run's to show). */
@@ -412,7 +414,9 @@ export class Pm {
       if (a.working.length) continue;
       // something waits on the user (a question, a spec or plan to approve, a change to review, a permission): it is recorded where they see it,
       // and their answer moves the work on (it wakes the PM itself). Waking the PM meanwhile only has it say again that it waits.
-      if (this.asking(w.id) || a.items.some((x) => x.waiting === 'you')) continue;
+      // Only what decides where the whole project goes holds it (a plan, a spec, the Brief, the team, a question); a change to review,
+      // a permission or a deploy waits on the user for that one thing, and other stalled work still moves.
+      if (this.asking(w.id) || a.items.some((x) => x.waiting === 'you' && (!x.kind || HOLDS.has(x.kind)))) continue;
       // what is under way is not fully known (a package's status check failed): never read that as stalled
       if (a.unchecked?.length) continue;
       for (const i of a.items.filter((x) => x.stalled)) {

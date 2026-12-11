@@ -128,7 +128,7 @@ describe('moving on by itself', () => {
     await idle();
   });
 
-  it('while anything waits on the user (its question, the PM asking in Chat), the keeper does not wake the PM to ask again', async () => {
+  it('while the project waits on the user (its question, the PM asking in Chat), the keeper does not wake the PM to ask again', async () => {
     const kiln = (await d.client.call('workspaces.create', { name: 'Kiln', folder: { mode: 'new', path: join(box.dir, 'kiln') } })).id;
     await idle();
     await d.client.call('workspaces.send', { id: kiln, text: 'brief:Pottery' });

@@ -146,7 +146,27 @@ async function start(ctx: any, phase: any) {
     made.push(card.id);
   }
   await ctx.host.save({ collection: 'phases', id: phase.id, props: { ...phase.props, status: 'active', started: now() }, ifHash: phase.hash });
+  await overtake(ctx, phase.props.workspace);
   await post(ctx, `workspaces/${phase.props.workspace}`, `Started ${phase.props.name}: ${made.length} card${made.length === 1 ? '' : 's'} on the board (${phase.props.points} points)`, null, undefined, `${phase.props.name} has started: ${made.length} cards are queued on the board (${made.map((id) => `cards/${id}`).join(', ')}). Hand each to an agent by what it is good at, with \`delegate\` on its card.`);
+}
+
+/** A proposed revision that would replace a phase which has started since is out of date: it can no longer be approved as it is. */
+function staleIn(plan: any, phases: any[]): string[] {
+  // by key, or by name: two proposals of the same change rarely keep the key
+  const started = phases.filter((p: any) => !['planned', 'ready'].includes(p.props.status) && p.props.plan !== plan.id);
+  const name = (v: unknown) => String(v ?? '').trim().toLowerCase();
+  return started.filter((p: any) => (plan.props.draft ?? []).some((d: any) => d.key === p.props.key || name(d.name) === name(p.props.name))).map((p: any) => String(p.props.name));
+}
+
+async function overtake(ctx: any, workspace: string) {
+  const phases = await phasesOf(ctx, workspace);
+  for (const plan of await ctx.host.query('plans', { workspace, status: 'proposed' }, { limit: 20 })) {
+    if (!plan.props.revision) continue;
+    const stale = staleIn(plan, phases);
+    if (!stale.length) continue;
+    await ctx.host.save({ collection: 'plans', id: plan.id, props: { ...plan.props, status: 'superseded', overtaken: stale } });
+    await post(ctx, `workspaces/${workspace}`, `The proposed changes to the plan, “${plan.props.title}”, are out of date: ${stale.join(', ')} started since. Nothing waits for you on them.`, null);
+  }
 }
 
 /**
@@ -205,12 +225,13 @@ export default {
       for (const p of await phasesOf(ctx, ws)) {
         const at = { href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' };
         if (p.props.status === 'ready') items.push({ text: `${p.props.name} is ready: start it from its card on the plan`, waiting: 'you', kind: 'phase', subject: p.id, ...at });
-        else if (p.props.status === 'review') items.push({ text: `${p.props.name} is in review: its changes wait for you`, waiting: 'you', kind: 'phase', subject: p.id, ...at });
-        else if (p.props.status === 'active') {
+        else if (p.props.status === 'active' || p.props.status === 'review') {
           const cards = await ctx.host.query('cards', { phase: p.id }, { limit: 500 });
           const done = cards.filter((c: any) => c.props.lane === 'done').length;
           // progress only: its cards' own agents have the work (and the Board says when one stalls), so it never counts as the PM's stall
-          items.push({ text: `${p.props.name} is under way: ${done} of ${cards.length} card${cards.length === 1 ? '' : 's'} done`, waiting: 'agent', agent: 'The team', ...at });
+          // a phase in review is its reviewer's work; a change that waits for the user is listed on its own (the workspace's status)
+          const reading = cards.filter((c: any) => c.props.lane === 'in_review').length;
+          items.push({ text: `${p.props.name} is under way: ${done} of ${cards.length} card${cards.length === 1 ? '' : 's'} done${reading ? `, ${reading} being reviewed` : ''}`, waiting: 'agent', agent: 'The team', ...at });
         }
       }
       if (!items.length) return;
@@ -291,6 +312,12 @@ export default {
       const workspace = plan.props.workspace;
       const s = await settingsOf(ctx, workspace);
       const existing = await phasesOf(ctx, workspace);
+      // a revision written before one of its phases started would start it again: refuse it, and say so
+      const stale = plan.props.revision ? staleIn(plan, existing) : [];
+      if (stale.length) {
+        await ctx.host.save({ collection: 'plans', id: plan.id, props: { ...plan.props, status: 'superseded', overtaken: stale }, ifHash: plan.hash });
+        fail(`these changes are out of date: ${stale.join(', ')} started after they were proposed. Ask the PM for new changes if they still matter`);
+      }
       // a revision replaces the phases not started yet; a new plan sits beside what is there
       if (plan.props.revision) for (const p of existing.filter((x: any) => ['planned', 'ready'].includes(x.props.status))) await ctx.host.delete('phases', p.id);
       let order = existing.reduce((n: number, p: any) => Math.max(n, p.props.order ?? 0), 0);

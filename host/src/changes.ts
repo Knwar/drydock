@@ -545,8 +545,11 @@ export class Changes {
     if (workspace && !quiet) this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.titleOf(cs)}: v${cs.props.version} ready for review${phase ? ` (phase ${phase})` : ''}` });
     let ids = [cs.id];
     let title = this.titleOf(cs);
-    if (phase && rec) {
-      const siblings = this.d.store.index.query(rec.collection, { [phaseField!]: phase }, 500).filter((r) => scopes.parentOf(`${r.collection}/${r.id}`) === scopes.parentOf(scope));
+    // the card's change knows its phase: the milestone is reached when every card of the phase has landed
+    if (phase) this.save(this.get(cs.id), { phase });
+    // the reviewer lands each card when it approves it; only a user who approves every change themselves gets the phase's together
+    if (phase && rec && !quiet) {
+      const siblings = this.phaseRecords(scope, rec.collection, phaseField!, phase);
       const sets = siblings.map((r) => this.d.store.index.query('changesets', { scope: `${r.collection}/${r.id}` }, 50).find((c) => c.props.status === 'ready'));
       if (sets.some((x) => !x)) return null; // the phase waits for its other cards
       ids = sets.map((x) => x!.id);
@@ -564,6 +567,12 @@ export class Changes {
     // in its project's chat (the project's line on Home asks for the review); Home for a change in no project
     this.d.home().post(workspace ? (this.d.home().workspaceOf(workspace) ?? 'home') : 'home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Ready for review: ${title}${where ? ` · ${where}` : ''} (${counts})`, card: { package: null, kind: 'review', data: { ids, title, workspace: workspace ?? null, phase, counts } } });
     return ids;
+  }
+
+  /** The records of one phase beside a scope's (same parent): the cards that make up its milestone. */
+  private phaseRecords(scope: string, collection: string, field: string, phase: string): Entity[] {
+    const scopes = this.d.scopes();
+    return this.d.store.index.query(collection, { [field]: phase }, 500).filter((r) => scopes.parentOf(`${r.collection}/${r.id}`) === scopes.parentOf(scope));
   }
 
   private phaseField(collection: string): string | null {
@@ -801,6 +810,10 @@ export class Changes {
         .filter((c) => c.props.workspace === workspace && c.props.phase === phase)
         .sort((a, b) => String(a.props.appliedAt ?? '').localeCompare(String(b.props.appliedAt ?? '')) || ids(a) - ids(b));
       if (!all.length || all.some((c) => c.props.status !== 'applied')) continue;
+      // cards land one by one: every card of the phase must have landed, not only those marked so far
+      const rec = this.record(String(cs.props.scope));
+      const field = rec ? this.phaseField(rec.collection) : null;
+      if (rec && field && this.phaseRecords(String(cs.props.scope), rec.collection, field, phase).some((r) => !all.some((c) => c.props.scope === `${r.collection}/${r.id}`))) continue;
       const ws = this.d.store.index.get('workspaces', workspace.slice('workspaces/'.length));
       const marks = ((ws?.props.git as { milestones?: Record<string, unknown> } | undefined)?.milestones ?? {}) as Record<string, unknown>;
       if (!ws || marks[phase]) continue;

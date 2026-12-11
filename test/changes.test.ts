@@ -422,4 +422,26 @@ describe('the reviewer agent approves for the workspace', () => {
       await idle();
     }
   });
+  it('each card of a phase lands when its reviewer approves it; the milestone waits for the last', async () => {
+    await d.client.call('workspaces.setGit', { id: project, approver: 'reviewer' });
+    await d.client.call('scopes.assign', { scope: `workspaces/${project}`, profile: ids.Rev, role: 'reviewer' });
+    try {
+      const a = await cardIn('Menu', 'P2');
+      const b = await cardIn('Prices', 'P2');
+      for (const c of [a, b]) await d.client.call('scopes.assign', { scope: `cards/${c}`, profile: ids.Dev, role: 'worker' });
+      await d.client.call('scopes.say', { scope: `cards/${a}`, to: ids.Dev, text: 'write:menu.txt=Menu submit: Menu done' });
+      // the first lands on its own: it does not wait for the rest of its phase
+      await until(async () => ((await setOf(a))?.props.status === 'applied' ? true : null), 30_000, 'the menu landed');
+      assert.ok(existsSync(join(repo, 'menu.txt')));
+      await idle();
+      assert.ok(!(await feed(`workspaces/${project}`)).some((p) => p.summary?.startsWith('P2 landed')), 'no milestone before the phase’s last card');
+      await d.client.call('scopes.say', { scope: `cards/${b}`, to: ids.Dev, text: 'write:prices.txt=Prices submit: Prices done' });
+      await until(async () => ((await setOf(b))?.props.status === 'applied' ? true : null), 30_000, 'the prices landed');
+      await until(async () => ((await feed(`workspaces/${project}`)).find((p) => p.summary === 'P2 landed: 2 cards') ?? null), 10_000, 'the milestone');
+    } finally {
+      await d.client.call('scopes.unassign', { scope: `workspaces/${project}`, profile: ids.Rev }).catch(() => {});
+      await d.client.call('workspaces.setGit', { id: project, approver: 'you' });
+      await idle();
+    }
+  });
 });

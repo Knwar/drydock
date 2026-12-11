@@ -138,6 +138,27 @@ describe('a plan', () => {
     await idle();
   });
 
+  it('changes proposed before their phase started are out of date: approving them is refused, and nothing waits on the user for them', async () => {
+    // as it was live: changes to the plan proposed for a phase that then started (and here, under another key) by another plan
+    const again = (await d.client.call('entities.save', { collection: 'plans', props: { workspace: ws, title: 'Reminders, sooner', status: 'proposed', revision: true, points: 2, by: 'Garage PM', draft: [{ key: 'rem3', name: 'Reminders', goal: 'Customers get a reminder.', dependsOn: ['foundations'], cards: [{ title: 'Send the SMS', size: 'S' }] }] } })).id;
+    await idle();
+    assert.ok((await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.kind === 'plan' && i.waiting === 'you'));
+    await assert.rejects(tool('approve', { plan: again }), /out of date: Reminders started after they were proposed/);
+    assert.equal((await d.client.call('entities.get', { collection: 'plans', id: again }))!.props.status, 'superseded');
+    assert.deepEqual(await status(), { foundations: 'done', booking: 'done', reminders2: 'active' }, 'nothing started twice');
+    assert.ok(!(await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.kind === 'plan'));
+  });
+
+  it('a phase whose cards are in review is the reviewer’s work, not the user’s', async () => {
+    const phase = (await phases()).find((p) => p.props.key === 'reminders2')!;
+    for (const c of await cardsOf(phase.id)) await d.client.call('entities.save', { collection: 'cards', id: c.id, props: { ...c.props, lane: 'in_review' } });
+    await until(async () => ((await status()).reminders2 === 'review' ? true : null), 10_000, 'the phase in review');
+    const items = (await d.client.call('workspaces.activity', { id: ws })).items.filter((i) => i.text.startsWith('Reminders'));
+    assert.deepEqual(items.map((i) => [i.text, i.waiting]), [['Reminders is under way: 0 of 1 card done, 1 being reviewed', 'agent']]);
+    for (const c of await cardsOf(phase.id)) await d.client.call('entities.save', { collection: 'cards', id: c.id, props: { ...c.props, lane: 'queued' } });
+    await until(async () => ((await status()).reminders2 === 'active' ? true : null), 10_000, 'the phase under way again');
+  });
+
   it('a card is broken into parts no bigger than allowed; it is done when they are', async () => {
     const phase = (await phases()).find((p) => p.props.key === 'reminders2')!;
     const [card] = await cardsOf(phase.id);
