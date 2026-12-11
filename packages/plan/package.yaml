@@ -6,7 +6,7 @@
 # bigger than the largest size allowed, nor a phase than its cap (Settings ›
 # Planning, or per workspace on its Plan tab).
 name: plan
-version: 0.5.1
+version: 0.6.0
 description: Phases and their cards, planned by the PM and sized in points.
 hostApi: ">=0.1 <1"
 
