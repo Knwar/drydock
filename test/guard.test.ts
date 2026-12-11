@@ -3,6 +3,7 @@
 // any rm -rf), the guard refuses what is never right and brings what is risky
 // to the user with its reason, and auto mode runs the rest without asking.
 import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -188,13 +189,19 @@ describe('inside its own workspace an agent does not ask; outside it, it does', 
     assert.equal(await attempt(`edit-file: ${join(box.dir, 'DOCK', 'README.md')}`), 'allow');
   });
 
-  it('a task the PM hands on works in the workspace’s folder, not the library', async () => {
+  it('a task the PM hands on goes on a card of its own, in progress, and is worked on that card’s branch of the project', async () => {
     await d.client.call('profiles.save', { name: 'Helper', soul: 'Does small jobs.', autonomy: 'ask' });
     const before = (await dockFeed()).length;
     await d.client.call('workspaces.send', { id: dock, text: 'delegate: check the README' });
     const card = await until(async () => (await dockFeed()).slice(before).find((p) => p.card?.kind === 'task') ?? null, 20_000, 'the task card');
     const rec = (await d.client.call('entities.get', { collection: 'sessions', id: card.follows!.slice('sessions/'.length) }))!.props;
-    assert.equal(realpathSync(String(rec.cwd)), realpathSync(folder));
+    const scope = String(rec.scope);
+    assert.match(scope, /^cards\//);
+    const made = (await d.client.call('entities.get', { collection: 'cards', id: scope.slice('cards/'.length) }))!.props;
+    assert.deepEqual([made.title, made.workspace, made.lane, made.size, made.adhoc], ['check the README', dock, 'in_progress', 'S', true]);
+    // a worktree of the project on the card's own branch: never the library's folder, never your checkout
+    assert.equal(execFileSync('git', ['-C', String(rec.cwd), 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).trim(), `drydock/${scope.replace('/', '-')}`);
+    assert.equal(realpathSync(execFileSync('git', ['-C', String(rec.cwd), 'rev-parse', '--git-common-dir'], { encoding: 'utf8' }).trim()), realpathSync(join(folder, '.git')));
     await idle();
   });
 

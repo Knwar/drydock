@@ -12,7 +12,7 @@
 // command Drydock runs to prove it fails before the fix and passes after.
 
 // a change set's status → the lane its card belongs in
-const LANE_OF: Record<string, string> = { in_review: 'in_review', ready: 'in_review', changes_requested: 'in_progress', applied: 'done', rejected: 'in_progress', reverted: 'in_progress' };
+const LANE_OF: Record<string, string> = { checking: 'in_review', in_review: 'in_review', ready: 'in_review', changes_requested: 'in_progress', applied: 'done', rejected: 'in_progress', reverted: 'in_progress' };
 // how long a card may sit in a lane before the board flags it stuck (hours; ui/board.html shows the same)
 const STUCK_H: Record<string, number> = { queued: 72, in_progress: 24, in_review: 24 };
 const LANE_NAME: Record<string, string> = { queued: 'queued', in_progress: 'in progress', in_review: 'in review' };
@@ -43,6 +43,17 @@ const notDone = (c: Criterion[]) => `${open(c)} of ${c.length} acceptance criter
 /** Who ticked: an agent's name, or You. */
 const who = (caller: any) => (caller?.kind === 'agent' ? String(caller.name ?? 'an agent') : caller?.kind === 'user' || caller?.kind === 'local' ? 'You' : String(caller?.kind ?? 'Drydock'));
 
+/** Its worker starts on a card: in progress, from the queue, or back from review when its change is no longer there. */
+async function started(card: any, scope: string, ctx: any) {
+  let to: string | null = null;
+  if (card.props.lane === 'backlog' || card.props.lane === 'queued') to = 'in_progress';
+  else if (card.props.lane === 'in_review') {
+    const sets = await ctx.host.query('changesets', { scope }, { limit: 50 });
+    if (!sets.some((c: any) => ['checking', 'in_review', 'ready'].includes(String(c.props.status)))) to = 'in_progress';
+  }
+  if (to) await ctx.host.save({ collection: 'cards', id: card.id, props: { ...card.props, lane: to }, ifHash: card.hash });
+}
+
 export default {
   hooks: {
     // a card's criteria are kept clean, with its progress beside them; agents tick through board.check, and cannot finish a card that is not met
@@ -69,10 +80,19 @@ export default {
     },
 
     async 'entity.save.after'(event: any, ctx: any) {
-      const cs = event.payload.entity;
-      if (cs.collection !== 'changesets' || !String(cs.props.scope ?? '').startsWith('cards/')) return;
+      const saved = event.payload.entity;
+      // its worker starts on a card: the card is in progress (from the queue, or back from review when its change is no longer there)
+      if (saved.collection === 'sessions' && String(saved.props.scope ?? '').startsWith('cards/') && saved.props.role === 'worker' && event.payload.previous?.props.status !== saved.props.status && ['starting', 'running'].includes(String(saved.props.status))) {
+        const card = await ctx.host.get('cards', String(saved.props.scope).slice('cards/'.length)).catch(() => null);
+        if (card) await started(card, String(saved.props.scope), ctx);
+        return;
+      }
+      if (saved.collection !== 'changesets' || !String(saved.props.scope ?? '').startsWith('cards/')) return;
+      if (!LANE_OF[String(saved.props.status)] || event.payload.previous?.props.status === saved.props.status) return;
+      // where the change is now, not as this event saw it: a delivery retried after a later one must not put back an old lane
+      const cs = (await ctx.host.get('changesets', saved.id).catch(() => null)) ?? saved;
       const to = LANE_OF[String(cs.props.status)];
-      if (!to || event.payload.previous?.props.status === cs.props.status) return;
+      if (!to) return;
       const card = await ctx.host.get('cards', String(cs.props.scope).slice('cards/'.length));
       if (!card || card.props.lane === to) return;
       await ctx.host.save({ collection: 'cards', id: card.id, props: { ...card.props, lane: to }, ifHash: card.hash });
@@ -225,6 +245,24 @@ export default {
       await ctx.host.save({ collection: 'cards', id: card.id, props: { ...card.props, lane: to, order }, ifHash: card.hash });
       await ctx.host.hooks.emit('board.card.move.after', { card: card.id, workspace: card.props.workspace, from, to });
       return { id: card.id, lane: to };
+    },
+
+    /** Put cards in the lane their work says (their latest change; an agent at work on a queued one). */
+    async tidy(args: any, ctx: any) {
+      const ws = String(args?.workspace ?? '') || (ctx.caller?.kind === 'agent' ? String(ctx.caller.workspace ?? '') : '');
+      const cards = await ctx.host.query('cards', ws ? { workspace: ws } : {}, { limit: 1000 });
+      const moved: { card: string; title: string; from: string; to: string }[] = [];
+      for (const card of cards) {
+        const scope = `cards/${card.id}`;
+        const latest = (await ctx.host.query('changesets', { scope }, { limit: 50 })).sort((a: any, b: any) => b.updatedAt - a.updatedAt)[0];
+        let to = latest ? LANE_OF[String(latest.props.status)] : undefined;
+        if (!to && ['backlog', 'queued'].includes(card.props.lane) && (await ctx.host.query('sessions', { scope }, { limit: 50 })).some((x: any) => x.props.role === 'worker')) to = 'in_progress';
+        // a card finished by hand stays done; a landed change always means done
+        if (!to || to === card.props.lane || (card.props.lane === 'done' && to !== 'done')) continue;
+        await ctx.host.save({ collection: 'cards', id: card.id, props: { ...card.props, lane: to }, ifHash: card.hash });
+        moved.push({ card: card.id, title: String(card.props.title), from: String(card.props.lane), to });
+      }
+      return { moved };
     },
 
     /** Tick or untick an acceptance criterion: the agents working on the card, or the user. */

@@ -1022,9 +1022,9 @@ Answer with the files and nothing else, each as:
     return out;
   },
   'home.catalog': (_params, _p, s) => s.home.catalog(),
-  'home.delegate': ({ agent, task, scope, fresh }, p, s) => {
+  'home.delegate': ({ agent, task, scope, fresh, size }, p, s) => {
     if (!canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not hand work to other agents');
-    return homeCall(() => scopeCall(() => agentCall(() => s.home.delegate(callerOf(p), agent, task, scope, fresh))));
+    return homeCall(() => scopeCall(() => agentCall(() => s.home.delegate(callerOf(p), agent, task, scope, fresh, size))));
   },
   'workspaces.create': (input, p, s) => workspaceCall(() => s.workspaces.create(input, callerOf(p))),
   'workspaces.update': ({ id, name, description }, p, s) => workspaceCall(() => s.workspaces.update(id, { name, description }, callerOf(p))),

@@ -426,22 +426,42 @@ describe('the reviewer agent approves for the workspace', () => {
     await d.client.call('workspaces.setGit', { id: project, approver: 'reviewer' });
     await d.client.call('scopes.assign', { scope: `workspaces/${project}`, profile: ids.Rev, role: 'reviewer' });
     try {
-      const a = await cardIn('Menu', 'P2');
-      const b = await cardIn('Prices', 'P2');
+      const a = await cardIn('Drinks', 'P2');
+      const b = await cardIn('Desserts', 'P2');
       for (const c of [a, b]) await d.client.call('scopes.assign', { scope: `cards/${c}`, profile: ids.Dev, role: 'worker' });
-      await d.client.call('scopes.say', { scope: `cards/${a}`, to: ids.Dev, text: 'write:menu.txt=Menu submit: Menu done' });
+      await d.client.call('scopes.say', { scope: `cards/${a}`, to: ids.Dev, text: 'write:drinks.txt=Drinks submit: Drinks done' });
       // the first lands on its own: it does not wait for the rest of its phase
-      await until(async () => ((await setOf(a))?.props.status === 'applied' ? true : null), 30_000, 'the menu landed');
-      assert.ok(existsSync(join(repo, 'menu.txt')));
+      await until(async () => ((await setOf(a))?.props.status === 'applied' ? true : null), 30_000, 'the drinks landed');
+      assert.ok(existsSync(join(repo, 'drinks.txt')));
       await idle();
       assert.ok(!(await feed(`workspaces/${project}`)).some((p) => p.summary?.startsWith('P2 landed')), 'no milestone before the phase’s last card');
-      await d.client.call('scopes.say', { scope: `cards/${b}`, to: ids.Dev, text: 'write:prices.txt=Prices submit: Prices done' });
-      await until(async () => ((await setOf(b))?.props.status === 'applied' ? true : null), 30_000, 'the prices landed');
+      await d.client.call('scopes.say', { scope: `cards/${b}`, to: ids.Dev, text: 'write:desserts.txt=Desserts submit: Desserts done' });
+      await until(async () => ((await setOf(b))?.props.status === 'applied' ? true : null), 30_000, 'the desserts landed');
       await until(async () => ((await feed(`workspaces/${project}`)).find((p) => p.summary === 'P2 landed: 2 cards') ?? null), 10_000, 'the milestone');
     } finally {
       await d.client.call('scopes.unassign', { scope: `workspaces/${project}`, profile: ids.Rev }).catch(() => {});
       await d.client.call('workspaces.setGit', { id: project, approver: 'you' });
       await idle();
     }
+  });
+});
+
+describe('the board follows the work by itself', () => {
+  it('a queued card goes in progress when its worker starts on it', async () => {
+    const card = await cardIn('Parking map');
+    await d.client.call('scopes.assign', { scope: `cards/${card}`, profile: ids.Dev, role: 'worker' });
+    await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: 'Have a look at where the map goes' });
+    await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.lane === 'in_progress' ? true : null), 20_000, 'the card in progress');
+    await idle();
+  });
+
+  it('board.tidy puts a card back where its change says', async () => {
+    const landed = (await d.client.call('entities.list', { collection: 'changesets', limit: 500 })).find((c) => c.props.status === 'applied' && String(c.props.scope).startsWith('cards/'))!;
+    const id = String(landed.props.scope).slice('cards/'.length);
+    const card = (await d.client.call('entities.get', { collection: 'cards', id }))!;
+    await d.client.call('entities.save', { collection: 'cards', id, props: { ...card.props, lane: 'queued' } });
+    const out = (await d.client.call('tools.call', { tool: 'board.tidy', args: { workspace: project } })).result as { moved: { card: string; from: string; to: string }[] };
+    assert.deepEqual(out.moved.filter((m) => m.card === id).map((m) => [m.from, m.to]), [['queued', 'done']]);
+    assert.equal((await d.client.call('entities.get', { collection: 'cards', id }))!.props.lane, 'done');
   });
 });

@@ -56,6 +56,8 @@ interface Asked {
 }
 /** One asked a question has this long to answer it or pass it up. */
 const QUESTION_MS = 15 * 60_000;
+/** How big a piece of work is: what it needs (a spec, the architect, how much review) follows from it (docs/flow-plan.md §3). */
+export type CardSize = 'XS' | 'S' | 'M' | 'L';
 
 export class Home {
   constructor(private d: HomeDeps) {
@@ -582,9 +584,15 @@ Carry on with your work there from here.`;
   }
 
   /** Give an agent a task. Its card, in the delegator's scope, follows the run. */
-  async delegate(caller: Caller, agent: string, task: string, scope?: string, fresh = false): Promise<{ session: string; post: string }> {
+  async delegate(caller: Caller, agent: string, task: string, scope?: string, fresh = false, size?: CardSize): Promise<{ session: string; post: string }> {
     const from = this.sessionOf(caller);
-    if (scope && scope !== String(from.props.scope ?? 'home')) return this.delegateBelow(caller, from, agent, task, scope, fresh);
+    const mine = String(from.props.scope ?? 'home');
+    // work in a project is always on a card, so the board follows it: the card the task names, else a new one
+    if (!scope || scope === mine) {
+      const card = this.cardFor(mine, task, fresh, size);
+      if (card) scope = `cards/${card}`;
+    } else if (size && scope.startsWith('cards/')) this.sizeCard(scope.slice('cards/'.length), size);
+    if (scope && scope !== mine) return this.delegateBelow(caller, from, agent, task, scope, fresh);
     const all = this.d.store.index.list('agent_profiles', 500, 0);
     const target = all.find((p) => p.id === agent) ?? all.find((p) => String(p.props.name).toLowerCase() === agent.toLowerCase());
     if (!target) throw new HomeError(`no agent ${agent}: the catalog lists them`, 'not-found');
@@ -598,6 +606,35 @@ Carry on with your work there from here.`;
     return { session, post };
   }
 
+  /**
+   * The card for work handed out on a project with none named: one the task points at (cards/<id>, still open),
+   * else a new card in progress, sized as the delegator said (S when it did not), marked as made for it.
+   * Null outside a project, without the Board, or for a fresh review (a review belongs to the card it reads).
+   */
+  private cardFor(scope: string, task: string, fresh: boolean, size?: CardSize): string | null {
+    if (!scope.startsWith('workspaces/') || !this.d.store.schema('cards')) return null;
+    const ws = scope.slice('workspaces/'.length);
+    for (const m of task.matchAll(/cards\/([A-Za-z0-9_-]+)/g)) {
+      const c = this.d.store.index.get('cards', m[1]);
+      if (c && c.props.workspace === ws && c.props.lane !== 'done') {
+        if (size) this.sizeCard(c.id, size);
+        return c.id;
+      }
+    }
+    if (fresh) return null;
+    const first = task.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) ?? 'A task';
+    const title = cut(first.split(/(?<=[.!?])\s/)[0], 90);
+    const id = newId();
+    const now = new Date().toISOString();
+    this.d.store.write('cards', id, { title, workspace: ws, lane: 'in_progress', laneSince: now, size: size ?? 'S', kind: 'chore', adhoc: true, order: Date.now(), description: task }, null, { kind: 'daemon' });
+    return id;
+  }
+
+  private sizeCard(id: string, size: CardSize): void {
+    const c = this.d.store.index.get('cards', id);
+    if (c && c.props.size !== size) this.d.store.write('cards', id, { ...c.props, size }, c.body ?? null, { kind: 'daemon' });
+  }
+
   /** Hand work to an agent on a scope below the delegator's: it is assigned there as a worker if it is not yet. */
   private async delegateBelow(caller: Caller, from: Entity, agent: string, task: string, scope: string, fresh: boolean): Promise<{ session: string; post: string }> {
     const scopes = this.d.scopes();
@@ -607,7 +644,7 @@ Carry on with your work there from here.`;
     const all = this.d.store.index.list('agent_profiles', 500, 0);
     const target = all.find((p) => p.id === agent) ?? all.find((p) => String(p.props.name).toLowerCase() === agent.toLowerCase());
     if (!target || target.props.main) throw new HomeError(`no agent ${agent}: the catalog lists them`, 'not-found');
-    if (!scopes.assignmentsOf(scope).some((a) => a.props.profile === target.id)) scopes.assign(scope, target.id, 'worker');
+    if (!scopes.assignmentsOf(scope).some((a) => a.props.profile === target.id)) scopes.assign(scope, target.id, fresh ? 'reviewer' : 'worker');
     const fromName = this.nameOf(from);
     const prompt = `${fromName} gives you this task, on ${scopes.title(scope)}:
 ${task}

@@ -203,8 +203,8 @@ const HOME_TOOLS: Tool[] = [
 ];
 const DELEGATE_TOOL: Tool = {
   name: 'delegate',
-  description: 'Give an agent a task (by name or id; see catalog). It runs on its own; its progress shows as a task card, and its result reaches you through its report, report_of and the digest. scope: a scope below yours (e.g. cards/<id>) to put it to work there.',
-  inputSchema: object({ agent: str('the agent'), task: str('what to do, with what it needs to know'), scope: str('optional: where it works, as collection/id, below your own scope'), fresh: { type: 'boolean', description: 'optional: it works without its memory and learnings (its soul and skill only), for a review that should judge only what it is given' } }, ['agent', 'task']),
+  description: 'Give an agent a task (by name or id; see catalog). It runs on its own; its progress shows as a task card, and its result reaches you through its report, report_of and the digest. In a project, work is always on a board card: give its scope (cards/<id>) for a card that exists, including more work on one (fixes after a review); with none, Drydock puts a new card on the board for it. Reviews are not handed out: a reviewer reads each change by itself after `submit`.',
+  inputSchema: object({ agent: str('the agent'), task: str('what to do, with what it needs to know'), size: { type: 'string', enum: ['XS', 'S', 'M', 'L'], description: 'how big the work is: XS a command, a rename or a one-line fix; S one small change in a few files; M a feature; L several features or a new area. It decides what the work goes through: XS and S need no spec and no architect, and get a lighter review' }, scope: str('optional: where it works, as collection/id, below your own scope (cards/<id>)'), fresh: { type: 'boolean', description: 'optional: it works without its memory and learnings (its soul and skill only), for a review that should judge only what it is given' } }, ['agent', 'task', 'size']),
 };
 const CHANGE_TOOLS: Tool[] = [
   { name: 'submit', description: 'Submit your work on this card for review: your code is committed on the card’s branch and your held edits gathered. The card’s reviewer looks first, then the user. Submit again after comments.', inputSchema: object({ summary: str('what you did, in a few sentences') }, ['summary']) },
@@ -326,7 +326,7 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
           case 'report_of':
             return ok(await api.call('home.reportOf', { session: String(args.session), depth: (['headline', 'summary', 'full'].includes(String(args.depth)) ? args.depth : 'summary') as 'summary' }));
           case 'delegate':
-            return ok(await api.call('home.delegate', { agent: String(args.agent), task: String(args.task), ...(args.scope ? { scope: String(args.scope) } : {}), ...(args.fresh === true ? { fresh: true } : {}) }));
+            return ok(await api.call('home.delegate', { agent: String(args.agent), task: String(args.task), ...(args.scope ? { scope: String(args.scope) } : {}), ...(args.fresh === true ? { fresh: true } : {}), ...(['XS', 'S', 'M', 'L'].includes(String(args.size).toUpperCase()) ? { size: String(args.size).toUpperCase() as 'XS' | 'S' | 'M' | 'L' } : {}) }));
           case 'submit':
             return ok(await api.call('changes.submit', { summary: String(args.summary ?? '') }));
           case 'review_changes':

@@ -572,7 +572,11 @@ export class Changes {
   /** The records of one phase beside a scope's (same parent): the cards that make up its milestone. */
   private phaseRecords(scope: string, collection: string, field: string, phase: string): Entity[] {
     const scopes = this.d.scopes();
-    return this.d.store.index.query(collection, { [field]: phase }, 500).filter((r) => scopes.parentOf(`${r.collection}/${r.id}`) === scopes.parentOf(scope));
+    // in the board's order, else as they were made (ids grow with time)
+    return this.d.store.index
+      .query(collection, { [field]: phase }, 500)
+      .filter((r) => scopes.parentOf(`${r.collection}/${r.id}`) === scopes.parentOf(scope))
+      .sort((a, b) => Number(a.props.order ?? 0) - Number(b.props.order ?? 0) || a.id.localeCompare(b.id));
   }
 
   private phaseField(collection: string): string | null {

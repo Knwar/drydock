@@ -31,6 +31,10 @@ tools:
     ask: false
     schema: schema/tools/repro.json
     description: "On a bug card: record its reproduction, the test command that fails because of the bug (and the test files your branch adds). Drydock runs it on the target branch, where it must fail, and on yours, where it must pass, before the change goes on."
+  # putting cards back where their work is (after Drydock moved cards by itself for the first time, 10 Dec 2026): workflow, done at once
+  - name: board.tidy
+    ask: false
+    description: "Put each card of a workspace (or of all) in the lane its work says: the lane its latest change belongs in (in review, sent back to in progress, landed to done), and in progress when an agent works on a card still queued. Says which cards moved."
 
 hooks:
   # a workspace with unfinished cards cannot be archived
@@ -39,7 +43,7 @@ hooks:
   - point: entity.save.before
   # an agent on a card is told its description and criteria
   - point: agent.run.before
-  # a card's lane follows its held changes: submitted → in review, sent back → in progress, approved → done
+  # a card's lane follows its held changes (submitted → in review, sent back → in progress, approved → done) and its worker (started → in progress)
   - point: entity.save.after
   # cards it flags stuck (over their lane's time) are among what waits on the user
   - point: workspace.status

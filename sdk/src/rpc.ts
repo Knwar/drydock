@@ -459,8 +459,8 @@ export const METHODS = {
   'home.catalog': m('granted', 'What exists: packages with their tools and card kinds, and the agents with their roles.', z.object({}).default({}), Catalog),
   'home.delegate': m(
     'granted',
-    'For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back. `fresh`: it runs with its soul and skill but without its memory and learnings (a review that should not lean on what it remembers).',
-    z.object({ agent: z.string(), task: z.string().min(1).max(20_000), scope: z.string().optional(), fresh: z.boolean().default(false) }),
+    'For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back. `fresh`: it runs with its soul and skill but without its memory and learnings (a review that should not lean on what it remembers). In a project the work is always on a card: the one `scope` or the task names (cards/<id>), else a new one Drydock makes, in progress, sized by `size` (S when not given).',
+    z.object({ agent: z.string(), task: z.string().min(1).max(20_000), scope: z.string().optional(), fresh: z.boolean().default(false), size: z.enum(['XS', 'S', 'M', 'L']).optional() }),
     z.object({ session: z.string(), post: z.string() }),
   ),
   'scopes.get': m('granted', 'A scope: its title, the scopes above it, its agents with their roles, whom each reports to and their last reports, and the budget over it.', z.object({ scope: z.string() }), ScopeInfo),
