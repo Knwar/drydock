@@ -178,7 +178,7 @@
     <div class="dlg-head"><h2 id="cm-title"></h2><button id="cm-close" class="x" aria-label="Close">✕</button></div>
     <div class="dlg-body">
       <div id="cm-meta" class="cm-meta"></div>
-      <div id="cm-blocked" class="box blocked hidden"><b>✋ Blocked</b>: it needs your decision.<br /><button id="cm-unblock" class="btn">Unblock it</button></div>
+      <div id="cm-blocked" class="box blocked hidden"><b>✋ Blocked</b>: <span id="cm-blocked-why">it needs your decision.</span><br /><button id="cm-unblock" class="btn">Unblock it</button></div>
       <div id="cm-live" class="box live hidden"></div>
       <h4>Description</h4>
       <div id="cm-desc" class="desc"></div>
@@ -464,7 +464,7 @@ function cardEl(c) {
   const rounds = changes.get(c.id)?.props.version ?? 0;
   const edge = c.props.blocked ? null : edgeOf(c.props.vertical);
   const meta = el('div', { class: 'meta' },
-    c.props.blocked ? el('span', { class: 'blocked-pill' }, '✋ blocked') : null,
+    c.props.blocked ? el('span', { class: 'blocked-pill', title: c.props.blockedWhy || 'blocked' }, '✋ blocked') : null,
     c.props.vertical ? el('span', { class: 'tag', title: 'Vertical' }, c.props.vertical) : null,
     c.props.size ? el('span', { class: 'size', title: 'Size' }, c.props.size) : null,
     agent && (run || ['in_progress', 'in_review'].includes(c.props.lane)) ? el('span', { class: `agent${run ? (run.props.status === 'waiting' ? ' asks' : ' live') : ''}`, title: run ? (run.props.status === 'waiting' ? `${agent} waits for your answer` : `${agent} is working on it`) : agent }, agent) : null,
@@ -597,6 +597,7 @@ function showCard() {
     c.props.lane in STUCK_H && el('span', {}, `${LANE_NAME[c.props.lane]} for ${fmtAge(Date.now() - sinceOf(c))}`),
   ].filter(Boolean));
   document.getElementById('cm-blocked').classList.toggle('hidden', !c.props.blocked);
+  document.getElementById('cm-blocked-why').textContent = c.props.blockedWhy || 'it needs your decision.';
   const live = document.getElementById('cm-live');
   live.classList.toggle('hidden', !run);
   live.classList.toggle('asks', run?.props.status === 'waiting');
@@ -623,7 +624,7 @@ function showCard() {
   lane.value = c.props.lane;
 }
 document.getElementById('cm-lane').addEventListener('change', (e) => move(openId, e.target.value).then(showCard));
-document.getElementById('cm-unblock').addEventListener('click', () => { const c = cards.find((x) => x.id === openId); if (c) save(c, { blocked: false }); });
+document.getElementById('cm-unblock').addEventListener('click', () => { const c = cards.find((x) => x.id === openId); if (c) save(c, { blocked: false, blockedWhy: undefined }); });
 document.getElementById('cm-edit').addEventListener('click', () => { const c = cards.find((x) => x.id === openId); if (c) openForm(c); });
 document.getElementById('cm-delete').addEventListener('click', () => {
   const c = cards.find((x) => x.id === openId);

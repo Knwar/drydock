@@ -481,6 +481,21 @@ describe('the board follows the work by itself', () => {
     await idle();
   });
 
+  it('an agent that blocks its card says why, and the reason is among what waits', async () => {
+    const card = await cardIn('Online payments');
+    await d.client.call('scopes.assign', { scope: `cards/${card}`, profile: ids.Dev, role: 'worker' });
+    await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: `block-card:${card}` });
+    await until(async () => (await feed(`cards/${card}`)).find((p) => p.text?.includes('Blocked: say why it is blocked')) ?? null, 20_000, 'refused without a reason').catch(async (e) => { throw new Error(`${e.message}: ${(await feed(`cards/${card}`)).map((p) => p.text?.slice(-200)).join(' | ')}`); });
+    await idle();
+    await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: `block-card:${card} It needs the shop's payment account` });
+    await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.blockedWhy === 'It needs the shop\'s payment account' ? true : null), 20_000, 'blocked with why');
+    assert.ok((await d.client.call('workspaces.activity', { id: project })).items.some((i) => i.text === '“Online payments” is blocked: It needs the shop\'s payment account'));
+    await idle();
+    const c = (await d.client.call('entities.get', { collection: 'cards', id: card }))!;
+    await d.client.call('entities.save', { collection: 'cards', id: card, props: { ...c.props, blocked: false } });
+    assert.equal((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.blockedWhy, undefined, 'unblocked, the reason goes');
+  });
+
   it('board.tidy puts a card back where its change says', async () => {
     const landed = (await d.client.call('entities.list', { collection: 'changesets', limit: 500 })).find((c) => c.props.status === 'applied' && String(c.props.scope).startsWith('cards/'))!;
     const id = String(landed.props.scope).slice('cards/'.length);

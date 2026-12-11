@@ -47,7 +47,7 @@
     clearTimeout(window.toast.timer);
     window.toast.timer = setTimeout(() => (t.hidden = true), 5000);
   };
-  window.STATUS = { planned: 'planned', ready: 'ready to start', active: 'under way', review: 'in review', done: 'done' };
+  window.STATUS = { planned: 'planned', ready: 'ready to start', active: 'under way', review: 'being reviewed', done: 'done' };
 })();
 
 // The sizing form (Settings › Planning, and a workspace's own on its Plan tab).

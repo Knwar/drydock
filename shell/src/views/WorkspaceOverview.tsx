@@ -26,7 +26,7 @@ import { ReviewSheet } from './ReviewSheet';
 import { BriefView } from './BriefView';
 import { ago } from '../lib/when';
 import { firstSentence, plain } from '../lib/plain';
-import { AlsoRunning, Counters, DoneCarousel, HappeningNow, UpNext } from './OverviewLive';
+import { AlsoRunning, Counters, DoneCarousel, HappeningNow, Roadmap, UpNext } from './OverviewLive';
 
 const none = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[]);
 const DAY = 86_400_000;
@@ -75,7 +75,7 @@ export function WorkspaceOverview({ ws, pick }: { ws: Entity; pick?: string }) {
       <div className="ov-main">
         {ready ? (
           <>
-            <Standing ws={id} phase={st.phase} a={a} you={you} pm={pm} team={team.data!} posts={posts.data!} counters={<Counters cards={cards.data ?? []} a={a} waiting={you.length} />} />
+            <Standing ws={id} phase={st.phase} a={a} you={you} pm={pm} team={team.data!} posts={posts.data!} roadmap={<Roadmap ws={id} />} counters={<Counters cards={cards.data ?? []} a={a} waiting={you.length} />} />
             <NextStep ws={id} next={you[0]} pm={pm} working={a.working.length > 0} on={!!open && !!you[0] && keyOf(open) === keyOf(you[0])} onError={setError} />
           </>
         ) : (
@@ -163,7 +163,7 @@ function Fold({ title, line, children }: { title: string; line: string; children
 }
 
 /** Where things stand: a health mark, and the PM's last report on the workspace (or, before it reports, what the phase means), with who said it and when. */
-function Standing({ ws, phase, a, you, pm, team, posts, counters }: { ws: string; phase: WorkspaceState['phase']; a: WorkspaceActivity; you: StatusItem[]; pm: string; team: ScopeInfo; posts: Post[]; counters?: ReactNode }) {
+function Standing({ ws, phase, a, you, pm, team, posts, roadmap, counters }: { ws: string; phase: WorkspaceState['phase']; a: WorkspaceActivity; you: StatusItem[]; pm: string; team: ScopeInfo; posts: Post[]; roadmap?: ReactNode; counters?: ReactNode }) {
   const h = healthOf({ phase, you, ws, working: a.working.length, recent: a.recent.length, lastAt: posts.at(-1)?.at ?? null, now: Date.now() });
   const lead = team.assignments.find((x) => x.role === 'lead');
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
@@ -185,6 +185,7 @@ function Standing({ ws, phase, a, you, pm, team, posts, counters }: { ws: string
         <span className="muted ov-by">{by}</span>
       </div>
       <p className="ov-stand-text"><Termed text={words} /></p>
+      {roadmap}
       {counters}
     </section>
   );
@@ -203,6 +204,13 @@ function NextStep({ ws, next, pm, working, on, onError }: { ws: string; next?: S
         {s && next.href && <a className="btn primary" aria-current={on ? 'true' : undefined} href={href('workspaces', ws, 'overview', keyOf(next))}>{s.button}</a>}
         {s && isBrief(next, ws) && (
           <button className="btn" disabled={busy} onClick={() => (setBusy(true), api.call('workspaces.approveBrief', { id: ws }).catch((e) => onError(message(e))).finally(() => setBusy(false)))}>Approve</button>
+        )}
+        {/* a plan, or a step of it, is decided in place too: its page has the rest (send back, the cards) */}
+        {s && next.kind === 'plan' && next.subject && (
+          <button className="btn" disabled={busy} onClick={() => (setBusy(true), api.call('tools.call', { tool: 'plan.approve', args: { plan: next.subject } }).catch((e) => onError(message(e))).finally(() => setBusy(false)))}>Approve</button>
+        )}
+        {s && next.kind === 'phase' && next.subject && /can start|is ready/.test(next.text) && (
+          <button className="btn" disabled={busy} onClick={() => (setBusy(true), api.call('tools.call', { tool: 'plan.start_phase', args: { phase: next.subject } }).catch((e) => onError(message(e))).finally(() => setBusy(false)))}>Start it</button>
         )}
         {s && <button className="ov-ask" onClick={() => talk(ws)}>Ask {pm} about it</button>}
         {!s && working && <a className="btn" href={href('workspaces', ws, 'chat')}>Watch the team work</a>}

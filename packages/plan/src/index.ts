@@ -220,9 +220,16 @@ export default {
       const ws = String(payload.workspace);
       const tab = `workspaces/${ws}/plan.plan`;
       const items: any[] = [];
-      for (const p of await ctx.host.query('plans', { workspace: ws, status: 'proposed' }, { limit: 20 }))
-        items.push({ text: `${p.props.revision ? 'A revised plan' : 'The plan'} “${p.props.title}” waits for your approval`, waiting: 'you', kind: 'plan', subject: p.id, href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' });
-      for (const p of await phasesOf(ctx, ws)) {
+      const phases = await phasesOf(ctx, ws);
+      const finished = new Set(phases.filter((p: any) => p.props.status === 'done').map((p: any) => p.props.key));
+      for (const p of await ctx.host.query('plans', { workspace: ws, status: 'proposed' }, { limit: 20 })) {
+        // what it holds back: the steps approving starts at once, and their tasks
+        const first = ((p.props.draft ?? []) as DraftPhase[]).filter((d) => (d.dependsOn ?? []).every((k) => finished.has(k)));
+        const n = first.reduce((k, d) => k + d.cards.length, 0);
+        const starts = first.length ? `: approving starts ${first.map((d) => `“${d.name}”`).join(', ')} (${n} task${n === 1 ? '' : 's'})` : '';
+        items.push({ text: `${p.props.revision ? 'Changes to the plan' : 'The plan'} “${p.props.title}” ${p.props.revision ? 'wait' : 'waits'} for your approval${starts}`, waiting: 'you', kind: 'plan', subject: p.id, href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' });
+      }
+      for (const p of phases) {
         const at = { href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' };
         if (p.props.status === 'ready') items.push({ text: `${p.props.name} is ready: start it from its card on the plan`, waiting: 'you', kind: 'phase', subject: p.id, ...at });
         else if (p.props.status === 'active' || p.props.status === 'review') {
@@ -252,6 +259,29 @@ export default {
   },
 
   tools: {
+    async roadmap(args: any, ctx: any) {
+      const ws = str(args?.workspace) || String(ctx.caller?.workspace ?? '');
+      if (!ws) fail('say which workspace');
+      const all = (await phasesOf(ctx, ws)).sort((a: any, b: any) => a.props.order - b.props.order);
+      const byKey = new Map(all.map((p: any) => [p.props.key, p.props.name]));
+      const steps = [];
+      for (const p of all) {
+        const cards = ['active', 'review', 'done'].includes(p.props.status) ? await ctx.host.query('cards', { phase: p.id }, { limit: 500 }) : [];
+        const total = cards.length || (p.props.draft ?? []).length;
+        steps.push({ id: p.id, name: p.props.name, goal: p.props.goal ?? null, status: p.props.status === 'review' ? 'active' : p.props.status, done: cards.filter((c: any) => c.props.lane === 'done').length, total, after: (p.props.dependsOn ?? []).map((k: string) => byKey.get(k) ?? k) });
+      }
+      const waiting: any[] = [];
+      for (const plan of (await ctx.host.query('plans', { workspace: ws, status: 'proposed' }, { limit: 20 })).sort((a: any, b: any) => a.updatedAt - b.updatedAt)) {
+        const draft: DraftPhase[] = plan.props.draft ?? [];
+        const done = new Set(all.filter((p: any) => p.props.status === 'done').map((p: any) => p.props.key));
+        // what approving starts at once: its phases that wait for nothing not done
+        const first = draft.filter((d) => (d.dependsOn ?? []).every((k) => done.has(k)));
+        waiting.push({ kind: 'plan', id: plan.id, title: plan.props.title, revision: Boolean(plan.props.revision), steps: draft.length, starts: first.map((d) => d.name), tasks: first.reduce((n, d) => n + d.cards.length, 0), dropping: plan.props.dropping ?? [] });
+      }
+      for (const p of all.filter((x: any) => x.props.status === 'ready')) waiting.push({ kind: 'phase', id: p.id, title: p.props.name, tasks: (p.props.draft ?? []).length });
+      return { steps, waiting, askToStart: (await settingsOf(ctx, ws)).askToStart };
+    },
+
     async settings(args: any, ctx: any) {
       // an agent's own workspace unless it names another by id
       const asked = str(args?.workspace);

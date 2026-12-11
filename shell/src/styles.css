@@ -1265,3 +1265,17 @@ dl.glossary dt { font-weight: 600; } dl.glossary dd { margin: 2px 0 0; color: va
 .brief-q { padding: 9px 12px; border-radius: var(--radius, 8px); background: var(--hover); }
 .brief-q > .row > :first-child { flex: 1; }
 @media (max-width: 720px) { .brief-pair { grid-template-columns: 1fr; } }
+/* the roadmap line under "Where things stand" (OverviewLive Roadmap) */
+.rm { display: flex; flex-direction: column; gap: 6px; }
+.rm.rm-wait { border-left: 3px solid var(--a-fg); padding-left: 10px; }
+.rm-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 13.5px; }
+.rm-label { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+.rm-step { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.rm-step + .rm-step::before { content: '─'; color: var(--border); margin-right: 6px; }
+.rm-step.done { color: var(--muted); }
+.rm-step.done .rm-mark { color: var(--g-fg); }
+.rm-step.active { font-weight: 600; }
+.rm-step.active .rm-mark { color: var(--accent, var(--g-fg)); }
+.rm-step.ready .rm-mark { color: var(--a-fg); }
+.rm-step.planned { color: var(--muted); }
+.rm-line { margin: 0; font-size: 14px; line-height: 1.5; }

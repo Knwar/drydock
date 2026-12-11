@@ -242,7 +242,7 @@ describe('approved', () => {
     const planned = await answered(/Planned: \{"plan"/);
     const plan = JSON.parse(/Planned: (\{.*\})/.exec(planned.text!)![1]).plan;
     await idle();
-    assert.ok((await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.source === 'plan' && i.waiting === 'you' && /waits for your approval$/.test(i.text)), 'the plan waits for the user on the live panel');
+    assert.ok((await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.source === 'plan' && i.waiting === 'you' && /waits for your approval/.test(i.text)), 'the plan waits for the user on the live panel');
     await d.client.call('tools.call', { tool: 'plan.approve', args: { plan } });
     await until(async () => ((await specRec()).props.planned === plan ? true : null), 10_000, 'the spec used up by the plan');
     await idle();

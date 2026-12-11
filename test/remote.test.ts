@@ -228,7 +228,7 @@ describe('a paired device', () => {
   });
 
   it('tools: only the plan and spec decisions and reading the board, with no passkey, standing approval or parent call', async () => {
-    assert.match((await remote('tools.call', { tool: 'deploy.release', args: {} }, dev.token)).error!.message, /a device may call plan.approve, plan.send_back, techspec.approve, techspec.send_back, board.list only/);
+    assert.match((await remote('tools.call', { tool: 'deploy.release', args: {} }, dev.token)).error!.message, /a device may call plan.approve, plan.send_back, plan.start_phase, plan.roadmap, techspec.approve, techspec.send_back, board.list only/);
     assert.match((await remote('tools.call', { tool: 'board.move', args: {} }, dev.token)).error!.message, /only/);
     assert.match((await remote('tools.call', { tool: 'plan.approve', args: {}, presence: 'x' }, dev.token)).error!.message, /carries no passkey/);
     assert.match((await remote('tools.call', { tool: 'plan.approve', args: {}, standing: true }, dev.token)).error!.message, /carries no passkey/);

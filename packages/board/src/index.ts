@@ -67,7 +67,10 @@ export default {
         const ticked = criteria.some((c) => before.some((b) => b.text === c.text && b.done !== c.done)) || criteria.some((c) => c.done && !before.some((b) => b.text === c.text));
         if (ticked) return { veto: { code: 'use-board-check', message: 'tick or untick acceptance criteria with board.check' } };
         if (props.lane === 'done' && payload.previous?.props.lane !== 'done' && open(criteria)) return { veto: { code: 'criteria-not-met', message: `${notDone(criteria)}: tick each with board.check as it is met` } };
+        // a card an agent blocks says why, in plain words: the user sees it on the board and in what waits
+        if (props.blocked === true && payload.previous?.props.blocked !== true && !String(props.blockedWhy ?? '').trim()) return { veto: { code: 'blocked-why', message: 'say why it is blocked (blockedWhy): what it waits for, in plain words for the user' } };
       }
+      if (props.blocked !== true) delete props.blockedWhy;
       // when it entered its lane: the board shows how long it has been there, and flags it stuck
       if (props.lane !== payload.previous?.props.lane) props.laneSince = new Date().toISOString();
       else if (payload.previous?.props.laneSince) props.laneSince = payload.previous.props.laneSince;
@@ -106,13 +109,16 @@ export default {
       const stuck = (await ctx.host.query('cards', { workspace: ws }, { limit: 1000 }))
         .filter((c: any) => c.props.lane in STUCK_H && now - since(c) > STUCK_H[c.props.lane] * 3600_000)
         .sort((a: any, b: any) => since(a) - since(b));
-      if (!stuck.length) return;
+      // a blocked card waits on whatever it says it waits for: one line each, with why
+      const blocked = (await ctx.host.query('cards', { workspace: ws }, { limit: 1000 })).filter((c: any) => c.props.blocked === true && c.props.lane !== 'done');
+      const lines = blocked.map((c: any) => ({ text: `“${c.props.title}” is blocked: ${String(c.props.blockedWhy ?? 'it needs your decision').replace(/\.$/, '')}`, waiting: 'you', kind: 'stuck', subject: c.id, href: `workspaces/${ws}/board.board`, since: new Date(since(c)).toISOString(), source: 'board' }));
+      if (!stuck.length) return lines.length ? { value: { ...payload, items: [...payload.items, ...lines] } } : undefined;
       const first = stuck[0];
       const text = stuck.length === 1
         ? `“${first.props.title}” is stuck on the Board: ${LANE_NAME[first.props.lane]} for ${days(now - since(first))}`
         : `${stuck.length} cards are stuck on the Board: “${first.props.title}” (${LANE_NAME[first.props.lane]} for ${days(now - since(first))})${stuck.length > 2 ? `, “${stuck[1].props.title}” and ${stuck.length - 2} more` : ` and “${stuck[1].props.title}”`}`;
       const item = { text, waiting: 'you', kind: 'stuck', subject: ws, href: `workspaces/${ws}/board.board`, since: new Date(since(first)).toISOString(), source: 'board' };
-      return { value: { ...payload, items: [...payload.items, item] } };
+      return { value: { ...payload, items: [...payload.items, item, ...lines] } };
     },
 
     async 'workspace.archive.before'(payload: any, ctx: any) {
@@ -209,6 +215,7 @@ export default {
           criteria: crit,
           progress: progress(crit) ?? null,
           blocked: c.props.blocked === true,
+          ...(c.props.blocked === true && c.props.blockedWhy ? { blockedWhy: String(c.props.blockedWhy) } : {}),
           parent: c.props.parent ?? null,
           repro: c.props.repro?.command ? String(c.props.repro.command) : null,
           laneSince: new Date(at).toISOString(),

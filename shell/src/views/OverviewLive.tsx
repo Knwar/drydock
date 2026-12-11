@@ -217,3 +217,51 @@ export function DoneCarousel({ ws }: { ws: string }) {
     </section>
   );
 }
+
+interface RoadStep { id: string; name: string; goal: string | null; status: 'planned' | 'ready' | 'active' | 'done'; done: number; total: number; after: string[] }
+interface RoadWait { kind: 'plan' | 'phase'; id: string; title: string; revision?: boolean; starts?: string[]; tasks: number; dropping?: string[] }
+interface RoadMap { steps: RoadStep[]; waiting: RoadWait[]; askToStart: boolean }
+
+const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+const tasks = (n: number) => `${n} task${n === 1 ? '' : 's'}`;
+
+/**
+ * The project's roadmap in one line under "Where things stand" (docs/flow-plan.md §5): its steps in order, where it is,
+ * and what comes next by itself. When a plan, or changes to it, waits on you, the line says so, what it holds back
+ * and what approving starts, with the buttons right there. Nothing without a plan (no empty frame).
+ */
+export function Roadmap({ ws }: { ws: string }) {
+  const r = useQuery(() => api.call('tools.call', { tool: 'plan.roadmap', args: { workspace: ws } }).then((x) => x.result as RoadMap).catch(() => null), [ws], ['phases', 'plans', 'cards']).data;
+  if (!r || (!r.steps.length && !r.waiting.length)) return null;
+  const plan = r.waiting.find((w) => w.kind === 'plan');
+  const ready = r.waiting.find((w) => w.kind === 'phase');
+  const active = r.steps.filter((s) => s.status === 'active');
+  const next = r.steps.find((s) => s.status === 'planned');
+  let line: string;
+  if (plan) {
+    // what to do about it is "Your next step" (or what else waits on you): here, only that the roadmap waits, and what it holds back
+    line = `${plan.revision ? 'Changes to the plan wait' : 'The plan waits'} for you: nothing new starts until you decide.${plan.dropping?.length ? ` They drop ${list(plan.dropping)}.` : ''}`;
+  } else if (ready) line = `“${ready.title}” can start (${tasks(ready.tasks)}) when you start it.`;
+  else if (active.length) line = `Now: ${list(active.map((s) => s.name))}.${next ? ` Next: ${next.name}${r.askToStart ? ' waits for you to start it' : ' starts by itself'} when ${next.after.length ? list(next.after) : 'this'} ${next.after.length > 1 ? 'are' : 'is'} done.` : ''}`;
+  else if (r.steps.every((s) => s.status === 'done')) line = 'Every step of the roadmap is done.';
+  else line = next ? `Next: ${next.name}.` : '';
+  const mark = (s: RoadStep) => (s.status === 'done' ? '✓' : s.status === 'active' ? '●' : s.status === 'ready' ? '◐' : '○');
+  return (
+    <div className={`rm${plan || ready ? ' rm-wait' : ''}`} aria-label="Roadmap">
+      {r.steps.length > 0 && (
+        <ol className="rm-steps">
+          <li className="rm-label">Roadmap</li>
+          {r.steps.map((s) => (
+            <li key={s.id} className={`rm-step ${s.status}`} title={s.goal ?? undefined}>
+              <span className="rm-mark" aria-hidden>{mark(s)}</span>
+              {s.name}
+              {s.status === 'active' && s.total > 0 && <span className="muted"> {s.done} of {s.total}</span>}
+              <span className="sr-only">: {s.status === 'done' ? 'done' : s.status === 'active' ? 'under way' : s.status === 'ready' ? 'can start' : 'later'}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {line && <p className="rm-line">{line}</p>}
+    </div>
+  );
+}

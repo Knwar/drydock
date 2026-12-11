@@ -1252,7 +1252,7 @@ Answer with the files and nothing else, each as:
 };
 
 /** The plan and tech-spec decisions a user makes from Home: the only tools a device may call. */
-export const DEVICE_TOOLS = ['plan.approve', 'plan.send_back', 'techspec.approve', 'techspec.send_back', 'board.list'];
+export const DEVICE_TOOLS = ['plan.approve', 'plan.send_back', 'plan.start_phase', 'plan.roadmap', 'techspec.approve', 'techspec.send_back', 'board.list'];
 const noFiles = (x: { attachments?: string[] }) => (x.attachments?.length ? 'attach files on your computer' : null);
 
 /**

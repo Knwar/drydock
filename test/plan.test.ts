@@ -159,6 +159,18 @@ describe('a plan', () => {
     await until(async () => ((await status()).reminders2 === 'active' ? true : null), 10_000, 'the phase under way again');
   });
 
+  it('the roadmap says each step, where it stands and what waits on the user, with what approving starts', async () => {
+    const r = await tool('roadmap', { workspace: ws });
+    assert.deepEqual(r.steps.map((s: any) => [s.name, s.status, s.done, s.total]), [['Foundations', 'done', 2, 2], ['Customer booking', 'done', 2, 2], ['Reminders', 'active', 0, 1]]);
+    assert.deepEqual(r.waiting, []);
+    const plan = (await d.client.call('entities.save', { collection: 'plans', props: { workspace: ws, title: 'Admin next', status: 'proposed', revision: true, points: 3, by: 'Garage PM', draft: [{ key: 'admin2', name: 'Admin', goal: 'Staff see bookings.', dependsOn: ['foundations'], cards: [{ title: 'Day view', size: 'S' }, { title: 'Week view', size: 'XS' }] }] } })).id;
+    const w = (await tool('roadmap', { workspace: ws })).waiting;
+    assert.deepEqual(w.map((x: any) => [x.kind, x.title, x.starts, x.tasks]), [['plan', 'Admin next', ['Admin'], 2]]);
+    assert.ok((await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.text === 'Changes to the plan “Admin next” wait for your approval: approving starts “Admin” (2 tasks)'));
+    await tool('send_back', { plan, comments: 'Not now' });
+    await idle();
+  });
+
   it('a card is broken into parts no bigger than allowed; it is done when they are', async () => {
     const phase = (await phases()).find((p) => p.props.key === 'reminders2')!;
     const [card] = await cardsOf(phase.id);

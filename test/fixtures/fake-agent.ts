@@ -288,7 +288,7 @@ agent({ name: 'fake' })
     // (a wake in a workspace carries its thread first: the wake itself is what follows it)
     const wake = prompt.slice(Math.max(0, prompt.lastIndexOf('\nYou are the ') + 1));
     const woken = /^You are the (lead|senior|reviewer|worker) of ([^.]+)\. Since you last looked:/.exec(wake);
-    if (woken && !/(delegate-card:|report:|touch-|make-note|run-command:|use-tool:|edit-file:)/.test(wake)) {
+    if (woken && !/(delegate-card:|report:|touch-|block-card:|make-note|run-command:|use-tool:|edit-file:)/.test(wake)) {
       const first = /reports: ([^(\n]+)/.exec(wake)?.[1]?.trim() ?? /The user says in [^:]+: (.+)/.exec(wake)?.[1] ?? 'nothing';
       const r = await drydock('scopes.report', { headline: `Rolled up: ${first}`, summary: `As ${woken[1]} of ${woken[2]}.` });
       await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);
@@ -460,6 +460,13 @@ agent({ name: 'fake' })
       const blocking = headline.includes('blocked');
       const r = await drydock('scopes.report', { headline, summary: 'Did the work.', issues: blocking ? [{ text: 'No Stripe test key', blocking: true, needs: 'user' }] : [] });
       await say(`\nReported: ${r.error ?? r.to}`);
+    }
+    // block-card:<id> [why…]: it marks its card blocked, with the reason when it gives one
+    const bc = /block-card:(\S+)(?: ([^\n]+))?/.exec(said);
+    if (bc) {
+      const c = await drydock('entities.get', { collection: 'cards', id: bc[1] });
+      const r = await drydock('entities.save', { collection: 'cards', id: bc[1], props: { ...c.props, blocked: true, ...(bc[2] ? { blockedWhy: bc[2] } : {}) } });
+      await say(`\nBlocked: ${r.error ?? 'saved'}`);
     }
     if (said.includes('touch-other:') || said.includes('touch-own:')) {
       const other = said.includes('touch-other:');
