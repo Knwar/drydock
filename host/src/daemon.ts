@@ -234,7 +234,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     },
   };
   // what agents learned: scored, kept or dropped without the user (learning.ts), every half hour
-  const learning = new Learning({ store, profiles: () => profiles, agents: () => agents, automated, log });
+  // scoring what agents learned is background work: paused with the rest (Settings › Background work)
+  const learning = new Learning({ store, profiles: () => profiles, agents: () => agents, automated: () => (readConfig(env).background === false ? 'background work is paused' : automated()), log });
   const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, learning, backup, processes, packageFiles: new PackageFiles((id) => { const f = store.index.get('workspaces', id)?.props.folder; return typeof f === 'string' ? f : null; }), previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), flutter, devices, live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
 
   packages.load();
