@@ -7,7 +7,7 @@
 import { HomeWorking } from './HomeWorking';
 import { GlossaryLink } from '../components/Term';
 import { looksLikeKey } from '../lib/keys';
-import { ArrowUp, ChevronDown, ChevronRight, FileText, Paperclip, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronRight, FileText, MessageSquare, Paperclip, X } from 'lucide-react';
 import type { AgentUsage, Entity, Post, Question, QuestionAnswer, StatusItem } from '@drydock/sdk';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { View } from '../components/Catalog';
@@ -876,7 +876,13 @@ export function HomeView({ open }: { open?: string }) {
   const d = useLines();
   const feed = useQuery(() => (open ? api.call('home.feed', { scope: 'home', from: open, limit: 1 }) : Promise.resolve([] as Post[])), [open], ['posts']);
   const sheet = open ? feed.data?.find((p) => p.id === open) : undefined;
-  const [dock, setDock] = useState<'chat' | 'activity' | null>(null);
+  // the conversation stays open, or closed, as you left it
+  const [dock, setDockState] = useState<'chat' | 'activity' | null>(() => (localStorage.getItem('drydock.home.dock') === 'chat' ? 'chat' : null));
+  const setDock = (v: 'chat' | 'activity' | null) => {
+    setDockState(v);
+    if (v === 'chat') localStorage.setItem('drydock.home.dock', 'chat');
+    else if (v === null) localStorage.removeItem('drydock.home.dock');
+  };
   // the line open at the desk: none until the user picks one, so every line shows first
   const [picked, setPicked] = useState<string | null>(null);
   const [item, setItem] = useState<Record<string, string>>({});
@@ -893,6 +899,11 @@ export function HomeView({ open }: { open?: string }) {
             <span style={{ fontSize: 20, fontWeight: 600 }}>{greeting()}</span>
             <span className="muted" aria-live="polite"><span className={sum.desk.startsWith('Nothing') ? '' : 'hl-you'}>{sum.desk}</span> · {sum.work}</span>
           </div>
+          {dock !== 'chat' && (
+            <button className="btn hl-chat" onClick={() => setDock('chat')}>
+              <MessageSquare size={15} aria-hidden /> Chat with {main}
+            </button>
+          )}
         </header>
 
         {!d.loaded ? (
@@ -932,7 +943,6 @@ export function HomeView({ open }: { open?: string }) {
         {d.loaded && d.lines.length > 0 && (
           <div className="hl-legend">
             {d.done > 0 && <button className="ov-ask hl-done" onClick={() => setDock('activity')}>{d.done} {d.done === 1 ? 'card' : 'cards'} done today</button>}
-            {!dock && <button className="ov-ask" onClick={() => setDock('chat')}>Your conversation with {main}</button>}
           </div>
         )}
 

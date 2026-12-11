@@ -319,7 +319,8 @@ span.wiki { text-decoration: none; border-bottom: 1px dashed var(--muted); curso
 /* Home: every project as a line (what happened, your desk, what comes next); a strip on a narrow page */
 .hl { flex: 1; min-width: 0; display: flex; align-items: stretch; height: 100%; }
 .hl-main { flex: 1; min-width: 0; overflow-y: auto; container-type: inline-size; padding: 22px 28px 0; display: flex; flex-direction: column; gap: 22px; }
-.hl-head { display: flex; flex-direction: column; gap: 6px; }
+.hl-head { display: flex; flex-direction: row; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.hl-chat { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .hl-greet { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .hl-you { color: var(--a-fg); }
 .hl-title { margin: 8px 0 0; font-size: 28px; line-height: 1.15; font-weight: 600; letter-spacing: -.02em; }
