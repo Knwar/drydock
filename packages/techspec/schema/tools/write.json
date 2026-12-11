@@ -14,7 +14,7 @@
     },
     "summary": {
       "type": "string",
-      "description": "What it decides, in a few sentences"
+      "description": "What it decides, in two to four plain sentences for the user, who is not an engineer: what gets built, what changes for the people who use it, the main choice and why. No file names, libraries or jargon. It is shown above the folded technical spec"
     },
     "section": {
       "type": "string",
