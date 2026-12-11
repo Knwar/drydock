@@ -68,8 +68,8 @@ describe('the package', () => {
 describe('before a spec', () => {
   it('the PM is told to start one, and a plan is refused', async () => {
     await pm('spec-context plan-it');
-    await answered(/Spec context: .*Tech specs: new work is planned only from an approved tech spec/);
-    await answered(/Your team has no architect: for software work of any size, propose one/);
+    await answered(/Spec context: .*Tech specs: work sized L \(several features, a new area\) is planned only from an approved tech spec/);
+    await answered(/Your team has no architect: when work sized L comes, propose one/);
     await answered(/Planned: plan new work from an approved tech spec: start one with techspec\.start/);
     await idle();
   });

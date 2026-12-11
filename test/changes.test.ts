@@ -446,6 +446,32 @@ describe('the reviewer agent approves for the workspace', () => {
   });
 });
 
+describe('a change is reviewed as hard as its card is big', () => {
+  it('an XS card’s change is reviewed on the light model, an S card’s on the moderate one; a sensitive file raises it', async () => {
+    await d.client.call('workspaces.setGit', { id: project, approver: 'reviewer' });
+    await d.client.call('scopes.assign', { scope: `workspaces/${project}`, profile: ids.Rev, role: 'reviewer' });
+    try {
+      const sized = async (title: string, size: string, write: string) => {
+        const id = (await d.client.call('entities.save', { collection: 'cards', props: { title, workspace: project, lane: 'queued', size } })).id;
+        await d.client.call('scopes.assign', { scope: `cards/${id}`, profile: ids.Dev, role: 'worker' });
+        await d.client.call('scopes.say', { scope: `cards/${id}`, to: ids.Dev, text: `write:${write} submit: ${title} done` });
+        await until(async () => ((await setOf(id))?.props.status === 'applied' ? true : null), 30_000, `${title} landed`);
+        await idle();
+        const review = (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).find((x) => x.props.scope === `cards/${id}` && x.props.role === 'reviewer');
+        return review?.props.level ?? null;
+      };
+      assert.equal(await sized('Fix a typo', 'XS', 'typo.txt=Fixed'), 'light');
+      assert.equal(await sized('Opening note', 'S', 'note.txt=Note'), 'moderate');
+      assert.equal(await sized('Bump a library', 'XS', 'package.json=x'), 'moderate', 'dependencies are never reviewed lightly');
+      assert.equal(await sized('New booking flow', 'M', 'flow.txt=Flow'), null, 'M and up: the reviewer as it is set');
+    } finally {
+      await d.client.call('scopes.unassign', { scope: `workspaces/${project}`, profile: ids.Rev }).catch(() => {});
+      await d.client.call('workspaces.setGit', { id: project, approver: 'you' });
+      await idle();
+    }
+  });
+});
+
 describe('the board follows the work by itself', () => {
   it('a queued card goes in progress when its worker starts on it', async () => {
     const card = await cardIn('Parking map');

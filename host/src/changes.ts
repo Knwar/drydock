@@ -15,7 +15,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChangeProgress, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
+import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChangeProgress, type ChecksRun, type ChecksSettings, type Entity, type ModelLevel } from '@drydock/sdk';
 import { newId } from './files.js';
 import { attempt, behind, conflicts, defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
 import type { Home } from './home.js';
@@ -106,6 +106,9 @@ export interface ChangesDeps {
   /** the checks a workspace's project suggests (package.json scripts, Makefile, Flutter…) */
   suggestChecks?: (workspace: string) => ChecksSettings;
 }
+
+/** Files whose change is never reviewed lightly: dependencies, CI, containers, migrations, secrets, sign-in and permissions. */
+const SENSITIVE = /(^|\/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.(toml|lock)|go\.(mod|sum)|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|Gemfile(\.lock)?|Podfile(\.lock)?|pubspec\.(yaml|lock)|build\.gradle(\.kts)?|\.github\/|\.gitlab-ci|Dockerfile|docker-compose|migrations?\/|[^/]*\.sql$|\.env|[^/]*secret|[^/]*auth|[^/]*permission|[^/]*sandbox|[^/]*\.entitlements$)/i;
 
 export class Changes {
   constructor(private d: ChangesDeps) {
@@ -398,7 +401,8 @@ export class Changes {
       }
       return null;
     };
-    const r = pick(['reviewer', 'senior']) ?? pick(['lead']);
+    // a reviewer first, anywhere up the chain: the architect (a senior) reviews code only when the team has no reviewer
+    const r = pick(['reviewer']) ?? pick(['senior']) ?? pick(['lead']);
     if (!r) return null;
     if (assign && r.at !== scope) {
       try {
@@ -409,6 +413,25 @@ export class Changes {
       }
     }
     return r.profile;
+  }
+
+  /**
+   * How hard a card's change is reviewed, from the card's size (docs/flow-plan.md §3): XS on the light model, S on the
+   * moderate one, M and up as the reviewer is set. Drydock raises it, never lowers it: a diff over 50 lines or 3 files
+   * is reviewed in full, and one touching dependencies, CI, migrations, secrets, auth or permissions at least as an S.
+   * Null: the reviewer's own level.
+   */
+  reviewLevel(scope: string): ModelLevel | null {
+    const card = this.record(scope);
+    if (!card || card.collection !== 'cards') return null;
+    const size = String(card.props.size ?? (card.props.adhoc ? 'S' : ''));
+    if (size !== 'XS' && size !== 'S') return null;
+    const cs = this.d.store.index.query('changesets', { scope }, 50).find((c) => ['checking', 'in_review'].includes(String(c.props.status)));
+    const code = ((cs?.props.items as ChangeItem[] | undefined) ?? []).filter((i) => i.kind === 'code');
+    const lines = code.reduce((n, i) => n + (i.additions ?? 0) + (i.deletions ?? 0), 0);
+    if (code.length > 3 || lines > 50) return null;
+    if (code.some((i) => SENSITIVE.test(String(i.path ?? '')))) return 'moderate';
+    return size === 'XS' ? 'light' : 'moderate';
   }
 
   /** Who approves reviewed work in a scope's workspace: the reviewer agent (the default) or the user. */

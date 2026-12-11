@@ -185,10 +185,20 @@ export class Scopes {
     return Boolean(a);
   }
 
+  /** Whom a run reports to: whoever handed it the work (from a scope at or above it), else the chain of its scope. */
+  private reportTarget(s: Entity, scope: string, role: Role): { profile: string; scope: string } {
+    const by = typeof s.props.delegatedBy === 'string' ? this.d.store.index.get('sessions', s.props.delegatedBy) : null;
+    const profile = by?.props.profile;
+    const at = by?.props.scope;
+    if (typeof profile === 'string' && typeof at === 'string' && profile !== s.props.profile && this.within(scope, at)) return { profile, scope: at };
+    return this.reportsTo(scope, role);
+  }
+
   /** Whom an agent on a scope reports to: a higher role on the same scope, else the lead of the nearest scope above, else the main agent. */
   reportsTo(scope: string, role: Role): { profile: string; scope: string } {
     const here = this.assignmentsOf(scope)
-      .filter((a) => ROLE_RANK[a.props.role as Role] > ROLE_RANK[role])
+      // a reviewer checks a worker's changes (they reach it through submit); it is not whom the worker reports to
+      .filter((a) => ROLE_RANK[a.props.role as Role] > ROLE_RANK[role] && !(role === 'worker' && a.props.role === 'reviewer'))
       // the nearest rank above; a senior before a reviewer (a worker's manager, not its checker)
       .sort((a, b) => ROLE_RANK[a.props.role as Role] - ROLE_RANK[b.props.role as Role] || Number(b.props.role === 'senior') - Number(a.props.role === 'senior'))[0];
     if (here) return { profile: String(here.props.profile), scope };
@@ -255,11 +265,13 @@ export class Scopes {
     const reviewer = role === 'reviewer' || [scope, ...this.chain(scope)].some((s) => this.assignmentsOf(s).some((x) => x.props.profile === profile && x.props.role === 'reviewer'));
     // on a card of a workspace whose folder is a git repository: the card's own branch, in its own worktree
     const cwd = this.d.changes().workdir(scope, profile) ?? undefined;
+    // a small card's change is reviewed on a lighter model (changes.ts reviewLevel)
+    const level = reviewer ? this.d.changes().reviewLevel(scope) : null;
     // the same agent on the same scope carries on its last conversation (agents.ts keptFor); a reviewer never does
-    const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}), resume: resume ?? (() => prompt) }, caller, false, null, {
+    const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}), ...(level ? { level } : {}), resume: resume ?? (() => prompt) }, caller, false, null, {
       title,
       delegates: role === 'lead' || role === 'senior',
-      props: { scope, role, origin, startedAt: new Date().toISOString(), ...extra, ...(reviewer ? { fresh: true } : {}) },
+      props: { scope, role, origin, startedAt: new Date().toISOString(), ...extra, ...(reviewer ? { fresh: true } : {}), ...(level ? { level } : {}) },
     });
     return session;
   }
@@ -364,7 +376,7 @@ export class Scopes {
     const home = this.d.home();
     const post = home.post(scope, { author: `agent:${profile}`, authorName: name, kind: 'card', summary: headline, card: { package: null, kind: 'report', data: { headline, summary: summary ?? null, issues } }, session: s.id });
     if (a) this.d.store.write('assignments', a.id, { ...a.props, headline, ...(summary ? { summary } : {}), reportedAt: new Date().toISOString() }, null, { kind: 'daemon' });
-    const to = this.reportsTo(scope, role);
+    const to = this.reportTarget(s, scope, role);
     const where = this.title(scope);
     const issueLine = issues.length ? ` (${issues.map((i) => `${i.blocking ? 'blocking: ' : ''}${i.text}`).join('; ')})` : '';
     // the project's own chat holds what its agents report; Home holds only the main agent's own work

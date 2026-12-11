@@ -59,17 +59,18 @@ describe('scopes', () => {
 });
 
 describe('the chain at work', () => {
-  it('the lead puts a worker on a card; the worker’s report goes up one level at a time, waking each agent above', async () => {
+  it('the lead puts a worker on a card; the worker’s report goes to the lead who handed it out (its reviewer checks changes, and is not its manager)', async () => {
     await d.client.call('scopes.say', { scope: `workspaces/${project}`, text: `delegate-card: cards/${card} report: Form built and tested` });
-    // the worker reported on its card, to the reviewer
+    // the worker reported on its card
     await until(async () => (await feed(`cards/${card}`)).find((p) => p.card?.kind === 'report' && p.authorName === 'Dev') ?? null, 30_000, 'the worker’s report');
     const c = await d.client.call('scopes.get', { scope: `cards/${card}` });
-    assert.deepEqual(c.assignments.map((a) => [a.name, a.role, a.reportsTo]), [['Senior', 'reviewer', 'Lead (Punjab Garage)'], ['Dev', 'worker', 'Senior']]);
-    // the reviewer was woken and rolled it up to the lead, who reported to the main agent: in the project, which its line on Home shows; Home itself holds only the main agent's own work
-    const report = await until(async () => (await feed(`workspaces/${project}`)).find((p) => p.card?.kind === 'report' && p.summary === 'Rolled up: Rolled up: Form built and tested') ?? null, 30_000, 'the lead’s report in the project');
+    assert.deepEqual(c.assignments.map((a) => [a.name, a.role, a.reportsTo]), [['Senior', 'reviewer', 'Lead (Punjab Garage)'], ['Dev', 'worker', 'Lead (Punjab Garage)']]);
+    // the lead was woken by it and reported to the main agent: in the project, which its line on Home shows; Home itself holds only the main agent's own work
+    const report = await until(async () => (await feed(`workspaces/${project}`)).find((p) => p.card?.kind === 'report' && p.summary === 'Rolled up: Form built and tested') ?? null, 30_000, 'the lead’s report in the project');
     assert.equal(report.authorName, 'Lead');
     assert.ok(!(await feed('home')).some((p) => p.authorName === 'Lead'), 'not on Home');
-    assert.ok((await feed(`workspaces/${project}`)).some((p) => p.kind === 'line' && p.text === 'Senior (Wire the booking form): Rolled up: Form built and tested'));
+    assert.ok((await feed(`workspaces/${project}`)).some((p) => p.kind === 'line' && p.text === 'Dev (Wire the booking form): Form built and tested'));
+    assert.ok(!(await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).some((x) => x.props.scope === `cards/${card}` && x.props.role === 'reviewer'), 'the reviewer was not woken for a report');
     assert.equal((await d.client.call('scopes.get', { scope: `cards/${card}` })).assignments.find((a) => a.name === 'Dev')!.headline, 'Form built and tested');
     assert.ok(!(await feed('home')).some((p) => p.text?.includes('Form built and tested') && p.authorName === 'Dev'), 'the worker’s own report does not skip to Home');
     await idle();

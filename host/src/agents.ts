@@ -155,6 +155,7 @@ const SPECS: Spec[] = [
 const specOf = (agent: AgentKind) => SPECS.find((s) => s.agent === agent)!;
 
 /** Each level's family in an engine's model list: Claude's Opus, Sonnet and Haiku; OpenAI's GPT (Codex), its mini for light. */
+const RANK: Record<ModelLevel, number> = { light: 0, moderate: 1, high: 2 };
 const FAMILIES: Record<ModelLevel, { family: RegExp; word: string }> = {
   high: { family: /opus(?!plan)|^(?!.*(mini|nano)).*(gpt|codex)/i, word: 'high' },
   moderate: { family: /sonnet|^(?!.*(mini|nano)).*(gpt|codex)/i, word: 'medium' },
@@ -888,7 +889,9 @@ export class Agents {
     if ('veto' in sel) throw new AgentError(sel.veto.message, 'vetoed');
     let option = options.find((o) => o.id === sel.value.chosen && o.available) ?? wanted;
     // an agent's own model, else its option's model for its level; a run with no agent (a package's ask, a review), its option's model for moderate
-    const model = profile ? (profile.model ?? this.d.levels()[option.id]?.[profile.level] ?? null) : (this.d.levels()[option.id]?.[input.level ?? 'moderate'] ?? null);
+    // a run may ask for a lighter level than its agent's (a small card's review), never a stronger one
+    const at = profile ? (input.level && RANK[input.level] < RANK[profile.level] ? input.level : profile.level) : (input.level ?? 'moderate');
+    const model = profile ? (profile.model ?? this.d.levels()[option.id]?.[at] ?? null) : (this.d.levels()[option.id]?.[at] ?? null);
     if (profile) profile = { ...profile, model };
     // OpenRouter: the engine for the model it runs on
     const routedModel = this.gatewayOf(option) ? model || this.gatewayOf(option)!.model : null;
