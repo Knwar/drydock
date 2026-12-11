@@ -101,7 +101,7 @@ describe('moving on by itself', () => {
     return out;
   };
 
-  it('an approved Brief with no team proposed is stalled, and the keeper wakes the PM for it, then says it needs the user', async () => {
+  it('an approved Brief with no team proposed is stalled: the keeper wakes the PM once, and when nothing moved, says it needs the user instead of waking it again', async () => {
     // a workspace of its own: the fake agent would take the slow run above, in the thread it is told, as its cue
     ws = (await d.client.call('workspaces.create', { name: 'Workshop', folder: { mode: 'new', path: join(box.dir, 'workshop') } })).id;
     await idle();
@@ -122,9 +122,9 @@ describe('moving on by itself', () => {
     assert.match(woken, /The Brief:\n# Brief\n\n## Goal\nBookings/);
     assert.match(woken, /What the user told you lately, in their words[^\n]*\n(- .*\n)*- \([^)]+\) submit-brief/);
     assert.match(woken, /Never ask the user again for what they already told you/);
-    await until(async () => ((await d.client.call('home.feed', { scope: `workspaces/${ws}`, limit: 500 })) as Post[]).find((p) => p.authorName === 'Drydock' && /woke Workshop PM 3 times for “Workshop PM proposes the first team for the approved Brief”, and it has not moved: it needs you/.test(p.text ?? '')) ?? null, 30_000, 'the line that it needs the user');
-    assert.equal((await wakes(/Stalled: Workshop PM proposes the first team/)).length, 3, 'woken three times, no more');
-    assert.equal((await d.client.call('workspaces.activity', { id: ws })).items.find((i) => /proposes the first team/.test(i.text))?.nudged, 3);
+    await until(async () => ((await d.client.call('home.feed', { scope: `workspaces/${ws}`, limit: 500 })) as Post[]).find((p) => p.authorName === 'Drydock' && /woke Workshop PM once for “Workshop PM proposes the first team for the approved Brief”, and it has not moved: it needs you/.test(p.text ?? '')) ?? null, 30_000, 'the line that it needs the user');
+    assert.equal((await wakes(/Stalled: Workshop PM proposes the first team/)).length, 1, 'woken once: nothing moved, so it is not woken again');
+    assert.equal((await d.client.call('workspaces.activity', { id: ws })).items.find((i) => /proposes the first team/.test(i.text))?.nudged, 1);
     await idle();
   });
 
@@ -162,12 +162,38 @@ describe('moving on by itself', () => {
     await idle();
   });
 
+  it('paused, Drydock wakes no agent by itself; resumed, it does again', async () => {
+    const forge = (await d.client.call('workspaces.create', { name: 'Forge', folder: { mode: 'new', path: join(box.dir, 'forge') } })).id;
+    await idle();
+    assert.deepEqual(await d.client.call('background.set', { background: false }), { background: false, safetyCheck: true });
+    await d.client.call('workspaces.send', { id: forge, text: 'brief:Iron' });
+    await idle();
+    await d.client.call('workspaces.send', { id: forge, text: 'submit-brief' });
+    await idle();
+    await d.client.call('workspaces.approveBrief', { id: forge });
+    await idle();
+    const stalled = async () => {
+      let n = 0;
+      for (const s of await d.client.call('entities.list', { collection: 'sessions', limit: 500 })) {
+        if (s.props.origin !== 'wake' || s.props.scope !== `workspaces/${forge}`) continue;
+        const first = (await d.client.call('agents.transcript', { session: s.id, after: 0 })).entries.find((e) => e.kind === 'user')?.text ?? '';
+        if (/Stalled: Forge PM/.test(first)) n++;
+      }
+      return n;
+    };
+    await new Promise((r) => setTimeout(r, 3000));
+    assert.equal(await stalled(), 0, 'not woken while paused');
+    await d.client.call('background.set', { background: true });
+    await until(async () => ((await stalled()) >= 1 ? true : null), 20_000, 'woken once resumed');
+    await idle();
+  });
+
   it('the user’s decisions wake the PM to carry on', async () => {
     await d.client.call('workspaces.send', { id: ws, text: 'propose-vertical:Admin' });
     const post = await until(async () => (await feed()).find((p) => p.card?.kind === 'vertical') ?? null, 20_000, 'a vertical card');
     await idle();
     await d.client.call('workspaces.decideVertical', { post: post.id, add: true });
-    await until(async () => ((await wakes(/The user added the vertical Admin\. Carry on with the next step\./)).length ? true : null), 20_000, 'the PM woken by the decision');
+    await until(async () => ((await wakes(/The user added the vertical Admin\. Carry on with what you were asked for, if anything; start no new work\./)).length ? true : null), 20_000, 'the PM woken by the decision');
     await idle();
   });
 });

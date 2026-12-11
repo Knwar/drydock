@@ -39,7 +39,8 @@ import { PmError, type Pm } from './pm.js';
 import { automatedRefusal, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
-import { readLibraryFile, writeConfig, writeLibraryFile } from './library.js';
+import { readConfig, readLibraryFile, writeConfig, writeLibraryFile } from './library.js';
+import { runsByDay } from './usage-view.js';
 import { BackupError, type Backup } from './backup.js';
 import { availableBundled } from './bundled.js';
 
@@ -801,6 +802,15 @@ const HANDLERS: Handlers = {
     writeConfig({ requireTwoProviders: requireTwo });
     return s.providers.policy(s.clis.list().clis);
   },
+  'background.get': () => {
+    const c = readConfig();
+    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false };
+  },
+  'background.set': ({ background, safetyCheck }) => {
+    const c = writeConfig({ ...(background === undefined ? {} : { background }), ...(safetyCheck === undefined ? {} : { safetyCheck }) });
+    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false };
+  },
+  'background.runs': ({ days }, _p, s) => runsByDay(s.store.index.list('sessions', 5000, 0), days),
   'sandbox.status': (_params, _p, s) => s.sandbox.status(),
   'sandbox.setMode': ({ mode }, _p, s) => s.sandbox.setMode(mode),
   'sandbox.test': (_params, _p, s) => s.sandbox.test(),

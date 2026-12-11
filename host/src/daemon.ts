@@ -161,7 +161,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   });
   const automated = () => automatedRefusal(providers.policy(clis.list().clis));
   const home: Home = new Home({ store, agents, profiles, packages, automated, log, scopes: () => scopes });
-  const scopes: Scopes = new Scopes({ store, packages, agents, home: () => home, automated, env, log, changes: () => changes, context: (ws, profile) => pm.context(ws, profile), since: (ws, profile, since) => pm.since(ws, profile, since), waitsOnUser: (ws) => pm.waitsOnUser(ws) });
+  const scopes: Scopes = new Scopes({ background: () => readConfig(env).background !== false, store, packages, agents, home: () => home, automated, env, log, changes: () => changes, context: (ws, profile) => pm.context(ws, profile), since: (ws, profile, since) => pm.since(ws, profile, since), waitsOnUser: (ws) => pm.waitsOnUser(ws) });
   const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log, suggestChecks: (id) => workspaces.suggestChecks(id) });
   const skills = new Skills({
     store,
@@ -173,7 +173,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   });
   const manager = new PackageManager(lib, store, packages, bus, ext, kick, skills);
   let watcher: Watcher | null = null;
-  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, packages, bus, kick, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 10 * 60_000) });
+  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, packages, bus, kick, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 60 * 60_000), background: () => readConfig(env).background !== false });
   const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
   // the library backed up to the user's remote, daily when they ask
   const backup = new Backup(lib, log);

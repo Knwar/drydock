@@ -479,6 +479,8 @@ export class Agents {
       auto = profile && (SAFE_DRYDOCK_TOOL.test(title) || this.unasked(title) || this.unattended(call, run.cwd) || own) ? 'allow' : profile ? decide(profile.autonomy, call.kind) : 'ask';
       // auto mode answers what would have come to the user; a read-only agent stays read-only
       if (auto === 'ask' && ws?.auto) (auto = 'allow'), (why = 'auto mode');
+      // in its own copy of the project, what the guard finds nothing risky in goes ahead: the copy is reviewed before it reaches the project
+      if (auto === 'ask' && inTree && profile && profile.autonomy !== 'read-only') (auto = 'allow'), (why = 'in its own copy of the project');
     }
     if (auto !== 'ask') return answer(auto, why);
     // the safety check reads it first: in plain words for the user, and where the rules leave room, harmless goes ahead
@@ -526,6 +528,23 @@ export class Agents {
     const fallback = plainOf(verdict);
     const kind = call.kind ?? '';
     if (!['execute', 'edit', 'delete', 'move'].includes(kind) || !params.options.some((o) => o.kind.startsWith('allow')) || this.d.safetyCheck?.() === false) return fallback && { ...fallback, allow: false };
+    // the same action in the same place has the same answer: asked once a day, not each time
+    const raw0 = (call.rawInput ?? {}) as Record<string, unknown>;
+    const key = JSON.stringify([kind, typeof raw0.command === 'string' ? raw0.command : (detailOf(call.rawInput) ?? call.title ?? ''), cwd, verdict?.rule ?? null]);
+    const known = this.checked.get(key);
+    if (known && Date.now() - known.at < 24 * 3600_000) return known.result;
+    const result = await this.checkOnce(l, call, kind, cwd, worktree, verdict, fallback);
+    if (result?.checked) {
+      this.checked.set(key, { at: Date.now(), result });
+      // a few hundred kept, oldest out first
+      if (this.checked.size > 500) this.checked.delete(this.checked.keys().next().value!);
+    }
+    return result;
+  }
+
+  private checked = new Map<string, { at: number; result: (Plain & { allow: boolean }) | null }>();
+
+  private async checkOnce(l: Live, call: RequestPermissionRequest['toolCall'], kind: string, cwd: string, worktree: boolean, verdict: ReturnType<typeof guard>, fallback: Plain | null): Promise<(Plain & { allow: boolean }) | null> {
     const raw = (call.rawInput ?? {}) as Record<string, unknown>;
     const action = typeof raw.command === 'string' ? raw.command : (detailOf(call.rawInput) ?? call.title ?? '');
     const projects = this.d.store.index.list('workspaces', 500).map((w) => w.props.folder).filter((f): f is string => typeof f === 'string' && !!f);

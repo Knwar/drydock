@@ -20,6 +20,8 @@ export interface HomeConfig {
   projects?: string;
   /** must agents run sandboxed? required (the default): a session that cannot be is refused; preferred: it runs and says so; off */
   sandbox?: 'required' | 'preferred' | 'off';
+  /** does Drydock move work on by itself (the keeper waking a PM about stalled work)? On unless false; the user pauses it in Settings */
+  background?: boolean;
   /** does the safety check read each permission before the user does, and let harmless ones through (safety-check.ts)? On unless false */
   safetyCheck?: boolean;
   /** must automated runs have two separate providers (providers.ts)? Off by default: they run on what there is */

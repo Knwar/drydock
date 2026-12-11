@@ -55,13 +55,13 @@ const KICKOFF = `Phase: Kickoff. This workspace is new. Gather its requirements 
 - how success is measured;
 - risks;
 - stakeholders, and who decides.
-After each answer, rewrite the Brief with \`write_brief\` (the whole Brief, in Markdown, with those headings; what is not known yet goes under "Open questions"). When every heading has an answer or an agreed open question, summarise it and ask the user to approve it with \`submit_brief\`. Do not propose a team before the Brief is approved.`;
+After each answer, rewrite the Brief with \`write_brief\` (the whole Brief, in Markdown, with those headings; what is not known yet goes under "Open questions"). When every heading has an answer or an agreed open question, summarise it and ask the user to approve it with \`submit_brief\`. Do not propose a team before the Brief is approved, and start no work: once the Brief and the team are in place, the user or the main agent says what to do first.`;
 
-const DISCOVERY = `Phase: Discovery. This workspace's folder already holds work. Understand it before asking anything. Read, in its folder: the README, the manifest files (package.json, pyproject.toml, Cargo.toml, go.mod, …), the top two levels of folders, and the last 20 commits. Read files and list folders with your file tools; shell commands that only read (\`git log\`, \`git status\`, \`ls\`, \`grep\`) run without asking, anything else asks the user. The one command to run is \`git log --oneline -20\`. Read no more than about 15 files. Then:
-- write the Brief with \`write_brief\` from what you found: what it is, how it is built, what state it is in, and "Open questions" for what the files cannot tell;
-- propose the verticals you see (\`propose_vertical\`, one each; see below) and a first team (\`propose_members\`);
-- ask the user your open questions with \`ask_user\`, two or three at a time.
-When they are answered, ask the user to approve the Brief with \`submit_brief\`.
+const DISCOVERY = `Phase: Discovery. This workspace's folder already holds work. Your job now is to understand it and map it, nothing more: no work is started in Discovery, and none after it until the user or the main agent asks for something. Read, in its folder: the README and other docs, the manifest files (package.json, pyproject.toml, Cargo.toml, go.mod, pubspec.yaml, …), the top two or three levels of folders, the entry points, routes or screens, and the last 20 commits. Read files and list folders with your file tools; shell commands that only read (\`git log\`, \`git status\`, \`ls\`, \`grep\`) run without asking. Read no more than about 30 files. Then:
+- write the Brief with \`write_brief\`: a map of the project, under these headings: What it is (and who it is for, when the files say); Parts (each thing it ships, how it is built: stack, framework, where it lives); Features (what a user can do, by part: screens, flows, APIs); Components and services (data and storage, sign-in, payments, third-party services, background jobs); State (what looks finished, what is half done, what the last commits were about); Open questions (only what the files cannot tell);
+- propose the verticals you see (\`propose_vertical\`, one each; see below) and a first team that fits them (\`propose_members\`);
+- ask the user only the open questions the files cannot answer, with \`ask_user\`, two or three at a time. Never ask what to build, what the goal is now or what comes first: that is the user's to bring when they are ready.
+When the map is done, ask the user to approve the Brief with \`submit_brief\`, say in a line that the project is mapped and you are ready for tasks, and stop. Start no spec, plan, card or delegate.
 
 ${VERTICALS}`;
 
@@ -72,7 +72,7 @@ const ACTIVE = `Phase: under way (the Brief is approved). Keep the Brief current
 - L: several features, or a new area. A tech spec first, then a plan.
 What changes nothing (a question about the code, a look at a file, the state of the work) you answer yourself from the files: hand out no task for it. Reviews come by themselves: after a developer submits, a reviewer reads the change; never hand out a review. When a piece of work is bigger than a few cards, plan it with the planning tools packages offer (e.g. plan.propose: phases, what each waits for, and cards sized within plan.settings), and let the user approve the outline.
 
-You drive this workspace: nobody else moves it on. When a step is done (the team is added, a spec reading comes back, a spec or plan is approved, a card lands), start the next one yourself in the same run: for work sized L, start the spec and delegate it to the architect, hand a reading back to its author, propose the plan, hand out the cards. Saying something is handed over is not handing it over: call the tool (\`delegate\`, \`techspec.start\`, \`plan.propose\`) before you say so. Ask the user only what only they can decide (an approval the tools ask for, a choice between real options). A choice goes on a card with \`ask_user\` (the options as its answers), not in prose; then end your turn with one line saying what you need from them. Drydock checks every few minutes for work nobody is on, and wakes you for it.
+You run the work you are asked for, and only that: what the user, or the main agent for them, asked for in this workspace. Never start work nobody asked for: no spec, plan, card or delegate of your own idea. When you see something worth doing, suggest it to the user in a line and wait. Within work that was asked for, keep it moving: when a step is done (the team is added, a spec reading comes back, a spec or plan is approved, a card lands), start that work's next step yourself in the same run: for work sized L, start the spec and delegate it to the architect, hand a reading back to its author, propose the plan, hand out the cards. Saying something is handed over is not handing it over: call the tool (\`delegate\`, \`techspec.start\`, \`plan.propose\`) before you say so. Ask the user only what only they can decide (an approval the tools ask for, a choice between real options). A choice goes on a card with \`ask_user\` (the options as its answers), not in prose; then end your turn with one line saying what you need from them. When the work asked for is done, say so in a line and wait for the next task. Cards left from earlier work stay where they are until someone asks for them.
 
 ${VERTICALS}`;
 
@@ -103,6 +103,8 @@ export interface PmDeps {
   log: (msg: string, data?: object) => void;
   /** an item with an agent and no run on it for this long has stalled */
   stallMs: number;
+  /** does Drydock move work on by itself (the keeper)? Off when the user pauses background work */
+  background?: () => boolean;
   /** the keeper wakes the PM for one stalled item at most this often */
   nudgeGapMs: number;
 }
@@ -115,7 +117,9 @@ const keyOf = (i: { text: string; scope?: string; href?: string }) => i.scope ??
 /** The keeper wakes the PM for a stalled item this many times, then says it needs the user. */
 /** What waits on the user and holds the whole project (the keeper wakes no PM meanwhile): the rest waits on them for one thing only. */
 const HOLDS = new Set(['plan', 'spec', 'brief', 'chat', 'team', 'vertical', 'question']);
-const NUDGE_MAX = 3;
+const NUDGE_MAX = 2;
+/** The keeper moves on only work asked for this recently (by the user, or by the main agent for them). */
+const REQUEST_FRESH_MS = 24 * 3600_000;
 
 /** A transcript step in words: what a run is doing now (the exact step is the run's to show). */
 export function stepOf(e: { kind: string; text?: string } | undefined): string | null {
@@ -286,7 +290,7 @@ export class Pm {
     // since when each waits, where it is known: the Brief from its card, Kickoff from the PM's last word
     const at = (p: Entity | undefined) => (p ? { since: String(p.props.at) } : {});
     if (phase !== 'active') {
-      if (cards('brief').length) items.push({ text: 'The Brief is ready: read it, and approve it to start the work', waiting: 'you', kind: 'brief', subject: wsId, href: `workspaces/${wsId}/brief`, ...at(cards('brief').at(-1)), source: 'core' });
+      if (cards('brief').length) items.push({ text: 'The Brief is ready: read it, and approve it', waiting: 'you', kind: 'brief', subject: wsId, href: `workspaces/${wsId}/brief`, ...at(cards('brief').at(-1)), source: 'core' });
       else items.push({ text: `${phase === 'discovery' ? 'Discovery' : 'Kickoff'}: answer ${pmName} in Chat; it writes the Brief from what you say`, waiting: 'you', kind: 'chat', subject: wsId, href: `workspaces/${wsId}/chat`, ...at(pm ? posts.filter((p) => p.props.author === `agent:${pm.id}`).sort((x, y) => String(x.props.at).localeCompare(String(y.props.at))).at(-1) : undefined), source: 'core' });
     }
     for (const p of cards('team')) {
@@ -359,7 +363,7 @@ export class Pm {
   /** The PM is told what the user decided; a few decisions in a row reach it as one wake. */
   private tellPm(wsId: string, reason: string): void {
     const pm = this.pmOf(wsId);
-    if (pm) this.d.scopes().wake(pm.id, `workspaces/${wsId}`, reason, false);
+    if (pm) this.d.scopes().wake(pm.id, `workspaces/${wsId}`, reason, false, true);
   }
 
   /** Whether each workspace is parked on the user (all that is left waits on them), as its live panel last said (the keeper looks every minute). */
@@ -371,14 +375,14 @@ export class Pm {
 
   // ── keeping workspaces moving ──
 
-  private nudgeMap: Map<string, { count: number; at: number }> | null = null;
+  private nudgeMap: Map<string, { count: number; at: number; told?: boolean }> | null = null;
 
   /** How often the keeper woke the PM for each thing, kept on disk so a restart does not start the count again. */
-  private get nudges(): Map<string, { count: number; at: number }> {
+  private get nudges(): Map<string, { count: number; at: number; told?: boolean }> {
     if (!this.nudgeMap) {
       this.nudgeMap = new Map();
       try {
-        const saved = JSON.parse(readFileSync(this.nudgeFile(), 'utf8')) as Record<string, { count: number; at: number }>;
+        const saved = JSON.parse(readFileSync(this.nudgeFile(), 'utf8')) as Record<string, { count: number; at: number; told?: boolean }>;
         // a week on, a thing nudged before counts afresh
         for (const [k, v] of Object.entries(saved)) if (Date.now() - v.at < 7 * 86_400_000) this.nudgeMap.set(k, v);
       } catch {
@@ -406,9 +410,13 @@ export class Pm {
    * and NUDGE_MAX times; past that, the thread says it needs the user.
    */
   async keep(): Promise<void> {
+    // background work paused (Settings): nothing is moved on by itself
+    if (this.d.background?.() === false) return;
     for (const w of this.d.store.index.query('workspaces', { status: 'active' }, 500)) {
       const pm = this.pmOf(w.id);
       if (!pm || this.phaseOf(w) !== 'active') continue;
+      // only work someone asked for lately is moved on: leftovers wait until the user or the main agent picks them up
+      if (Date.now() - this.lastRequest(w.id) > REQUEST_FRESH_MS) continue;
       let a: WorkspaceActivity;
       try {
         a = await this.activity(w.id);
@@ -424,23 +432,46 @@ export class Pm {
       if (this.asking(w.id) || a.items.some((x) => x.waiting === 'you' && (!x.kind || HOLDS.has(x.kind)))) continue;
       // what is under way is not fully known (a package's status check failed): never read that as stalled
       if (a.unchecked?.length) continue;
-      for (const i of a.items.filter((x) => x.stalled)) {
+      const stalled = a.items.filter((x) => x.stalled);
+      if (!stalled.length) continue;
+      // nothing changed since the PM was last woken here (the same things stalled, the cards where they were): waking it again would only cost
+      const print = this.printOf(w.id, stalled.map(keyOf));
+      const unmoved = this.woke.get(w.id) === print;
+      for (const i of stalled) {
         const key = `${w.id}|${keyOf(i)}`;
         const n = this.nudges.get(key) ?? { count: 0, at: 0 };
         if (Date.now() - n.at < this.d.nudgeGapMs) continue;
-        if (n.count >= NUDGE_MAX) {
-          if (n.count === NUDGE_MAX) {
-            this.d.home().post(`workspaces/${w.id}`, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `Drydock woke ${pm.props.name} ${NUDGE_MAX} times for “${i.text}”, and it has not moved: it needs you. Tell ${pm.props.name} in Chat what to do with it.`, attention: 'needs-you' });
-            this.nudges.set(key, { count: n.count + 1, at: Date.now() });
+        // woken for it and nothing moved since, or woken as often as it may be: the user hears once, and it is not woken again
+        if (n.count >= NUDGE_MAX || (unmoved && n.count > 0)) {
+          if (!n.told) {
+            this.d.home().post(`workspaces/${w.id}`, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `Drydock woke ${pm.props.name} ${n.count === 1 ? 'once' : `${n.count} times`} for “${i.text}”, and it has not moved: it needs you. Tell ${pm.props.name} in Chat what to do with it.`, attention: 'needs-you' });
+            this.nudges.set(key, { ...n, told: true });
             this.saveNudges();
           }
           continue;
         }
         this.nudges.set(key, { count: n.count + 1, at: Date.now() });
         this.saveNudges();
+        this.woke.set(w.id, print);
         this.d.scopes().wake(pm.id, `workspaces/${w.id}`, `Stalled: ${i.text}${i.since ? ` (nobody has worked on it since ${i.since})` : ''}. Move it on now: hand it to whoever has it with delegate, or do it yourself.`, true);
       }
     }
+  }
+
+  /** What the keeper last woke a workspace's PM over: the stalled items and where its cards were. */
+  private woke = new Map<string, string>();
+
+  private printOf(wsId: string, stalled: string[]): string {
+    const cards = this.d.store.index.query('cards', { workspace: wsId }, 1000).map((c) => `${c.id}:${String(c.props.lane ?? '')}`).sort();
+    return JSON.stringify([stalled.sort(), cards]);
+  }
+
+  /** When the user last wrote in a workspace, or the main agent asked its PM for something: the work since then was asked for. */
+  private lastRequest(wsId: string): number {
+    const main = this.d.store.index.list('agent_profiles', 500).find((p) => p.props.main === true)?.id;
+    const from = new Set(['user', ...(main ? [`agent:${main}`] : [])]);
+    const posts = this.d.store.index.query('posts', { scope: `workspaces/${wsId}` }, 500).filter((p) => from.has(String(p.props.author)));
+    return posts.reduce((m, p) => Math.max(m, Date.parse(String(p.props.at)) || 0), 0);
   }
 
   /** Does a question an agent put to the user here wait for them: open, and asked after they last wrote (if they wrote since, they may have answered in their own words)? */
@@ -633,7 +664,8 @@ export class Pm {
       this.d.store.write('workspaces', wsId, { ...w.props, phase: 'active' }, null, { kind: 'user' });
       this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: 'Approved the Brief' });
       this.briefChanged(wsId, 'approved', { kind: 'user' });
-      await this.prompt(wsId, 'The user approved the Brief. Now propose the first team for it with `propose_members` (a few members, each with its role and why), and the verticals you see with `propose_vertical`. Then say in a few lines what happens next.', 'Proposes the team').catch((e) => this.d.log('the PM could not be woken', { workspace: wsId, error: String(e) }));
+      const proposed = this.d.store.index.query('posts', { scope: `workspaces/${wsId}` }, 500).some((p) => (p.props.card as { kind?: string } | undefined)?.kind === 'team');
+      await this.prompt(wsId, `The user approved the Brief. ${proposed ? 'You have proposed the team already.' : 'Now propose the first team for it with `propose_members` (a few members, each with its role and why), and the verticals you see with `propose_vertical`.'} Then say in a line or two that the project is mapped and you are ready for tasks. Start no work (no spec, plan, card or delegate) until the user or the main agent asks for something.`, proposed ? 'Ready for tasks' : 'Proposes the team').catch((e) => this.d.log('the PM could not be woken', { workspace: wsId, error: String(e) }));
     }
     return this.state(wsId);
   }
@@ -714,7 +746,7 @@ export class Pm {
     }
     this.d.store.write('posts', post.id, { ...post.props, card: { ...card, data: { ...card.data, members } } }, null, DAEMON);
     const declined = which.filter((i) => members[i].status === 'declined').map((i) => members[i].name);
-    if (done.length || declined.length) this.tellPm(wsId, `The user ${[done.length ? `added to ${card.data.vertical ? `the ${card.data.vertical} team` : 'the team'}: ${done.join(', ')}` : '', declined.length ? `turned down: ${declined.join(', ')}` : ''].filter(Boolean).join('; ')}${members.some((m) => m.status === 'proposed') ? '' : '. Every proposed member is decided'}. Carry on with the next step.`);
+    if (done.length || declined.length) this.tellPm(wsId, `The user ${[done.length ? `added to ${card.data.vertical ? `the ${card.data.vertical} team` : 'the team'}: ${done.join(', ')}` : '', declined.length ? `turned down: ${declined.join(', ')}` : ''].filter(Boolean).join('; ')}${members.some((m) => m.status === 'proposed') ? '' : '. Every proposed member is decided'}. Carry on with what you were asked for, if anything; start no new work.`);
     if (done.length) this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: `Added to ${card.data.vertical ? `the ${card.data.team ?? `${card.data.vertical} team`}` : 'the team'}: ${done.join(', ')}` });
     return { members: members.map((m) => ({ name: m.name, status: m.status, ...(m.agent ? { agent: m.agent } : {}) })) };
   }
@@ -810,7 +842,7 @@ export class Pm {
         this.setVerticals(wsId, [...this.state(wsId).verticals, card.data.name]);
         this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: `Added the vertical ${card.data.name}` });
       }
-      this.tellPm(wsId, `The user ${add ? 'added' : 'turned down'} the vertical ${card.data.name}. Carry on with the next step.`);
+      this.tellPm(wsId, `The user ${add ? 'added' : 'turned down'} the vertical ${card.data.name}. Carry on with what you were asked for, if anything; start no new work.`);
     }
     return { verticals: this.state(wsId).verticals };
   }

@@ -3,7 +3,7 @@
 // search over them. Packages add pages of their own (the shell.settings slot);
 // they sit under Features. Old addresses (#/settings/packages, …/providers,
 // …/inspector) still open the page that took their place.
-import { Blocks, Bot, BookOpen, Cloud, GitBranch, HardDrive, KeyRound, Palette, Search, Shield, Smartphone, Sparkles, Terminal, X, type LucideIcon } from 'lucide-react';
+import { Activity, Blocks, Bot, BookOpen, Cloud, GitBranch, HardDrive, KeyRound, Palette, Search, Shield, Smartphone, Sparkles, Terminal, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { View } from '../components/Catalog';
 import { PageHead } from '../components/Controls';
@@ -16,6 +16,7 @@ import { AiAccountsPage } from './settings/AiAccounts';
 import { CodeHostingPage, SavedKeysPage } from './settings/Keys';
 import { PhonesPage } from './settings/Phones';
 import { SafetyPage } from './settings/Safety';
+import { BackgroundPage } from './settings/Background';
 import { StoragePage } from './settings/Storage';
 import { InspectorView } from './InspectorView';
 import { SkillsView } from './SkillsView';
@@ -86,6 +87,7 @@ export function SettingsOverlay({ section, close }: { section: string | null; cl
       label: 'Security',
       pages: [
         { id: 'safety', label: 'Safety', icon: Shield, words: 'sandbox safety box command guard', render: () => <SafetyPage /> },
+        { id: 'background', label: 'Background work', icon: Activity, words: 'usage tokens pause keeper runs safety check cost plan limits', render: () => <BackgroundPage /> },
         { id: 'remote', label: 'Phones and remote access', icon: Smartphone, words: 'phone pair device tailscale tunnel remote qr', render: () => <PhonesPage /> },
       ],
     },

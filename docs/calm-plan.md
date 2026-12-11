@@ -122,6 +122,16 @@ One record per thing that needs the user, instead of the same item rebuilt from 
 - **Spec re-reads** send the changes, not the whole spec.
 - **Budget:** a daily cost budget per workspace, replacing the 1,500-runs limit, which never comes into play.
 
+### Usage cut (asked for 11 Dec 2026; built)
+
+The day after the permission work, Drydock started 238 runs in 40 minutes: 145 safety checks, 51 keeper wake-ups and 42 runs of real work. Over the life of the library, 343 runs were the keeper waking PMs about leftover work.
+
+- **The safety check runs only for what is risky.** In its own copy of the project (a worktree), a command or file change the guard finds nothing risky in goes ahead without the check or the user; the copy is reviewed before it reaches the project. The check reads what the guard marks, and what an agent outside a worktree asks; the same action in the same place reuses its answer for a day.
+- **The keeper moves only work someone asked for.** It wakes a PM only in a workspace where the user (or the main agent for them) wrote in the last 24 hours, at most once an hour (`DRYDOCK_NUDGE_MS`), twice per item, and never again while the same things are stalled and the cards have not moved.
+- **No work nobody asked for.** Discovery maps an existing project (what it is, parts, features, components and services, state, open questions), proposes verticals and a team, asks only what the files cannot tell (never what to build), and stops. Approving the Brief, adding the team or a vertical starts no work. Under way, the PM runs the work it was asked for and only that; leftover cards wait until someone asks for them.
+- **Background work can be paused** (Settings › Background work; `background: false` in config.json): the keeper stops, and every wake that is not the user's (reports up, send-backs) is held and handed over when the user next writes there. Runs already going finish their turn; a developer's submitted change is still reviewed.
+- **Where usage goes:** Settings › Background work counts the last 7 days' runs by kind (you asked, agents on cards and reviews, Drydock woke an agent, safety checks, spec readings, learning) with minutes run (`background.runs`).
+
 ## Open decisions for the user
 
 - **Checks:** use the checks Drydock suggests automatically? That would run the project's own scripts (`npm test` and the like) without asking first. Today it waits for the user to choose, though nothing else waits on that choice.

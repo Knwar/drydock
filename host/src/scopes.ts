@@ -27,6 +27,8 @@ export class ScopeError extends Error {
 
 export interface ScopesDeps {
   changes: () => Changes;
+  /** does Drydock start agent runs by itself (reports up, send-backs, the keeper)? Off when the user pauses background work: they are held until the user next writes */
+  background?: () => boolean;
   store: Store;
   packages: Packages;
   agents: Agents;
@@ -277,9 +279,14 @@ export class Scopes {
   }
 
   /** Wake an agent on a scope to act on new reports: soon (so reports batch), or at once. */
-  wake(profile: string, scope: string, reason: string, now: boolean): void {
+  wake(profile: string, scope: string, reason: string, now: boolean, byUser = false): void {
     if (profile === MAIN) return; // the main agent reads what reached Home when the user next writes
     const key = `${profile}@${scope}`;
+    // background work paused: what Drydock would wake an agent for is kept, and handed over when the user next writes there
+    if (!byUser && this.d.background?.() === false) {
+      this.held.set(key, [...(this.held.get(key) ?? []), reason]);
+      return;
+    }
     const w = this.wakes.get(key) ?? { reasons: [], timer: null };
     // what was held for it (reports while the workspace waited on the user) comes first, with this
     w.reasons.push(...(this.held.get(key) ?? []), reason);
@@ -411,7 +418,7 @@ export class Scopes {
     const post = this.d.home().post(scope, { author: 'user', authorName: 'You', kind: 'text', text });
     const all = this.assignmentsOf(scope).sort((a, b) => ROLE_RANK[b.props.role as Role] - ROLE_RANK[a.props.role as Role]);
     const target = to ? all.find((a) => a.props.profile === to) : all[0];
-    if (target) this.wake(String(target.props.profile), scope, `The user says in ${this.title(scope)}: ${text}`, true);
+    if (target) this.wake(String(target.props.profile), scope, `The user says in ${this.title(scope)}: ${text}`, true, true);
     return post;
   }
 
