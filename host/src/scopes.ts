@@ -422,7 +422,9 @@ export class Scopes {
       // nothing for it to decide while all that is left waits on the user: held, and handed over with its next wake (the user's answer
       // wakes it). Before, a third of PM runs only said again that the work waits on the user.
       const ws = this.workspaceOf(to.scope);
-      if (!issues.length && ws && to.scope === `workspaces/${ws}` && this.d.waitsOnUser?.(ws)) this.hold(to.profile, to.scope, reason);
+      // a card between its developer and its reviewer (submitted, being checked, sent back) moves on without the one above: told when it lands or is stuck
+      const looping = !issues.length && scope.startsWith('cards/') && this.d.store.index.query('changesets', { scope }, 50).some((c) => ['checking', 'in_review', 'changes_requested'].includes(String(c.props.status)));
+      if (looping || (!issues.length && ws && to.scope === `workspaces/${ws}` && this.d.waitsOnUser?.(ws))) this.hold(to.profile, to.scope, reason);
       else this.wake(to.profile, to.scope, reason, issues.some((i) => i.blocking));
     }
     // what blocks, or needs the user, is said at once in the project's chat (its line on Home shows it), whatever the chain
