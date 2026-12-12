@@ -78,12 +78,12 @@ const RETRYABLE = ['home', 'wake'];
 const PLAN_USAGE_TTL_MS = 5 * 60_000;
 
 /** What a sandboxed agent is told about its sandbox (toolchains.ts): where it writes, its tools, and how it asks for more. */
-export function sandboxNote(network: boolean, flutter: string | null): string {
+export function sandboxNote(network: boolean, flutter: string | null, scratch: string | null = null): string {
   return [
     'Your sandbox: you run inside an operating-system sandbox. You write only in your working folder, your home folder (HOME) and what this workspace adds; elsewhere writes fail with "Operation not permitted". Tools keep their caches and global installs in your home (npm install -g, go install, cargo install, pub global): use them as usual.',
     ...(network ? ['The network reaches package registries, build tool downloads and your model provider; other sites are refused. Servers on this machine (localhost) are reachable: run a dev server and test it there.'] : []),
     ...(flutter ? [`Flutter: this workspace has its own Flutter SDK at ${flutter} (on your PATH, FLUTTER_ROOT), which you may write; never point to another one or copy one into your home. It is at the version the workspace asks for (Workspace settings › Flutter, else the project's .fvmrc or .tool-versions, else the one installed): when the project needs another release, add a .fvmrc with it ({"flutter": "3.44.9"}) and say so; Drydock makes the copy at that release, engine included, when an agent next starts. Build and test on the iOS simulator (flutter build ios --simulator, xcrun simctl install/launch, screenshots with xcrun simctl io <device> screenshot) and in tests. A real phone is not reachable from the sandbox: when the work is ready to try on a phone, say so; the user runs it from Workspace settings › Run on a device.`] : []),
-    'Scratch: throwaway copies, experiments, review checkouts and notes go in $DRYDOCK_SCRATCH, a folder of your own for this work (kept a few days after it is last touched), never loose in your home. Writing and deleting there never asks the user.',
+    `Scratch: throwaway copies, experiments, review checkouts and notes go in $DRYDOCK_SCRATCH${scratch ? ` (${scratch})` : ''}, a folder of your own for this work (kept a few days after it is last touched), never loose in your home and never anywhere else. Writing and deleting there never asks the user.`,
     'Browsers: launch them headless with --no-sandbox (the sandbox holds them; Playwright does this by default) and test pages served on localhost.',
     'When the sandbox refuses something the work truly needs, do not work around it (no copies of whole toolchains, no other paths in): ask with `request_access` for one folder or one domain, say why, and end your turn.',
   ].join('\n');
@@ -999,7 +999,7 @@ export class Agents {
     }
     const launch = box.launch;
     // an agent in the sandbox is told what it is like there, so it does not fight it
-    if (profile && box.state !== 'off') profile = { ...profile, instructions: `${profile.instructions}\n\n${sandboxNote(box.state === 'on', flutter)}` };
+    if (profile && box.state !== 'off') profile = { ...profile, instructions: `${profile.instructions}\n\n${sandboxNote(box.state === 'on', flutter, box.scratch ?? null)}` };
     this.record(id, {
       title: opts.title ?? input.prompt.replace(/\s+/g, ' ').slice(0, 80),
       option: option.id,

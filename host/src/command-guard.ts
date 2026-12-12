@@ -139,7 +139,8 @@ function scan(command: string, c: GuardContext, at: string, depth: number): Verd
   const outer = subs?.outer ?? command;
   const flat = unquoted(outer);
   // a download handed to a shell or an interpreter, piped or through <(...)
-  if (NETWORK.test(flat) && (/\|\s*(sudo\s+)?(\S*\/)?((ba|z|da|k|fi)?sh|python3?|node|perl|ruby)\b/.test(flat) || /(^|\s)(\S*\/)?(ba|z)?sh\s+<\(/.test(command)))
+  // (an interpreter given its own script, `python3 -c '…'`, `node script.js`, `sh -c '…'`, reads what was downloaded as data: only a bare one, or `-`/`-s`, runs it)
+  if (NETWORK.test(flat) && (/\|\s*(sudo\s+)?(\S*\/)?((ba|z|da|k|fi)?sh|python3?|node|perl|ruby)(\s+-[a-zA-Z]*[s]?)?\s*($|[|;&)]|\s-\s*($|[|;&)]))/.test(flat) || /(^|\s)(\S*\/)?(ba|z)?sh\s+<\(/.test(command)))
     found.push(ask('download-run', 'it runs something downloaded from the internet'));
   // secret files read and sent somewhere in the same command
   if (NETWORK.test(flat) && words(outer).some((w) => SECRET_FILE.test(bare(w)))) found.push(ask('secret-out', 'it reads a file with keys or passwords and uses the network in the same command'));
