@@ -14,7 +14,7 @@
 // signs in by itself; Drydock never touches its credentials.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { attempt, run } from './git.js';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { readOnlyCommand, staysInside } from './command-check.js';
@@ -1360,6 +1360,25 @@ export class Agents {
   sweepScratch(): void {
     const cleared = sweepScratch(this.agentHome(), new Set([...this.live.values()].map((l) => l.scratch).filter((x): x is string => !!x)));
     if (cleared.length) this.d.log('cleared old scratch folders', { count: cleared.length });
+    // run folders something kept writing to when their run ended (agents.ts sweep), once nothing has touched them for a day
+    const tmp = join(this.agentHome(), 'tmp');
+    let left = 0;
+    try {
+      for (const id of readdirSync(tmp)) {
+        if (this.live.has(id)) continue;
+        const dir = join(tmp, id);
+        if (Date.now() - statSync(dir).mtimeMs < 86_400_000) continue;
+        try {
+          rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+          left++;
+        } catch {
+          // still in use: next time
+        }
+      }
+    } catch {
+      // no run folders yet
+    }
+    if (left) this.d.log('cleared left-behind run folders', { count: left });
   }
 
   /**
