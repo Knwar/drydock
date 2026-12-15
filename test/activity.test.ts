@@ -165,7 +165,7 @@ describe('moving on by itself', () => {
   it('paused, Drydock wakes no agent by itself; resumed, it does again', async () => {
     const forge = (await d.client.call('workspaces.create', { name: 'Forge', folder: { mode: 'new', path: join(box.dir, 'forge') } })).id;
     await idle();
-    assert.deepEqual(await d.client.call('background.set', { background: false }), { background: false, safetyCheck: true });
+    assert.deepEqual(await d.client.call('background.set', { background: false }), { background: false, safetyCheck: true, runs: { perWorkspace: 50, total: 100, holdAtPercent: 85 } });
     await d.client.call('workspaces.send', { id: forge, text: 'brief:Iron' });
     await idle();
     await d.client.call('workspaces.send', { id: forge, text: 'submit-brief' });

@@ -3,7 +3,7 @@
 // agents get a sign-in of their own for the safety box; API keys are the other
 // way in (stored encrypted, outside the library, never shown again). Then
 // which model does which job, and whether automated work needs two services.
-import type { AgentOption, CliAgent, LevelTable, ModelLevel, ProviderKind, ProviderProfile } from '@drydock/sdk';
+import type { AgentOption, CardModels, CliAgent, LevelTable, ModelLevel, ProviderKind, ProviderProfile } from '@drydock/sdk';
 import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UsageCards } from '../../components/AgentWidget';
@@ -222,8 +222,8 @@ function OpenRouterModel({ p, reload }: { p: ProviderProfile; reload: () => void
 
 const LEVELS: [ModelLevel, string, string][] = [
   ['light', 'Simple, repetitive jobs', 'Tidying notes, short checks'],
-  ['moderate', 'Most work', 'Writing code, planning, answering you'],
-  ['high', 'The hardest thinking', 'Architects, reviewers, team leads'],
+  ['moderate', 'Most work', 'Project managers, planning, answering you, small cards'],
+  ['high', 'The hardest thinking', 'Architects, team leads, reviews of big cards'],
 ];
 
 /** One service's model for each kind of job. */
@@ -241,6 +241,35 @@ function LevelsCard({ o, table, isDefault, reload }: { o: AgentOption; table: Le
       {LEVELS.map(([level, name, hint]) => (
         <SettingRow key={level} title={name} hint={hint}>
           <span style={{ width: 260, display: 'flex' }}><ModelPicker models={models.data?.models ?? null} value={table[level] ?? ''} onPick={(m) => void set(level, m)} disabled={busy} label={`${name}: model on ${o.label}`} placeholder={models.data ? `None chosen: ${fallback}` : models.error ? `Could not list: ${fallback}` : 'Asking…'} /></span>
+        </SettingRow>
+      ))}
+      {(error || models.error) && <div className="list-empty error">{error ?? models.error}</div>}
+    </div>
+  );
+}
+
+const SIZES: [keyof CardModels, string][] = [
+  ['XS', 'XS: a command, a rename, a one-line fix'],
+  ['S', 'S: one small change in a few files'],
+  ['M', 'M: a feature'],
+  ['L', 'L: several features, a new area'],
+];
+
+/** One service's model for work on cards, by the card's size and who works on it. Empty: the default for that size. */
+function CardModelsCard({ o, table, levels, reload }: { o: AgentOption; table: CardModels; levels: LevelTable; reload: () => void }) {
+  const models = useQuery(() => api.call('profiles.models', { engine: o.id }), [o.id]);
+  const { busy, error, run } = useAction();
+  const set = (size: keyof CardModels, role: 'developer' | 'reviewer', model: string) => run(() => api.call('agents.setCardModels', { option: o.id, models: { ...table, [size]: { ...table[size], [role]: model || null } } })).then(reload);
+  const nameOf = (v: string | null) => (v ? (models.data?.models.find((m) => m.value === v)?.name ?? v) : 'its own default');
+  // what an empty cell uses: XS and S on "Most work"; M builds on "Most work" and is reviewed on "The hardest thinking"; L on "The hardest thinking"
+  const fallback = (size: keyof CardModels, role: 'developer' | 'reviewer') => nameOf(size === 'L' || (size === 'M' && role === 'reviewer') ? levels.high : levels.moderate);
+  return (
+    <div className="list">
+      <ListRow title={`${o.label}: card work`} sub="Builds a card / reviews it. A small card's reviewer moves up to M when the change is big or touches something sensitive; a developer sent back twice moves up a size." />
+      {SIZES.map(([size, name]) => (
+        <SettingRow key={size} title={name}>
+          <span style={{ width: 260, display: 'flex' }}><ModelPicker models={models.data?.models ?? null} value={table[size].developer ?? ''} onPick={(m) => void set(size, 'developer', m)} disabled={busy} label={`${size} developer: model on ${o.label}`} placeholder={`Builds: ${fallback(size, 'developer')}`} /></span>
+          <span style={{ width: 260, display: 'flex' }}><ModelPicker models={models.data?.models ?? null} value={table[size].reviewer ?? ''} onPick={(m) => void set(size, 'reviewer', m)} disabled={busy} label={`${size} reviewer: model on ${o.label}`} placeholder={`Reviews: ${fallback(size, 'reviewer')}`} /></span>
         </SettingRow>
       ))}
       {(error || models.error) && <div className="list-empty error">{error ?? models.error}</div>}
@@ -291,6 +320,12 @@ export function AiAccountsPage() {
       {available.length > 0 && (
         <Section title="Which model does which job" hint="Stronger models think better and cost more. Each agent uses the model for its kind of work, unless its own settings name one.">
           {available.map((o) => <LevelsCard key={o.id} o={o} table={opts.data!.levels[o.id] ?? { high: null, moderate: null, light: null }} isDefault={o.id === opts.data!.default} reload={opts.reload} />)}
+        </Section>
+      )}
+
+      {available.length > 0 && (
+        <Section title="Which model works on cards" hint="Work on the board goes by the card's size: a small fix does not need the strongest model, a large feature's review does. Empty: the default shown. An agent whose own settings name a model keeps it.">
+          {available.map((o) => opts.data!.cardModels[o.id] && <CardModelsCard key={o.id} o={o} table={opts.data!.cardModels[o.id]} levels={opts.data!.levels[o.id] ?? { high: null, moderate: null, light: null }} reload={opts.reload} />)}
         </Section>
       )}
 

@@ -118,6 +118,8 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     getDefault: () => readConfig(env).defaultAgent ?? null,
     levels: () => readConfig(env).levels ?? {},
     setLevels: (levels) => void writeConfig({ levels }, env),
+    cardModels: () => readConfig(env).cardModels ?? {},
+    setCardModels: (cardModels) => void writeConfig({ cardModels }, env),
     home: drydockHome(env),
     env,
     sandbox: () => sandboxMode(env, readConfig(env).sandbox),
@@ -161,7 +163,16 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   });
   const automated = () => automatedRefusal(providers.policy(clis.list().clis));
   const home: Home = new Home({ store, agents, profiles, packages, automated, log, scopes: () => scopes });
-  const scopes: Scopes = new Scopes({ background: () => readConfig(env).background !== false, store, packages, agents, home: () => home, automated, env, log, changes: () => changes, context: (ws, profile) => pm.context(ws, profile), since: (ws, profile, since) => pm.since(ws, profile, since), waitsOnUser: (ws) => pm.waitsOnUser(ws) });
+  const scopes: Scopes = new Scopes({ background: () => readConfig(env).background !== false, store, packages, agents, home: () => home, automated, env, log, changes: () => changes, context: (ws, profile) => pm.context(ws, profile), since: (ws, profile, since) => pm.since(ws, profile, since), waitsOnUser: (ws) => pm.waitsOnUser(ws),
+    runs: () => readConfig(env).runs ?? {},
+    // the 5-hour window of the default option's plan (Claude Code reports it); DRYDOCK_PLAN_PERCENT stands in for it in tests
+    planUsage: async () => {
+      if (env.DRYDOCK_PLAN_PERCENT) return { usedPercent: Number(env.DRYDOCK_PLAN_PERCENT), resetsAt: null };
+      const u = await agents.usage(undefined, false);
+      const w = u.windows.find((x) => /5-hour/i.test(x.label));
+      return w ? { usedPercent: w.usedPercent, resetsAt: w.resetsAt } : null;
+    },
+  });
   const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log, suggestChecks: (id) => workspaces.suggestChecks(id) });
   const skills = new Skills({
     store,

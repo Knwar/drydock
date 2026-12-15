@@ -296,7 +296,7 @@ agent({ name: 'fake' })
     // (a wake in a workspace carries its thread first: the wake itself is what follows it)
     const wake = prompt.slice(Math.max(0, prompt.lastIndexOf('\nYou are the ') + 1));
     const woken = /^You are the (lead|senior|reviewer|worker) of ([^.]+)\. Since you last looked:/.exec(wake);
-    if (woken && !/(delegate-card:|report:|touch-|block-card:|make-note|run-command:|use-tool:|edit-file:)/.test(wake)) {
+    if (woken && !/(delegate-card:|report:|touch-|block-card:|make-note|run-command:|use-tool:|edit-file:|slow)/.test(wake)) {
       const first = /reports: ([^(\n]+)/.exec(wake)?.[1]?.trim() ?? /The user says in [^:]+: (.+)/.exec(wake)?.[1] ?? 'nothing';
       const r = await drydock('scopes.report', { headline: `Rolled up: ${first}`, summary: `As ${woken[1]} of ${woken[2]}.` });
       await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);
@@ -364,7 +364,7 @@ agent({ name: 'fake' })
       const dl = /delegate-(fresh-)?to:(\w+):(\S+)\s+([^\n]*)/.exec(said);
       if (dl) {
         const r = await drydock('home.delegate', { agent: dl[2], task: dl[4], scope: dl[3], ...(dl[1] ? { fresh: true } : {}) });
-        await say(`\nDelegated on ${dl[3]}: ${r.error ?? r.session}`);
+        await say(`\nDelegated on ${dl[3]}: ${r.error ?? r.session ?? `queued (${r.queued})`}`);
       }
     }
     // a workspace's PM: the Brief, the team, verticals (words_with_underscores become spaces)
@@ -462,7 +462,7 @@ agent({ name: 'fake' })
     if (said.includes('delegate-card:')) {
       const [scope, ...task] = said.slice(said.lastIndexOf('delegate-card:') + 14).trim().split(' ');
       const r = await drydock('home.delegate', { agent: 'Dev', task: task.join(' '), scope });
-      await say(`\nDelegated on ${scope}: ${r.error ?? r.session}`);
+      await say(`\nDelegated on ${scope}: ${r.error ?? r.session ?? `queued (${r.queued})`}`);
     } else if (said.includes('report:')) {
       const headline = said.slice(said.lastIndexOf('report:') + 7).split('\n')[0].trim();
       const blocking = headline.includes('blocked');
@@ -527,7 +527,7 @@ agent({ name: 'fake' })
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'b1', title: 'npm run build', kind: 'execute', status: 'in_progress' } });
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'b1', status: 'failed' } });
     }
-    await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: 1234, size: 200000, cost: { amount: 0.42, currency: 'USD' } } });
+    await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: Number(/context-tokens:(\d+)/.exec(said)?.[1] ?? 1234), size: 200000, cost: { amount: 0.42, currency: 'USD' } } });
     if (/\bask (first|to edit|before)\b/.test(said)) {
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit plan.md', kind: 'edit', status: 'pending' } });
       const r = await client.request(methods.client.session.requestPermission, {

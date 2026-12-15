@@ -447,7 +447,7 @@ describe('the reviewer agent approves for the workspace', () => {
 });
 
 describe('a change is reviewed as hard as its card is big', () => {
-  it('an XS card’s change is reviewed on the light model, an S card’s on the moderate one; a sensitive file raises it', async () => {
+  it('a change is reviewed at its card’s size: an XS at XS, an S at S; a sensitive file raises a small card’s review to M', async () => {
     await d.client.call('workspaces.setGit', { id: project, approver: 'reviewer' });
     await d.client.call('scopes.assign', { scope: `workspaces/${project}`, profile: ids.Rev, role: 'reviewer' });
     try {
@@ -457,13 +457,13 @@ describe('a change is reviewed as hard as its card is big', () => {
         await d.client.call('scopes.say', { scope: `cards/${id}`, to: ids.Dev, text: `write:${write} submit: ${title} done` });
         await until(async () => ((await setOf(id))?.props.status === 'applied' ? true : null), 30_000, `${title} landed`);
         await idle();
-        const review = (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).find((x) => x.props.scope === `cards/${id}` && x.props.role === 'reviewer');
-        return review?.props.level ?? null;
+        const all = (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).filter((x) => x.props.scope === `cards/${id}`);
+        return [all.find((x) => x.props.role === 'worker')?.props.cardSize ?? null, all.find((x) => x.props.role === 'reviewer')?.props.cardSize ?? null];
       };
-      assert.equal(await sized('Fix a typo', 'XS', 'typo.txt=Fixed'), 'light');
-      assert.equal(await sized('Opening note', 'S', 'note.txt=Note'), 'moderate');
-      assert.equal(await sized('Bump a library', 'XS', 'package.json=x'), 'moderate', 'dependencies are never reviewed lightly');
-      assert.equal(await sized('New booking flow', 'M', 'flow.txt=Flow'), null, 'M and up: the reviewer as it is set');
+      assert.deepEqual(await sized('Fix a typo', 'XS', 'typo.txt=Fixed'), ['XS', 'XS']);
+      assert.deepEqual(await sized('Opening note', 'S', 'note.txt=Note'), ['S', 'S']);
+      assert.deepEqual(await sized('Bump a library', 'XS', 'package.json=x'), ['XS', 'M'], 'dependencies are never reviewed lightly');
+      assert.deepEqual(await sized('New booking flow', 'M', 'flow.txt=Flow'), ['M', 'M']);
     } finally {
       await d.client.call('scopes.unassign', { scope: `workspaces/${project}`, profile: ids.Rev }).catch(() => {});
       await d.client.call('workspaces.setGit', { id: project, approver: 'you' });

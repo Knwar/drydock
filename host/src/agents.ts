@@ -12,6 +12,7 @@
 //      transcript and agent.run.stream, and agent.run.after follows.
 // A subscription is used only by running the vendor's own CLI or SDK, which
 // signs in by itself; Drydock never touches its credentials.
+import { createHash } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { attempt, run } from './git.js';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -25,7 +26,7 @@ import { onDisk } from './on-disk.js';
 import { homedir } from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
-import { SESSIONS_SCHEMA, type AgentKind, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type LevelTable, type ModelLevel, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
+import { EMPTY_CARD_MODELS, SESSIONS_SCHEMA, type AgentKind, type CardModels, type CardRole, type CardSizeName, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type LevelTable, type ModelLevel, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
 import type { Auth } from './auth.js';
 import { claudePlanUsage, type PlanUsage } from './claude-usage.js';
 import { codexPlanUsage } from './codex-usage.js';
@@ -70,6 +71,11 @@ export const CONTEXT_TOTAL = 12000;
 /** How long a finished conversation may be carried on, and how big it may have grown (past it, a fresh start is also the cheaper one). */
 const KEPT_FOR_MS = 12 * 3_600_000;
 const KEPT_MAX_TOKENS = 120_000;
+/** A lead (a workspace's PM) is woken many times an hour: past this it starts afresh, told where the work stands. */
+const KEPT_LEAD_MAX_TOKENS = 80_000;
+/** Idle this long, a conversation past KEPT_IDLE_MAX_TOKENS starts afresh: the engine's cache is gone, and re-reading it all costs more than a new start. */
+const KEPT_IDLE_MS = 3_600_000;
+const KEPT_IDLE_MAX_TOKENS = 40_000;
 const TOKEN_TTL_MS = 24 * 3600_000;
 const INTERRUPTED = 'Drydock stopped while it was working';
 /** Runs that may be run again after they were cut off: a conversation's, or a wake's (a delegated task follows its own run). */
@@ -345,6 +351,9 @@ export interface AgentDeps {
   /** each option's model for each level, from ~/.drydock/config.json, and saving them */
   levels: () => Record<string, LevelTable>;
   setLevels: (levels: Record<string, LevelTable>) => void;
+  /** each option's model for card work, by size and role (config.json cardModels), and saving them */
+  cardModels?: () => Record<string, CardModels>;
+  setCardModels?: (models: Record<string, CardModels>) => void;
   home: string;
   env: NodeJS.ProcessEnv;
   /** must agents be sandboxed? (config.json; DRYDOCK_SANDBOX overrides it) */
@@ -688,6 +697,30 @@ export class Agents {
   }
 
   /** Every option's model for each level; null where none is chosen. */
+  /**
+   * The model for work on a card of this size, by who does it: the one chosen in Card work, else the level that size
+   * defaults to (XS and S on moderate; M: developers moderate, reviewers high; L on high). Null: the engine's own.
+   */
+  cardModel(option: string, size: CardSizeName, role: CardRole): string | null {
+    const chosen = this.d.cardModels?.()[option]?.[size]?.[role];
+    if (chosen) return chosen;
+    const level: ModelLevel = size === 'L' || (size === 'M' && role === 'reviewer') ? 'high' : 'moderate';
+    return this.d.levels()[option]?.[level] ?? null;
+  }
+
+  cardModels(): Record<string, CardModels> {
+    const saved = this.d.cardModels?.() ?? {};
+    return Object.fromEntries(this.options().map((o) => [o.id, { ...EMPTY_CARD_MODELS, ...(saved[o.id] ?? {}) }]));
+  }
+
+  setCardModels(optionId: string, table: CardModels): CardModels {
+    const o = this.option(optionId);
+    if (!o) throw new AgentError(`no agent option ${optionId}`, 'not-found');
+    if (!this.d.setCardModels) throw new AgentError('card models cannot be saved here');
+    this.d.setCardModels({ ...(this.d.cardModels?.() ?? {}), [o.id]: table });
+    return table;
+  }
+
   levels(): Record<string, LevelTable> {
     const saved = this.d.levels();
     return Object.fromEntries(this.options().map((o) => [o.id, { high: saved[o.id]?.high ?? null, moderate: saved[o.id]?.moderate ?? null, light: saved[o.id]?.light ?? null }]));
@@ -941,7 +974,7 @@ export class Agents {
    * without letting it act on anything.
    */
   async run(
-    input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean; level?: ModelLevel; resume?: (since: string) => string },
+    input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean; level?: ModelLevel; card?: { size: CardSizeName; role: CardRole }; resume?: (since: string) => string },
     caller: Caller,
     owner: boolean,
     /** why an automated run may not start now (providers.ts), or null */
@@ -964,7 +997,9 @@ export class Agents {
     // an agent's own model, else its option's model for its level; a run with no agent (a package's ask, a review), its option's model for moderate
     // a run may ask for a lighter level than its agent's (a small card's review), never a stronger one
     const at = profile ? (input.level && RANK[input.level] < RANK[profile.level] ? input.level : profile.level) : (input.level ?? 'moderate');
-    const model = profile ? (profile.model ?? this.d.levels()[option.id]?.[at] ?? null) : (this.d.levels()[option.id]?.[at] ?? null);
+    // work on a card: the model for its size and role (Settings › AI accounts › Card work), unless the agent names its own
+    const forCard = input.card ? this.cardModel(option.id, input.card.size, input.card.role) : null;
+    const model = profile ? (profile.model ?? forCard ?? this.d.levels()[option.id]?.[at] ?? null) : (forCard ?? this.d.levels()[option.id]?.[at] ?? null);
     if (profile) profile = { ...profile, model };
     // OpenRouter: the engine for the model it runs on
     const routedModel = this.gatewayOf(option) ? model || this.gatewayOf(option)!.model : null;
@@ -1054,14 +1089,15 @@ export class Agents {
       };
       // kept sessions (docs/calm-plan.md): the same agent on the same scope, in the same folder, carries on its last
       // conversation where the engine can resume one, and is told only what is new; else (or if resuming fails) fresh
-      const prior = input.resume && init.agentCapabilities?.sessionCapabilities?.resume ? this.keptFor(profile, option.id, cwd, scope, opts.props?.fresh === true) : null;
+      const prior = input.resume && init.agentCapabilities?.sessionCapabilities?.resume ? this.keptFor(profile, option.id, cwd, scope, opts.props?.fresh === true, opts.props?.role) : null;
       let created: NewSessionResponse | null = null as NewSessionResponse | null;
       if (prior) {
         created = (await l.conn.agent.request(methods.agent.session.resume, { ...setup, sessionId: String(prior.props.engineSession) }).catch((e: Error) => (this.d.log('could not resume a session; starting fresh', { session: id, from: prior.id, error: e.message }), null))) as NewSessionResponse | null;
         if (created) {
           created = { ...created, sessionId: String(prior.props.engineSession) };
           input = { ...input, prompt: input.resume!(String(prior.props.endedAt ?? new Date(prior.updatedAt).toISOString())) };
-          this.record(id, { resumedFrom: prior.id });
+          // what packages told it before is in the conversation it carries on: not sent again unless it changed
+          this.record(id, { resumedFrom: prior.id, ...(prior.props.contextHashes ? { contextHashes: prior.props.contextHashes } : {}) });
         }
       }
       const started: NewSessionResponse = created ?? (await l.conn.agent.request(methods.agent.session.new, setup));
@@ -1084,16 +1120,23 @@ export class Agents {
   }
 
   /** The last conversation an agent may carry on here: its own, on this scope, in this folder, on this engine, ended lately and not too long. */
-  private keptFor(profile: RunProfile | null, option: string, cwd: string, scope: string, fresh: boolean): Entity | null {
+  private keptFor(profile: RunProfile | null, option: string, cwd: string, scope: string, fresh: boolean, role?: unknown): Entity | null {
     if (!profile || fresh) return null;
     const now = Date.now();
-    return (
-      this.d.store.index
-        .query('sessions', { profile: profile.id }, 500)
-        .filter((s) => s.props.keep === true && s.props.scope === scope && s.props.option === option && s.props.cwd === cwd && typeof s.props.engineSession === 'string' && !this.live.has(s.id))
-        .filter((s) => ['closed', 'ready'].includes(String(s.props.status)) && now - s.updatedAt < KEPT_FOR_MS && Number(s.props.contextTokens ?? 0) < KEPT_MAX_TOKENS)
-        .sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null
-    );
+    const mine = this.d.store.index
+      .query('sessions', { profile: profile.id }, 500)
+      .filter((s) => s.props.keep === true && s.props.scope === scope && s.props.option === option && s.props.cwd === cwd && typeof s.props.engineSession === 'string' && !this.live.has(s.id));
+    // the newest first, then whether it may be carried on: never an older run of the same conversation when the newest
+    // has outgrown it (that resumed a PM conversation of 447k tokens as if it were the 117k it had been hours before)
+    const last = mine.filter((s) => ['closed', 'ready'].includes(String(s.props.status))).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!last || now - last.updatedAt >= KEPT_FOR_MS) return null;
+    // how big the conversation is: the most any of its runs said (a run that ended early may have said nothing)
+    const size = mine.filter((s) => s.props.engineSession === last.props.engineSession).reduce((m, s) => Math.max(m, Number(s.props.contextTokens ?? 0)), 0);
+    // a lead is woken often and re-reads all of it each time: it starts afresh sooner, from the workspace as it stands
+    if (size >= (role === 'lead' ? Number(this.d.env.DRYDOCK_KEPT_LEAD_TOKENS ?? KEPT_LEAD_MAX_TOKENS) : KEPT_MAX_TOKENS)) return null;
+    // long idle, the engine's cache is gone: carrying on writes the whole conversation again, a fresh start writes far less
+    if (size >= KEPT_IDLE_MAX_TOKENS && now - last.updatedAt >= KEPT_IDLE_MS) return null;
+    return last;
   }
 
   /** An agent's model and autonomy, set through the engine's own options where it has them. */
@@ -1165,11 +1208,16 @@ export class Agents {
       this.record(l.id, { status: 'ready' });
       return;
     }
-    // packages' context: labeled, capped per package and in all, its size kept on the record
+    // packages' context: labeled, capped per package and in all, its size kept on the record. A block the conversation
+    // already has, word for word, is not sent again (the Tech spec block went with every one of a PM's prompts)
+    const sent = { ...((rec.props.contextHashes as Record<string, string> | undefined) ?? {}) };
     let room = CONTEXT_TOTAL;
     const context = before.value.context
       .map((c) => {
         const text = c.text.slice(0, Math.min(CONTEXT_PER_SOURCE, room));
+        const hash = createHash('sha256').update(text).digest('hex').slice(0, 16);
+        if (sent[c.source] === hash) return { source: c.source, text: '' };
+        sent[c.source] = hash;
         room -= text.length;
         return { source: c.source, text };
       })
@@ -1184,7 +1232,7 @@ export class Agents {
     this.add(l, { kind: 'user', text: before.value.prompt });
     for (const c of context) this.add(l, { kind: 'context', text: c.text, data: { source: c.source } });
     const sources = [...new Set([...((rec.props.contextSources as string[]) ?? []), ...context.map((c) => c.source)])];
-    this.record(l.id, { status: 'running', turns: Number(rec.props.turns ?? 0) + 1, contextChars: Number(rec.props.contextChars ?? 0) + chars, ...(sources.length ? { contextSources: sources } : {}) });
+    this.record(l.id, { status: 'running', turns: Number(rec.props.turns ?? 0) + 1, contextChars: Number(rec.props.contextChars ?? 0) + chars, ...(sources.length ? { contextSources: sources } : {}), ...(Object.keys(sent).length ? { contextHashes: sent } : {}) });
 
     let ok = false;
     try {

@@ -56,6 +56,34 @@
             "null"
           ]
         },
+        "plain": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "says": {
+                  "type": "string"
+                },
+                "risk": {
+                  "type": "string"
+                },
+                "checked": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "says",
+                "risk",
+                "checked"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "session": {
           "type": "string"
         },
@@ -96,6 +124,7 @@
         "detail",
         "options",
         "guard",
+        "plain",
         "session",
         "agent",
         "kind",

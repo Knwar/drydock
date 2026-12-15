@@ -70,7 +70,7 @@ const ACTIVE = `Phase: under way (the Brief is approved). Keep the Brief current
 - S: one small change in a few files. One developer; no spec, no architect; one review.
 - M: a feature. A design note from the architect only if it has a real design question.
 - L: several features, or a new area. A tech spec first, then a plan.
-What changes nothing (a question about the code, a look at a file, the state of the work) you answer yourself from the files: hand out no task for it. Reviews come by themselves: after a developer submits, a reviewer reads the change; never hand out a review. When a piece of work is bigger than a few cards, plan it with the planning tools packages offer (e.g. plan.propose: phases, what each waits for, and cards sized within plan.settings), and let the user approve the outline.
+What changes nothing (a question about the code, a look at a file, the state of the work) you answer yourself from the files: hand out no task for it. Reviews come by themselves: after a developer submits, a reviewer reads the change; never hand out a review. Drydock runs a few agents at a time: hand out every card that can start now in one go, in the order they should start, and what has no room yet waits and starts by itself (\`delegate\` says it is queued; never hand it out again). Cards that land reach you in batches, when the project has room for more work: then hand out what can start next. When a piece of work is bigger than a few cards, plan it with the planning tools packages offer (e.g. plan.propose: phases, what each waits for, and cards sized within plan.settings), and let the user approve the outline.
 
 You run the work you are asked for, and only that: what the user, or the main agent for them, asked for in this workspace. Never start work nobody asked for: no spec, plan, card or delegate of your own idea. When you see something worth doing, suggest it to the user in a line and wait. Within work that was asked for, keep it moving: when a step is done (the team is added, a spec reading comes back, a spec or plan is approved, a card lands), start that work's next step yourself in the same run: for work sized L, start the spec and delegate it to the architect, hand a reading back to its author, propose the plan, hand out the cards. Saying something is handed over is not handing it over: call the tool (\`delegate\`, \`techspec.start\`, \`plan.propose\`) before you say so. Ask the user only what only they can decide (an approval the tools ask for, a choice between real options). A choice goes on a card with \`ask_user\` (the options as its answers), not in prose; then end your turn with one line saying what you need from them. When the work asked for is done, say so in a line and wait for the next task. Cards left from earlier work stay where they are until someone asks for them.
 
@@ -425,6 +425,8 @@ export class Pm {
         continue;
       }
       if (a.working.length) continue;
+      // work handed out waits its turn under the run limit (or for the plan's limit): it starts by itself, it has not stalled
+      if (this.d.scopes().waitingIn(w.id)) continue;
       // something waits on the user (a question, a spec or plan to approve, a change to review, a permission): it is recorded where they see it,
       // and their answer moves the work on (it wakes the PM itself). Waking the PM meanwhile only has it say again that it waits.
       // Only what decides where the whole project goes holds it (a plan, a spec, the Brief, the team, a question); a change to review,
@@ -548,9 +550,40 @@ export class Pm {
       recent.length ? `Recent in this workspace:\n${recent.join('\n')}` : '',
       said.length ? `What the user told you lately, in their words (decisions and details they gave: act on them, never ask for them again):\n${said.join('\n')}` : '',
       held.length ? `Reports that came in while the work waited on the user (you were not woken for them):\n${held.map((r) => `- ${r}`).join('\n')}` : '',
+      isPm && phase === 'active' ? this.standing(wsId) : '',
     ]
       .filter(Boolean)
       .join('\n\n');
+  }
+
+  /**
+   * Where the work stands, from the store (no model call): what a PM starting afresh needs to pick up where its last
+   * conversation left off: the phases under way, the cards not done with who has them, and the changes in review.
+   */
+  standing(wsId: string): string {
+    const scopes = this.d.scopes();
+    const nameOf = (id: unknown) => String(this.d.store.index.get('agent_profiles', String(id))?.props.name ?? id);
+    const phases = this.d.store.schema('phases') ? this.d.store.index.query('phases', { workspace: wsId }, 200).filter((p) => ['ready', 'active', 'review'].includes(String(p.props.status))) : [];
+    const cards = this.d.store.schema('cards') ? this.d.store.index.query('cards', { workspace: wsId }, 1000).filter((c) => c.props.lane !== 'done' && c.props.lane !== 'backlog') : [];
+    const changes = this.d.store.schema('changesets') ? this.d.store.index.query('changesets', { workspace: `workspaces/${wsId}` }, 500) : [];
+    const csOf = (card: string) => changes.find((c) => c.props.scope === `cards/${card}` && !['applied', 'rejected', 'reverted'].includes(String(c.props.status)));
+    const lines = cards
+      .sort((a, b) => String(a.props.lane).localeCompare(String(b.props.lane)) || Number(a.props.order ?? 0) - Number(b.props.order ?? 0))
+      .slice(0, 40)
+      .map((c) => {
+        const who = scopes.assignmentsOf(`cards/${c.id}`).filter((a) => a.props.role === 'worker').map((a) => nameOf(a.props.profile));
+        const cs = csOf(c.id);
+        return `- cards/${c.id} [${c.props.lane}${c.props.size ? `, ${c.props.size}` : ''}] ${String(c.props.title).slice(0, 90)}${who.length ? ` — ${who.join(', ')}` : ' — nobody yet'}${cs ? ` (change v${cs.props.version}: ${cs.props.status})` : ''}`;
+      });
+    if (!phases.length && !lines.length) return '';
+    return [
+      'Where the work stands now (from the board):',
+      ...phases.map((p) => `- Phase ${p.props.name}: ${p.props.status}`),
+      ...(lines.length ? lines : ['- No open cards.']),
+      cards.length > 40 ? `- …and ${cards.length - 40} more cards` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   /**
@@ -564,16 +597,19 @@ export class Pm {
     const posts = this.d.store.index
       .query('posts', { scope }, 500)
       .filter((p) => String(p.props.at) > since && String(p.props.at) < upto)
+      // not its own posts (it wrote them), nor reports' lines: those reach it again as what it was woken for
+      .filter((p) => p.props.author !== `agent:${profile}` && !(p.props.kind === 'line' && p.props.session && String(p.props.author).startsWith('agent:')))
       .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
-      .slice(-30)
-      .map((p) => `- ${p.props.authorName}: ${String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' ').slice(0, p.props.author === 'user' ? 1200 : 400)}`);
+      .slice(-20)
+      .map((p) => `- ${p.props.authorName}: ${String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' ').slice(0, p.props.author === 'user' ? 1200 : 200)}`);
     const held = isPm ? this.d.scopes().peekHeld(profile, scope) : [];
     const phase = this.phaseOf(w);
     const b = this.briefOf(wsId);
     const brief = b.changedAt && b.changedAt > since ? `The Brief changed since; it now reads:\n${b.text.slice(0, 12_000)}` : '';
     return [
       `(Drydock: you are carrying on your last conversation in ${w.props.name}. What happened since your last turn follows; act on it as before.)`,
-      isPm ? `Phase now: ${phase}. ${phase === 'kickoff' ? KICKOFF : phase === 'discovery' ? DISCOVERY : ACTIVE}` : `Phase now: ${phase}.`,
+      // the phase's instructions are in the conversation already: again only when the phase changed since (each wake used to re-send 4.5k characters)
+      isPm && typeof w.props.phaseAt === 'string' && w.props.phaseAt > since ? `Phase now: ${phase}. ${phase === 'kickoff' ? KICKOFF : phase === 'discovery' ? DISCOVERY : ACTIVE}` : `Phase now: ${phase}.`,
       brief,
       posts.length ? `Posted in this workspace since:\n${posts.join('\n')}` : 'Nothing was posted in this workspace since.',
       held.length ? `Reports that came in while the work waited on the user (you were not woken for them):\n${held.map((r) => `- ${r}`).join('\n')}` : '',
@@ -661,7 +697,7 @@ export class Pm {
     const w = this.ws(wsId);
     if (!this.brief(wsId).trim()) throw new PmError('there is no Brief to approve yet', 'conflict');
     if (this.phaseOf(w) !== 'active') {
-      this.d.store.write('workspaces', wsId, { ...w.props, phase: 'active' }, null, { kind: 'user' });
+      this.d.store.write('workspaces', wsId, { ...w.props, phase: 'active', phaseAt: new Date().toISOString() }, null, { kind: 'user' });
       this.d.home().post(`workspaces/${wsId}`, { author: 'user', authorName: 'You', kind: 'line', text: 'Approved the Brief' });
       this.briefChanged(wsId, 'approved', { kind: 'user' });
       const proposed = this.d.store.index.query('posts', { scope: `workspaces/${wsId}` }, 500).some((p) => (p.props.card as { kind?: string } | undefined)?.kind === 'team');
@@ -935,9 +971,16 @@ export class Pm {
     }
     this.d.store.write('posts', post.id, { ...post.props, card: { ...card, data: { ...d, status: allow ? 'allowed' : 'refused' } } }, null, DAEMON);
     this.d.home().post(`workspaces/${d.workspace}`, { author: 'user', authorName: 'You', kind: 'line', text: `${allow ? 'Allowed' : 'Refused'}: ${post.props.authorName} may ${allow ? '' : 'not '}${what}` });
-    this.tellPm(d.workspace, allow
-      ? `The user allowed ${post.props.authorName} to ${what} (it is on the workspace's sandbox list now). ${d.folder ? 'A folder applies to runs that start from now: start the work that needed it again (delegate it again, on its card).' : 'A domain works at once: the work that needed it can go on (wake whoever needs it, if it ended its turn).'}`
-      : `The user refused to let ${post.props.authorName} ${what}. Find another way, without it, or ask the user in Chat what they would rather do.`);
+    // the agent that asked hears it, on the scope it asked from, and carries on (a new run, so a folder applies): not the PM, who only passed it on
+    const asker = typeof post.props.session === 'string' ? this.d.store.index.get('sessions', post.props.session) : null;
+    const scope = asker && typeof asker.props.scope === 'string' ? asker.props.scope : null;
+    const profile = asker && typeof asker.props.profile === 'string' ? asker.props.profile : null;
+    if (scope && profile && scope !== `workspaces/${d.workspace}` && this.d.scopes().assignmentsOf(scope).some((a) => a.props.profile === profile))
+      this.d.scopes().wake(profile, scope, allow ? `The user allowed you to ${what}. Carry on with the work that needed it.` : `The user refused to let you ${what}. Find another way without it; if there is none, say so in your report.`, true, true);
+    else
+      this.tellPm(d.workspace, allow
+        ? `The user allowed ${post.props.authorName} to ${what} (it is on the workspace's sandbox list now). ${d.folder ? 'A folder applies to runs that start from now: start the work that needed it again (delegate it again, on its card).' : 'A domain works at once: the work that needed it can go on (wake whoever needs it, if it ended its turn).'}`
+        : `The user refused to let ${post.props.authorName} ${what}. Find another way, without it, or ask the user in Chat what they would rather do.`);
     return { status: allow ? 'allowed' : 'refused' };
   }
 }

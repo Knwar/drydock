@@ -91,6 +91,10 @@
           "processes": {
             "default": false,
             "type": "boolean"
+          },
+          "files": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "required": [
@@ -101,7 +105,8 @@
           "post",
           "ask",
           "push",
-          "processes"
+          "processes",
+          "files"
         ],
         "additionalProperties": false
       }

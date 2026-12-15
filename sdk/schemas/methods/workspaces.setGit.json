@@ -1,6 +1,6 @@
 {
   "access": "owner",
-  "description": "A workspace’s git settings: the branch its cards land on (target), how (landing: squash, one commit per card; merge, a merge commit), and whether a package you approved with the push capability may push its branches (push).",
+  "description": "A workspace’s git settings: the branch its cards land on (target), how (landing: squash, one commit per card; merge, a merge commit), whether a package you approved with the push capability may push its branches (push), and who approves agents’ reviewed work (approver: reviewer, the card’s reviewer agent, whose approval lands it; you, the user).",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -23,6 +23,13 @@
       },
       "push": {
         "type": "boolean"
+      },
+      "approver": {
+        "type": "string",
+        "enum": [
+          "reviewer",
+          "you"
+        ]
       }
     },
     "required": [
@@ -75,6 +82,14 @@
       "push": {
         "default": false,
         "type": "boolean"
+      },
+      "approver": {
+        "default": "reviewer",
+        "type": "string",
+        "enum": [
+          "reviewer",
+          "you"
+        ]
       }
     },
     "required": [
@@ -85,7 +100,8 @@
       "remote",
       "target",
       "landing",
-      "push"
+      "push",
+      "approver"
     ],
     "additionalProperties": false
   }

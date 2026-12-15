@@ -73,6 +73,34 @@
               "null"
             ]
           },
+          "plain": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "says": {
+                    "type": "string"
+                  },
+                  "risk": {
+                    "type": "string"
+                  },
+                  "checked": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "says",
+                  "risk",
+                  "checked"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "at": {
             "type": "string"
           },
@@ -147,6 +175,7 @@
           "command",
           "toolKind",
           "guard",
+          "plain",
           "at",
           "options",
           "actions"

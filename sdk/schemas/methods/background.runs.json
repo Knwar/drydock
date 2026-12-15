@@ -1,0 +1,53 @@
+{
+  "access": "owner",
+  "description": "Agent runs of the last days (newest first), counted by kind: yours (you asked), work (agents handing work to agents: cards, reviews), woken (Drydock woke an agent: reports, the keeper), safety (safety checks), specs (spec readings), learning, other.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {
+      "days": 7
+    },
+    "type": "object",
+    "properties": {
+      "days": {
+        "default": 7,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 31
+      }
+    }
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "total": {
+          "type": "number"
+        },
+        "minutes": {
+          "type": "number"
+        },
+        "kinds": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      },
+      "required": [
+        "date",
+        "total",
+        "minutes",
+        "kinds"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

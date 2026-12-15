@@ -60,6 +60,14 @@
       "push": {
         "default": false,
         "type": "boolean"
+      },
+      "approver": {
+        "default": "reviewer",
+        "type": "string",
+        "enum": [
+          "reviewer",
+          "you"
+        ]
       }
     },
     "required": [
@@ -70,7 +78,8 @@
       "remote",
       "target",
       "landing",
-      "push"
+      "push",
+      "approver"
     ],
     "additionalProperties": false
   }

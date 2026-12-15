@@ -117,12 +117,119 @@
           ],
           "additionalProperties": false
         }
+      },
+      "cardModels": {
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "XS": {
+              "type": "object",
+              "properties": {
+                "developer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reviewer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "developer",
+                "reviewer"
+              ],
+              "additionalProperties": false
+            },
+            "S": {
+              "type": "object",
+              "properties": {
+                "developer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reviewer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "developer",
+                "reviewer"
+              ],
+              "additionalProperties": false
+            },
+            "M": {
+              "type": "object",
+              "properties": {
+                "developer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reviewer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "developer",
+                "reviewer"
+              ],
+              "additionalProperties": false
+            },
+            "L": {
+              "type": "object",
+              "properties": {
+                "developer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reviewer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "developer",
+                "reviewer"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "XS",
+            "S",
+            "M",
+            "L"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "required": [
       "options",
       "default",
-      "levels"
+      "levels",
+      "cardModels"
     ],
     "additionalProperties": false
   }

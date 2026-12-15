@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "For an agent session with a profile: propose a fact to remember or a lesson learned. It waits for the user unless the profile approves at once.",
+  "description": "For an agent session with a profile: propose a fact to remember or a lesson learned. It waits for the user unless the profile approves at once. One that says the same as a kept or waiting one is not proposed again: `duplicate`, with `like` the one it repeats (and `id` that one when it waits).",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -32,14 +32,21 @@
     "type": "object",
     "properties": {
       "id": {
-        "type": "string"
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "status": {
         "type": "string",
         "enum": [
           "proposed",
-          "approved"
+          "approved",
+          "duplicate"
         ]
+      },
+      "like": {
+        "type": "string"
       }
     },
     "required": [

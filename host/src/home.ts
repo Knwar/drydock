@@ -584,7 +584,7 @@ Carry on with your work there from here.`;
   }
 
   /** Give an agent a task. Its card, in the delegator's scope, follows the run. */
-  async delegate(caller: Caller, agent: string, task: string, scope?: string, fresh = false, size?: CardSize): Promise<{ session: string; post: string }> {
+  async delegate(caller: Caller, agent: string, task: string, scope?: string, fresh = false, size?: CardSize): Promise<{ session: string | null; post: string; queued?: string }> {
     const from = this.sessionOf(caller);
     const mine = String(from.props.scope ?? 'home');
     // work in a project is always on a card, so the board follows it: the card the task names, else a new one
@@ -636,7 +636,7 @@ Carry on with your work there from here.`;
   }
 
   /** Hand work to an agent on a scope below the delegator's: it is assigned there as a worker if it is not yet. */
-  private async delegateBelow(caller: Caller, from: Entity, agent: string, task: string, scope: string, fresh: boolean): Promise<{ session: string; post: string }> {
+  private async delegateBelow(caller: Caller, from: Entity, agent: string, task: string, scope: string, fresh: boolean): Promise<{ session: string | null; post: string; queued?: string }> {
     const scopes = this.d.scopes();
     scopes.check(scope);
     const mine = String(from.props.scope ?? 'home');
@@ -650,7 +650,13 @@ Carry on with your work there from here.`;
 ${task}
 
 You work on ${scopes.title(scope)}: post there with \`post\`. When you are done, \`report\` up: a one-line headline, a short summary, and any issues (blocking ones first).`;
-    const session = await scopes.run(scope, target.id, prompt, 'delegate', caller, task.replace(/\s+/g, ' ').slice(0, 80), { delegatedBy: from.id, ...(fresh ? { fresh: true } : {}) });
+    const started = await scopes.start(scope, target.id, prompt, 'delegate', caller, task.replace(/\s+/g, ' ').slice(0, 80), { delegatedBy: from.id, ...(fresh ? { fresh: true } : {}) });
+    if ('queued' in started) {
+      // Drydock runs a few agents at a time: this one starts by itself when there is room (scopes.ts start)
+      const post = this.post(mine, { author: `agent:${from.props.profile}`, authorName: fromName, kind: 'card', summary: `${fromName} gave ${target.props.name} a task on ${scopes.title(scope)}: ${task.slice(0, 200)}`, card: { package: null, kind: 'task', data: { agent: String(target.props.name), task: task.slice(0, 500), scope } } });
+      return { session: null, post, queued: `Queued, not started yet (${started.queued}). Drydock starts it by itself when there is room: do not hand it out again.` };
+    }
+    const { session } = started;
     const post = this.post(mine, { author: `agent:${from.props.profile}`, authorName: fromName, kind: 'card', summary: `${fromName} gave ${target.props.name} a task on ${scopes.title(scope)}: ${task.slice(0, 200)}`, card: { package: null, kind: 'task', data: { agent: String(target.props.name), task: task.slice(0, 500), scope } }, follows: `sessions/${session}`, session });
     return { session, post };
   }

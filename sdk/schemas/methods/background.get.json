@@ -1,0 +1,54 @@
+{
+  "access": "owner",
+  "description": "Whether Drydock moves work on by itself (the keeper, reports that wake an agent), whether the safety check reads permissions first, and how many agents run at once.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "default": {},
+    "type": "object",
+    "properties": {}
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "background": {
+        "type": "boolean"
+      },
+      "safetyCheck": {
+        "type": "boolean"
+      },
+      "runs": {
+        "type": "object",
+        "properties": {
+          "perWorkspace": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "holdAtPercent": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "perWorkspace",
+          "total",
+          "holdAtPercent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "background",
+      "safetyCheck",
+      "runs"
+    ],
+    "additionalProperties": false
+  }
+}

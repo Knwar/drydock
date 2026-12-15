@@ -26,6 +26,31 @@
                 "agent"
               ]
             },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "permission",
+                "question",
+                "access",
+                "change",
+                "plan",
+                "spec",
+                "brief",
+                "chat",
+                "team",
+                "vertical",
+                "checks",
+                "stuck",
+                "phase",
+                "memories",
+                "deploy",
+                "other"
+              ]
+            },
+            "subject": {
+              "type": "string",
+              "maxLength": 200
+            },
             "agent": {
               "type": "string",
               "maxLength": 200

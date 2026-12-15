@@ -206,6 +206,7 @@
                       "stuck",
                       "phase",
                       "memories",
+                      "deploy",
                       "other"
                     ]
                   },
@@ -421,6 +422,7 @@
                 "stuck",
                 "phase",
                 "memories",
+                "deploy",
                 "other"
               ]
             },

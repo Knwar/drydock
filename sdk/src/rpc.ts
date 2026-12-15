@@ -5,7 +5,7 @@ import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from 
 import { HookKind } from './hooks.js';
 import { Grant } from './grants.js';
 import { Contribution, ViewSpec } from './manifest.js';
-import { AgentOption, AgentUsage, LevelTable, PendingPermission, SandboxStatus, TranscriptEntry, WaitingPermission } from './agents.js';
+import { AgentOption, AgentUsage, CardModels, LevelTable, PendingPermission, RunLimits, SandboxStatus, TranscriptEntry, WaitingPermission } from './agents.js';
 import { AiReview, StagedSkill } from './skills.js';
 import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post, Question, QuestionAnswer } from './home.js';
@@ -310,8 +310,8 @@ export const METHODS = {
     z.object({}).default({}),
     z.object({ profiles: z.array(ProviderProfile), clis: z.array(CliAgent), scannedAt: z.string().nullable(), policy: ProviderPolicy }),
   ),
-  'background.get': m('owner', 'Whether Drydock moves work on by itself (the keeper, reports that wake an agent) and whether the safety check reads permissions first.', z.object({}).default({}), z.object({ background: z.boolean(), safetyCheck: z.boolean() })),
-  'background.set': m('owner', 'Pause or resume background work (paused: Drydock starts no run by itself; what it would have woken an agent for waits until the user writes there), or turn the safety check off or on.', z.object({ background: z.boolean().optional(), safetyCheck: z.boolean().optional() }), z.object({ background: z.boolean(), safetyCheck: z.boolean() })),
+  'background.get': m('owner', 'Whether Drydock moves work on by itself (the keeper, reports that wake an agent), whether the safety check reads permissions first, and how many agents run at once.', z.object({}).default({}), z.object({ background: z.boolean(), safetyCheck: z.boolean(), runs: RunLimits })),
+  'background.set': m('owner', 'Pause or resume background work (paused: Drydock starts no run by itself; what it would have woken an agent for waits until the user writes there), turn the safety check off or on, or set how many agents run at once (in a workspace, in all) and at what share of the 5-hour limit new cards wait.', z.object({ background: z.boolean().optional(), safetyCheck: z.boolean().optional(), runs: RunLimits.partial().optional() }), z.object({ background: z.boolean(), safetyCheck: z.boolean(), runs: RunLimits })),
   'background.runs': m('owner', 'Agent runs of the last days (newest first), counted by kind: yours (you asked), work (agents handing work to agents: cards, reviews), woken (Drydock woke an agent: reports, the keeper), safety (safety checks), specs (spec readings), learning, other.', z.object({ days: z.number().int().min(1).max(31).default(7) }).default({ days: 7 }), z.array(z.object({ date: z.string(), total: z.number(), minutes: z.number(), kinds: z.record(z.string(), z.number()) }))),
   'sandbox.status': m('owner', 'The sandbox agents run in on this machine: whether they must, whether it can start, and its last self-test.', z.object({}).default({}), SandboxStatus),
   'sandbox.setMode': m('owner', 'Must agents run sandboxed? required: a session that cannot be is refused; preferred: it runs and says it is not sandboxed; off.', z.object({ mode: z.enum(['required', 'preferred', 'off']) }), SandboxStatus),
@@ -345,8 +345,9 @@ export const METHODS = {
     'owner',
     'Every way to run an agent here (agent × sign-in; an OpenRouter key once), which can run, the default (the provider agents run on unless they name one), and each option’s model for each level.',
     z.object({}).default({}),
-    z.object({ options: z.array(AgentOption), default: z.string().nullable(), levels: z.record(z.string(), LevelTable) }),
+    z.object({ options: z.array(AgentOption), default: z.string().nullable(), levels: z.record(z.string(), LevelTable), cardModels: z.record(z.string(), CardModels) }),
   ),
+  'agents.setCardModels': m('owner', 'One option’s model for card work, by the card’s size (XS, S, M, L) and who works on it (developer, reviewer); null: the default for that size, from the level table.', z.object({ option: z.string(), models: CardModels }), CardModels),
   'agents.setLevels': m('owner', 'One option’s model for each level (high, moderate, light), from its own model list; null: none chosen.', z.object({ option: z.string(), levels: LevelTable }), LevelTable),
   'agents.setDefault': m('owner', 'The agent Drydock uses unless a run or an agent.select filter picks another (null: the first available).', z.object({ option: z.string().nullable() }), z.object({ default: z.string().nullable() })),
   'agents.usage': m(
@@ -462,9 +463,9 @@ export const METHODS = {
   'home.catalog': m('granted', 'What exists: packages with their tools and card kinds, and the agents with their roles.', z.object({}).default({}), Catalog),
   'home.delegate': m(
     'granted',
-    'For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back. `fresh`: it runs with its soul and skill but without its memory and learnings (a review that should not lean on what it remembers). In a project the work is always on a card: the one `scope` or the task names (cards/<id>), else a new one Drydock makes, in progress, sized by `size` (S when not given).',
+    'For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back. `fresh`: it runs with its soul and skill but without its memory and learnings (a review that should not lean on what it remembers). In a project the work is always on a card: the one `scope` or the task names (cards/<id>), else a new one Drydock makes, in progress, sized by `size` (S when not given). Drydock runs a few agents at a time: a task with no room yet is queued and starts by itself (`queued` says why), as does one for an agent still at work on that card.',
     z.object({ agent: z.string(), task: z.string().min(1).max(20_000), scope: z.string().optional(), fresh: z.boolean().default(false), size: z.enum(['XS', 'S', 'M', 'L']).optional() }),
-    z.object({ session: z.string(), post: z.string() }),
+    z.object({ session: z.string().nullable().describe('null when the task is queued'), post: z.string(), queued: z.string().optional().describe('why it has not started yet: Drydock runs a few agents at a time and starts it when there is room') }),
   ),
   'scopes.get': m('granted', 'A scope: its title, the scopes above it, its agents with their roles, whom each reports to and their last reports, and the budget over it.', z.object({ scope: z.string() }), ScopeInfo),
   'scopes.assign': m('owner', 'Put an agent on a scope with a role (one lead per scope). A lead may carry a budget: agent runs a day for its scope and below.', z.object({ scope: z.string(), profile: z.string(), role: Role, budget: z.number().int().min(1).max(1000).optional() }), z.object({ id: z.string() })),

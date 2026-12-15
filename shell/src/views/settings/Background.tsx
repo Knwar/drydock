@@ -22,7 +22,12 @@ export function BackgroundPage() {
   const runs = useQuery(() => api.call('background.runs', { days: 7 }), [], ['sessions']);
   const { busy, error, run } = useAction();
   const s = state.data;
-  const set = (patch: { background?: boolean; safetyCheck?: boolean }) => void run(() => api.call('background.set', patch)).then(state.reload);
+  const set = (patch: { background?: boolean; safetyCheck?: boolean; runs?: { perWorkspace?: number; total?: number; holdAtPercent?: number } }) => void run(() => api.call('background.set', patch)).then(state.reload);
+  const pick = (value: number, options: number[], label: string, onPick: (n: number) => void, unit = '') => (
+    <select className="input" style={{ width: 120 }} aria-label={label} value={value} disabled={busy} onChange={(e) => onPick(Number(e.target.value))}>
+      {[...new Set([...options, value])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}{unit}</option>)}
+    </select>
+  );
   const days = runs.data ?? [];
   const shown = KINDS.filter((k) => days.some((d) => (d.kinds[k.key] ?? 0) > 0));
   return (
@@ -36,6 +41,19 @@ export function BackgroundPage() {
           </SettingRow>
           <SettingRow title="Safety check before you are asked" hint="A small model reads a risky request first, explains it in plain words, and lets the harmless ones through. Off: every such request comes straight to you, with a fixed explanation.">
             <Switch on={s.safetyCheck} label="Safety check before you are asked" disabled={busy} onChange={(on) => set({ safetyCheck: on })} />
+          </SettingRow>
+        </Section>
+      )}
+      {s && (
+        <Section title="How many agents work at once" hint="Many agents at once use up a plan's 5-hour limit fast. Work beyond these waits its turn and starts by itself: fixes first, then reviews, then new cards. Your own messages never wait.">
+          <SettingRow title="In one project" hint="Agents working at the same time in one project.">
+            {pick(s.runs.perWorkspace, [1, 2, 3, 4, 5, 6, 8], 'Agents at once in one project', (n) => set({ runs: { perWorkspace: n } }))}
+          </SettingRow>
+          <SettingRow title="In all" hint="Agents working at the same time across every project.">
+            {pick(s.runs.total, [1, 2, 3, 4, 5, 6, 8, 10, 12], 'Agents at once in all', (n) => set({ runs: { total: n } }))}
+          </SettingRow>
+          <SettingRow title="Hold new cards at" hint="When this much of the 5-hour limit is used, no new card starts. Work already started goes on until 95%.">
+            {pick(s.runs.holdAtPercent, [50, 60, 70, 75, 80, 85, 90, 95, 100], 'Hold new cards at', (n) => set({ runs: { holdAtPercent: n } }), '%')}
           </SettingRow>
         </Section>
       )}

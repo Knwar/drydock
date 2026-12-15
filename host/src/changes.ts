@@ -15,10 +15,10 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChangeProgress, type ChecksRun, type ChecksSettings, type Entity, type ModelLevel } from '@drydock/sdk';
+import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChangeProgress, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
 import { newId } from './files.js';
 import { attempt, behind, conflicts, defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
-import type { Home } from './home.js';
+import type { CardSize, Home } from './home.js';
 import type { Packages } from './packages.js';
 import type { Scopes } from './scopes.js';
 import type { Store } from './store.js';
@@ -234,7 +234,12 @@ export class Changes {
       const exists = git(repo, ['branch', '--list', branch]);
       git(repo, exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, base]);
       this.save(cs, { repo, branch, base, target, worker });
+    } else {
+      // a worktree whose link to the repository was lost (pruned when another card landed): linked again before anyone works in it
+      attempt(repo, ['worktree', 'repair', dir]);
     }
+    // locked: `git worktree prune` (each landing runs one) leaves it alone; removeWorktree unlocks it
+    attempt(repo, ['worktree', 'lock', '--reason', 'Drydock: a card is worked on here', dir]);
     return dir;
   }
 
@@ -420,22 +425,29 @@ export class Changes {
   }
 
   /**
-   * How hard a card's change is reviewed, from the card's size (docs/flow-plan.md §3): XS on the light model, S on the
-   * moderate one, M and up as the reviewer is set. Drydock raises it, never lowers it: a diff over 50 lines or 3 files
-   * is reviewed in full, and one touching dependencies, CI, migrations, secrets, auth or permissions at least as an S.
-   * Null: the reviewer's own level.
+   * The size and role a card's run is chosen a model for (Settings › AI accounts › Card work; agents.ts cardModel).
+   * A reviewer reads a small card (XS, S) at its size, unless the diff is over 50 lines or 3 files, or touches
+   * dependencies, CI, migrations, secrets, auth or permissions: then as an M. A developer whose change was sent back
+   * twice or more moves up a size (an M to L): the cheaper model has not managed it. Null: not a card.
    */
-  reviewLevel(scope: string): ModelLevel | null {
+  cardWork(scope: string, reviewer: boolean): { size: CardSize; role: 'developer' | 'reviewer' } | null {
     const card = this.record(scope);
     if (!card || card.collection !== 'cards') return null;
-    const size = String(card.props.size ?? (card.props.adhoc ? 'S' : ''));
-    if (size !== 'XS' && size !== 'S') return null;
-    const cs = this.d.store.index.query('changesets', { scope }, 50).find((c) => ['checking', 'in_review'].includes(String(c.props.status)));
-    const code = ((cs?.props.items as ChangeItem[] | undefined) ?? []).filter((i) => i.kind === 'code');
-    const lines = code.reduce((n, i) => n + (i.additions ?? 0) + (i.deletions ?? 0), 0);
-    if (code.length > 3 || lines > 50) return null;
-    if (code.some((i) => SENSITIVE.test(String(i.path ?? '')))) return 'moderate';
-    return size === 'XS' ? 'light' : 'moderate';
+    const given = String(card.props.size ?? (card.props.adhoc ? 'S' : 'M'));
+    const size: CardSize = (['XS', 'S', 'M', 'L'] as const).find((x) => x === given) ?? 'M';
+    const sets = this.d.store.index.query('changesets', { scope }, 50);
+    if (reviewer) {
+      if (size !== 'XS' && size !== 'S') return { size, role: 'reviewer' };
+      const cs = sets.find((c) => ['checking', 'in_review'].includes(String(c.props.status)));
+      const code = ((cs?.props.items as ChangeItem[] | undefined) ?? []).filter((i) => i.kind === 'code');
+      const lines = code.reduce((n, i) => n + (i.additions ?? 0) + (i.deletions ?? 0), 0);
+      const raise = code.length > 3 || lines > 50 || code.some((i) => SENSITIVE.test(String(i.path ?? '')));
+      return { size: raise ? 'M' : size, role: 'reviewer' };
+    }
+    const open = sets.find((c) => !['applied', 'rejected', 'reverted'].includes(String(c.props.status)));
+    const sentBack = Math.max(0, (((open?.props.versions as unknown[]) ?? []).length) - 1);
+    const up: Record<CardSize, CardSize> = { XS: 'S', S: 'M', M: 'L', L: 'L' };
+    return { size: sentBack >= 2 ? up[size] : size, role: 'developer' };
   }
 
   /** Who approves reviewed work in a scope's workspace: the reviewer agent (the default) or the user. */

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { HOST_API_VERSION, LibraryFile, type LevelTable } from '@drydock/sdk';
+import { HOST_API_VERSION, LibraryFile, type CardModels, type LevelTable } from '@drydock/sdk';
 import { commitAll, git, hasGit, isRepo } from './git.js';
 import { parse, stringify } from 'yaml';
 
@@ -22,6 +22,10 @@ export interface HomeConfig {
   sandbox?: 'required' | 'preferred' | 'off';
   /** does Drydock move work on by itself (the keeper waking a PM about stalled work)? On unless false; the user pauses it in Settings */
   background?: boolean;
+  /** how many agent runs Drydock starts at once (in a workspace, in all), and at what share of the plan's 5-hour limit it stops starting new cards (scopes.ts) */
+  runs?: { perWorkspace?: number; total?: number; holdAtPercent?: number };
+  /** each agent option's model for card work, by the card's size and who works on it (agents.ts cardModel) */
+  cardModels?: Record<string, CardModels>;
   /** does the safety check read each permission before the user does, and let harmless ones through (safety-check.ts)? On unless false */
   safetyCheck?: boolean;
   /** must automated runs have two separate providers (providers.ts)? Off by default: they run on what there is */

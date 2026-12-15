@@ -20,7 +20,7 @@ before(async () => {
   const bin = join(box.dir, 'bin');
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, 'claude'), `#!/bin/sh\ncase "$1" in --version) echo "2.1.314 (Claude Code)";; auth) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}';; esac\n`, { mode: 0o755 });
-  Object.assign(box.env, { DRYDOCK_KEEP_MS: '600000', DRYDOCK_ACP_AGENT: JSON.stringify({ command: process.execPath, args: ['--import', TSX, join(import.meta.dirname, 'fixtures', 'fake-agent.ts'), '--resume'] }) });
+  Object.assign(box.env, { DRYDOCK_KEEP_MS: '600000', DRYDOCK_KEPT_LEAD_TOKENS: '5000', DRYDOCK_ACP_AGENT: JSON.stringify({ command: process.execPath, args: ['--import', TSX, join(import.meta.dirname, 'fixtures', 'fake-agent.ts'), '--resume'] }) });
   d = await box.start();
   await d.client.call('providers.scan');
   ws = (await d.client.call('workspaces.create', { name: 'Garage', folder: { mode: 'new', path: join(box.dir, 'garage') } })).id;
@@ -43,6 +43,21 @@ describe('kept sessions', () => {
     assert.equal(s.props.engineSession, first.props.engineSession, 'the same conversation');
     const said = (await d.client.call('agents.transcript', { session })).entries.filter((e) => e.kind === 'text').map((e) => e.text).join('');
     assert.match(said, new RegExp(`Resumed: ${String(first.props.engineSession)}; told the workspace again: no; since: yes`));
+  });
+  it('a PM whose conversation outgrew its limit starts afresh, though an older run of it was small', async () => {
+    // the newest run of the conversation says 6000 tokens (over the lead's 5000 here); the first said 1234. Carrying on
+    // used to pick the newest run under the limit, the first, and resume the same big conversation from it
+    const { session: big } = await d.client.call('workspaces.send', { id: ws, text: 'context-tokens:6000 grew' });
+    await idle();
+    const grew = (await sessions()).find((x) => x.id === big)!;
+    assert.equal(grew.props.contextTokens, 6000);
+    const { session } = await d.client.call('workspaces.send', { id: ws, text: 'resume-check' });
+    await idle();
+    const s = (await sessions()).find((x) => x.id === session)!;
+    assert.equal(s.props.resumedFrom, undefined, 'a fresh conversation');
+    assert.notEqual(s.props.engineSession, grew.props.engineSession);
+    const said = (await d.client.call('agents.transcript', { session })).entries.filter((e) => e.kind === 'text').map((e) => e.text).join('');
+    assert.match(said, /Resumed: no; told the workspace again: yes/, 'told the workspace afresh: the Brief, the team, where the work stands');
   });
   it('a run with no conversation to carry on (an agent run by hand) does not', async () => {
     const pm = (await sessions()).find((s) => s.props.scope === `workspaces/${ws}`)!.props.profile as string;

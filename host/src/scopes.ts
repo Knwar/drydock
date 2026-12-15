@@ -9,7 +9,9 @@
 import { ASSIGNMENTS_SCHEMA, ROLE_RANK, type Caller, type Entity, type Issue, type Role, type ScopeInfo } from '@drydock/sdk';
 import type { Agents } from './agents.js';
 import type { Home } from './home.js';
-import { newId } from './files.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { newId, writeAtomic } from './files.js';
 import type { Packages } from './packages.js';
 import { MAIN } from './profiles.js';
 import type { Changes } from './changes.js';
@@ -41,14 +43,61 @@ export interface ScopesDeps {
   since?: (wsId: string, profile: string, since: string) => string;
   /** is this workspace parked on the user: all that is left in it waits on them (as its live panel last said): pm.ts */
   waitsOnUser?: (wsId: string) => boolean;
+  /** how many agent runs Drydock starts at once, and at what share of the plan's 5-hour limit it stops starting new work (config.json `runs`) */
+  runs?: () => Partial<RunLimits>;
+  /** how much of the plan's 5-hour limit is used, when the agent can tell (agents.usage) */
+  planUsage?: () => Promise<{ usedPercent: number | null; resetsAt: string | null } | null>;
   env: NodeJS.ProcessEnv;
   log: (msg: string, data?: object) => void;
 }
 
 interface Wake {
+  profile: string;
+  scope: string;
   reasons: string[];
   timer: NodeJS.Timeout | null;
+  /** when its timer fires */
+  due: number;
+  /** only things that can wait for a batch (cards landed, notes in reports): fired early when the workspace has room and nothing queued */
+  digest: boolean;
+  /** held back by the run limit: drain() fires it when there is room */
+  blocked: boolean;
 }
+
+/** How a wake is sent: at once (something blocks, the user wrote), soon (reports batch for a couple of minutes), or with the next digest. */
+export type Urgency = boolean | 'digest';
+
+export interface RunLimits {
+  /** agent runs at once in one workspace */
+  perWorkspace: number;
+  /** agent runs at once in all */
+  total: number;
+  /** past this share of the 5-hour limit no new card starts; work already started goes on to 95% */
+  holdAtPercent: number;
+}
+
+export const RUN_LIMITS: RunLimits = { perWorkspace: 3, total: 4, holdAtPercent: 85 };
+
+/** A run that waits for room: started by drain(), best first (lowest priority number), then oldest. */
+interface Queued {
+  id: string;
+  scope: string;
+  profile: string;
+  prompt: string;
+  origin: 'wake' | 'delegate';
+  caller: Caller;
+  title: string;
+  extra: Record<string, unknown>;
+  priority: number;
+  at: number;
+}
+
+/** What goes first when room frees: work on a card already under way (fix-ups), then reviews, then leads' wakes, then new cards. */
+const PRIORITY = { followUp: 0, review: 1, lead: 2, newCard: 3 } as const;
+/** Runs that count against the limit: those thinking now (one waiting on the user's permission costs nothing meanwhile). */
+const BUSY = ['starting', 'running'];
+const LIVE = ['starting', 'running', 'waiting'];
+const USAGE_MS = 5 * 60_000;
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -62,11 +111,40 @@ export class Scopes {
 
   constructor(private d: ScopesDeps) {
     if ((d.store.schema('assignments')?.version ?? 0) < ASSIGNMENTS_SCHEMA.version) d.store.defineCollection(ASSIGNMENTS_SCHEMA);
+    // a run's turn ended: its room may go to what waits
+    d.agents.onTurnEnd?.(() => void setTimeout(() => void this.drain(), 200).unref?.());
+    this.drainTimer = setInterval(() => void this.drain(), Number(d.env.DRYDOCK_DRAIN_MS ?? 15_000));
+    this.drainTimer.unref?.();
+  }
+
+  private drainTimer: NodeJS.Timeout;
+
+  stop(): void {
+    clearInterval(this.drainTimer);
+    for (const w of this.wakes.values()) if (w.timer) clearTimeout(w.timer);
   }
 
   /** Reports wait this long for others to join them before the parent is woken (0: at once). */
   private get batchMs(): number {
     return Number(this.d.env.DRYDOCK_WAKE_MS ?? 120_000);
+  }
+
+  /** What can wait for a batch (a card landed) reaches a lead at most this late. */
+  private get digestMs(): number {
+    return Number(this.d.env.DRYDOCK_DIGEST_MS ?? 10 * 60_000);
+  }
+
+  limits(): RunLimits {
+    const c = this.d.runs?.() ?? {};
+    const n = (env: string | undefined, v: number | undefined, def: number) => {
+      const x = Number(env ?? v ?? def);
+      return Number.isFinite(x) && x > 0 ? x : def;
+    };
+    return {
+      perWorkspace: n(this.d.env.DRYDOCK_RUNS_PER_WORKSPACE, c.perWorkspace, RUN_LIMITS.perWorkspace),
+      total: n(this.d.env.DRYDOCK_RUNS_TOTAL, c.total, RUN_LIMITS.total),
+      holdAtPercent: n(undefined, c.holdAtPercent, RUN_LIMITS.holdAtPercent),
+    };
   }
 
   // ── what a scope is ──
@@ -267,19 +345,229 @@ export class Scopes {
     const reviewer = role === 'reviewer' || [scope, ...this.chain(scope)].some((s) => this.assignmentsOf(s).some((x) => x.props.profile === profile && x.props.role === 'reviewer'));
     // on a card of a workspace whose folder is a git repository: the card's own branch, in its own worktree
     const cwd = this.d.changes().workdir(scope, profile) ?? undefined;
-    // a small card's change is reviewed on a lighter model (changes.ts reviewLevel)
-    const level = reviewer ? this.d.changes().reviewLevel(scope) : null;
+    // on a card, the model is chosen by its size and whether this run builds or reviews it (Settings › AI accounts › Card work)
+    const card = this.d.changes().cardWork(scope, reviewer);
     // the same agent on the same scope carries on its last conversation (agents.ts keptFor); a reviewer never does
-    const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}), ...(level ? { level } : {}), resume: resume ?? (() => prompt) }, caller, false, null, {
+    const token = newId();
+    this.starting.set(token, { scope, profile });
+    const { session } = await this.d.agents.run({ prompt, profile, worktree: false, ...(cwd ? { cwd } : {}), ...(card ? { card } : {}), resume: resume ?? (() => prompt) }, caller, false, null, {
       title,
       delegates: role === 'lead' || role === 'senior',
-      props: { scope, role, origin, startedAt: new Date().toISOString(), ...extra, ...(reviewer ? { fresh: true } : {}), ...(level ? { level } : {}) },
-    });
+      props: { scope, role, origin, startedAt: new Date().toISOString(), ...extra, ...(reviewer ? { fresh: true } : {}), ...(card ? { cardSize: card.size } : {}) },
+    }).finally(() => this.starting.delete(token));
     return session;
   }
 
-  /** Wake an agent on a scope to act on new reports: soon (so reports batch), or at once. */
-  wake(profile: string, scope: string, reason: string, now: boolean, byUser = false): void {
+  /** Runs between run() being called and their session being recorded: counted against the limit too. */
+  private starting = new Map<string, { scope: string; profile: string }>();
+
+  // ── how many run at once (docs/calm-plan.md: one burst of 8 to 12 agents at once used a 5-hour limit in 75 minutes) ──
+
+  private busyRuns(): { scope: string; profile: string }[] {
+    const live = this.d.store.index
+      .list('sessions', 1000, 0)
+      .filter((s) => BUSY.includes(String(s.props.status)) && (s.props.origin === 'wake' || s.props.origin === 'delegate') && typeof s.props.scope === 'string')
+      .map((s) => ({ scope: String(s.props.scope), profile: String(s.props.profile) }));
+    return [...live, ...this.starting.values()];
+  }
+
+  /** Is this agent at work on this scope now (a run of it thinking, or waiting on the user)? */
+  private atWork(scope: string, profile: string): boolean {
+    return [...this.starting.values()].some((s) => s.scope === scope && s.profile === profile) || this.d.store.index.list('sessions', 1000, 0).some((s) => s.props.scope === scope && s.props.profile === profile && LIVE.includes(String(s.props.status)));
+  }
+
+  /** What the plan's 5-hour limit was, last read. */
+  private usage: { at: number; percent: number | null; resetsAt: string | null } | null = null;
+
+  private async refreshUsage(force = false): Promise<void> {
+    if (!this.d.planUsage) return;
+    if (!force && this.usage && Date.now() - this.usage.at < USAGE_MS) return;
+    if (!force && !this.queue.length && !this.busyRuns().length && ![...this.wakes.values()].some((w) => w.blocked)) return;
+    const u = await this.d.planUsage().catch(() => null);
+    this.usage = { at: Date.now(), percent: u?.usedPercent ?? null, resetsAt: u?.resetsAt ?? null };
+  }
+
+  /** The plan's usage read once before the first decision (a few seconds at most: unknown, nothing waits for it). */
+  private async firstUsage(): Promise<void> {
+    if (this.usage || !this.d.planUsage) return;
+    await Promise.race([this.refreshUsage(true), new Promise((r) => setTimeout(r, 3000).unref?.())]);
+  }
+
+  /** Is starting new work on hold for the plan's limit? Its plain reason, or null. */
+  private held_(priority: number): string | null {
+    const u = this.usage;
+    if (!u || u.percent === null) return null;
+    const at = this.limits().holdAtPercent;
+    if (u.percent < 95 && (priority < PRIORITY.newCard || u.percent < at)) return null;
+    const when = u.resetsAt ? new Date(u.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null;
+    return `${Math.round(u.percent)}% of the 5-hour limit is used${when ? `; it resets at ${when}` : ''}`;
+  }
+
+  /** Why a run may not start now (in plain words), or null when it may. */
+  private why(scope: string, profile: string, priority: number): string | null {
+    if (this.atWork(scope, profile)) return `${this.nameOf(profile)} is still at work on ${this.title(scope)}; this follows when it finishes`;
+    const hold = this.held_(priority);
+    if (hold) return hold;
+    const lim = this.limits();
+    const busy = this.busyRuns();
+    if (busy.length >= lim.total) return `${busy.length} of ${lim.total} agents are at work`;
+    const ws = this.workspaceOf(scope);
+    const here = ws ? busy.filter((b) => this.workspaceOf(b.scope) === ws).length : 0;
+    if (ws && here >= lim.perWorkspace) return `${here} of ${lim.perWorkspace} agents are at work in this workspace`;
+    return null;
+  }
+
+  private isReviewer(scope: string, profile: string): boolean {
+    return [scope, ...this.chain(scope)].some((s) => this.assignmentsOf(s).some((x) => x.props.profile === profile && x.props.role === 'reviewer'));
+  }
+
+  private priorityOf(scope: string, profile: string): number {
+    if (!scope.startsWith('cards/')) return PRIORITY.lead;
+    if (this.isReviewer(scope, profile)) return PRIORITY.review;
+    // a card already under way (a change on it, or this agent has run there): finishing it lands it and frees its worktree
+    const started = this.d.store.index.query('changesets', { scope }, 5).length > 0 || this.d.store.index.query('sessions', { scope }, 50).some((s) => s.props.profile === profile);
+    return started ? PRIORITY.followUp : PRIORITY.newCard;
+  }
+
+  // the queue, kept on disk: a restart does not lose a task handed out
+  private queueList: Queued[] | null = null;
+
+  private get queue(): Queued[] {
+    if (!this.queueList) {
+      try {
+        const f = this.queueFile();
+        this.queueList = existsSync(f) ? (JSON.parse(readFileSync(f, 'utf8')) as Queued[]) : [];
+      } catch {
+        this.queueList = [];
+      }
+    }
+    return this.queueList;
+  }
+
+  private queueFile(): string {
+    return join(this.d.store.lib.data, 'run-queue.json');
+  }
+
+  private saveQueue(): void {
+    try {
+      writeAtomic(this.queueFile(), JSON.stringify(this.queue));
+    } catch (e) {
+      this.d.log('run queue not saved', { error: String(e) });
+    }
+  }
+
+  /** A card's note of why its work has not started (the board shows it); null clears it. */
+  private markWaiting(scope: string, why: string | null): void {
+    if (!scope.startsWith('cards/')) return;
+    const c = this.record(scope);
+    if (!c || (c.props.waiting ?? null) === why) return;
+    const { waiting: _, ...rest } = c.props;
+    this.d.store.write(c.collection, c.id, why ? { ...rest, waiting: why } : rest, c.body ?? null, { kind: 'daemon' });
+  }
+
+  /**
+   * Start a run within the limits (a task handed out, or a wake): at once when there is room, else queued and started
+   * by drain() when there is, best first. A task for an agent still at work on the same scope waits for that run to end:
+   * two runs of one agent on one card worked in the same folder at once.
+   */
+  async start(scope: string, profile: string, prompt: string, origin: 'wake' | 'delegate', caller: Caller, title: string, extra: Record<string, unknown> = {}): Promise<{ session: string } | { queued: string }> {
+    if (!this.assignment(scope, profile)) throw new ScopeError(`${this.nameOf(profile)} is not assigned to ${this.title(scope)}`, 'not-found');
+    await this.firstUsage();
+    void this.refreshUsage();
+    const priority = this.priorityOf(scope, profile);
+    const ahead = this.queue.some((q) => q.priority <= priority && this.workspaceOf(q.scope) === this.workspaceOf(scope));
+    const why = this.why(scope, profile, priority) ?? (ahead ? 'other work waits ahead of it' : null);
+    if (!why) return { session: await this.run(scope, profile, prompt, origin, caller, title, extra) };
+    this.queue.push({ id: newId(), scope, profile, prompt, origin, caller, title, extra, priority, at: Date.now() });
+    this.saveQueue();
+    this.markWaiting(scope, `Waits to start: ${why}`);
+    this.d.log('run queued', { scope, profile, priority, why });
+    // queued only behind others: they may have room now
+    setTimeout(() => void this.drain(), 0).unref?.();
+    return { queued: why };
+  }
+
+  /** How much waits to start in a workspace (queued runs and wakes held back): the keeper does not call that stalled. */
+  waitingIn(wsId: string): number {
+    const mine = (scope: string) => this.workspaceOf(scope) === wsId;
+    return this.queue.filter((q) => mine(q.scope)).length + [...this.wakes.values()].filter((w) => w.blocked && mine(w.scope)).length;
+  }
+
+  private draining = false;
+  /** Workspaces told that new work is on hold for the plan's limit (once each time it holds). */
+  private holdTold = new Set<string>();
+
+  /** Start what waits, best first, while there is room; then let leads' digests out where a workspace has room and nothing waits. */
+  async drain(): Promise<void> {
+    if (this.draining) return;
+    this.draining = true;
+    try {
+      await this.refreshUsage();
+      if (this.d.background?.() === false || this.d.automated()) return;
+      this.tellHold();
+      type Item = { priority: number; at: number; q?: Queued; w?: Wake };
+      const items: Item[] = [
+        ...this.queue.map((q) => ({ priority: q.priority, at: q.at, q })),
+        ...[...this.wakes.values()].filter((w) => w.blocked).map((w) => ({ priority: this.priorityOf(w.scope, w.profile), at: w.due, w })),
+      ].sort((a, b) => a.priority - b.priority || a.at - b.at);
+      for (const it of items) {
+        if (it.q) {
+          const q = it.q;
+          if (this.why(q.scope, q.profile, q.priority)) continue;
+          this.queueList = this.queue.filter((x) => x.id !== q.id);
+          this.saveQueue();
+          this.markWaiting(q.scope, null);
+          try {
+            await this.run(q.scope, q.profile, q.prompt, q.origin, q.caller, q.title, q.extra);
+          } catch (e) {
+            this.d.log('queued run did not start', { scope: q.scope, profile: q.profile, error: String(e) });
+            const ws = this.workspaceOf(q.scope);
+            this.d.home().post(ws ? `workspaces/${ws}` : q.scope, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.nameOf(q.profile)} could not start on ${this.title(q.scope)}: ${(e as Error).message}` });
+          }
+        } else if (it.w) {
+          if (this.why(it.w.scope, it.w.profile, it.priority)) continue;
+          it.w.blocked = false;
+          await this.fire(it.w.profile, it.w.scope);
+        }
+      }
+      // a lead's digest goes out early once its workspace has room and nothing of it waits: it may have work to hand out
+      for (const w of [...this.wakes.values()]) {
+        if (!w.digest || w.blocked || !w.timer) continue;
+        const ws = this.workspaceOf(w.scope);
+        if (!ws || this.waitingIn(ws)) continue;
+        if (this.busyRuns().filter((b) => this.workspaceOf(b.scope) === ws).length >= this.limits().perWorkspace) continue;
+        clearTimeout(w.timer);
+        w.timer = null;
+        await this.fire(w.profile, w.scope);
+      }
+    } catch (e) {
+      this.d.log('drain failed', { error: String(e) });
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  /** While new work is on hold for the plan's limit, each workspace with work waiting hears it once. */
+  private tellHold(): void {
+    const hold = this.held_(PRIORITY.newCard);
+    if (!hold) {
+      this.holdTold.clear();
+      return;
+    }
+    const waiting = [...this.queue.map((q) => q.scope), ...[...this.wakes.values()].filter((w) => w.blocked).map((w) => w.scope)];
+    for (const ws of new Set(waiting.map((s) => this.workspaceOf(s)).filter((x): x is string => !!x))) {
+      if (this.holdTold.has(ws)) continue;
+      this.holdTold.add(ws);
+      this.d.home().post(`workspaces/${ws}`, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `New work waits: ${hold}. Work already started goes on; the rest starts by itself when there is room.` });
+    }
+  }
+
+  /**
+   * Wake an agent on a scope to act on new reports: at once (`true`: something blocks, the user wrote), soon (`false`:
+   * reports batch for a couple of minutes), or with the next digest (`'digest'`: what can wait, like a card that landed;
+   * it goes out when the workspace has room and nothing waits, or after DRYDOCK_DIGEST_MS, or with anything sooner).
+   */
+  wake(profile: string, scope: string, reason: string, now: Urgency, byUser = false): void {
     if (profile === MAIN) return; // the main agent reads what reached Home when the user next writes
     const key = `${profile}@${scope}`;
     // background work paused: what Drydock would wake an agent for is kept, and handed over when the user next writes there
@@ -287,14 +575,23 @@ export class Scopes {
       this.held.set(key, [...(this.held.get(key) ?? []), reason]);
       return;
     }
-    const w = this.wakes.get(key) ?? { reasons: [], timer: null };
+    const w = this.wakes.get(key) ?? { profile, scope, reasons: [], timer: null, due: 0, digest: true, blocked: false };
     // what was held for it (reports while the workspace waited on the user) comes first, with this
     w.reasons.push(...(this.held.get(key) ?? []), reason);
     this.held.delete(key);
     this.wakes.set(key, w);
-    if (w.timer && !now) return;
+    if (now !== 'digest') w.digest = false;
+    // held back by the run limit: drain() fires it when there is room
+    if (w.blocked) return;
+    const delay = now === true ? 0 : now === 'digest' ? this.digestMs : this.batchMs;
+    const due = Date.now() + delay;
+    if (w.timer && w.due <= due) return;
     if (w.timer) clearTimeout(w.timer);
-    w.timer = setTimeout(() => void this.fire(profile, scope), now ? 0 : this.batchMs);
+    w.due = due;
+    w.timer = setTimeout(() => {
+      w.timer = null;
+      void this.fire(profile, scope);
+    }, delay);
     w.timer.unref?.();
   }
 
@@ -325,10 +622,24 @@ export class Scopes {
     const w = this.wakes.get(key);
     if (!w) return;
     // one run at a time per agent and scope: if it is still at work, try again later
-    const busy = this.d.store.index.list('sessions', 500, 0).some((s) => s.props.scope === scope && s.props.profile === profile && ['starting', 'running', 'waiting'].includes(String(s.props.status)));
-    if (busy) {
-      w.timer = setTimeout(() => void this.fire(profile, scope), Math.max(this.batchMs, 1000));
+    if (this.atWork(scope, profile)) {
+      if (w.timer) clearTimeout(w.timer);
+      const retry = Math.max(this.batchMs, 1000);
+      // its due time too: something more pressing that comes in meanwhile brings it forward
+      w.due = Date.now() + retry;
+      w.timer = setTimeout(() => {
+        w.timer = null;
+        void this.fire(profile, scope);
+      }, retry);
       w.timer.unref?.();
+      return;
+    }
+    // no room under the run limit (or new work is on hold): drain() fires it, best first, when there is
+    await this.firstUsage();
+    if (this.why(scope, profile, this.priorityOf(scope, profile))) {
+      if (w.timer) clearTimeout(w.timer);
+      w.timer = null;
+      w.blocked = true;
       return;
     }
     this.wakes.delete(key);
@@ -422,10 +733,13 @@ export class Scopes {
       // nothing for it to decide while all that is left waits on the user: held, and handed over with its next wake (the user's answer
       // wakes it). Before, a third of PM runs only said again that the work waits on the user.
       const ws = this.workspaceOf(to.scope);
-      // a card between its developer and its reviewer (submitted, being checked, sent back) moves on without the one above: told when it lands or is stuck
-      const looping = !issues.length && scope.startsWith('cards/') && this.d.store.index.query('changesets', { scope }, 50).some((c) => ['checking', 'in_review', 'changes_requested'].includes(String(c.props.status)));
+      const pressing = issues.some((i) => i.blocking || i.needs === 'user');
+      // a card between its developer and its reviewer (submitted, being checked, sent back) moves on without the one above: told when it lands or is stuck.
+      // Notes that block nothing ride along with its next wake (they used to wake it, and most of a PM's wakes were these)
+      const looping = !pressing && scope.startsWith('cards/') && this.d.store.index.query('changesets', { scope }, 50).some((c) => ['checking', 'in_review', 'changes_requested'].includes(String(c.props.status)));
       if (looping || (!issues.length && ws && to.scope === `workspaces/${ws}` && this.d.waitsOnUser?.(ws))) this.hold(to.profile, to.scope, reason);
-      else this.wake(to.profile, to.scope, reason, issues.some((i) => i.blocking));
+      // what blocks, at once; a card's report otherwise (it landed, a note) with the lead's next digest; anything else soon
+      else this.wake(to.profile, to.scope, reason, pressing ? true : scope.startsWith('cards/') && to.scope.startsWith('workspaces/') ? 'digest' : false);
     }
     // what blocks, or needs the user, is said at once in the project's chat (its line on Home shows it), whatever the chain
     const urgent = issues.filter((i) => i.blocking || i.needs === 'user');

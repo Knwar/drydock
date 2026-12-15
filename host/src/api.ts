@@ -802,13 +802,13 @@ const HANDLERS: Handlers = {
     writeConfig({ requireTwoProviders: requireTwo });
     return s.providers.policy(s.clis.list().clis);
   },
-  'background.get': () => {
+  'background.get': (_params, _p, s) => {
     const c = readConfig();
-    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false };
+    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false, runs: s.scopes.limits() };
   },
-  'background.set': ({ background, safetyCheck }) => {
-    const c = writeConfig({ ...(background === undefined ? {} : { background }), ...(safetyCheck === undefined ? {} : { safetyCheck }) });
-    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false };
+  'background.set': ({ background, safetyCheck, runs }, _p, s) => {
+    const c = writeConfig({ ...(background === undefined ? {} : { background }), ...(safetyCheck === undefined ? {} : { safetyCheck }), ...(runs === undefined ? {} : { runs: { ...(readConfig().runs ?? {}), ...runs } }) });
+    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false, runs: s.scopes.limits() };
   },
   'background.runs': ({ days }, _p, s) => runsByDay(s.store.index.list('sessions', 5000, 0), days),
   'sandbox.status': (_params, _p, s) => s.sandbox.status(),
@@ -833,7 +833,8 @@ const HANDLERS: Handlers = {
   'providers.delete': ({ name }, _p, s) => ({ deleted: s.providers.delete(name) }),
   'providers.check': ({ name }, _p, s) => secretsCall(() => s.providers.check(name)),
 
-  'agents.options': (_params, _p, s) => ({ options: s.agents.options(), default: s.agents.defaultOption()?.id ?? null, levels: s.agents.levels() }),
+  'agents.options': (_params, _p, s) => ({ options: s.agents.options(), default: s.agents.defaultOption()?.id ?? null, levels: s.agents.levels(), cardModels: s.agents.cardModels() }),
+  'agents.setCardModels': ({ option, models }, _p, s) => agentCall(() => s.agents.setCardModels(option, models)),
   'agents.setLevels': ({ option, levels }, _p, s) => agentCall(() => s.agents.setLevels(option, levels)),
 
   'agents.setDefault': ({ option }, _p, s) => {

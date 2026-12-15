@@ -15,6 +15,25 @@ export type ModelLevel = z.infer<typeof ModelLevel>;
 export const LevelTable = z.object({ high: z.string().nullable(), moderate: z.string().nullable(), light: z.string().nullable() });
 export type LevelTable = z.infer<typeof LevelTable>;
 
+/** A card's size: XS, S, M, L. */
+export const CardSizeName = z.enum(['XS', 'S', 'M', 'L']);
+export type CardSizeName = z.infer<typeof CardSizeName>;
+/** Who works on a card: the developer who builds it, the reviewer who checks it. */
+export const CardRole = z.enum(['developer', 'reviewer']);
+export type CardRole = z.infer<typeof CardRole>;
+const CardCell = z.object({ developer: z.string().nullable(), reviewer: z.string().nullable() });
+/**
+ * One option's model for card work, by the card's size and who works on it (null: the default for that cell, from the
+ * level table: XS and S on moderate, M developers on moderate and reviewers on high, L on high).
+ */
+export const CardModels = z.object({ XS: CardCell, S: CardCell, M: CardCell, L: CardCell });
+export type CardModels = z.infer<typeof CardModels>;
+export const EMPTY_CARD_MODELS: CardModels = { XS: { developer: null, reviewer: null }, S: { developer: null, reviewer: null }, M: { developer: null, reviewer: null }, L: { developer: null, reviewer: null } };
+
+/** How many agent runs Drydock starts at once, and at what share of the plan's 5-hour limit new cards wait. */
+export const RunLimits = z.object({ perWorkspace: z.number().int().min(1).max(50), total: z.number().int().min(1).max(100), holdAtPercent: z.number().min(10).max(100) });
+export type RunLimits = z.infer<typeof RunLimits>;
+
 /** One way to run an agent: which agent, signed in how. What the picker lists. */
 export const AgentOption = z.object({
   /** e.g. claude:cli (the CLI's own sign-in), claude:key:work (the API-key profile "work") or openrouter:or (the OpenRouter key "or") */

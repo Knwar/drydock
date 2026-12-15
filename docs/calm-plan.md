@@ -117,7 +117,7 @@ One record per thing that needs the user, instead of the same item rebuilt from 
 
 ## 5. Tokens
 
-- **Models by level:** the effort levels map to different models (the user's config now maps all three to Opus). PM catch-ups and fresh readings run on the light level.
+- **Models by level:** the effort levels map to different models; card work goes by the card's size (below). PM catch-ups and fresh readings run on the light level.
 - **Reports:** reports and package posts are handled in code when nothing needs deciding, and wake the PM only when something does.
 - **Spec re-reads** send the changes, not the whole spec.
 - **Budget:** a daily cost budget per workspace, replacing the 1,500-runs limit, which never comes into play.
@@ -131,6 +131,25 @@ The day after the permission work, Drydock started 238 runs in 40 minutes: 145 s
 - **No work nobody asked for.** Discovery maps an existing project (what it is, parts, features, components and services, state, open questions), proposes verticals and a team, asks only what the files cannot tell (never what to build), and stops. Approving the Brief, adding the team or a vertical starts no work. Under way, the PM runs the work it was asked for and only that; leftover cards wait until someone asks for them.
 - **Background work can be paused** (Settings › Background work; `background: false` in config.json): the keeper stops, and every wake that is not the user's (reports up, send-backs) is held and handed over when the user next writes there. Runs already going finish their turn; a developer's submitted change is still reviewed.
 - **Where usage goes:** Settings › Background work counts the last 7 days' runs by kind (you asked, agents on cards and reviews, Drydock woke an agent, safety checks, spec readings, learning) with minutes run (`background.runs`).
+
+### The 5-hour limit in 75 minutes (14 Dec 2026; built)
+
+On 14 Dec, botbotbot used a Max plan's 5-hour limit between 07:15 and 08:28: about 1,200 Opus calls across 48 sessions, with 8 to 12 agents at once on 14 cards. Weighted by token type, 58% was cached reads (big contexts read on every call), 21% cache writes and 21% output. Developers on M cards were half of it, the PM 17% and reviewers 12%. Findings:
+- **The PM's 120k cap never applied.** `keptFor` kept runs under the cap and then took the newest, so once the conversation outgrew it, Drydock resumed it from an older run that had been small. The PM went from 307k to 447k tokens in an hour, woken 22 times, re-sending the phase text and 30 posts each time.
+- **16 of the 22 wakes were card reports.** Notes that blocked nothing counted as issues, so the hold for cards in their review loop did not apply.
+- **Everything ran on Opus:** the levels mapped moderate to Opus, and the lighter review for S cards picks moderate.
+- **One card had two runs of its developer at once**, in the same worktree: the PM handed it a second task while its first was running.
+
+What was built:
+- **Kept sessions:** the newest run decides, sized by the largest run of its conversation. A lead starts afresh past 80k (`DRYDOCK_KEPT_LEAD_TOKENS`), anyone past 40k after an hour idle. A PM starting afresh is told where the work stands (phases, open cards with who has them and their changes; `pm.standing`). On resume it is not sent its own posts or report lines, and gets the phase text only when the phase changed (`phaseAt`).
+- **Package context once per conversation:** a block is sent again only when its text changed (`contextHashes` on the session).
+- **How many run at once** (Settings › Background work; `runs` in config.json): 3 a workspace and 4 in all by default. Tasks handed out on cards and wakes past it wait (`run-queue.json`, kept across restarts) and start by themselves, best first: more work on a card under way, then reviews, then leads, then new cards. The user's own messages, and asks and answers between agents, never wait. A task for an agent still at work on that card waits for its run. `delegate` says a task is queued.
+- **The plan's limit:** at `holdAtPercent` (85) of the 5-hour window no new card starts; work under way goes on until 95%. Each workspace with work waiting hears it once. The keeper does not call queued work stalled.
+- **Wake urgency** (`scopes.wake`): at once for the user's words, a blocking issue or a question for the user, a stalled card, and package events (spec, plan, deploy). A card's report otherwise reaches its lead in a digest: when the workspace has room and nothing waits, or after 10 minutes (`DRYDOCK_DIGEST_MS`). Reports in a review loop that block nothing are held for the next wake. A permission the user allows or refuses wakes the agent that asked, not the PM.
+- **Models by card size** (Settings › AI accounts › Which model works on cards; `cardModels` in config.json): a model per size (XS, S, M, L) for the developer and the reviewer. An empty cell uses its level: XS and S on moderate, M developers on moderate and reviewers on high, L on high. A small card's review moves up to M for a diff over 50 lines or 3 files, or a sensitive path. A developer sent back twice moves up a size. An agent with its own model keeps it.
+- **Card worktrees are locked**, and relinked if their link was lost, so the prune that each landing runs cannot unlink them.
+
+Not done: Drydock handing out a phase's queued cards by itself (cards record no order between them, and the PM orders them); `submit` carrying the report; the reviewer given the diff in its prompt.
 
 ## Open decisions for the user
 

@@ -1,0 +1,97 @@
+{
+  "access": "owner",
+  "description": "What agents kept by themselves (scored), newest first, and what is held: one agent, or all.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+      "type": "object",
+      "properties": {
+        "proposal": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "memory",
+            "learning"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "workspace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "kept",
+            "held",
+            "dropped"
+          ]
+        },
+        "score": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kept": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "proposal",
+        "profile",
+        "agent",
+        "kind",
+        "text",
+        "workspace",
+        "status",
+        "score",
+        "reason",
+        "at",
+        "session",
+        "kept"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

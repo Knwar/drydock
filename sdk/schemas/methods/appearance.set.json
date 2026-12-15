@@ -1,0 +1,118 @@
+{
+  "access": "owner",
+  "description": "Change how Drydock looks: any of theme, mode, accent (null for the theme’s), font, corners. Kept in the library, for every device.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "theme": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "system",
+          "dark",
+          "light"
+        ]
+      },
+      "accent": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "font": {
+        "type": "string",
+        "enum": [
+          "theme",
+          "sans",
+          "mono"
+        ]
+      },
+      "corners": {
+        "type": "string",
+        "enum": [
+          "theme",
+          "rounded",
+          "square"
+        ]
+      }
+    }
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "appearance": {
+        "type": "object",
+        "properties": {
+          "theme": {
+            "default": "drydock",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "mode": {
+            "default": "system",
+            "type": "string",
+            "enum": [
+              "system",
+              "dark",
+              "light"
+            ]
+          },
+          "accent": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "font": {
+            "default": "theme",
+            "type": "string",
+            "enum": [
+              "theme",
+              "sans",
+              "mono"
+            ]
+          },
+          "corners": {
+            "default": "theme",
+            "type": "string",
+            "enum": [
+              "theme",
+              "rounded",
+              "square"
+            ]
+          }
+        },
+        "required": [
+          "theme",
+          "mode",
+          "accent",
+          "font",
+          "corners"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "appearance"
+    ],
+    "additionalProperties": false
+  }
+}
