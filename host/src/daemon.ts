@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spacesOf, type Services } from './api.js';
 import { Agents, agentHomeOf } from './agents.js';
+import { Meter } from './budget.js';
 import { Egress } from './egress.js';
 import { FlutterCopies } from './toolchains.js';
 import { DeviceRuns } from './devices.js';
@@ -163,14 +164,21 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   });
   const automated = () => automatedRefusal(providers.policy(clis.list().clis));
   const home: Home = new Home({ store, agents, profiles, packages, automated, log, scopes: () => scopes });
+  // the agents' sessions and the user's own share one plan: both are counted
+  const meter = new Meter([join(agentHomeOf(drydockHome(env)), '.claude', 'projects'), join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects')]);
   const scopes: Scopes = new Scopes({ background: () => readConfig(env).background !== false, store, packages, agents, home: () => home, automated, env, log, changes: () => changes, context: (ws, profile) => pm.context(ws, profile), since: (ws, profile, since) => pm.since(ws, profile, since), waitsOnUser: (ws) => pm.waitsOnUser(ws),
     runs: () => readConfig(env).runs ?? {},
     // the 5-hour window of the default option's plan (Claude Code reports it); DRYDOCK_PLAN_PERCENT stands in for it in tests
     planUsage: async () => {
-      if (env.DRYDOCK_PLAN_PERCENT) return { usedPercent: Number(env.DRYDOCK_PLAN_PERCENT), resetsAt: null };
-      const u = await agents.usage(undefined, false);
-      const w = u.windows.find((x) => /5-hour/i.test(x.label));
-      return w ? { usedPercent: w.usedPercent, resetsAt: w.resetsAt } : null;
+      if (env.DRYDOCK_PLAN_PERCENT) return { usedPercent: Number(env.DRYDOCK_PLAN_PERCENT), resetsAt: null, source: 'plan' as const };
+      const u = await agents.usage(undefined, false).catch(() => null);
+      const w = u?.windows.find((x) => /5-hour/i.test(x.label));
+      if (w) return { usedPercent: w.usedPercent, resetsAt: w.resetsAt, source: 'plan' as const };
+      // the plan reports nothing (a Max sign-in): measured from the transcripts, against the budget set in Settings › Background work
+      const budget = scopes.limits().budget;
+      if (!budget) return null;
+      const m = meter.measure();
+      return { usedPercent: (100 * m.used) / (budget * 1e6), resetsAt: m.resetsAt, source: 'measured' as const, used: m.used };
     },
   });
   const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log, suggestChecks: (id) => workspaces.suggestChecks(id) });

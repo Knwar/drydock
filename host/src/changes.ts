@@ -15,7 +15,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChangeProgress, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
+import { CHANGESETS_SCHEMA, type CardRole, type Caller, type ChangeItem, type ChangeProgress, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
 import { newId } from './files.js';
 import { attempt, behind, conflicts, defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
 import type { CardSize, Home } from './home.js';
@@ -356,6 +356,7 @@ export class Changes {
     this.d.home().post(scope, { author: `agent:${worker}`, authorName: this.name(worker), kind: 'card', summary: `v${version}: ${summary.split('\n')[0]}`, card: { package: null, kind: 'change', data: { changeset: cs.id, version } }, follows: `changesets/${cs.id}`, session: s!.id });
     if (checks || repro) void this.runChecks(cs.id, dir!, version, checks ?? { setup: null, checks: [], gate: 'block' }, repro ? { ...repro, repo: String(cs.props.repo), target: String(cs.props.target ?? this.targetOf(scope, String(cs.props.repo))) } : null).catch((e) => this.d.log('checks failed to run', { changeset: cs.id, error: String(e) }));
     else this.route(cs);
+    this.d.scopes().submitted(scope, worker, summary);
     return { id: cs.id, version, status };
   }
 
@@ -430,7 +431,7 @@ export class Changes {
    * dependencies, CI, migrations, secrets, auth or permissions: then as an M. A developer whose change was sent back
    * twice or more moves up a size (an M to L): the cheaper model has not managed it. Null: not a card.
    */
-  cardWork(scope: string, reviewer: boolean): { size: CardSize; role: 'developer' | 'reviewer' } | null {
+  cardWork(scope: string, reviewer: boolean): { size: CardSize; role: CardRole } | null {
     const card = this.record(scope);
     if (!card || card.collection !== 'cards') return null;
     const given = String(card.props.size ?? (card.props.adhoc ? 'S' : 'M'));
@@ -486,12 +487,12 @@ export class Changes {
     const run = cs.props.checks as ChecksRun | undefined;
     const checked =
       run && run.version === cs.props.version
-        ? ` Checks: ${run.results.map((r) => `${r.name} ${r.ok ? 'passed' : 'FAILED'}`).join(', ')}.${run.status === 'failed' ? ` The failures (the workspace only warns on them):\n${run.results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.output.slice(-800)}`).join('\n')}` : ''}`
-        : ' No checks ran: this workspace has none set up, so nothing has verified this change but you. Run the tests that cover it before you approve, and send back any criterion whose evidence doesn’t show it.';
+        ? ` Checks: ${run.results.map((r) => `${r.name} ${r.ok ? 'passed' : 'FAILED'}`).join(', ')}.${run.status === 'failed' ? ` The failures (the workspace only warns on them):\n${run.results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.output.slice(-800)}`).join('\n')}` : ''} Do not run these checks again: run a test yourself only for what they do not cover.`
+        : ' No checks ran: this workspace has none set up, so nothing has verified this change but you. Run the tests that cover it before you approve (only those, with short output), and send back any criterion whose evidence doesn’t show it.';
     if (reviewer) {
       cs = this.save(cs, { status: 'in_review' });
       const lands = !cs.props.pr && this.approverOf(scope) === 'reviewer';
-      scopes.wake(reviewer, scope, `${cs.props.pr ? 'The user' : this.name(worker)} submitted v${cs.props.version} of ${this.titleOf(cs)} for your review: ${cs.props.summary}.${checked} Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: ${lands ? 'approve it (it lands then, and the card is done: you are the last to look, so run the tests that cover it and check each criterion’s evidence first)' : 'approve it for the user'}, or send it back with comments.`, true);
+      scopes.wake(reviewer, scope, `${cs.props.pr ? 'The user' : this.name(worker)} submitted v${cs.props.version} of ${this.titleOf(cs)} for your review: ${cs.props.summary}.${checked} Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: ${lands ? 'approve it (it lands then, and the card is done: you are the last to look, so check each criterion’s evidence first, and run a test only where the checks do not show it)' : 'approve it for the user'}, or send it back with comments.`, true);
     } else this.ready(this.save(cs, { status: 'ready' }));
   }
 

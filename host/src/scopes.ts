@@ -6,7 +6,7 @@
 // summary stays on its scope, its headline goes to its parent, who is woken to
 // act on it (batched; at once when something blocks). Blocking issues also go
 // straight to Home. A lead's scope may have a budget of runs a day.
-import { ASSIGNMENTS_SCHEMA, ROLE_RANK, type Caller, type Entity, type Issue, type Role, type ScopeInfo } from '@drydock/sdk';
+import { ASSIGNMENTS_SCHEMA, ROLE_RANK, type Caller, type Entity, type Issue, type Role, type PlanUse, type RunLimits, type ScopeInfo } from '@drydock/sdk';
 import type { Agents } from './agents.js';
 import type { Home } from './home.js';
 import { existsSync, readFileSync } from 'node:fs';
@@ -46,7 +46,7 @@ export interface ScopesDeps {
   /** how many agent runs Drydock starts at once, and at what share of the plan's 5-hour limit it stops starting new work (config.json `runs`) */
   runs?: () => Partial<RunLimits>;
   /** how much of the plan's 5-hour limit is used, when the agent can tell (agents.usage) */
-  planUsage?: () => Promise<{ usedPercent: number | null; resetsAt: string | null } | null>;
+  planUsage?: () => Promise<{ usedPercent: number | null; resetsAt: string | null; source: 'plan' | 'measured'; used?: number } | null>;
   env: NodeJS.ProcessEnv;
   log: (msg: string, data?: object) => void;
 }
@@ -67,16 +67,8 @@ interface Wake {
 /** How a wake is sent: at once (something blocks, the user wrote), soon (reports batch for a couple of minutes), or with the next digest. */
 export type Urgency = boolean | 'digest';
 
-export interface RunLimits {
-  /** agent runs at once in one workspace */
-  perWorkspace: number;
-  /** agent runs at once in all */
-  total: number;
-  /** past this share of the 5-hour limit no new card starts; work already started goes on to 95% */
-  holdAtPercent: number;
-}
-
-export const RUN_LIMITS: RunLimits = { perWorkspace: 3, total: 4, holdAtPercent: 85 };
+/** Agent runs at once in one workspace and in all; past holdAtPercent of the 5-hour limit no new card starts (work already started goes on to 95%). */
+const RUN_LIMITS: RunLimits = { perWorkspace: 3, total: 4, holdAtPercent: 85, budget: 0 };
 
 /** A run that waits for room: started by drain(), best first (lowest priority number), then oldest. */
 interface Queued {
@@ -113,15 +105,7 @@ export class Scopes {
     if ((d.store.schema('assignments')?.version ?? 0) < ASSIGNMENTS_SCHEMA.version) d.store.defineCollection(ASSIGNMENTS_SCHEMA);
     // a run's turn ended: its room may go to what waits
     d.agents.onTurnEnd?.(() => void setTimeout(() => void this.drain(), 200).unref?.());
-    this.drainTimer = setInterval(() => void this.drain(), Number(d.env.DRYDOCK_DRAIN_MS ?? 15_000));
-    this.drainTimer.unref?.();
-  }
-
-  private drainTimer: NodeJS.Timeout;
-
-  stop(): void {
-    clearInterval(this.drainTimer);
-    for (const w of this.wakes.values()) if (w.timer) clearTimeout(w.timer);
+    setInterval(() => void this.drain(), Number(d.env.DRYDOCK_DRAIN_MS ?? 15_000)).unref?.();
   }
 
   /** Reports wait this long for others to join them before the parent is woken (0: at once). */
@@ -144,6 +128,7 @@ export class Scopes {
       perWorkspace: n(this.d.env.DRYDOCK_RUNS_PER_WORKSPACE, c.perWorkspace, RUN_LIMITS.perWorkspace),
       total: n(this.d.env.DRYDOCK_RUNS_TOTAL, c.total, RUN_LIMITS.total),
       holdAtPercent: n(undefined, c.holdAtPercent, RUN_LIMITS.holdAtPercent),
+      budget: Number.isFinite(Number(c.budget)) && Number(c.budget) >= 0 ? Number(c.budget) : RUN_LIMITS.budget,
     };
   }
 
@@ -233,6 +218,12 @@ export class Scopes {
 
   assignmentsOf(scope: string): Entity[] {
     return this.d.store.index.query('assignments', { scope }, 200);
+  }
+
+  /** A submit stands for a worker's report (it is told not to send one): its headline is kept where a report's is. */
+  submitted(scope: string, profile: string, headline: string): void {
+    const a = this.assignment(scope, profile);
+    if (a) this.d.store.write('assignments', a.id, { ...a.props, headline: headline.split('\n')[0].slice(0, 200), reportedAt: new Date().toISOString() }, null, { kind: 'daemon' });
   }
 
   private assignment(scope: string, profile: string): Entity | null {
@@ -342,7 +333,7 @@ export class Scopes {
     if (refused) throw new ScopeError(refused, 'forbidden');
     const role = a.props.role as Role;
     // a reviewer always reads with fresh eyes: its soul and skill, not what it remembers (a reviewer here, or on the workspace above, whoever asked)
-    const reviewer = role === 'reviewer' || [scope, ...this.chain(scope)].some((s) => this.assignmentsOf(s).some((x) => x.props.profile === profile && x.props.role === 'reviewer'));
+    const reviewer = role === 'reviewer' || this.isReviewer(scope, profile);
     // on a card of a workspace whose folder is a git repository: the card's own branch, in its own worktree
     const cwd = this.d.changes().workdir(scope, profile) ?? undefined;
     // on a card, the model is chosen by its size and whether this run builds or reviews it (Settings › AI accounts › Card work)
@@ -377,14 +368,14 @@ export class Scopes {
   }
 
   /** What the plan's 5-hour limit was, last read. */
-  private usage: { at: number; percent: number | null; resetsAt: string | null } | null = null;
+  private usage: { at: number; percent: number | null; resetsAt: string | null; source: 'plan' | 'measured'; used?: number } | null = null;
 
   private async refreshUsage(force = false): Promise<void> {
     if (!this.d.planUsage) return;
     if (!force && this.usage && Date.now() - this.usage.at < USAGE_MS) return;
     if (!force && !this.queue.length && !this.busyRuns().length && ![...this.wakes.values()].some((w) => w.blocked)) return;
     const u = await this.d.planUsage().catch(() => null);
-    this.usage = { at: Date.now(), percent: u?.usedPercent ?? null, resetsAt: u?.resetsAt ?? null };
+    this.usage = { at: Date.now(), percent: u?.usedPercent ?? null, resetsAt: u?.resetsAt ?? null, source: u?.source ?? 'plan', ...(u?.used !== undefined ? { used: u.used } : {}) };
   }
 
   /** The plan's usage read once before the first decision (a few seconds at most: unknown, nothing waits for it). */
@@ -393,8 +384,15 @@ export class Scopes {
     await Promise.race([this.refreshUsage(true), new Promise((r) => setTimeout(r, 3000).unref?.())]);
   }
 
+  /** The 5-hour limit as last read (Settings › Background work shows it), read afresh when asked to. */
+  async planUse(fresh = false): Promise<PlanUse | null> {
+    if (fresh || !this.usage || Date.now() - this.usage.at >= USAGE_MS) await Promise.race([this.refreshUsage(true), new Promise((r) => setTimeout(r, 3000).unref?.())]);
+    const u = this.usage;
+    return u && u.percent !== null ? { percent: u.percent, resetsAt: u.resetsAt, source: u.source, ...(u.used !== undefined ? { used: u.used } : {}) } : null;
+  }
+
   /** Is starting new work on hold for the plan's limit? Its plain reason, or null. */
-  private held_(priority: number): string | null {
+  private holdReason(priority: number): string | null {
     const u = this.usage;
     if (!u || u.percent === null) return null;
     const at = this.limits().holdAtPercent;
@@ -406,7 +404,7 @@ export class Scopes {
   /** Why a run may not start now (in plain words), or null when it may. */
   private why(scope: string, profile: string, priority: number): string | null {
     if (this.atWork(scope, profile)) return `${this.nameOf(profile)} is still at work on ${this.title(scope)}; this follows when it finishes`;
-    const hold = this.held_(priority);
+    const hold = this.holdReason(priority);
     if (hold) return hold;
     const lim = this.limits();
     const busy = this.busyRuns();
@@ -456,7 +454,7 @@ export class Scopes {
     }
   }
 
-  /** A card's note of why its work has not started (the board shows it); null clears it. */
+  /** A card's note of why its work has not started (the board shows it as "waits"); null clears it. */
   private markWaiting(scope: string, why: string | null): void {
     if (!scope.startsWith('cards/')) return;
     const c = this.record(scope);
@@ -549,7 +547,7 @@ export class Scopes {
 
   /** While new work is on hold for the plan's limit, each workspace with work waiting hears it once. */
   private tellHold(): void {
-    const hold = this.held_(PRIORITY.newCard);
+    const hold = this.holdReason(PRIORITY.newCard);
     if (!hold) {
       this.holdTold.clear();
       return;

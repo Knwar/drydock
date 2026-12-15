@@ -3,7 +3,7 @@
 // agents get a sign-in of their own for the safety box; API keys are the other
 // way in (stored encrypted, outside the library, never shown again). Then
 // which model does which job, and whether automated work needs two services.
-import type { AgentOption, CardModels, CliAgent, LevelTable, ModelLevel, ProviderKind, ProviderProfile } from '@drydock/sdk';
+import { cardLevel, type AgentOption, type CardModels, type CardRole, type CardSizeName, type CliAgent, type LevelTable, type ModelLevel, type ProviderKind, type ProviderProfile } from '@drydock/sdk';
 import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UsageCards } from '../../components/AgentWidget';
@@ -248,7 +248,7 @@ function LevelsCard({ o, table, isDefault, reload }: { o: AgentOption; table: Le
   );
 }
 
-const SIZES: [keyof CardModels, string][] = [
+const SIZES: [CardSizeName, string][] = [
   ['XS', 'XS: a command, a rename, a one-line fix'],
   ['S', 'S: one small change in a few files'],
   ['M', 'M: a feature'],
@@ -259,10 +259,9 @@ const SIZES: [keyof CardModels, string][] = [
 function CardModelsCard({ o, table, levels, reload }: { o: AgentOption; table: CardModels; levels: LevelTable; reload: () => void }) {
   const models = useQuery(() => api.call('profiles.models', { engine: o.id }), [o.id]);
   const { busy, error, run } = useAction();
-  const set = (size: keyof CardModels, role: 'developer' | 'reviewer', model: string) => run(() => api.call('agents.setCardModels', { option: o.id, models: { ...table, [size]: { ...table[size], [role]: model || null } } })).then(reload);
+  const set = (size: CardSizeName, role: CardRole, model: string) => run(() => api.call('agents.setCardModels', { option: o.id, models: { ...table, [size]: { ...table[size], [role]: model || null } } })).then(reload);
   const nameOf = (v: string | null) => (v ? (models.data?.models.find((m) => m.value === v)?.name ?? v) : 'its own default');
-  // what an empty cell uses: XS and S on "Most work"; M builds on "Most work" and is reviewed on "The hardest thinking"; L on "The hardest thinking"
-  const fallback = (size: keyof CardModels, role: 'developer' | 'reviewer') => nameOf(size === 'L' || (size === 'M' && role === 'reviewer') ? levels.high : levels.moderate);
+  const fallback = (size: CardSizeName, role: CardRole) => nameOf(levels[cardLevel(size, role)]);
   return (
     <div className="list">
       <ListRow title={`${o.label}: card work`} sub="Builds a card / reviews it. A small card's reviewer moves up to M when the change is big or touches something sensitive; a developer sent back twice moves up a size." />

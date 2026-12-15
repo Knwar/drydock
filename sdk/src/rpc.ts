@@ -5,7 +5,7 @@ import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from 
 import { HookKind } from './hooks.js';
 import { Grant } from './grants.js';
 import { Contribution, ViewSpec } from './manifest.js';
-import { AgentOption, AgentUsage, CardModels, LevelTable, PendingPermission, RunLimits, SandboxStatus, TranscriptEntry, WaitingPermission } from './agents.js';
+import { AgentOption, AgentUsage, CardModels, LevelTable, PendingPermission, PlanUse, RunLimits, SandboxStatus, TranscriptEntry, WaitingPermission } from './agents.js';
 import { AiReview, StagedSkill } from './skills.js';
 import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post, Question, QuestionAnswer } from './home.js';
@@ -310,8 +310,8 @@ export const METHODS = {
     z.object({}).default({}),
     z.object({ profiles: z.array(ProviderProfile), clis: z.array(CliAgent), scannedAt: z.string().nullable(), policy: ProviderPolicy }),
   ),
-  'background.get': m('owner', 'Whether Drydock moves work on by itself (the keeper, reports that wake an agent), whether the safety check reads permissions first, and how many agents run at once.', z.object({}).default({}), z.object({ background: z.boolean(), safetyCheck: z.boolean(), runs: RunLimits })),
-  'background.set': m('owner', 'Pause or resume background work (paused: Drydock starts no run by itself; what it would have woken an agent for waits until the user writes there), turn the safety check off or on, or set how many agents run at once (in a workspace, in all) and at what share of the 5-hour limit new cards wait.', z.object({ background: z.boolean().optional(), safetyCheck: z.boolean().optional(), runs: RunLimits.partial().optional() }), z.object({ background: z.boolean(), safetyCheck: z.boolean(), runs: RunLimits })),
+  'background.get': m('owner', 'Whether Drydock moves work on by itself (the keeper, reports that wake an agent), whether the safety check reads permissions first, and how many agents run at once.', z.object({}).default({}), z.object({ background: z.boolean(), safetyCheck: z.boolean(), runs: RunLimits, usage: PlanUse.nullable() })),
+  'background.set': m('owner', 'Pause or resume background work (paused: Drydock starts no run by itself; what it would have woken an agent for waits until the user writes there), turn the safety check off or on, or set how many agents run at once (in a workspace, in all) and at what share of the 5-hour limit new cards wait.', z.object({ background: z.boolean().optional(), safetyCheck: z.boolean().optional(), runs: RunLimits.partial().optional() }), z.object({ background: z.boolean(), safetyCheck: z.boolean(), runs: RunLimits, usage: PlanUse.nullable() })),
   'background.runs': m('owner', 'Agent runs of the last days (newest first), counted by kind: yours (you asked), work (agents handing work to agents: cards, reviews), woken (Drydock woke an agent: reports, the keeper), safety (safety checks), specs (spec readings), learning, other.', z.object({ days: z.number().int().min(1).max(31).default(7) }).default({ days: 7 }), z.array(z.object({ date: z.string(), total: z.number(), minutes: z.number(), kinds: z.record(z.string(), z.number()) }))),
   'sandbox.status': m('owner', 'The sandbox agents run in on this machine: whether they must, whether it can start, and its last self-test.', z.object({}).default({}), SandboxStatus),
   'sandbox.setMode': m('owner', 'Must agents run sandboxed? required: a session that cannot be is refused; preferred: it runs and says it is not sandboxed; off.', z.object({ mode: z.enum(['required', 'preferred', 'off']) }), SandboxStatus),

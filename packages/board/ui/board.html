@@ -79,6 +79,7 @@
   .meta .tag { color: var(--edge, var(--muted)); border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; }
   .meta .size { border: 1px solid var(--border2); border-radius: 3px; padding: 0 4px; }
   .meta .blocked-pill { color: var(--r-fg); border: 1px solid var(--r-fg); border-radius: 3px; padding: 0 4px; font-weight: 600; }
+  .meta .waits-pill { border: 1px dashed currentColor; border-radius: 3px; padding: 0 4px; opacity: 0.75; }
   .meta .agent { color: var(--text2, var(--text)); }
   .meta .agent::before { content: '● '; color: var(--muted); }
   .meta .agent.live::before { color: var(--g-fg); animation: blink 1.4s ease-in-out infinite; }
@@ -465,6 +466,7 @@ function cardEl(c) {
   const edge = c.props.blocked ? null : edgeOf(c.props.vertical);
   const meta = el('div', { class: 'meta' },
     c.props.blocked ? el('span', { class: 'blocked-pill', title: c.props.blockedWhy || 'blocked' }, '✋ blocked') : null,
+    !c.props.blocked && c.props.waiting ? el('span', { class: 'waits-pill', title: c.props.waiting }, 'waits') : null,
     c.props.vertical ? el('span', { class: 'tag', title: 'Vertical' }, c.props.vertical) : null,
     c.props.size ? el('span', { class: 'size', title: 'Size' }, c.props.size) : null,
     agent && (run || ['in_progress', 'in_review'].includes(c.props.lane)) ? el('span', { class: `agent${run ? (run.props.status === 'waiting' ? ' asks' : ' live') : ''}`, title: run ? (run.props.status === 'waiting' ? `${agent} waits for your answer` : `${agent} is working on it`) : agent }, agent) : null,

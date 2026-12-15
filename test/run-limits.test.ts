@@ -79,9 +79,9 @@ describe('one agent at a time in a workspace (DRYDOCK_RUNS_PER_WORKSPACE=1)', ()
     await d.client.call('scopes.say', { scope: `cards/${under}`, to: ids.Dev2, text: 'One more thing' });
     await pause(1000);
     await stop(d, first);
-    const runOn = (card: string) => until(async () => (await sessionsOf(d, `cards/${card}`)).filter((s) => String(s.props.startedAt) > '').sort((x, y) => String(y.props.startedAt).localeCompare(String(x.props.startedAt)))[0] ?? null, 20_000, `a run on ${card}`);
-    const followUp = await until(async () => (await sessionsOf(d, `cards/${under}`)).length >= 2 ? runOn(under) : null, 20_000, 'the follow-up');
-    const newer = await runOn(fresh);
+    const latest = async (card: string) => (await sessionsOf(d, `cards/${card}`)).sort((x, y) => String(y.props.startedAt).localeCompare(String(x.props.startedAt)))[0];
+    const followUp = await until(async () => ((await sessionsOf(d, `cards/${under}`)).length >= 2 ? latest(under) : null), 20_000, 'the follow-up');
+    const newer = await until(async () => (await latest(fresh)) ?? null, 20_000, 'the new card’s run');
     assert.ok(String(followUp.props.startedAt) < String(newer.props.startedAt), 'the follow-up went first, though it was asked for later');
   });
 

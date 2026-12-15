@@ -6,7 +6,7 @@
 // in the feed. Agents post only in their own scope (the main agent: home).
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
-import { Attention, actionOf, attentionOf, asksInProse, POSTS_SCHEMA, type Caller, type Catalog, type Entity, type Post, type PostCard, type Question, type QuestionAnswer, type Role, type WaitingPermission } from '@drydock/sdk';
+import { Attention, actionOf, attentionOf, asksInProse, POSTS_SCHEMA, type Caller, type CardSizeName, type Catalog, type Entity, type Post, type PostCard, type Question, type QuestionAnswer, type Role, type WaitingPermission } from '@drydock/sdk';
 import type { Agents } from './agents.js';
 import { newId } from './files.js';
 import { sayCheck } from './say.js';
@@ -57,7 +57,7 @@ interface Asked {
 /** One asked a question has this long to answer it or pass it up. */
 const QUESTION_MS = 15 * 60_000;
 /** How big a piece of work is: what it needs (a spec, the architect, how much review) follows from it (docs/flow-plan.md §3). */
-export type CardSize = 'XS' | 'S' | 'M' | 'L';
+export type CardSize = CardSizeName;
 
 export class Home {
   constructor(private d: HomeDeps) {
@@ -189,7 +189,11 @@ export class Home {
   }
 
   /** What the main agent is told is going on. Kept by Drydock, small, fresh each time. */
-  digest(): string {
+  /**
+   * What the main agent is told is going on. `again`: for a conversation it carries on, where the standing instructions and
+   * the last Home posts are already (what was posted since comes with it): only what changes.
+   */
+  digest(again = false): string {
     const sessions = this.d.store.index.list('sessions', 300, 0);
     const working = sessions.filter((s) => s.props.status === 'running' || s.props.status === 'starting');
     const waiting = sessions.filter((s) => s.props.status === 'waiting');
@@ -204,11 +208,11 @@ ${lines(waiting.map((s) => `${this.nameOf(s)} waits for a permission (session ${
 Finished in the last day:
 ${lines(finished.map((s) => `${this.nameOf(s)}: ${s.props.headline} (session ${s.id}, ${ago(new Date(s.updatedAt).toISOString())})`), 'nothing')}
 Workspaces:
-${lines(this.d.store.index.query('workspaces', { status: 'active' }, 100).map((w) => `${w.props.name} (workspaces/${w.id}, ${w.props.phase ?? 'kickoff'})`), 'none yet')}
+${lines(this.d.store.index.query('workspaces', { status: 'active' }, 100).map((w) => `${w.props.name} (workspaces/${w.id}, ${w.props.phase ?? 'kickoff'})`), 'none yet')}${again ? '' : `
 The last posts on Home:
 ${lines(recent.map((p) => `${p.authorName}: ${cut((p.text ?? p.summary ?? '').replace(/\s+/g, ' '), 200)}`), 'none')}
 
-When the user floats a new idea, capture it on an idea board if a package offers one (\`ideaboard.start\`: its title and the question at its heart), put what was said so far on it, then show the user the card it returns (\`show_card\` with that card's kind, package, data, follows and summary) rather than a link, with a line on what to do there; the discussion goes on there. Propose a workspace only when the user asks for one: then put it on a card with \`propose_workspace\` (its name, what it is, where its folder could come from, and what you have settled so far as context for its PM). Nothing is made until the user starts it. You never archive or delete workspaces.`;
+When the user floats a new idea, capture it on an idea board if a package offers one (\`ideaboard.start\`: its title and the question at its heart), put what was said so far on it, then show the user the card it returns (\`show_card\` with that card's kind, package, data, follows and summary) rather than a link, with a line on what to do there; the discussion goes on there. Propose a workspace only when the user asks for one: then put it on a card with \`propose_workspace\` (its name, what it is, where its folder could come from, and what you have settled so far as context for its PM). Nothing is made until the user starts it. You never archive or delete workspaces.`}`;
   }
 
   /** A message on Home (or a scope above every workspace, an idea): posted, and answered by a fresh run of the agent it is for. */
@@ -224,7 +228,7 @@ When the user floats a new idea, capture it on an idea board if a package offers
         .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
         .slice(-20)
         .map((p) => `- ${p.props.authorName}: ${cut(String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' '), 300)}`);
-      return [`(Drydock: you are carrying on your conversation with the user here.)`, profile.props.main ? this.digest() : '', posts.length ? `Posted here since your last turn, by others:\n${posts.join('\n')}` : ''].filter(Boolean).join('\n\n');
+      return [`(Drydock: you are carrying on your conversation with the user here.)`, profile.props.main ? this.digest(true) : '', posts.length ? `Posted here since your last turn, by others:\n${posts.join('\n')}` : ''].filter(Boolean).join('\n\n');
     };
     const out = await this.converse({ scope, profile: profile.id, context: profile.props.main ? this.digest() : null, text, attachments, resume });
     return { post: out.post!, session: out.session };
@@ -651,14 +655,10 @@ ${task}
 
 You work on ${scopes.title(scope)}: post there with \`post\`. When you are done, \`report\` up: a one-line headline, a short summary, and any issues (blocking ones first).`;
     const started = await scopes.start(scope, target.id, prompt, 'delegate', caller, task.replace(/\s+/g, ' ').slice(0, 80), { delegatedBy: from.id, ...(fresh ? { fresh: true } : {}) });
-    if ('queued' in started) {
-      // Drydock runs a few agents at a time: this one starts by itself when there is room (scopes.ts start)
-      const post = this.post(mine, { author: `agent:${from.props.profile}`, authorName: fromName, kind: 'card', summary: `${fromName} gave ${target.props.name} a task on ${scopes.title(scope)}: ${task.slice(0, 200)}`, card: { package: null, kind: 'task', data: { agent: String(target.props.name), task: task.slice(0, 500), scope } } });
-      return { session: null, post, queued: `Queued, not started yet (${started.queued}). Drydock starts it by itself when there is room: do not hand it out again.` };
-    }
-    const { session } = started;
-    const post = this.post(mine, { author: `agent:${from.props.profile}`, authorName: fromName, kind: 'card', summary: `${fromName} gave ${target.props.name} a task on ${scopes.title(scope)}: ${task.slice(0, 200)}`, card: { package: null, kind: 'task', data: { agent: String(target.props.name), task: task.slice(0, 500), scope } }, follows: `sessions/${session}`, session });
-    return { session, post };
+    // queued: Drydock runs a few agents at a time, and starts this one by itself when there is room (scopes.ts start)
+    const session = 'session' in started ? started.session : null;
+    const post = this.post(mine, { author: `agent:${from.props.profile}`, authorName: fromName, kind: 'card', summary: `${fromName} gave ${target.props.name} a task on ${scopes.title(scope)}: ${task.slice(0, 200)}`, card: { package: null, kind: 'task', data: { agent: String(target.props.name), task: task.slice(0, 500), scope } }, ...(session ? { follows: `sessions/${session}`, session } : {}) });
+    return 'queued' in started ? { session, post, queued: `Queued, not started yet (${started.queued}). Drydock starts it by itself when there is room: do not hand it out again.` } : { session, post };
   }
 
   /** A session's report: a headline, a summary (its last answer and what it did), or its transcript. */

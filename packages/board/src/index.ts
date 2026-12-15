@@ -147,7 +147,7 @@ export default {
       }
       // how a change is checked here
       const checks = (await ctx.host.get('workspaces', String(card.props.workspace)).catch(() => null))?.props.git?.checks;
-      if (checks?.checks?.length) lines.push(`Drydock runs these checks on every version you submit, and a failure comes back to you: ${checks.checks.map((c: any) => `${c.name} (\`${c.command}\`)`).join(', ')}. Run them yourself before you submit.`);
+      if (checks?.checks?.length) lines.push(`Drydock runs these checks on every version you submit, and a failure comes back to you: ${checks.checks.map((c: any) => `${c.name} (\`${c.command}\`)`).join(', ')}. Run them yourself once, before you submit; while you work, only the tests for what you changed.`);
       else lines.push('This workspace runs no checks on submitted work: nothing verifies it but you and the reviewer. Run the tests that cover what you changed, and say what you ran.');
       if (criteria.length) {
         lines.push(`Acceptance criteria (${progress(criteria)} met):`, ...criteria.map((c, i) => `${i + 1}. [${c.done ? 'x' : ' '}] ${c.text}${c.done && c.evidence ? `\n   evidence (${c.by ?? 'unknown'}): ${c.evidence}` : ''}`));

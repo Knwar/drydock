@@ -28,6 +28,11 @@
             "type": "number",
             "minimum": 10,
             "maximum": 100
+          },
+          "budget": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
           }
         }
       }
@@ -60,20 +65,64 @@
             "type": "number",
             "minimum": 10,
             "maximum": 100
+          },
+          "budget": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
           }
         },
         "required": [
           "perWorkspace",
           "total",
-          "holdAtPercent"
+          "holdAtPercent",
+          "budget"
         ],
         "additionalProperties": false
+      },
+      "usage": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "percent": {
+                "type": "number"
+              },
+              "resetsAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "plan",
+                  "measured"
+                ]
+              },
+              "used": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "percent",
+              "resetsAt",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
       "background",
       "safetyCheck",
-      "runs"
+      "runs",
+      "usage"
     ],
     "additionalProperties": false
   }

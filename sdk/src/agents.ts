@@ -28,10 +28,16 @@ const CardCell = z.object({ developer: z.string().nullable(), reviewer: z.string
  */
 export const CardModels = z.object({ XS: CardCell, S: CardCell, M: CardCell, L: CardCell });
 export type CardModels = z.infer<typeof CardModels>;
+/** The level an unchosen card cell uses: XS and S on moderate; M built on moderate and reviewed on high; L on high. */
+export const cardLevel = (size: CardSizeName, role: CardRole): ModelLevel => (size === 'L' || (size === 'M' && role === 'reviewer') ? 'high' : 'moderate');
 export const EMPTY_CARD_MODELS: CardModels = { XS: { developer: null, reviewer: null }, S: { developer: null, reviewer: null }, M: { developer: null, reviewer: null }, L: { developer: null, reviewer: null } };
 
 /** How many agent runs Drydock starts at once, and at what share of the plan's 5-hour limit new cards wait. */
-export const RunLimits = z.object({ perWorkspace: z.number().int().min(1).max(50), total: z.number().int().min(1).max(100), holdAtPercent: z.number().min(10).max(100) });
+/** `budget`: millions of weighted tokens a 5-hour window holds, for when the plan reports no usage (Drydock measures it from transcripts); 0: off. */
+export const RunLimits = z.object({ perWorkspace: z.number().int().min(1).max(50), total: z.number().int().min(1).max(100), holdAtPercent: z.number().min(10).max(100), budget: z.number().min(0).max(1000) });
+/** The 5-hour limit as Drydock last read it: from the plan, or measured against the budget. */
+export const PlanUse = z.object({ percent: z.number(), resetsAt: z.string().nullable(), source: z.enum(['plan', 'measured']), used: z.number().optional() });
+export type PlanUse = z.infer<typeof PlanUse>;
 export type RunLimits = z.infer<typeof RunLimits>;
 
 /** One way to run an agent: which agent, signed in how. What the picker lists. */

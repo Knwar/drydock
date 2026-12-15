@@ -12,6 +12,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { createClient, HOST_API_VERSION, RpcFault, type Client, type Result } from '@drydock/sdk';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
@@ -208,7 +209,7 @@ const DELEGATE_TOOL: Tool = {
 };
 const CHANGE_TOOLS: Tool[] = [
   { name: 'submit', description: 'Submit your work on this card for review: your code is committed on the card’s branch and your held edits gathered. The card’s reviewer looks first, then the user. Submit again after comments.', inputSchema: object({ summary: str('what you did, in a few sentences') }, ['summary']) },
-  { name: 'changes_of', description: 'Read a change set: what changed (files with their diffs, held notes and records), its versions and comments. Give its id, from the message that woke you.', inputSchema: object({ id: str('the change set id'), since_comment: { type: 'boolean', description: 'only what changed since the user’s last comment' } }, ['id']) },
+  { name: 'changes_of', description: 'Read a change set: what changed (files with their diffs, held notes and records), its versions and comments. Give its id, from the message that woke you.', inputSchema: object({ id: str('the change set id'), path: str('optional: one file, for its whole diff (without it, the diffs are cut short past ~12k characters)'), since_comment: { type: 'boolean', description: 'only what changed since the user’s last comment' } }, ['id']) },
   { name: 'review_changes', description: 'As the card’s reviewer: approve the submitted version for the user, or send it back to the worker with what to change.', inputSchema: object({ verdict: str('approve or changes'), comments: str('what to change, or notes for the user') }, ['verdict']) },
 ];
 const REPORT_TOOL: Tool = {
@@ -305,8 +306,24 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
     ],
   }));
 
+  // what this run was already told, by tool and arguments: the same answer again is a short note (one agent read the
+  // same spec 18 times in a run, each read staying in its conversation)
+  const told = new Map<string, string>();
+  const reads = /^(search|list_collections|list_records|query_records|get_record|note_tree|read_note|notes_with_tag|backlinks|package_guide|skill|hook_points|catalog|read_brief|report_of|changes_of)$|[._](read|list|get|of|outline)$/;
+
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
-    const { name, arguments: args = {} } = req.params;
+    const { name, arguments: given = {} } = req.params;
+    const { fresh, ...args } = given as Record<string, any>;
+    const out = await call(name, args);
+    if (!reads.test(name) || out.isError) return out;
+    const key = `${name} ${JSON.stringify(args)}`;
+    const hash = createHash('sha256').update(out.content.map((c) => c.text).join('\n')).digest('hex');
+    if (told.get(key) === hash && fresh !== true) return { content: [{ type: 'text' as const, text: `Unchanged since you last called ${name} with these arguments: it is in your conversation above. If it is no longer there (your conversation was summarised), call again with fresh: true.` }] };
+    told.set(key, hash);
+    return out;
+  });
+
+  async function call(name: string, args: Record<string, any>): Promise<Text> {
     try {
       if (CORE.some((t) => t.name === name)) return ok(await core(api, name, args));
       if (homeTools.some((t) => t.name === name)) {
@@ -328,21 +345,37 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
           case 'delegate':
             return ok(await api.call('home.delegate', { agent: String(args.agent), task: String(args.task), ...(args.scope ? { scope: String(args.scope) } : {}), ...(args.fresh === true ? { fresh: true } : {}), ...(['XS', 'S', 'M', 'L'].includes(String(args.size).toUpperCase()) ? { size: String(args.size).toUpperCase() as 'XS' | 'S' | 'M' | 'L' } : {}) }));
           case 'submit':
-            return ok(await api.call('changes.submit', { summary: String(args.summary ?? '') }));
+            return ok({ ...(await api.call('changes.submit', { summary: String(args.summary ?? '') })), note: 'Submitted: this is your report, its summary reaches your lead. Do not also call report.' });
           case 'review_changes':
             return ok(await api.call('changes.review', { verdict: args.verdict === 'approve' ? 'approve' : 'changes', comments: String(args.comments ?? '') }));
           case 'changes_of': {
             const info = await api.call('changes.get', { id: String(args.id) });
             const diffs: string[] = [];
-            let room = 30_000;
-            for (const it of info.items) {
-              if (room <= 0) break;
+            // one file asked for: its whole diff; else every file's, cut short, with the list of files to ask for one by
+            const one = typeof args.path === 'string' && args.path ? String(args.path) : null;
+            const items = one ? info.items.filter((it) => it.path === one) : info.items;
+            if (one && !items.length) return fail(`no file ${one} in this change set; its files: ${info.items.map((it) => it.path).join(', ')}`);
+            let room = one ? 40_000 : 12_000;
+            const cut: string[] = [];
+            for (const it of items) {
+              if (room <= 0) {
+                cut.push(String(it.path));
+                continue;
+              }
               const d = await api.call('changes.diff', { id: String(args.id), path: it.path, since: args.since_comment ? 'comment' : 'base' });
               const text = (d.diff ?? `--- before\n${d.before ?? '(none)'}\n+++ after\n${d.after ?? '(deleted)'}`).slice(0, room);
               room -= text.length;
               diffs.push(`### ${it.kind} ${it.op} ${it.path}\n${text}`);
             }
-            return ok({ title: info.title, status: info.changeset.props.status, versions: info.versions, comments: info.comments, changes: diffs.join('\n\n') });
+            return ok({
+              title: info.title,
+              status: info.changeset.props.status,
+              versions: info.versions,
+              comments: info.comments,
+              files: info.items.map((it) => `${it.op} ${it.path}${it.additions !== undefined ? ` +${it.additions} -${it.deletions ?? 0}` : ''}`),
+              changes: diffs.join('\n\n'),
+              ...(cut.length ? { notShown: `diffs not shown (too long): ${cut.join(', ')}. Read one with path.` } : {}),
+            });
           }
           case 'write_brief':
             return ok(await api.call('pm.writeBrief', { text: String(args.text ?? '') }));
@@ -376,7 +409,7 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
       if (e instanceof TypeError && /fetch/.test(e.message)) return fail(`Drydock is not running (nothing answers at ${url}). Ask the user to run: drydock start`);
       return fail(e instanceof Error ? e.message : String(e));
     }
-  });
+  }
 
   // packages turned on or off change the tool list: tell the client
   const watch = () => {

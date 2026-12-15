@@ -22,10 +22,10 @@ export function BackgroundPage() {
   const runs = useQuery(() => api.call('background.runs', { days: 7 }), [], ['sessions']);
   const { busy, error, run } = useAction();
   const s = state.data;
-  const set = (patch: { background?: boolean; safetyCheck?: boolean; runs?: { perWorkspace?: number; total?: number; holdAtPercent?: number } }) => void run(() => api.call('background.set', patch)).then(state.reload);
+  const set = (patch: { background?: boolean; safetyCheck?: boolean; runs?: { perWorkspace?: number; total?: number; holdAtPercent?: number; budget?: number } }) => void run(() => api.call('background.set', patch)).then(state.reload);
   const pick = (value: number, options: number[], label: string, onPick: (n: number) => void, unit = '') => (
     <select className="input" style={{ width: 120 }} aria-label={label} value={value} disabled={busy} onChange={(e) => onPick(Number(e.target.value))}>
-      {[...new Set([...options, value])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}{unit}</option>)}
+      {[...new Set([...options, value])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n === 0 && unit === 'M' ? 'Off' : `${n}${unit}`}</option>)}
     </select>
   );
   const days = runs.data ?? [];
@@ -55,6 +55,20 @@ export function BackgroundPage() {
           <SettingRow title="Hold new cards at" hint="When this much of the 5-hour limit is used, no new card starts. Work already started goes on until 95%.">
             {pick(s.runs.holdAtPercent, [50, 60, 70, 75, 80, 85, 90, 95, 100], 'Hold new cards at', (n) => set({ runs: { holdAtPercent: n } }), '%')}
           </SettingRow>
+          <SettingRow
+            title="Usage budget, when the plan does not say"
+            hint="Claude Code does not report a Max plan's 5-hour limit, so Drydock counts the tokens its agents and your own Claude Code sessions use and holds new cards against this budget. Tokens are weighed by cost: re-read context counts a tenth, written output five times. Off: no hold unless the plan reports its usage."
+          >
+            {pick(s.runs.budget, [0, 15, 20, 25, 30, 35, 40, 50, 60, 80], 'Usage budget for 5 hours', (n) => set({ runs: { budget: n } }), 'M')}
+          </SettingRow>
+          {s.usage && (
+            <SettingRow title="Used now" hint={s.usage.source === 'plan' ? 'As the plan reports it.' : 'Measured by Drydock from the transcripts, against the budget above.'}>
+              <span>
+                {Math.round(s.usage.percent)}%{s.usage.used !== undefined ? ` (${(s.usage.used / 1e6).toFixed(1)}M of ${s.runs.budget}M)` : ''}
+                {s.usage.resetsAt ? `, resets at ${new Date(s.usage.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+              </span>
+            </SettingRow>
+          )}
         </Section>
       )}
       <Section title="Agent runs, last 7 days" hint="Each run is one agent starting on something. Runs you did not ask for are where usage goes unseen.">

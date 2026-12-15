@@ -26,7 +26,7 @@ import { onDisk } from './on-disk.js';
 import { homedir } from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
-import { EMPTY_CARD_MODELS, SESSIONS_SCHEMA, type AgentKind, type CardModels, type CardRole, type CardSizeName, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type LevelTable, type ModelLevel, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
+import { cardLevel, EMPTY_CARD_MODELS, SESSIONS_SCHEMA, type AgentKind, type CardModels, type CardRole, type CardSizeName, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type LevelTable, type ModelLevel, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
 import type { Auth } from './auth.js';
 import { claudePlanUsage, type PlanUsage } from './claude-usage.js';
 import { codexPlanUsage } from './codex-usage.js';
@@ -82,6 +82,20 @@ const INTERRUPTED = 'Drydock stopped while it was working';
 const RETRYABLE = ['home', 'wake'];
 /** Plan usage is read again after this long, or after a run on that plan. */
 const PLAN_USAGE_TTL_MS = 5 * 60_000;
+
+/**
+ * How every agent works so a run takes few steps and keeps its conversation small: each step re-reads all of it (one
+ * evening's 20 cards took 1,770 model calls, a median of 57k tokens each; docs/calm-plan.md).
+ */
+export const WORK_NOTE = [
+  'Working economically: every response you give re-reads your whole conversation, so take few, full steps and keep it small.',
+  '- For maximum efficiency, whenever you need to perform multiple independent operations, invoke all relevant tools simultaneously rather than sequentially. Err on the side of maximizing parallel tool calls: when reading 3 files, run 3 tool calls in parallel; plan the reads you need, make them in one batch, then act. Edits that do not depend on each other go in one response too.',
+  '- Read what you need: a line range, or grep for the place, rather than whole large files. Start from the files your task names.',
+  '- Tests while you work: run only the ones for what you changed, and keep the output short (the summary and the failures, e.g. `2>&1 | tail -20`). The whole suite, typecheck and lint once, before you submit. Drydock runs the workspace\'s checks again on submit and tells you if they fail.',
+  '- A tool result you already have stays in your conversation: do not fetch the same spec section, change or record again. Drydock answers a repeated read with a short note when nothing changed.',
+  '- Git: the credential helper is already off for you (GIT_CONFIG_* is set); do not set it yourself.',
+  '- On a card, `submit` is your report: its summary reaches your lead. Call `report` only when you end without submitting (blocked, or nothing to change).',
+].join('\n');
 
 /** What a sandboxed agent is told about its sandbox (toolchains.ts): where it writes, its tools, and how it asks for more. */
 export function sandboxNote(network: boolean, flutter: string | null, scratch: string | null = null): string {
@@ -352,8 +366,8 @@ export interface AgentDeps {
   levels: () => Record<string, LevelTable>;
   setLevels: (levels: Record<string, LevelTable>) => void;
   /** each option's model for card work, by size and role (config.json cardModels), and saving them */
-  cardModels?: () => Record<string, CardModels>;
-  setCardModels?: (models: Record<string, CardModels>) => void;
+  cardModels: () => Record<string, CardModels>;
+  setCardModels: (models: Record<string, CardModels>) => void;
   home: string;
   env: NodeJS.ProcessEnv;
   /** must agents be sandboxed? (config.json; DRYDOCK_SANDBOX overrides it) */
@@ -702,22 +716,20 @@ export class Agents {
    * defaults to (XS and S on moderate; M: developers moderate, reviewers high; L on high). Null: the engine's own.
    */
   cardModel(option: string, size: CardSizeName, role: CardRole): string | null {
-    const chosen = this.d.cardModels?.()[option]?.[size]?.[role];
+    const chosen = this.d.cardModels()[option]?.[size]?.[role];
     if (chosen) return chosen;
-    const level: ModelLevel = size === 'L' || (size === 'M' && role === 'reviewer') ? 'high' : 'moderate';
-    return this.d.levels()[option]?.[level] ?? null;
+    return this.d.levels()[option]?.[cardLevel(size, role)] ?? null;
   }
 
   cardModels(): Record<string, CardModels> {
-    const saved = this.d.cardModels?.() ?? {};
+    const saved = this.d.cardModels();
     return Object.fromEntries(this.options().map((o) => [o.id, { ...EMPTY_CARD_MODELS, ...(saved[o.id] ?? {}) }]));
   }
 
   setCardModels(optionId: string, table: CardModels): CardModels {
     const o = this.option(optionId);
     if (!o) throw new AgentError(`no agent option ${optionId}`, 'not-found');
-    if (!this.d.setCardModels) throw new AgentError('card models cannot be saved here');
-    this.d.setCardModels({ ...(this.d.cardModels?.() ?? {}), [o.id]: table });
+    this.d.setCardModels({ ...this.d.cardModels(), [o.id]: table });
     return table;
   }
 
@@ -877,7 +889,13 @@ export class Agents {
     const cli = this.d.clis().find((c) => c.id === option.agent);
     const base = override ? (JSON.parse(override) as Omit<Launch, 'env'>) : spec.launch(cli, searchDirs(this.d.env));
     if (typeof base === 'string') throw new AgentError(base);
-    const env: Record<string, string | null> = {};
+    // git's credential helper off: the system one (osxkeychain) puts a keychain dialog on the user's screen, and agents
+    // spent a step setting this themselves before every git command
+    const env: Record<string, string | null> = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '' };
+    // Claude Code hides MCP tools until the agent searches for them: nearly every run spent a step loading Drydock's own
+    // a command's or a tool's output stays in the conversation and is re-read on every later step: kept short (Claude
+    // Code's own defaults are 30,000 characters and 25,000 tokens; a full test run printed up to 30k each time)
+    if (option.agent === 'claude') Object.assign(env, { ENABLE_TOOL_SEARCH: 'false', BASH_MAX_OUTPUT_LENGTH: '15000', MAX_MCP_OUTPUT_TOKENS: '10000' });
     if (option.profile) {
       const key = this.d.secrets.get(keyName(option.profile));
       if (!key) throw new AgentError(`the API key of ${option.profile} is not set`);
@@ -1036,6 +1054,7 @@ export class Agents {
     const launch = box.launch;
     // an agent in the sandbox is told what it is like there, so it does not fight it
     if (profile && box.state !== 'off') profile = { ...profile, instructions: `${profile.instructions}\n\n${sandboxNote(box.state === 'on', flutter, box.scratch ?? null)}` };
+    if (profile) profile = { ...profile, instructions: `${profile.instructions}\n\n${WORK_NOTE}` };
     this.record(id, {
       title: opts.title ?? input.prompt.replace(/\s+/g, ' ').slice(0, 80),
       option: option.id,
@@ -1120,7 +1139,7 @@ export class Agents {
   }
 
   /** The last conversation an agent may carry on here: its own, on this scope, in this folder, on this engine, ended lately and not too long. */
-  private keptFor(profile: RunProfile | null, option: string, cwd: string, scope: string, fresh: boolean, role?: unknown): Entity | null {
+  private keptFor(profile: RunProfile | null, option: string, cwd: string, scope: string, fresh: boolean, role: unknown): Entity | null {
     if (!profile || fresh) return null;
     const now = Date.now();
     const mine = this.d.store.index
@@ -1132,8 +1151,8 @@ export class Agents {
     if (!last || now - last.updatedAt >= KEPT_FOR_MS) return null;
     // how big the conversation is: the most any of its runs said (a run that ended early may have said nothing)
     const size = mine.filter((s) => s.props.engineSession === last.props.engineSession).reduce((m, s) => Math.max(m, Number(s.props.contextTokens ?? 0)), 0);
-    // a lead is woken often and re-reads all of it each time: it starts afresh sooner, from the workspace as it stands
-    if (size >= (role === 'lead' ? Number(this.d.env.DRYDOCK_KEPT_LEAD_TOKENS ?? KEPT_LEAD_MAX_TOKENS) : KEPT_MAX_TOKENS)) return null;
+    // a lead (a PM; the main agent on Home) is run often and re-reads all of it each time: it starts afresh sooner, told where things stand
+    if (size >= (role === 'lead' || scope === 'home' ? Number(this.d.env.DRYDOCK_KEPT_LEAD_TOKENS ?? KEPT_LEAD_MAX_TOKENS) : KEPT_MAX_TOKENS)) return null;
     // long idle, the engine's cache is gone: carrying on writes the whole conversation again, a fresh start writes far less
     if (size >= KEPT_IDLE_MAX_TOKENS && now - last.updatedAt >= KEPT_IDLE_MS) return null;
     return last;

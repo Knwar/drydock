@@ -802,13 +802,14 @@ const HANDLERS: Handlers = {
     writeConfig({ requireTwoProviders: requireTwo });
     return s.providers.policy(s.clis.list().clis);
   },
-  'background.get': (_params, _p, s) => {
+  'background.get': async (_params, _p, s) => {
     const c = readConfig();
-    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false, runs: s.scopes.limits() };
+    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false, runs: s.scopes.limits(), usage: await s.scopes.planUse() };
   },
-  'background.set': ({ background, safetyCheck, runs }, _p, s) => {
+  'background.set': async ({ background, safetyCheck, runs }, _p, s) => {
     const c = writeConfig({ ...(background === undefined ? {} : { background }), ...(safetyCheck === undefined ? {} : { safetyCheck }), ...(runs === undefined ? {} : { runs: { ...(readConfig().runs ?? {}), ...runs } }) });
-    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false, runs: s.scopes.limits() };
+    // a new budget changes what share is used: read again
+    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false, runs: s.scopes.limits(), usage: await s.scopes.planUse(runs?.budget !== undefined) };
   },
   'background.runs': ({ days }, _p, s) => runsByDay(s.store.index.list('sessions', 5000, 0), days),
   'sandbox.status': (_params, _p, s) => s.sandbox.status(),

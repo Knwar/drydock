@@ -107,3 +107,15 @@ describe('MCP server', () => {
     assert.deepEqual((await d.client.call('connections.list')).map((c) => c.name), ['claude-code']);
   });
 });
+
+describe('a read repeated in one run', () => {
+  it('comes back as a short note when nothing changed, in full when it changed or when asked afresh', async () => {
+    const raw = async (args: Record<string, unknown>) => ((await agent.callTool({ name: 'read_note', arguments: args })) as { content: { text: string }[] }).content[0].text;
+    await call(agent, 'write_note', { name: 'Repeat', body: 'First words.' });
+    assert.match(await raw({ name: 'Repeat' }), /First words/);
+    assert.match(await raw({ name: 'Repeat' }), /^Unchanged since you last called read_note/);
+    assert.match(await raw({ name: 'Repeat', fresh: true }), /First words/);
+    await call(agent, 'write_note', { name: 'Repeat', body: 'Second words.' });
+    assert.match(await raw({ name: 'Repeat' }), /Second words/);
+  });
+});

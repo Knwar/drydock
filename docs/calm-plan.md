@@ -151,6 +151,27 @@ What was built:
 
 Not done: Drydock handing out a phase's queued cards by itself (cards record no order between them, and the PM orders them); `submit` carrying the report; the reviewer given the diff in its prompt.
 
+### Fewer, smaller steps (15 Dec 2026; built)
+
+On 14 Dec, 21:30 to 23:00, 20 cards took 1,770 model calls on mostly Sonnet, a median of 57k tokens re-read each, and
+80% of a Max plan's 5-hour limit in two hours. No cache misses, no subagents, the run limits held: the cost was steps
+times context. Developers ran the whole suite, typecheck and lint up to 61 times a run, read the spec up to 18 times,
+reviewers read the full change up to 10 times, almost every run spent a step loading Drydock's tools, and the hold at
+85% never fired because Claude Code reports no usage for a Max sign-in.
+
+- Every agent is told to work economically (agents.ts WORK_NOTE): independent reads, searches and edits together in one
+  response; line ranges and grep over whole files; only the tests for what changed while working, the full checks once
+  before submit, short output; nothing fetched twice; submit is the report on a card.
+- A read repeated in one run with the same answer comes back as a short note (mcp.ts; `fresh: true` reads it again).
+- `changes_of` lists the files and cuts the diffs at ~12k characters; one file's whole diff with `path`.
+- A card's agent is told the exact spec sections its card points at (§6 → its heading), to read those once.
+- Reviewers are told not to rerun checks Drydock ran on that version.
+- Drydock's MCP tools load up front (ENABLE_TOOL_SEARCH=false); a command's output is cut at 15,000 characters and a
+  tool's at 10,000 tokens (Claude Code's defaults: 30,000 and 25,000); git's credential helper is off in the agents' environment.
+- The batching instruction is Anthropic's own wording for parallel tool calls (platform docs, parallel tool use).
+- The 5-hour limit is measured from transcripts (budget.ts: the agents' and the user's own Claude Code sessions, weighed
+  by cost, in the plan's window) against a budget set in Settings › Background work, when the plan reports nothing.
+
 ## Open decisions for the user
 
 - **Checks:** use the checks Drydock suggests automatically? That would run the project's own scripts (`npm test` and the like) without asking first. Today it waits for the user to choose, though nothing else waits on that choice.
