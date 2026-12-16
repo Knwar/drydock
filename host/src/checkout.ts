@@ -33,6 +33,40 @@ export function g(dir: string, args: string[], o: { input?: string; timeoutMs?: 
   return { ok: r.status === 0, status: r.status, out: r.stdout ?? '', err: r.error ? r.error.message : (r.stderr ?? '') };
 }
 
+/**
+ * A hard rule: Drydock never pushes to a project's main branch (main, master, or
+ * the remote's default branch). Work reaches it through a pull request.
+ */
+export function isMainBranch(dir: string, branch: string): boolean {
+  const b = branch.replace(/^refs\/heads\//, '');
+  if (b === 'main' || b === 'master') return true;
+  const repo = repoOf(dir);
+  if (repo && defaults.get(repo) === b) return true;
+  const head = g(dir, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']);
+  return head.ok && head.out.trim() === `origin/${b}`;
+}
+
+/** Each repository's default branch, as its server named it (GitHub, asked with the token): by git's common folder, so worktrees share it. */
+const defaults = new Map<string, string>();
+const repoOf = (dir: string) => {
+  const r = g(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  return r.ok ? r.out.trim() : null;
+};
+export function rememberDefault(dir: string, branch: string): void {
+  const repo = repoOf(dir);
+  if (repo && branch) defaults.set(repo, branch);
+}
+/** The remote's default branch, as git hears it from the server (no token needed): null when it cannot be reached. */
+export async function remoteDefault(dir: string): Promise<string | null> {
+  try {
+    const { stdout } = await exec('git', ['-C', dir, 'ls-remote', '--symref', 'origin', 'HEAD'], { env: ENV, timeout: 20_000 });
+    return /^ref: refs\/heads\/(\S+)\s+HEAD/m.exec(stdout)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+export const neverMain = (branch: string) => `Drydock never pushes to ${branch}: put the work on its own branch, push that, and merge it through a pull request`;
+
 /** Run git; refuse with git's own words when it fails. */
 function must(dir: string, args: string[], o: { input?: string; timeoutMs?: number } = {}): string {
   const r = g(dir, args, o);
@@ -165,8 +199,11 @@ export async function push(dir: string): Promise<void> {
   const st = status(dir);
   if (!st.branch) throw new CheckoutError('No branch is checked out (a detached HEAD): switch to a branch first.');
   if (!st.remote) throw new CheckoutError('This folder has no remote to push to: set one under Settings.');
-  // never forced: a remote that moved on refuses it
-  await remote(dir, st.upstream ? ['push', '--porcelain'] : ['push', '--porcelain', '-u', 'origin', `refs/heads/${st.branch}:refs/heads/${st.branch}`]);
+  if (isMainBranch(dir, st.branch)) throw new CheckoutError(neverMain(st.branch), 'invalid');
+  // never forced: a remote that moved on refuses it. A branch whose upstream has
+  // another name (made from origin/main, say) goes to its own name, not there.
+  const own = !!st.upstream && st.upstream.slice(st.upstream.indexOf('/') + 1) === st.branch;
+  await remote(dir, own ? ['push', '--porcelain'] : ['push', '--porcelain', '-u', 'origin', `refs/heads/${st.branch}:refs/heads/${st.branch}`]);
 }
 
 const DIFF_MAX = 2 << 20;

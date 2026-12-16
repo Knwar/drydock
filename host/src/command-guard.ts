@@ -6,9 +6,11 @@
 // $(...), bash -c, eval, xargs and find -exec, cd followed); a script the
 // agent writes and then runs is not seen (the sandbox in
 // docs/agent-safety-plan.md is the wall for that).
+import { spawnSync } from 'node:child_process';
 import { posix } from 'node:path';
 import { partsOf, substitutions, unquoted, words } from './command-check.js';
 import { onDisk } from './on-disk.js';
+import { isMainBranch } from './checkout.js';
 
 export interface Verdict {
   level: 'refuse' | 'ask';
@@ -124,6 +126,29 @@ export function guard(call: { kind?: string | null; title?: string | null; rawIn
 }
 
 /** A whole command line. A workspace's allowlist lets a command it names skip asking; nothing skips a refusal. */
+/**
+ * The main branch a git push would reach, or null: a refspec naming it (main,
+ * master, or the repository's default branch; HEAD:main, refs/heads/main), --all
+ * or --mirror, or no refspec while it is checked out (git -C dir, or the folder it runs in).
+ */
+function pushesMain(pre: string[], rest: string[], at: string): string | null {
+  if (rest.some((a) => a === '--all' || a === '--mirror' || a === '--branches')) return 'every branch, main among them';
+  const ci = pre.indexOf('-C');
+  const dir = ci >= 0 && pre[ci + 1] ? posix.resolve(at, pre[ci + 1]) : at;
+  const current = () => {
+    const r = spawnSync('git', ['-C', dir, 'branch', '--show-current'], { encoding: 'utf8', timeout: 5000 });
+    return r.status === 0 ? (r.stdout ?? '').trim() : '';
+  };
+  const ops = rest.filter((a) => !a.startsWith('-'));
+  // no refspec, or HEAD: the branch checked out
+  const dests = ops.length > 1 ? ops.slice(1).map((spec) => spec.replace(/^\+/, '').split(':').pop() ?? '') : ['HEAD'];
+  for (const dest of dests) {
+    const b = (dest === 'HEAD' || dest === '@' ? current() : dest).replace(/^refs\/heads\//, '');
+    if (b && isMainBranch(dir, b)) return b;
+  }
+  return null;
+}
+
 export function checkCommand(command: string, c: GuardContext): Verdict | null {
   const v = scan(command.trim(), c, c.cwd, 0);
   if (v?.level === 'ask' && (c.allow ?? []).some((a) => a.trim() && command.trim().startsWith(a.trim()))) return null;
@@ -256,6 +281,8 @@ function checkProgram(prog: string, args: string[], c: GuardContext, at: string,
     const [sub, ...rest] = args.slice(i);
     const f = rest.filter((a) => a.startsWith('-'));
     if (sub === 'push') {
+      const main = pushesMain(args.slice(0, i), rest, at);
+      if (main) return refuse('git-push-main', `it pushes to ${main}: Drydock never pushes to the main branch`);
       if (f.some((x) => /^(-f|--force|--force-with-lease|--mirror|-d|--delete)/.test(x)) || rest.some((a) => a.startsWith('+') || a.startsWith(':'))) return ask('git-push-force', 'it force-pushes or deletes on the remote, which can lose others’ work');
       return ask('git-push', 'it publishes to the remote');
     }

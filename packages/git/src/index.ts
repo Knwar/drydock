@@ -1,8 +1,9 @@
 // GitHub and Gitea: a workspace's work as pull requests on the server its code
 // lives on. Each new version of a change set (a card's work, or a pull request
 // started in Drydock) is pushed and its pull request opened or updated; landed in
-// Drydock, the target is pushed and the pull request closed with the commit;
-// turned down, closed. Which server is a workspace's own: found from its remote
+// Drydock, the target is pushed and the pull request closed with the commit, except
+// the main branch, which Drydock never pushes to: its pull request stays open to be
+// merged on the server; turned down, closed. Which server is a workspace's own: found from its remote
 // (github.com, or a Gitea server listed in the settings) or set for it. Pushing
 // uses the core's push capability (this computer's git sign-in, only in
 // workspaces that allow it); each server's API, its token secret. Nothing
@@ -143,17 +144,27 @@ async function publish(ctx: any, cs: any): Promise<void> {
   await ctx.host.post({ scope: String(cs.props.scope), text: `Opened pull request #${pr.number} on ${NAME[where.kind]}: ${pr.html_url}` }).catch(() => {});
 }
 
-/** Landed in Drydock: the target pushed, and the pull request closed with a link to the commit (merged, when the server sees it so). */
+/** Landed in Drydock: the target pushed, and the pull request closed with a link to the commit (merged, when the server sees it so); a main branch is never pushed, and its pull request left open. */
 async function landed(ctx: any, cs: any): Promise<void> {
   const workspace = workspaceOf(cs);
   const known = await ctx.host.get('git_prs', cs.id);
   if (!workspace || !known) return;
   const { kind, api, repo, number } = known.props;
   const commit = String(cs.props.undo?.merge ?? '');
+  // Drydock never pushes to the main branch: the pull request stays open, for the user to merge on the server
+  let refused = '';
   const pushed = await push(ctx, workspace, String(cs.props.target)).catch((e: Error) => {
+    if (/never pushes to/.test(e.message)) {
+      refused = e.message;
+      return null;
+    }
     void ctx.host.post({ scope: String(cs.props.scope), text: `Landed, but ${cs.props.target} was not pushed to ${NAME[kind as Kind]}: ${e.message}` }).catch(() => {});
     return null;
   });
+  if (refused) {
+    await call(ctx, kind, api, 'POST', `/repos/${repo}/issues/${number}/comments`, { body: `Approved in Drydock (${commit.slice(0, 12)} on \`${cs.props.target}\` there). Drydock never pushes to \`${cs.props.target}\`: merge this pull request to bring it in.` });
+    return;
+  }
   await call(ctx, kind, api, 'POST', `/repos/${repo}/issues/${number}/comments`, { body: `Landed in Drydock as ${commit.slice(0, 12)} on \`${cs.props.target}\`${pushed ? '' : ' (not pushed yet)'}.` });
   const pr = await call(ctx, kind, api, 'GET', `/repos/${repo}/pulls/${number}`);
   if (!pr.merged && pr.state === 'open') await call(ctx, kind, api, 'PATCH', `/repos/${repo}/pulls/${number}`, { state: 'closed' });

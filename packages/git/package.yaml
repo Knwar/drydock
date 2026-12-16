@@ -4,7 +4,9 @@
 # branch is pushed (with this computer's git sign-in, only in workspaces that
 # allow pushing) and its pull request opened or updated; its CI and review
 # comments show on Drydock's pull-request page; landed in Drydock, the target is
-# pushed and the pull request closed with a link to the commit. Signs in with
+# pushed and the pull request closed with a link to the commit, unless the target
+# is the main branch (main, master or the default branch GitHub names), which
+# Drydock never pushes to: that pull request stays open to merge. Signs in with
 # the github-token and gitea-token secrets you set. See docs/git-plan.md (step 5).
 name: git
 version: 0.2.0

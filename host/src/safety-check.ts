@@ -16,6 +16,7 @@ export const CHECK_MAY_ALLOW = new Set(['delete-outside', 'outside-edit', 'kill'
 /** What each guard rule means for someone who does not use git or a terminal: used when the check cannot say it. */
 export const PLAIN: Record<string, { says: string; risk: string }> = {
   'git-push': { says: 'Send this work to the project’s online copy (such as GitHub), where others can see it', risk: 'Once sent, others can see it; it cannot be quietly taken back.' },
+  'git-push-main': { says: 'Send work straight to the project’s main branch online (such as GitHub)', risk: 'Drydock never does this: work reaches main through a pull request.' },
   'git-push-force': { says: 'Overwrite or delete work in the project’s online copy (such as GitHub)', risk: 'Work others sent there can be lost for good.' },
   'git-land': { says: 'Put a branch’s work straight into your project folder, skipping Drydock’s review', risk: 'Unreviewed changes land in your project.' },
   'git-discard': { says: 'Throw away changes in your project folder that were never saved', risk: 'Those changes are gone for good.' },

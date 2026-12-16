@@ -890,8 +890,9 @@ export class Agents {
     const base = override ? (JSON.parse(override) as Omit<Launch, 'env'>) : spec.launch(cli, searchDirs(this.d.env));
     if (typeof base === 'string') throw new AgentError(base);
     // git's credential helper off: the system one (osxkeychain) puts a keychain dialog on the user's screen, and agents
-    // spent a step setting this themselves before every git command
-    const env: Record<string, string | null> = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '' };
+    // spent a step setting this themselves before every git command; and its proxy password sent at once (asked first
+    // without it, git costs a round trip)
+    const env: Record<string, string | null> = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '', GIT_CONFIG_KEY_1: 'http.proxyAuthMethod', GIT_CONFIG_VALUE_1: 'basic' };
     // Claude Code hides MCP tools until the agent searches for them: nearly every run spent a step loading Drydock's own
     // a command's or a tool's output stays in the conversation and is re-read on every later step: kept short (Claude
     // Code's own defaults are 30,000 characters and 25,000 tokens; a full test run printed up to 30k each time)

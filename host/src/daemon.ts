@@ -193,7 +193,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   const manager = new PackageManager(lib, store, packages, bus, ext, kick, skills);
   let watcher: Watcher | null = null;
   const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, packages, bus, kick, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 60 * 60_000), background: () => readConfig(env).background !== false });
-  const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
+  const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, githubToken: () => {
+    try {
+      return secrets.get('github-token');
+    } catch {
+      return null;
+    }
+  }, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
   // the library backed up to the user's remote, daily when they ask
   const backup = new Backup(lib, log);
   // commands packages run, and the apps they show at <workspace>.localhost
@@ -268,6 +274,13 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   scopes.prune();
   // worktrees and branches that closed work left behind
   backup.start();
+  // each workspace's default branch, learnt now so the command guard knows it before any push (and hourly after)
+  const learnDefaults = () => {
+    for (const w of store.index.list('workspaces', 500)) void workspaces.learnDefault(w.id).catch(() => {});
+  };
+  learnDefaults();
+  const defaultsTimer = setInterval(learnDefaults, 60 * 60_000);
+  defaultsTimer.unref();
   try {
     changes.housekeep();
   } catch (e) {
@@ -357,6 +370,7 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     stop() {
       stopping ??= (async () => {
         clearInterval(tick);
+        clearInterval(defaultsTimer);
         clearInterval(scheduled);
         clearInterval(rescan);
         clearInterval(keeper);

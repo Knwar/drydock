@@ -70,6 +70,8 @@ export interface WorkspacesDeps {
   pm: () => Pm;
   kick: () => void;
   log: (msg: string, data?: object) => void;
+  /** the GitHub token (Settings › Code hosting), to ask GitHub for a repository's default branch */
+  githubToken?: () => string | null;
   /** this machine's workspaces folder (config), and setting it */
   projects: () => string | null;
   setProjects: (path: string) => void;
@@ -368,17 +370,47 @@ export class Workspaces {
     return this.folderInfo(id);
   }
 
+  private asked = new Map<string, number>();
+  /**
+   * The workspace's default branch (its main branch, whatever it is called),
+   * remembered so no push reaches it: GitHub's own answer, asked with the token,
+   * or the remote's HEAD as git hears it. Asked again after ten minutes.
+   */
+  async learnDefault(id: string): Promise<string | null> {
+    const info = this.folderInfo(id);
+    if (!info.path || !info.git || !info.remote) return null;
+    if (Date.now() - (this.asked.get(id) ?? 0) < 10 * 60_000) return null;
+    this.asked.set(id, Date.now());
+    let name: string | null = null;
+    const gh = /github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(info.remote);
+    const token = gh ? (this.d.githubToken?.() ?? null) : null;
+    if (gh && token) {
+      try {
+        const r = await fetch(`https://api.github.com/repos/${gh[1]}/${gh[2]}`, { headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' }, signal: AbortSignal.timeout(10_000) });
+        if (r.ok) name = String(((await r.json()) as { default_branch?: string }).default_branch ?? '') || null;
+      } catch {
+        // offline, or the token cannot read it: git's answer below
+      }
+    }
+    name ??= await co.remoteDefault(info.path);
+    if (name) co.rememberDefault(info.path, name);
+    else this.asked.delete(id);
+    return name;
+  }
+
   /**
    * Push a branch of a workspace to its remote (origin), with the machine's own git
    * sign-in: for a package with the push capability, only where the workspace
    * allows pushing. Never forced: a remote that moved on refuses it.
    */
-  push(id: string, branch: string): { remote: string; commit: string } {
+  async push(id: string, branch: string): Promise<{ remote: string; commit: string }> {
     const info = this.folderInfo(id);
+    if (info.path && info.git) await this.learnDefault(id);
     if (!info.push) throw new WorkspaceError(`${this.get(id).props.name} does not allow pushing: turn it on in its Code tab`, 'forbidden');
     if (!info.git || !info.path || !info.remote) throw new WorkspaceError('this workspace has no remote to push to: set one in its Settings', 'conflict');
     const commit = revOf(info.path, branch);
     if (!commit || branch.startsWith('-')) throw new WorkspaceError(`there is no branch ${branch}`, 'not-found');
+    if (co.isMainBranch(info.path, branch)) throw new WorkspaceError(co.neverMain(branch), 'forbidden');
     const r = attempt(info.path, ['push', '--porcelain', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
     if (!r.ok) throw new WorkspaceError(`${branch} was not pushed: ${(r.err.split('\n').find((l) => /rejected|error|fatal/i.test(l)) ?? r.err.split('\n')[0]).trim()}`, 'conflict');
     return { remote: info.remote, commit };
@@ -472,6 +504,7 @@ export class Workspaces {
 
   async gitPush(id: string): Promise<RepoStatus> {
     const dir = this.checkout(id);
+    await this.learnDefault(id);
     await checkedAsync(() => co.push(dir));
     return co.status(dir);
   }

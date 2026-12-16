@@ -169,9 +169,13 @@ describe('your folder’s git', () => {
   });
 
   it('pushes the current branch, publishing one with no upstream; pulls fast-forward only', async () => {
-    let st = await d.client.call('workspaces.gitPush', { id: ws });
+    // never to main: it is pushed here by hand
+    const was = execFileSync('git', ['-C', origin, 'rev-parse', 'main'], { encoding: 'utf8' }).trim();
+    await assert.rejects(d.client.call('workspaces.gitPush', { id: ws }), /never pushes to main/);
+    assert.equal(execFileSync('git', ['-C', origin, 'rev-parse', 'main'], { encoding: 'utf8' }).trim(), was, 'main is untouched');
+    git('push', '-q', 'origin', 'main');
+    let st = await d.client.call('workspaces.gitStatus', { id: ws });
     assert.deepEqual([st.ahead, st.behind], [0, 0]);
-    assert.equal(execFileSync('git', ['-C', origin, 'rev-parse', 'main'], { encoding: 'utf8' }).trim(), git('rev-parse', 'main'));
     await d.client.call('workspaces.gitSwitch', { id: ws, branch: 'feature/hours' });
     st = await d.client.call('workspaces.gitPush', { id: ws });
     assert.equal(st.upstream, 'origin/feature/hours');
@@ -196,8 +200,20 @@ describe('your folder’s git', () => {
     const before = git('rev-parse', 'HEAD');
     await assert.rejects(d.client.call('workspaces.gitPull', { id: ws }), /fast-forward|Not possible|diverg/i);
     assert.equal(git('rev-parse', 'HEAD'), before);
-    await assert.rejects(d.client.call('workspaces.gitPush', { id: ws }), /rejected|fetch first|non-fast-forward/i);
+    await assert.rejects(d.client.call('workspaces.gitPush', { id: ws }), /never pushes to main/);
     git('reset', '-q', '--hard', 'origin/main');
+  });
+
+  it('pushes a branch made from origin/main to its own name, never to main', async () => {
+    const main = execFileSync('git', ['-C', origin, 'rev-parse', 'main'], { encoding: 'utf8' }).trim();
+    git('switch', '-q', '-c', 'fix/tracks-main', '--track', 'origin/main');
+    write('fix.txt', 'fix\n');
+    await d.client.call('workspaces.gitCommit', { id: ws, message: 'Fix', all: true });
+    const st = await d.client.call('workspaces.gitPush', { id: ws });
+    assert.equal(st.upstream, 'origin/fix/tracks-main');
+    assert.equal(execFileSync('git', ['-C', origin, 'rev-parse', 'main'], { encoding: 'utf8' }).trim(), main, 'main is untouched');
+    assert.equal(execFileSync('git', ['-C', origin, 'rev-parse', 'fix/tracks-main'], { encoding: 'utf8' }).trim(), git('rev-parse', 'HEAD'));
+    git('switch', '-q', 'main');
   });
 
   it('refuses everything while git is in the middle of a merge', async () => {

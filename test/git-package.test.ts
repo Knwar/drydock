@@ -3,8 +3,8 @@
 // its remote (pushes go to bare repositories through git's pushInsteadOf).
 // Nothing is pushed where a workspace does not allow it; where it does, a card's
 // version is pushed and its pull request opened on its own server; CI set to
-// block holds landing while it runs, fails or cannot be read; landed, the target
-// is pushed and the pull request closed. Against the fake agent.
+// block holds landing while it runs, fails or cannot be read; landed, main is
+// never pushed and the pull request stays open to be merged on the server. Against the fake agent.
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -163,7 +163,7 @@ describe('GitHub and Gitea', () => {
     assert.equal(gh.calls.length + gt.calls.length, 0);
   });
 
-  it('on Gitea: pushed, opened with its token; its statuses and review comments shown; CI that runs, fails or cannot be read holds landing; landed and closed', async () => {
+  it('on Gitea: pushed, opened with its token; its statuses and review comments shown; CI that runs, fails or cannot be read holds landing; landed, main never pushed, the pull request left open', async () => {
     await d.client.call('workspaces.setGit', { id: ws.garage, push: true });
     await tool('settings', { workspace: ws.garage, ci: 'block' });
     const card = await work('garage', 'Checkout', 'checkout.txt');
@@ -186,11 +186,13 @@ describe('GitHub and Gitea', () => {
     gt.broken = false;
     gt.ci = { state: 'success', statuses: [{ id: 4, context: 'ci/build', status: 'success' }] };
     await d.client.call('changes.approve', { ids: [cs.id] });
-    await until(() => (gt.prs.get(1)!.state === 'closed' ? true : null), 10_000, 'closed on Gitea');
-    assert.equal(git(bare.garage, 'rev-parse', 'main'), git(folder('garage'), 'rev-parse', 'main'), 'main pushed');
+    // Drydock never pushes to main: the pull request stays open, to be merged on the server
+    await until(() => gt.calls.find((c) => c.method === 'POST' && /\/issues\/1\/comments$/.test(c.path) && /never pushes to `main`/.test(String(c.body?.body))) ?? null, 10_000, 'told on Gitea');
+    assert.equal(gt.prs.get(1)!.state, 'open');
+    assert.notEqual(git(bare.garage, 'rev-parse', 'main'), git(folder('garage'), 'rev-parse', 'main'), 'main not pushed');
   });
 
-  it('on GitHub, found from its github.com remote: pushed, opened with its token, its line comments shown, landed and closed', async () => {
+  it('on GitHub, found from its github.com remote: pushed, opened with its token, its line comments shown, landed, main never pushed', async () => {
     await d.client.call('workspaces.setGit', { id: ws.shop, push: true });
     const card = await work('shop', 'Cart', 'cart.txt');
     const cs = await setOf(card);
@@ -200,8 +202,9 @@ describe('GitHub and Gitea', () => {
     const st = await tool('status', { changeset: cs.id });
     assert.deepEqual([st.server, st.checks.map((c: any) => c.conclusion), st.comments[0].line], ['GitHub', ['success'], 1]);
     await d.client.call('changes.approve', { ids: [cs.id] });
-    await until(() => (gh.prs.get(1)!.state === 'closed' ? true : null), 10_000, 'closed on GitHub');
-    assert.equal(git(bare.shop, 'rev-parse', 'main'), git(folder('shop'), 'rev-parse', 'main'));
+    await until(() => gh.calls.find((c) => c.method === 'POST' && /\/issues\/1\/comments$/.test(c.path) && /never pushes to `main`/.test(String(c.body?.body))) ?? null, 10_000, 'told on GitHub');
+    assert.equal(gh.prs.get(1)!.state, 'open');
+    assert.notEqual(git(bare.shop, 'rev-parse', 'main'), git(folder('shop'), 'rev-parse', 'main'), 'main not pushed');
     assert.equal(gt.prs.size, 1, 'Gitea saw only its own workspace’s pull request');
   });
 });
