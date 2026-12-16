@@ -172,6 +172,18 @@ reviewers read the full change up to 10 times, almost every run spent a step loa
 - The 5-hour limit is measured from transcripts (budget.ts: the agents' and the user's own Claude Code sessions, weighed
   by cost, in the plan's window) against a budget set in Settings › Background work, when the plan reports nothing.
 
+### Work in code, not in model calls (15 Dec 2026; built)
+
+The rule from here on: Drydock does in code what code can do; a model is asked only for judgement. Two weeks of agent transcripts (12,267 steps, 155M weighted) had 42.5M in steps that called Drydock's own tools, many of them one item a call or a refused call tried again.
+
+- **Every card move fires the board's hooks.** A worker starting, a change going to review, sent back or landed, and `board.tidy` used to save the lane straight to the store; they go through the same move as `board.move` now, with `by` (drydock, agent or user) in the payload. A package can redirect or veto Drydock's moves, except a landed change going to done.
+- **Input read as people write it.** `board.move` has a schema, takes `card` or `id`, `lane` or `to`, and "In review", "review", "in-review" (50 of 84 calls were refused before). `board.list` finds a workspace by name or folder in any case ("pikachat", "knwar-com"). `techspec.read` and `techspec.write` find a section by its number ("6", "§6") or by the one heading containing the name. `techspec.drift` falls back to the phase finished last. `report` takes plain strings as issues and cuts a long headline or summary rather than refusing.
+- **Several in one call.** `techspec.read` (`sections`), `techspec.write` (`sections: [{ section, text }]`), `delegate` (`tasks`), `board.check` (`items`), `get_record` (`ids`). The spec skills say to use them.
+- **Lessons ride along.** `submit` and `report` take `lessons`, proposed as `learn` does, so the end of a run is one step, not two.
+- **Status asked once.** Calls for a workspace's activity at the same moment share one; a package too slow to answer (200 ms) is answered with what it said last, within five minutes, instead of "could not check". The daemon log had 2,706 such timeouts, mostly Deploy and Tech spec from Home asking every workspace at once.
+
+Not done yet: release copy written per kind (a writer and an editor call each; the short kinds could share one pair), command safety checks remembered by pattern, and the plain-words list given to agents up front.
+
 ## Open decisions for the user
 
 - **Checks:** use the checks Drydock suggests automatically? That would run the project's own scripts (`npm test` and the like) without asking first. Today it waits for the user to choose, though nothing else waits on that choice.

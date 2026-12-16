@@ -76,6 +76,10 @@ describe('MCP server', () => {
     assert.equal((await d.client.call('entities.get', { collection: 'cards', id: card.id }))?.props.lane, 'done');
     // the guard package vetoes a task without an estimate
     assert.match((await call(agent, 'save_record', { collection: 'tasks', props: { title: 'Guess' } })).error!, /estimate/i);
+    // several records in one call; one not there is null
+    const other = (await call(agent, 'save_record', { collection: 'cards', props: { title: 'Second', workspace: id, lane: 'queued' } })).value;
+    const got = (await call(agent, 'get_record', { collection: 'cards', ids: [card.id, other.id, 'nope'] })).value;
+    assert.deepEqual(got.map((c: any) => c?.props.title ?? null), ['Wire MCP', 'Second', null]);
   });
 
   it('a read-only connection can read but not write; a bad schema comes back as a clear error', async () => {

@@ -36,7 +36,7 @@ const CORE: Tool[] = [
   { name: 'list_collections', description: 'The collections in the library, with their schemas (fields, types, which are required).', inputSchema: object({}) },
   { name: 'list_records', description: 'Records of a collection, newest first.', inputSchema: object({ collection: str('e.g. cards'), limit: num('default 100'), offset: num('default 0') }, ['collection']) },
   { name: 'query_records', description: 'Records of a collection whose fields equal every given value, e.g. { "workspace": "w1", "lane": "in_progress" }.', inputSchema: object({ collection: str('the collection'), where: anyObject('field → value'), limit: num('default 100') }, ['collection', 'where']) },
-  { name: 'get_record', description: 'One record, or null.', inputSchema: object({ collection: str('the collection'), id: str('its id') }, ['collection', 'id']) },
+  { name: 'get_record', description: 'One record, or null; or several at once (ids).', inputSchema: object({ collection: str('the collection'), id: str('its id'), ids: { type: 'array', items: { type: 'string' }, description: 'several records in one call: their ids' } }, ['collection']) },
   {
     name: 'save_record',
     description: 'Create or change a record. Leave out id to create one. Pass if_hash (from get_record) to refuse if it changed since you read it. Fields are checked against the collection schema.',
@@ -94,6 +94,7 @@ async function core(api: Client, name: string, a: Record<string, any>): Promise<
     case 'query_records':
       return api.call('entities.query', { collection: a.collection, where: a.where ?? {}, limit: a.limit ?? 100 });
     case 'get_record':
+      if (Array.isArray(a.ids) && a.ids.length) return Promise.all(a.ids.map((id: unknown) => api.call('entities.get', { collection: a.collection, id: String(id) }).catch(() => null)));
       return api.call('entities.get', { collection: a.collection, id: a.id });
     case 'save_record':
       return api.call('entities.save', { collection: a.collection, ...(a.id ? { id: a.id } : {}), props: a.props, ...(a.if_hash ? { ifHash: a.if_hash } : {}) });
@@ -141,6 +142,7 @@ async function core(api: Client, name: string, a: Record<string, any>): Promise<
 
 /** A report's issue as an agent wrote it, its `needs` and `severity` taken from near misses ("the user's call", "High") rather than refused. */
 const issueOf = (i: any): any => {
+  if (typeof i === 'string') return { text: i };
   if (!i || typeof i !== 'object') return i;
   const x = { ...(i as Record<string, unknown>) };
   const n = typeof x.needs === 'string' ? x.needs.toLowerCase() : null;
@@ -160,7 +162,7 @@ const MEMORY_TOOLS: Tool[] = [
   },
   {
     name: 'learn',
-    description: 'Keep a lesson from a mistake, as "When X, do Y, because Z". Use it when the user corrects you, a command or test fails and you find why, or an action is refused. One sentence. The user approves it before it is kept.',
+    description: 'Keep a lesson from a mistake, as "When X, do Y, because Z". Use it when the user corrects you, a command or test fails and you find why, or an action is refused. One sentence. The user approves it before it is kept. At the end of your work, give lessons with submit or report instead (lessons), in the same call.',
     inputSchema: object({ text: str('the lesson, one sentence'), why: str('what went wrong') }, ['text']),
   },
 ];
@@ -205,10 +207,10 @@ const HOME_TOOLS: Tool[] = [
 const DELEGATE_TOOL: Tool = {
   name: 'delegate',
   description: 'Give an agent a task (by name or id; see catalog). It runs on its own; its progress shows as a task card, and its result reaches you through its report, report_of and the digest. In a project, work is always on a board card: give its scope (cards/<id>) for a card that exists, including more work on one (fixes after a review); with none, Drydock puts a new card on the board for it. Reviews are not handed out: a reviewer reads each change by itself after `submit`.',
-  inputSchema: object({ agent: str('the agent'), task: str('what to do, with what it needs to know'), size: { type: 'string', enum: ['XS', 'S', 'M', 'L'], description: 'how big the work is: XS a command, a rename or a one-line fix; S one small change in a few files; M a feature; L several features or a new area. It decides what the work goes through: XS and S need no spec and no architect, and get a lighter review' }, scope: str('optional: where it works, as collection/id, below your own scope (cards/<id>)'), fresh: { type: 'boolean', description: 'optional: it works without its memory and learnings (its soul and skill only), for a review that should judge only what it is given' } }, ['agent', 'task', 'size']),
+  inputSchema: object({ tasks: { type: 'array', description: 'several tasks in one call (cards to hand out together), each with agent, task, size and scope as below', items: { type: 'object', properties: { agent: { type: 'string' }, task: { type: 'string' }, size: { type: 'string', enum: ['XS', 'S', 'M', 'L'] }, scope: { type: 'string' }, fresh: { type: 'boolean' } }, required: ['agent', 'task', 'size'] } }, agent: str('the agent'), task: str('what to do, with what it needs to know'), size: { type: 'string', enum: ['XS', 'S', 'M', 'L'], description: 'how big the work is: XS a command, a rename or a one-line fix; S one small change in a few files; M a feature; L several features or a new area. It decides what the work goes through: XS and S need no spec and no architect, and get a lighter review' }, scope: str('optional: where it works, as collection/id, below your own scope (cards/<id>)'), fresh: { type: 'boolean', description: 'optional: it works without its memory and learnings (its soul and skill only), for a review that should judge only what it is given' } }),
 };
 const CHANGE_TOOLS: Tool[] = [
-  { name: 'submit', description: 'Submit your work on this card for review: your code is committed on the card’s branch and your held edits gathered. The card’s reviewer looks first, then the user. Submit again after comments.', inputSchema: object({ summary: str('what you did, in a few sentences') }, ['summary']) },
+  { name: 'submit', description: 'Submit your work on this card for review: your code is committed on the card’s branch and your held edits gathered. The card’s reviewer looks first, then the user. Submit again after comments.', inputSchema: object({ summary: str('what you did, in a few sentences'), lessons: { type: 'array', items: { type: 'string' }, description: 'optional: lessons from mistakes in this work, each as "When X, do Y, because Z" (as learn keeps them; the user approves each)' } }, ['summary']) },
   { name: 'changes_of', description: 'Read a change set: what changed (files with their diffs, held notes and records), its versions and comments. Give its id, from the message that woke you.', inputSchema: object({ id: str('the change set id'), path: str('optional: one file, for its whole diff (without it, the diffs are cut short past ~12k characters)'), since_comment: { type: 'boolean', description: 'only what changed since the user’s last comment' } }, ['id']) },
   { name: 'review_changes', description: 'As the card’s reviewer: approve the submitted version for the user, or send it back to the worker with what to change.', inputSchema: object({ verdict: str('approve or changes'), comments: str('what to change, or notes for the user') }, ['verdict']) },
 ];
@@ -219,6 +221,7 @@ const REPORT_TOOL: Tool = {
     {
       headline: str('one line'),
       summary: str('a few sentences: what was done, decisions made'),
+      lessons: { type: 'array', items: { type: 'string' }, description: 'optional: lessons from mistakes in this work, each as "When X, do Y, because Z" (as learn keeps them; the user approves each)' },
       issues: { type: 'array', description: 'what needs someone', items: { type: 'object', properties: { text: str('the issue'), severity: { type: 'string', enum: ['low', 'medium', 'high'] }, blocking: { type: 'boolean', description: 'work stops until it is resolved' }, needs: { type: 'string', enum: ['decision', 'work', 'user'], description: 'a decision from above, more work from someone, or the user' } }, required: ['text'] } },
     },
     ['headline'],
@@ -278,6 +281,9 @@ const WORKSPACE_TOOL: Tool = {
   ),
 };
 
+/** A text cut to a length a field takes, marked where it was cut. */
+const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
+
 /** Serve MCP on stdio until the client goes away. */
 export async function runMcp({ url, token }: { url: string; token: string }): Promise<void> {
   const api = createClient(url, token);
@@ -323,6 +329,19 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
     return out;
   });
 
+  /** What the user's approval of a proposed memory or lesson came to, in a line. */
+  const saidOf = (r: { status: string; id?: string | null; like?: string | null }) =>
+    r.status === 'approved' ? 'Kept.' : r.status === 'duplicate' ? `Not proposed: it says the same as one you have already${r.id ? ', waiting for the user' : ''}: "${r.like}"` : 'Proposed: the user will approve it before it is kept.';
+
+  /** Lessons given with submit or report, proposed as learn does: no step of their own. */
+  async function lessonsOf(args: Record<string, any>): Promise<{ lessons?: string[] }> {
+    const given = (Array.isArray(args.lessons) ? args.lessons : []).map((x: unknown) => String(x ?? '').trim()).filter((x: string) => x.length >= 3).slice(0, 5);
+    if (!given.length || !memoryTools.length) return {};
+    const said = [];
+    for (const text of given) said.push(await api.call('profiles.propose', { kind: 'learning', text }).then(saidOf, (e: Error) => `Not proposed: ${e.message}`));
+    return { lessons: said };
+  }
+
   async function call(name: string, args: Record<string, any>): Promise<Text> {
     try {
       if (CORE.some((t) => t.name === name)) return ok(await core(api, name, args));
@@ -342,10 +361,21 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
             return ok(await api.call('workspaces.brief', args.workspace ? { id: String(args.workspace) } : {}));
           case 'report_of':
             return ok(await api.call('home.reportOf', { session: String(args.session), depth: (['headline', 'summary', 'full'].includes(String(args.depth)) ? args.depth : 'summary') as 'summary' }));
-          case 'delegate':
-            return ok(await api.call('home.delegate', { agent: String(args.agent), task: String(args.task), ...(args.scope ? { scope: String(args.scope) } : {}), ...(args.fresh === true ? { fresh: true } : {}), ...(['XS', 'S', 'M', 'L'].includes(String(args.size).toUpperCase()) ? { size: String(args.size).toUpperCase() as 'XS' | 'S' | 'M' | 'L' } : {}) }));
-          case 'submit':
-            return ok({ ...(await api.call('changes.submit', { summary: String(args.summary ?? '') })), note: 'Submitted: this is your report, its summary reaches your lead. Do not also call report.' });
+          case 'delegate': {
+            const one = (t: any) => {
+              if (!t?.agent || !t?.task) throw new Error('each task names its agent and says what to do (task)');
+              return api.call('home.delegate', { agent: String(t.agent), task: String(t.task), ...(t.scope ? { scope: String(t.scope) } : {}), ...(t.fresh === true ? { fresh: true } : {}), ...(['XS', 'S', 'M', 'L'].includes(String(t.size).toUpperCase()) ? { size: String(t.size).toUpperCase() as 'XS' | 'S' | 'M' | 'L' } : {}) });
+            };
+            if (!Array.isArray(args.tasks) || !args.tasks.length) return ok(await one(args));
+            // one after another (each may queue behind the last), each answered on its own: one refused does not stop the rest
+            const out = [];
+            for (const t of args.tasks.slice(0, 20)) out.push(await one(t).then((r) => ({ agent: String(t.agent), scope: t.scope ?? null, ...r }), (e: Error) => ({ agent: String(t?.agent), scope: t?.scope ?? null, error: e.message })));
+            return ok({ tasks: out });
+          }
+          case 'submit': {
+            const r = await api.call('changes.submit', { summary: cut(String(args.summary ?? ''), 4000) });
+            return ok({ ...r, ...(await lessonsOf(args)), note: 'Submitted: this is your report, its summary reaches your lead. Do not also call report.' });
+          }
           case 'review_changes':
             return ok(await api.call('changes.review', { verdict: args.verdict === 'approve' ? 'approve' : 'changes', comments: String(args.comments ?? '') }));
           case 'changes_of': {
@@ -394,13 +424,17 @@ export async function runMcp({ url, token }: { url: string; token: string }): Pr
             return ok(await api.call('workspaces.requestAccess', { ...(args.folder ? { folder: String(args.folder) } : {}), ...(args.domain ? { domain: String(args.domain) } : {}), why: String(args.why ?? ''), ...(args.say ? { say: String(args.say) } : {}) }));
           case 'propose_vertical':
             return ok(await api.call('pm.proposeVertical', { name: String(args.name ?? ''), why: String(args.why ?? '') }));
-          case 'report':
-            return ok(await api.call('scopes.report', { headline: String(args.headline), ...(args.summary ? { summary: String(args.summary) } : {}), issues: Array.isArray(args.issues) ? args.issues.map(issueOf) : [] }));
+          case 'report': {
+            // taken as written where it can be: a headline or summary cut to its length, plain strings as issues
+            const issues = (Array.isArray(args.issues) ? args.issues : typeof args.issues === 'string' && args.issues.trim() ? [args.issues] : []).map(issueOf).slice(0, 20);
+            const r = await api.call('scopes.report', { headline: cut(String(args.headline ?? ''), 300), ...(args.summary ? { summary: cut(String(args.summary), 4000) } : {}), issues });
+            return ok({ ...r, ...(await lessonsOf(args)) });
+          }
         }
       }
       if (memoryTools.some((t) => t.name === name)) {
         const r = await api.call('profiles.propose', { kind: name === 'remember' ? 'memory' : 'learning', text: String(args.text ?? ''), ...(args.why ? { why: String(args.why) } : {}) });
-        return ok(r.status === 'approved' ? 'Kept.' : r.status === 'duplicate' ? `Not proposed: it says the same as one you have already${r.id ? ', waiting for the user' : ''}: "${r.like}"` : 'Proposed: the user will approve it before it is kept.');
+        return ok(saidOf(r));
       }
       if (packageTools.some((t) => t.name === name)) return ok((await api.call('tools.call', { tool: name, args })).result);
       return fail(`there is no tool ${name}`);

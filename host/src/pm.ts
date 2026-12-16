@@ -37,6 +37,9 @@ export class PmError extends Error {
 
 const DAEMON: Caller = { kind: 'daemon' };
 
+// how long a package's last word on a workspace stands in when it is too slow to answer
+const LAST_SAID_MS = 5 * 60_000;
+
 const SOUL = (ws: string) => `You are the project manager of the workspace "${ws}" in Drydock. You run it the way a good PM runs a project in an organisation: you find out what is wanted before anything is built, keep the Brief true, build the team the work needs, and keep everyone working in order.
 
 You are the workspace's lead. Your team reports to you; you report to the user's main agent (Drydock, on Home). You talk with the user in the workspace's own thread.
@@ -233,8 +236,21 @@ export class Pm {
     return card || (card === null && Object.values(s).every((v) => v !== false)) ? null : s;
   }
 
+  /** Calls for a workspace's activity under way: callers at the same moment (Home, the keeper, the shell) share one. */
+  private sharedActivity = new Map<string, Promise<WorkspaceActivity>>();
+  /** What each package last said about a workspace, by package: said again when it is too slow to answer this time. */
+  private lastSaid = new Map<string, { at: number; items: StatusItem[] }>();
+
   /** What is going on in a workspace now: who works on what, what waits on the user or on an agent, and what just ran. */
-  async activity(wsId: string): Promise<WorkspaceActivity> {
+  activity(wsId: string): Promise<WorkspaceActivity> {
+    const going = this.sharedActivity.get(wsId);
+    if (going) return going;
+    const p = this.activityNow(wsId).finally(() => this.sharedActivity.delete(wsId));
+    this.sharedActivity.set(wsId, p);
+    return p;
+  }
+
+  private async activityNow(wsId: string): Promise<WorkspaceActivity> {
     const w = this.ws(wsId);
     const home = `workspaces/${wsId}`;
     const scopes = this.d.scopes();
@@ -337,9 +353,15 @@ export class Pm {
       const ok = StatusItem.safeParse(i);
       return ok.success ? [ok.data] : [];
     });
-    // a package that could not say what it has is unknown, never "nothing": say so, and nothing below reads its silence as idle
+    // a package that could not say what it has this time says what it said last (within a few minutes); with nothing
+    // that recent it is unknown, never "nothing": say so, and nothing below reads its silence as idle
     const unchecked = 'value' in out ? (out.skipped ?? []) : [];
-    for (const pkg of unchecked) all = [...all, { text: `Drydock could not check ${PACKAGE_NAMES[pkg] ?? pkg} just now; it tries again in a moment`, waiting: 'agent', agent: 'Drydock', source: 'core' }];
+    const now = Date.now();
+    for (const pkg of new Set(all.map((i) => i.source).filter((x): x is string => !!x && x !== 'core'))) this.lastSaid.set(`${wsId} ${pkg}`, { at: now, items: all.filter((i) => i.source === pkg) });
+    for (const pkg of unchecked) {
+      const last = this.lastSaid.get(`${wsId} ${pkg}`);
+      all = last && now - last.at < LAST_SAID_MS ? [...all, ...last.items] : [...all, { text: `Drydock could not check ${PACKAGE_NAMES[pkg] ?? pkg} just now; it tries again in a moment`, waiting: 'agent', agent: 'Drydock', source: 'core' }];
+    }
     // whoever spoke last in Chat is waited on: the PM's question (or "Decision for you") waits on you, whatever else does, unless it is answering already;
     // with nothing under way and nothing waiting, the PM decides the next step
     if (phase === 'active' && pm) {

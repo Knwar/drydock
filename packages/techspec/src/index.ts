@@ -67,11 +67,27 @@ function sections(text: string) {
   });
 }
 
-/** The section a name means: its heading exactly, else the first that starts with it (case aside). */
+/** The section a name means: its heading exactly, else the first that starts with it (case aside), else its number ("§6", "6"), else the one heading that contains it. */
 function sectionOf(text: string, name: string) {
   const all = sections(text);
   const want = name.replace(/^#+\s*/, '').trim().toLowerCase();
-  return all.find((x) => x.heading.toLowerCase() === want) ?? all.find((x) => x.heading.toLowerCase().startsWith(want)) ?? fail(`there is no section "${name}"; the sections are: ${all.map((x) => x.heading).join('; ')}`);
+  const num = /^§?\s*(\d+(?:\.\d+)*)\.?$/.exec(want)?.[1];
+  const has = all.filter((x) => x.heading.toLowerCase().includes(want));
+  return (
+    all.find((x) => x.heading.toLowerCase() === want) ??
+    all.find((x) => x.heading.toLowerCase().startsWith(want)) ??
+    (num ? all.find((x) => x.heading.startsWith(`${num}.`) || x.heading.startsWith(`${num} `)) : undefined) ??
+    (has.length === 1 ? has[0] : undefined) ??
+    fail(`there is no section "${name}"; the sections are: ${all.map((x) => x.heading).join('; ')}`)
+  );
+}
+
+/** A spec's text with one section's body replaced (its heading stays). */
+function withSection(whole: string, name: string, text: string): string {
+  const sec = sectionOf(whole, name);
+  const lines = whole.split('\n');
+  const body = text.replace(/^#{1,4}\s+.*\n?/, '').replace(/\n+$/, '');
+  return [...lines.slice(0, sec.line + 1), body, '', ...lines.slice(sec.end)].join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /** A short fingerprint of a text: a reading counts for the text it read, not one edited since. */
@@ -224,7 +240,7 @@ async function specContext(ctx: any, spec: any, profile: string | null): Promise
     lines.push(`You are asked for a drift check: the phase "${due.name}" is done. Read the spec and its decisions, then the code that phase changed (its cards: ${(due.cards ?? []).join('; ') || 'see the board'}).${where} Record only where the code differs from the spec, with techspec.drift: missing (described, not built), incomplete (a data shape missing fields), shortcut (hard-coded where the spec asks for logic), diverged (another pattern or library than the spec chose). An empty list when nothing differs. Do not change the code or the spec.`);
   }
   const text = String(spec.props.text ?? '');
-  if (text.length > WHOLE_TEXT) lines.push(`Its text is long (${text.length.toLocaleString('en')} characters). Its sections: ${sections(text).map((x) => x.heading).join('; ')}. Read and revise it a section at a time (section, in techspec.read and techspec.write).`);
+  if (text.length > WHOLE_TEXT) lines.push(`Its text is long (${text.length.toLocaleString('en')} characters). Its sections: ${sections(text).map((x) => x.heading).join('; ')}. Read the sections you need in one call, and revise them in one call (sections, in techspec.read and techspec.write).`);
   else if (text) lines.push(`Its text now:\n${text}`);
   return lines.join('\n');
 }
@@ -420,20 +436,15 @@ export default {
       authorOnly(ctx, spec);
       if (spec.props.status === 'approved') fail('the spec is approved: to write in what was settled since, reopen it first with techspec.revise (say why); it then goes to the user for approval again');
       if (!['draft', 'changes', 'checked', 'reader_failed'].includes(spec.props.status)) fail(`the spec is ${STATUS[spec.props.status]}: it is written while it is a draft or sent back${spec.props.status === 'awaiting_user' ? '. Only the user sends it back (Send back on the spec): tell them what should change, and wait' : spec.props.status === 'in_review' ? '. Wait for the reviewer, or for the user to send it back' : ''}`);
-      let text = str(args?.text) || fail(str(args?.section) ? 'give the section’s new text' : 'give the whole spec, in Markdown');
-      // one section: its heading stays, its body is replaced
-      if (str(args?.section)) {
-        const whole = String(spec.props.text ?? '');
-        const sec = sectionOf(whole, str(args.section));
-        const lines = whole.split('\n');
-        const body = text.replace(/^#{1,4}\s+.*\n?/, '').replace(/\n+$/, '');
-        text = [...lines.slice(0, sec.line + 1), body, '', ...lines.slice(sec.end)].join('\n').replace(/\n{3,}/g, '\n\n').trim();
-      }
+      // the whole text; or one section (section, text), or several at once (sections): each keeps its heading, its body is replaced
+      const parts: { section: string; text: string }[] = Array.isArray(args?.sections) && args.sections.length ? args.sections.map((x: any) => ({ section: str(x?.section) || fail('each of sections names its section'), text: str(x?.text) || fail(`give the new text of "${str(x?.section)}"`) })) : str(args?.section) ? [{ section: str(args.section), text: str(args?.text) || fail('give the section’s new text') }] : [];
+      let text = parts.length ? String(spec.props.text ?? '') : str(args?.text) || fail('give the whole spec, in Markdown');
+      for (const x of parts) text = withSection(text, x.section, x.text);
       const lacks = missing(text, spec.props.size);
       if (lacks.length) fail(`a ${spec.props.size === 'note' ? 'design note' : 'full spec'} needs these headings: ${lacks.join('; ')}`);
       // revised after a fresh reading: a draft again, read again on its next submit
       const saved = await ctx.host.save({ collection: 'specs', id: spec.id, props: { ...spec.props, text, ...(spec.props.status === 'checked' ? { status: 'draft' } : {}), ...(str(args?.summary) ? { summary: str(args.summary) } : {}), ...(ctx.caller?.kind === 'agent' ? { by: ctx.caller.name, author: ctx.caller.profile } : {}) }, ifHash: spec.hash });
-      return { spec: saved.id, words: text.split(/\s+/).length, ...(str(args?.section) ? { section: str(args.section) } : {}) };
+      return { spec: saved.id, words: text.split(/\s+/).length, ...(parts.length === 1 ? { section: parts[0].section } : parts.length ? { sections: parts.map((x) => x.section) } : {}) };
     },
 
     async decide(args: any, ctx: any) {
@@ -554,6 +565,20 @@ export default {
         const sec = sectionOf(text, str(args.section));
         return { id: spec.id, title: spec.props.title, status: spec.props.status, section: sec.heading, text: text.split('\n').slice(sec.line, sec.end).join('\n').trim() };
       }
+      // several sections in one call; one that is not there is named, the others still come
+      if (Array.isArray(args?.sections) && args.sections.length) {
+        const got: { section: string; text: string }[] = [];
+        const none: string[] = [];
+        for (const name of args.sections.map(String)) {
+          try {
+            const sec = sectionOf(text, name);
+            if (!got.some((g) => g.section === sec.heading)) got.push({ section: sec.heading, text: text.split('\n').slice(sec.line, sec.end).join('\n').trim() });
+          } catch {
+            none.push(name);
+          }
+        }
+        return { id: spec.id, title: spec.props.title, status: spec.props.status, sections: got, ...(none.length ? { notFound: none, headings: sections(text).map((x) => x.heading) } : {}) };
+      }
       // a long spec comes as its outline; its sections are read one at a time (the spec's page asks for it whole)
       const long = text.length > WHOLE_TEXT && args?.whole !== true;
       const decisions = await decisionsOf(ctx, spec.props.workspace);
@@ -566,7 +591,7 @@ export default {
         by: spec.props.by ?? null,
         summary: spec.props.summary ?? null,
         ...(long
-          ? { outline: sections(text).map((x) => ({ heading: `${'#'.repeat(x.level)} ${x.heading}`, chars: x.chars })), note: `The text is ${text.length.toLocaleString('en')} characters: read it a section at a time with section, and revise one with techspec.write and section.` }
+          ? { outline: sections(text).map((x) => ({ heading: `${'#'.repeat(x.level)} ${x.heading}`, chars: x.chars })), note: `The text is ${text.length.toLocaleString('en')} characters: read the sections you need in one call (sections: [...]), and revise them in one techspec.write (sections: [{ section, text }]).` }
           : { text }),
         review: spec.props.verdict ? { by: spec.props.reviewer, verdict: spec.props.verdict, comments: spec.props.reviewComments } : null,
         comments: spec.props.comments ?? null,
@@ -654,7 +679,9 @@ export default {
         if (c.profile && c.profile === spec.props.author) fail('its author does not check its own spec');
       }
       const due = spec.props.driftDue;
-      const phase = str(args?.phase) || due?.phase || fail('which phase was checked?');
+      // the phase asked about; else the one its workspace finished last
+      const lastDone = async () => newest((await ctx.host.query('phases', { workspace: spec.props.workspace }, { limit: 200 })).filter((p: any) => p.props.status === 'done'))?.id;
+      const phase = str(args?.phase) || due?.phase || (await lastDone()) || fail('which phase was checked?');
       const name = due?.phase === phase ? due.name : ((await ctx.host.get('phases', phase))?.props.name ?? phase);
       if (!Array.isArray(args?.differences)) fail('give differences: a list, empty when the code matches the spec');
       const differences = args.differences.map((x: any) => ({

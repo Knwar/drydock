@@ -107,6 +107,17 @@ describe('acceptance criteria', () => {
     assert.ok(Date.parse((await get(card)).props.laneSince as string) >= Date.parse(before), 'set again on the next move');
   });
 
+  it('a lane is read as people write it, several criteria tick in one call, a workspace is found by its name', async () => {
+    const move = (args: object) => d.client.call('tools.call', { tool: 'board.move', args }).then((r) => r.result);
+    assert.deepEqual(await move({ card, lane: 'In Progress' }), { id: card, lane: 'in_progress' });
+    assert.deepEqual(await move({ id: card, to: 'review' }), { id: card, lane: 'in_review' });
+    await assert.rejects(move({ id: card, to: 'Somewhere' }), /there is no lane "Somewhere": the lanes are backlog, queued, in_progress, in_review, done/);
+    const r = await d.client.call('tools.call', { tool: 'board.check', args: { card, items: [{ item: 1, done: false }, { item: 2 }] } }).then((x) => x.result);
+    assert.deepEqual(r, { card, ticked: [{ item: 1, done: false }, { item: 2, done: true }], progress: '1/2', open: 1 });
+    const listed = await d.client.call('tools.call', { tool: 'board.list', args: { workspace: 'garage' } }).then((x) => x.result as any);
+    assert.equal(listed.name, 'Garage');
+  });
+
   it('cards the board flags stuck wait on the user, in one line that opens the board', async () => {
     const stuck = (t: string) => (i: { text: string }) => i.text.includes(t);
     const items = async () => (await d.client.call('workspaces.activity', { id: ws })).items;
