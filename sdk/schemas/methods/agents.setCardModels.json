@@ -1,0 +1,213 @@
+{
+  "access": "owner",
+  "description": "One option’s model for card work, by the card’s size (XS, S, M, L) and who works on it (developer, reviewer); null: the default for that size, from the level table.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "option": {
+        "type": "string"
+      },
+      "models": {
+        "type": "object",
+        "properties": {
+          "XS": {
+            "type": "object",
+            "properties": {
+              "developer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reviewer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "developer",
+              "reviewer"
+            ]
+          },
+          "S": {
+            "type": "object",
+            "properties": {
+              "developer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reviewer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "developer",
+              "reviewer"
+            ]
+          },
+          "M": {
+            "type": "object",
+            "properties": {
+              "developer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reviewer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "developer",
+              "reviewer"
+            ]
+          },
+          "L": {
+            "type": "object",
+            "properties": {
+              "developer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reviewer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "developer",
+              "reviewer"
+            ]
+          }
+        },
+        "required": [
+          "XS",
+          "S",
+          "M",
+          "L"
+        ]
+      }
+    },
+    "required": [
+      "option",
+      "models"
+    ]
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "XS": {
+        "type": "object",
+        "properties": {
+          "developer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "developer",
+          "reviewer"
+        ],
+        "additionalProperties": false
+      },
+      "S": {
+        "type": "object",
+        "properties": {
+          "developer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "developer",
+          "reviewer"
+        ],
+        "additionalProperties": false
+      },
+      "M": {
+        "type": "object",
+        "properties": {
+          "developer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "developer",
+          "reviewer"
+        ],
+        "additionalProperties": false
+      },
+      "L": {
+        "type": "object",
+        "properties": {
+          "developer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "developer",
+          "reviewer"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "XS",
+      "S",
+      "M",
+      "L"
+    ],
+    "additionalProperties": false
+  }
+}

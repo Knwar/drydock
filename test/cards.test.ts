@@ -68,12 +68,12 @@ describe('cards from packages', () => {
 });
 
 describe('the core’s learning card', () => {
-  it('what an agent wants to keep is posted on Home and decided there', async () => {
+  it('what an agent wants to keep is not posted in the chat; it waits, and is decided in Settings › Agents', async () => {
     await d.client.call('profiles.save', { id: 'main', name: 'Drydock', soul: 'Chief of staff.', approval: 'approve' });
     await d.client.call('home.send', { text: 'remember: the garage closes at 14:00 on Saturdays' });
-    const card = await until(async () => (await feed()).find((p) => p.card?.kind === 'learning') ?? null, 30_000, 'the learning card');
-    assert.match(card.summary!, /Drydock wants to remember: the garage closes at 14:00 on Saturdays/);
-    const proposal = card.follows!.slice('agent_proposals/'.length);
+    const pr = await until(async () => ((await d.client.call('entities.query', { collection: 'agent_proposals', where: { status: 'proposed' }, limit: 200 })) as { id: string; props: Record<string, unknown> }[]).find((x) => /14:00 on Saturdays/.test(String(x.props.text))) ?? null, 30_000, 'the proposal');
+    assert.ok(!(await feed()).some((p) => p.card?.kind === 'learning'), 'no learning card in the chat');
+    const proposal = pr.id;
     await d.client.call('profiles.decide', { proposal, approve: true });
     assert.match((await d.client.call('profiles.get', { id: 'main' })).memory[0].text, /14:00 on Saturdays/);
   });

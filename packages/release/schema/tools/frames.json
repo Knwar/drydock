@@ -1,0 +1,96 @@
+{
+  "type": "object",
+  "required": [],
+  "properties": {
+    "workspace": {
+      "type": "string"
+    },
+    "frames": {
+      "type": "array",
+      "description": "the whole storyline, in order",
+      "items": {
+        "type": "object",
+        "required": [
+          "headline",
+          "screen"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "01-hook: two digits and a slug"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "hook",
+              "how",
+              "feature",
+              "trust",
+              "more"
+            ]
+          },
+          "headline": {
+            "type": "string",
+            "description": "up to 40 characters, one *keyword* marked"
+          },
+          "sub": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string",
+            "description": "what is on screen"
+          },
+          "data": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "allow": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string",
+            "description": "the screen file it shows: screens/<name>"
+          },
+          "callout": {
+            "type": "object",
+            "description": "The part of the screen to zoom in on, as fractions of the screen (0 to 1): the edit, mesh and note designs show it enlarged",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    },
+    "intro": {
+      "type": "object",
+      "description": "The optional first image: the app's promise in one line (up to 40 characters) and up to three tags (18 each); on: false hides it",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "headline": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

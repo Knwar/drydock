@@ -1,8 +1,5 @@
 {
   "type": "object",
-  "required": [
-    "text"
-  ],
   "properties": {
     "spec": {
       "type": "string",
@@ -10,15 +7,34 @@
     },
     "text": {
       "type": "string",
-      "description": "The whole spec, in Markdown, with its headings (see the architect skill); with section, that section’s new text"
+      "description": "The whole spec, in Markdown, with its headings (see the architect skill); with section, that section\u2019s new text"
     },
     "summary": {
       "type": "string",
-      "description": "What it decides, in a few sentences"
+      "description": "What it decides, in two to four plain sentences for the user, who is not an engineer: what gets built, what changes for the people who use it, the main choice and why. No file names, libraries or jargon. It is shown above the folded technical spec"
     },
     "section": {
       "type": "string",
       "description": "optional: replace only this section (by its heading), keeping the rest; for revising a long spec"
+    },
+    "sections": {
+      "type": "array",
+      "description": "optional: several sections replaced in one call, each { section, text }; for revising a long spec",
+      "items": {
+        "type": "object",
+        "required": [
+          "section",
+          "text"
+        ],
+        "properties": {
+          "section": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      }
     }
   }
 }

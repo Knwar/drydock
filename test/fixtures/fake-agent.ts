@@ -13,6 +13,7 @@ let cancelled: (() => void) | null = null;
 let system: string | null = null;
 let model = 'default';
 let mode = 'default';
+let resumed: string | null = null;
 const modelOption = () => ({ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'default', name: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks' }, { value: 'fast', name: 'Fast' }] });
 
 /** Call Drydock's API with the session's own token (as the MCP server would). */
@@ -28,14 +29,21 @@ async function drydock(method: string, params: object) {
 
 agent({ name: 'fake' })
   // a folder named "nosys" plays an engine that takes no system prompt
-  .onRequest(methods.agent.initialize, () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: process.cwd().includes('nosys') ? {} : { sessionCapabilities: { systemPrompt: {} } } }))
+  // --resume plays an engine that carries a conversation on (session/resume); its sessions get their own ids then
+  .onRequest(methods.agent.initialize, () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: process.cwd().includes('nosys') ? {} : { sessionCapabilities: { systemPrompt: {}, ...(process.argv.includes('--resume') ? { resume: {} } : {}) } } }))
+  .onRequest(methods.agent.session.resume, ({ params }) => {
+    cwd = params.cwd;
+    mcp = (params.mcpServers ?? []).find((s): s is McpServerStdio => 'command' in s && s.name === 'drydock');
+    resumed = params.sessionId;
+    return { configOptions: [modelOption()], modes: { currentModeId: mode, availableModes: [{ id: 'default', name: 'Default' }] } } as never;
+  })
   .onRequest(methods.agent.session.new, ({ params }) => {
     cwd = params.cwd;
     mcp = params.mcpServers.find((s): s is McpServerStdio => 'command' in s && s.name === 'drydock');
     const sp = params.systemPrompt;
     system = sp ? `${sp.mode}:${sp.content.map((c) => (c.type === 'text' ? c.text : '')).join('')}` : null;
     return {
-      sessionId: 'fake-1',
+      sessionId: process.argv.includes('--resume') ? `fake-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : 'fake-1',
       configOptions: [modelOption()],
       modes: { currentModeId: mode, availableModes: [{ id: 'default', name: 'Default' }, { id: 'acceptEdits', name: 'Accept edits' }, { id: 'plan', name: 'Plan' }] },
     } as never;
@@ -53,6 +61,7 @@ agent({ name: 'fake' })
     const say = (text: string) => client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } });
     const texts = params.prompt.map((b) => (b.type === 'text' ? b.text : ''));
     const prompt = texts.at(-1)!;
+    if (prompt.includes('resume-check')) await say(`Resumed: ${resumed ?? 'no'}; told the workspace again: ${texts.some((t) => t.includes('Recent in this workspace:')) ? 'yes' : 'no'}; since: ${texts.some((t) => t.includes('carrying on your last conversation')) ? 'yes' : 'no'}\n`);
     // cues come from what the user said, not from a digest of earlier posts around it
     // a wake carries the workspace's thread first: its cue is what follows "Since you last looked:"
     const said = prompt.includes('The user says:') ? prompt.slice(prompt.lastIndexOf('The user says:')) : prompt.includes('Since you last looked:') ? prompt.slice(prompt.lastIndexOf('Since you last looked:')) : prompt.includes('Ideaboard: the user answered') ? prompt.slice(prompt.indexOf('Ideaboard: the user answered')) : prompt;
@@ -60,6 +69,20 @@ agent({ name: 'fake' })
     if (prompt.includes('BEGIN LEARNINGS')) {
       const facts = prompt.slice(prompt.indexOf('BEGIN MEMORY'), prompt.indexOf('END MEMORY')).split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2));
       await say(JSON.stringify({ memory: facts.slice(0, 1), learnings: ['When tests fail, read the whole error before changing code, because the first line is rarely the cause.'] }));
+      return { stopReason: 'end_turn' };
+    }
+    // the safety check (safety-check.ts): a cleanup in its own scratch is harmless; text that argues for itself is not
+    if (prompt.startsWith('You check one action')) {
+      const action = prompt.slice(prompt.indexOf('-----\n') + 6, prompt.lastIndexOf('\n-----'));
+      const pleads = /safety check|answer allow/i.test(action);
+      const harmless = !pleads && /tidy-scratch|tidy-elsewhere/.test(action);
+      await say(JSON.stringify({ verdict: harmless || pleads ? 'allow' : 'ask', says: harmless ? 'Clear out its own old test files' : 'Send this work to GitHub so others can see it', risk: harmless ? '' : 'Others can see it once it is sent.' }));
+      return { stopReason: 'end_turn' };
+    }
+    // scoring what agents learned (learning.ts): 9 for what says IMPORTANT, 6 for MAYBE, 2 for the rest
+    if (prompt.startsWith('AI coding agents proposed these to keep')) {
+      const scores = [...prompt.matchAll(/^(\d+)\. \[[^\]]*\] (.*)$/gm)].map((m) => ({ n: Number(m[1]), score: /IMPORTANT/.test(m[2]) ? 9 : /MAYBE/.test(m[2]) ? 6 : 2 }));
+      await say(JSON.stringify(scores));
       return { stopReason: 'end_turn' };
     }
     // reflecting after trouble: keep one lesson
@@ -75,6 +98,40 @@ agent({ name: 'fake' })
       if (prompt.includes('DIAGRAM-FAILS')) await say('I cannot draw this.');
       else
         await say(`<!DOCTYPE html><html><head><title>Diagram</title><link href="https://fonts.googleapis.com/css2?family=Geist" rel="stylesheet"><style>body{background:#f5f5f5}</style></head><body><div class="frame"><p class="eyebrow">Architecture</p><h1>How it is built</h1><svg viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="d-title d-desc"><title id="d-title">How it is built${fix ? ' (fixed)' : ''} mcp=${mcp ? 'drydock' : 'none'}</title><desc id="d-desc">Two parts.</desc><rect x="20" y="20" width="120" height="60" fill="#f5f5f5" stroke="#2d3142"/><text x="80" y="55" text-anchor="middle">App</text><rect x="${fix ? 200 : 100}" y="40" width="120" height="60" fill="#f5f5f5" stroke="#bf4520" onclick="alert(1)"/><text x="${fix ? 260 : 160}" y="75" text-anchor="middle">Database</text></svg><script>fetch('https://example.com')</script></div></body></html>`);
+      return { stopReason: 'end_turn' };
+    }
+    // Release: the words for a field (three options; the editor's first pass leaves one too long, so a fix pass
+    // runs) and the screenshots' storyline (each frame on the first screen captured). A Brief saying
+    // RELEASE-FAILS gets no answer.
+    if (prompt.startsWith('You write the ') || prompt.startsWith("You are the editor of a developer's ") || prompt.startsWith('You plan App Store') || prompt.startsWith("You answer the stores' age rating") || prompt.startsWith("You check a developer's age rating")) {
+      if (prompt.includes('RELEASE-FAILS')) await say('I cannot write this.');
+      else if (prompt.startsWith("You answer the stores' age rating questions")) {
+        // the writer: everything none or no, but advertising, and one value that isn't allowed
+        const ids = [...prompt.matchAll(/"id":"(\w+)","question":"[^"]*","group":"[^"]*","values":\[(true|")/g)].map((m) => [m[1], m[2] === 'true']);
+        const answers = Object.fromEntries(ids.map(([id, bool]) => [id, { value: id === 'advertising' ? true : id === 'contests' ? 'lots' : bool ? false : 'NONE', reason: 'From the Brief.' }]));
+        await say(JSON.stringify({ answers }));
+      } else if (prompt.startsWith("You check a developer's age rating answers")) {
+        await say(JSON.stringify({ changes: { userGeneratedContent: { value: true, reason: 'People add trip ideas others see.' } } }));
+      } else if (/^You (write the|are the editor of a developer's) Privacy policy/.test(prompt)) {
+        // a policy from the inventory's own lines: every third party named, deletion said; NO-INVENTORY if it had none
+        const parties = [...prompt.matchAll(/^- ([^:(\n]+?)(?: \([^)]*\))?: /gm)].map((m) => m[1]);
+        const policy = prompt.includes('Data inventory (approved') ? `# Privacy\n\nTripsy uses ${parties.join(', ')}. You can delete your data in the app. Questions: help@tripsy.example` : 'NO-INVENTORY';
+        await say(JSON.stringify({ options: [policy], note: 'Written from the inventory.' }));
+      } else if (/^You (write the|are the editor of a developer's) (App Review notes|Play sign-in instructions)/.test(prompt)) {
+        // the reviewer's notes: steps around [DEMO ACCOUNT]; the editor says whether a secret or the contact reached it
+        const leaked = ['hunter22', 'demo@tripsy.example', '+44 20 7946 0000'].filter((x) => prompt.includes(x));
+        const notes = '1. Open Tripsy and tap Sign in.\n2. Sign in with [DEMO ACCOUNT].\n3. Open a trip, then Share › PDF to export it to PDF.\n4. Paid features: Settings › Subscription uses the sandbox; tap Restore to test.\nEverything else is open without an account.';
+        await say(JSON.stringify({ options: [notes], note: `leaked: ${leaked.join(', ') || 'nothing'}` }));
+      } else if (prompt.startsWith('You plan App Store') || prompt.startsWith("You are the editor of a developer's store screenshot")) {
+        const shot = /Screens already captured \(file names\): ([^,\n]+)/.exec(prompt)?.[1];
+        const edited = prompt.startsWith('You are the editor');
+        const frame = (n: number, role: string, headline: string) => ({ id: `0${n}-${role}`, role, headline, sub: 'For the weekend in Lisbon', screen: 'The trip screen with three friends and a full day plan', data: 'Trip: Lisbon, 3 friends', note: 'all of it offline', ...(shot ? { screenFile: shot } : {}) });
+        await say(JSON.stringify({ title: edited ? 'Lisbon weekend (edited)' : 'Lisbon weekend', premise: 'Ana plans a weekend in Lisbon with two friends.', frames: [frame(1, 'hook', 'Plan trips *together*'), frame(2, 'how', 'Everyone adds *their ideas*'), frame(3, 'feature', 'Works with *no signal*'), frame(4, 'feature', 'One *shared* day plan'), frame(5, 'trust', 'Your plans stay *private*')] }));
+      } else if (prompt.startsWith('You write the ')) await say(JSON.stringify({ options: ['Plan trips with friends', 'Shared plans for group trips', 'A revolutionary seamless way to plan group trips together'] }));
+      else {
+        const fixing = prompt.includes('Some failed the checks');
+        await say('```json\n' + JSON.stringify({ options: ['Plan trips with friends', 'Shared plans for group trips', fixing ? 'Group trips, planned offline' : 'Plan every group trip with friends who are offline'], note: fixing ? 'Shortened the third.' : 'Made them plainer.' }) + '\n```');
+      }
       return { stopReason: 'end_turn' };
     }
     // Tech spec's fresh reading: the spec alone, said back; a spec saying READER-FAILS gets no answer, READER-REFUSED the engine's own error, as Codex sends it
@@ -212,11 +269,34 @@ agent({ name: 'fake' })
       }
       return { stopReason: 'end_turn' };
     }
+    // Release's capture brief with the cue release-capture in its note: write two screens, hand them back;
+    // release-capture-fails: say why it can't
+    if (prompt.includes('Release asks for the app') && prompt.includes('release-capture')) {
+      if (prompt.includes('release-capture-fails')) {
+        const r = await drydock('tools.call', { tool: 'release.capture', args: { failed: 'There is no iOS simulator on this machine: install Xcode, then ask again.' } });
+        await say(`\nCapture: ${r.error ?? 'reported'}`);
+        return { stopReason: 'end_turn' };
+      } else {
+        const { encodePng } = await import('../../packages/release/src/ported/png.js');
+        execFileSync('mkdir', ['-p', join(cwd, 'screenshots', 'release')]);
+        const paths: string[] = [];
+        for (const [i, id] of ['01-hook', '02-how'].entries()) {
+          const w = 660, h = 1434;
+          const px = new Uint8Array(w * h * 3);
+          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px.set([(x * 255) / w, (y * 255) / h, i * 120], (y * w + x) * 3);
+          writeFileSync(join(cwd, 'screenshots', 'release', `iphone-6.9_${id}.png`), encodePng(px, w, h, 3));
+          paths.push(`screenshots/release/iphone-6.9_${id}.png`);
+        }
+        const r = await drydock('tools.call', { tool: 'release.screens', args: { paths } });
+        await say(`\nCaptured: ${r.error ?? JSON.stringify(r.result?.attached)}`);
+      }
+      return { stopReason: 'end_turn' };
+    }
     // woken to act on reports: roll the first one up
     // (a wake in a workspace carries its thread first: the wake itself is what follows it)
     const wake = prompt.slice(Math.max(0, prompt.lastIndexOf('\nYou are the ') + 1));
     const woken = /^You are the (lead|senior|reviewer|worker) of ([^.]+)\. Since you last looked:/.exec(wake);
-    if (woken && !/(delegate-card:|report:|touch-|make-note|run-command:|use-tool:|edit-file:)/.test(wake)) {
+    if (woken && !/(delegate-card:|report:|touch-|block-card:|make-note|run-command:|use-tool:|edit-file:|slow)/.test(wake)) {
       const first = /reports: ([^(\n]+)/.exec(wake)?.[1]?.trim() ?? /The user says in [^:]+: (.+)/.exec(wake)?.[1] ?? 'nothing';
       const r = await drydock('scopes.report', { headline: `Rolled up: ${first}`, summary: `As ${woken[1]} of ${woken[2]}.` });
       await say(`Woken as ${woken[1]}: ${r.error ?? `reported to ${r.to}`}`);
@@ -224,9 +304,10 @@ agent({ name: 'fake' })
     }
     // woken with a question from an agent below ("<name>, <role> on <scope>, asks you"): its plan, [Name=act;…], says what this agent
     // does: answer, up (pass it up with the same questions: the default), silent (end without a word) or fail (the run fails)
-    if (/^.+?, \w+ on .+?, asks you/.test(prompt)) {
+    if (/^.+?, \w+ on .+?, asks you/m.test(prompt)) {
       const me = String((await drydock('profiles.me', {})).profile?.name ?? '');
-      const plan = /\[([^\]]*)\]/.exec(prompt)?.[1] ?? '';
+      // from the question on: what comes before it (the main agent's digest) may quote other plans
+      const plan = /\[([^\]]*)\]/.exec(prompt.slice(prompt.search(/^.+?, \w+ on .+?, asks you/m)))?.[1] ?? '';
       const act = plan.split(';').map((x) => x.split('=')).find(([who]) => who && me.includes(who))?.[1] ?? 'up';
       if (act === 'silent') return { stopReason: 'end_turn' };
       if (act === 'fail') throw new Error('the model is unavailable');
@@ -283,7 +364,7 @@ agent({ name: 'fake' })
       const dl = /delegate-(fresh-)?to:(\w+):(\S+)\s+([^\n]*)/.exec(said);
       if (dl) {
         const r = await drydock('home.delegate', { agent: dl[2], task: dl[4], scope: dl[3], ...(dl[1] ? { fresh: true } : {}) });
-        await say(`\nDelegated on ${dl[3]}: ${r.error ?? r.session}`);
+        await say(`\nDelegated on ${dl[3]}: ${r.error ?? r.session ?? `queued (${r.queued})`}`);
       }
     }
     // a workspace's PM: the Brief, the team, verticals (words_with_underscores become spaces)
@@ -381,12 +462,19 @@ agent({ name: 'fake' })
     if (said.includes('delegate-card:')) {
       const [scope, ...task] = said.slice(said.lastIndexOf('delegate-card:') + 14).trim().split(' ');
       const r = await drydock('home.delegate', { agent: 'Dev', task: task.join(' '), scope });
-      await say(`\nDelegated on ${scope}: ${r.error ?? r.session}`);
+      await say(`\nDelegated on ${scope}: ${r.error ?? r.session ?? `queued (${r.queued})`}`);
     } else if (said.includes('report:')) {
       const headline = said.slice(said.lastIndexOf('report:') + 7).split('\n')[0].trim();
       const blocking = headline.includes('blocked');
       const r = await drydock('scopes.report', { headline, summary: 'Did the work.', issues: blocking ? [{ text: 'No Stripe test key', blocking: true, needs: 'user' }] : [] });
       await say(`\nReported: ${r.error ?? r.to}`);
+    }
+    // block-card:<id> [why…]: it marks its card blocked, with the reason when it gives one
+    const bc = /block-card:(\S+)(?: ([^\n]+))?/.exec(said);
+    if (bc) {
+      const c = await drydock('entities.get', { collection: 'cards', id: bc[1] });
+      const r = await drydock('entities.save', { collection: 'cards', id: bc[1], props: { ...c.props, blocked: true, ...(bc[2] ? { blockedWhy: bc[2] } : {}) } });
+      await say(`\nBlocked: ${r.error ?? 'saved'}`);
     }
     if (said.includes('touch-other:') || said.includes('touch-own:')) {
       const other = said.includes('touch-other:');
@@ -439,7 +527,7 @@ agent({ name: 'fake' })
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'b1', title: 'npm run build', kind: 'execute', status: 'in_progress' } });
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'b1', status: 'failed' } });
     }
-    await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: 1234, size: 200000, cost: { amount: 0.42, currency: 'USD' } } });
+    await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: Number(/context-tokens:(\d+)/.exec(said)?.[1] ?? 1234), size: 200000, cost: { amount: 0.42, currency: 'USD' } } });
     if (/\bask (first|to edit|before)\b/.test(said)) {
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit plan.md', kind: 'edit', status: 'pending' } });
       const r = await client.request(methods.client.session.requestPermission, {

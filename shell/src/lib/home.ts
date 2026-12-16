@@ -2,7 +2,7 @@
 // line: what happened on it, your desk (what waits on you there, if anything),
 // and what comes next. Lines that wait on you come first, the longest waiting
 // first; then lines on the move; then quiet ones.
-import type { StatusItem, WorkspaceState } from '@drydock/sdk';
+import { waitButton, type StatusItem, type WorkspaceState } from '@drydock/sdk';
 import { isBrief, kindOf, ranked, starterSteps } from './overview';
 
 const MIN = 60_000;
@@ -72,6 +72,8 @@ export const waitWidth = (ms: number | null) => (ms === null ? 72 : Math.min(240
 
 /** The desk button: what the user does with the item, in a few words. */
 export function gateOf(i: StatusItem, ws: string, pm: string): string {
+  const said = waitButton(i, pm);
+  if (said) return said;
   if (ws && isBrief(i, ws)) return 'Approve the Brief';
   switch (kindOf(i)) {
     case 'Review': return 'Review the change';

@@ -6,7 +6,7 @@
 // in the feed. Agents post only in their own scope (the main agent: home).
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
-import { Attention, actionOf, attentionOf, asksInProse, POSTS_SCHEMA, type Caller, type Catalog, type Entity, type Post, type PostCard, type Question, type QuestionAnswer, type Role, type WaitingPermission } from '@drydock/sdk';
+import { Attention, actionOf, attentionOf, asksInProse, POSTS_SCHEMA, type Caller, type CardSizeName, type Catalog, type Entity, type Post, type PostCard, type Question, type QuestionAnswer, type Role, type WaitingPermission } from '@drydock/sdk';
 import type { Agents } from './agents.js';
 import { newId } from './files.js';
 import { sayCheck } from './say.js';
@@ -14,6 +14,9 @@ import type { Packages } from './packages.js';
 import { MAIN, type Profiles } from './profiles.js';
 import type { Scopes } from './scopes.js';
 import type { Store } from './store.js';
+
+/** Post each memory proposal as a learning card in the chat (off: they wait in Settings › Agents). */
+const SHOW_PROPOSALS = false;
 
 export class HomeError extends Error {
   constructor(
@@ -53,6 +56,8 @@ interface Asked {
 }
 /** One asked a question has this long to answer it or pass it up. */
 const QUESTION_MS = 15 * 60_000;
+/** How big a piece of work is: what it needs (a spec, the architect, how much review) follows from it (docs/flow-plan.md §3). */
+export type CardSize = CardSizeName;
 
 export class Home {
   constructor(private d: HomeDeps) {
@@ -70,7 +75,7 @@ export class Home {
       const ws = this.workspaceOf(scope);
       const where = ws ?? (s.props.origin === 'home' ? scope : 'home');
       const on = ws && scope !== ws ? ` (on ${this.d.scopes().title(scope)})` : '';
-      this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)}${on} asks your permission to ${actionOf(pending)}${pending.guard ? `. Drydock’s safety check: ${pending.guard}` : ''}`, detail: [pending.title, pending.detail, pending.guard ? `command guard: ${pending.guard}` : ''].filter(Boolean).join('\n'), card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options, kind: pending.kind, ...(pending.guard ? { guard: pending.guard } : {}) } }, follows: `sessions/${session}`, session });
+      this.post(where, { author: `agent:${s.props.profile ?? ''}`, authorName: this.nameOf(s), kind: 'card', summary: `${this.nameOf(s)}${on} asks your permission to ${actionOf(pending)}${pending.plain?.risk ? `. ${pending.plain.risk.replace(/\.$/, '')}` : pending.guard ? `. Drydock’s safety check: ${pending.guard}` : ''}`, detail: [pending.title, pending.detail, pending.guard ? `command guard: ${pending.guard}` : ''].filter(Boolean).join('\n'), card: { package: null, kind: 'approval', data: { request: pending.id, title: pending.title, detail: pending.detail, options: pending.options, kind: pending.kind, ...(pending.guard ? { guard: pending.guard } : {}), ...(pending.plain ? { plain: pending.plain } : {}) } }, follows: `sessions/${session}`, session });
     });
     // once it stops waiting, its card keeps how: the user's answer, or that the run ended first (the chat shows it as a line)
     d.agents.onAnswered((session, request, answer) => {
@@ -118,8 +123,12 @@ export class Home {
     return id && this.d.store.index.get('workspaces', id) ? `workspaces/${id}` : null;
   }
 
-  /** An agent proposed a memory: a learning card in its project's chat (Home when it is in none), which follows the proposal. */
+  /**
+   * An agent proposed a memory. No longer posted as a card in the chat (changed 9 Dec 2026): 182 such cards in three days
+   * asked the user to decide each one. It waits in Settings › Agents instead, until scoring decides it (docs/agents.md).
+   */
   proposed(proposalId: string): void {
+    if (!SHOW_PROPOSALS) return;
     const pr = this.d.store.index.get('agent_proposals', proposalId);
     if (!pr || pr.props.status !== 'proposed') return;
     const p = this.d.store.index.get('agent_profiles', String(pr.props.profile));
@@ -180,27 +189,30 @@ export class Home {
   }
 
   /** What the main agent is told is going on. Kept by Drydock, small, fresh each time. */
-  digest(): string {
+  /**
+   * What the main agent is told is going on. `again`: for a conversation it carries on, where the standing instructions and
+   * the last Home posts are already (what was posted since comes with it): only what changes.
+   */
+  digest(again = false): string {
     const sessions = this.d.store.index.list('sessions', 300, 0);
     const working = sessions.filter((s) => s.props.status === 'running' || s.props.status === 'starting');
     const waiting = sessions.filter((s) => s.props.status === 'waiting');
     const finished = sessions.filter((s) => s.props.origin === 'delegate' && s.props.headline && Date.now() - s.updatedAt < 86_400_000).slice(0, 8);
-    const proposals = this.d.store.index.query('agent_proposals', { status: 'proposed' }, 200);
     const recent = this.feed('home', 8);
     const lines = (xs: string[], none: string) => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : `- ${none}`);
     return `## What is going on (kept by Drydock; look deeper with your tools)
 Working now:
 ${lines(working.map((s) => `${this.nameOf(s)}: ${s.props.title} (session ${s.id})`), 'nobody')}
 Waiting on the user:
-${lines([...waiting.map((s) => `${this.nameOf(s)} waits for a permission (session ${s.id})`), ...(proposals.length ? [`${proposals.length} memory proposal${proposals.length > 1 ? 's' : ''} to approve`] : [])], 'nothing')}
+${lines(waiting.map((s) => `${this.nameOf(s)} waits for a permission (session ${s.id})`), 'nothing')}
 Finished in the last day:
 ${lines(finished.map((s) => `${this.nameOf(s)}: ${s.props.headline} (session ${s.id}, ${ago(new Date(s.updatedAt).toISOString())})`), 'nothing')}
 Workspaces:
-${lines(this.d.store.index.query('workspaces', { status: 'active' }, 100).map((w) => `${w.props.name} (workspaces/${w.id}, ${w.props.phase ?? 'kickoff'})`), 'none yet')}
+${lines(this.d.store.index.query('workspaces', { status: 'active' }, 100).map((w) => `${w.props.name} (workspaces/${w.id}, ${w.props.phase ?? 'kickoff'})`), 'none yet')}${again ? '' : `
 The last posts on Home:
 ${lines(recent.map((p) => `${p.authorName}: ${cut((p.text ?? p.summary ?? '').replace(/\s+/g, ' '), 200)}`), 'none')}
 
-When the user floats a new idea, capture it on an idea board if a package offers one (\`ideaboard.start\`: its title and the question at its heart), put what was said so far on it, then show the user the card it returns (\`show_card\` with that card's kind, package, data, follows and summary) rather than a link, with a line on what to do there; the discussion goes on there. Propose a workspace only when the user asks for one: then put it on a card with \`propose_workspace\` (its name, what it is, where its folder could come from, and what you have settled so far as context for its PM). Nothing is made until the user starts it. You never archive or delete workspaces.`;
+When the user floats a new idea, capture it on an idea board if a package offers one (\`ideaboard.start\`: its title and the question at its heart), put what was said so far on it, then show the user the card it returns (\`show_card\` with that card's kind, package, data, follows and summary) rather than a link, with a line on what to do there; the discussion goes on there. Propose a workspace only when the user asks for one: then put it on a card with \`propose_workspace\` (its name, what it is, where its folder could come from, and what you have settled so far as context for its PM). Nothing is made until the user starts it. You never archive or delete workspaces.`}`;
   }
 
   /** A message on Home (or a scope above every workspace, an idea): posted, and answered by a fresh run of the agent it is for. */
@@ -208,7 +220,17 @@ When the user floats a new idea, capture it on an idea board if a package offers
     const profile = this.d.store.index.get('agent_profiles', to ?? MAIN);
     if (!profile) throw new HomeError(`no agent ${to}`, 'not-found');
     // the digest first: it tells what was going on before this message, not the message again
-    const out = await this.converse({ scope, profile: profile.id, context: profile.props.main ? this.digest() : null, text, attachments });
+    // carrying on its conversation here (agents.ts keptFor): what is going on now, then the user's words; it remembers the rest
+    const resume = (since: string, upto: string) => {
+      const posts = this.d.store.index
+        .query('posts', { scope }, 500)
+        .filter((p) => String(p.props.at) > since && String(p.props.at) < upto && p.props.author !== `agent:${profile.id}`)
+        .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
+        .slice(-20)
+        .map((p) => `- ${p.props.authorName}: ${cut(String(p.props.text ?? p.props.summary ?? '').replace(/\s+/g, ' '), 300)}`);
+      return [`(Drydock: you are carrying on your conversation with the user here.)`, profile.props.main ? this.digest(true) : '', posts.length ? `Posted here since your last turn, by others:\n${posts.join('\n')}` : ''].filter(Boolean).join('\n\n');
+    };
+    const out = await this.converse({ scope, profile: profile.id, context: profile.props.main ? this.digest() : null, text, attachments, resume });
     return { post: out.post!, session: out.session };
   }
 
@@ -218,14 +240,17 @@ When the user floats a new idea, capture it on an idea board if a package offers
    * posted back there. With no text, the agent speaks first (a workspace's PM
    * opening its first phase).
    */
-  async converse(c: { scope: string; profile: string; context: string | null; text: string | null; attachments?: string[]; cwd?: string | null; role?: string; title?: string }): Promise<{ post: string | null; session: string }> {
+  async converse(c: { scope: string; profile: string; context: string | null; text: string | null; attachments?: string[]; cwd?: string | null; role?: string; title?: string; resume?: (since: string, upto: string) => string }): Promise<{ post: string | null; session: string }> {
     const attachments = c.attachments ?? [];
+    const upto = new Date().toISOString();
     for (const a of attachments) if (!existsSync(a)) throw new HomeError(`${a} is not there`, 'not-found');
     const post = c.text === null ? null : this.post(c.scope, { author: 'user', authorName: 'You', kind: 'text', text: attachments.length ? `${c.text}\n\n${attachments.map((a) => `📎 ${basename(a)}`).join('\n')}` : c.text });
     const said = c.text === null ? '' : `The user says:\n${c.text}${attachments.length ? `\n\nAttached files (read them as needed):\n${attachments.map((a) => `- ${a}`).join('\n')}` : ''}`;
     const prompt = [c.context, said].filter(Boolean).join('\n\n');
     const title = c.title ?? cut((c.text ?? 'Starts').replace(/\s+/g, ' '), 80);
-    const { session } = await this.d.agents.run({ prompt, profile: c.profile, worktree: false, ...(c.cwd ? { cwd: c.cwd } : {}) }, { kind: 'user' }, true, null, { title, props: { scope: c.scope, origin: 'home', ...(c.role ? { role: c.role } : {}) }, ...(c.role === 'lead' ? { delegates: true } : {}) });
+    // carrying on its last conversation here: only what is new, then the user's words
+    const resume = c.resume ? (since: string) => [c.resume!(since, upto), said].filter(Boolean).join('\n\n') : undefined;
+    const { session } = await this.d.agents.run({ prompt, profile: c.profile, worktree: false, ...(c.cwd ? { cwd: c.cwd } : {}), ...(resume ? { resume } : {}) }, { kind: 'user' }, true, null, { title, props: { scope: c.scope, origin: 'home', ...(c.role ? { role: c.role } : {}) }, ...(c.role === 'lead' ? { delegates: true } : {}) });
     if (post) this.d.store.write('posts', post, { ...this.d.store.index.get('posts', post)!.props, session }, null, { kind: 'daemon' });
     return { post, session };
   }
@@ -327,7 +352,9 @@ When the user floats a new idea, capture it on an idea board if a package offers
     const scopes = this.d.scopes();
     const a = scopes.assignmentsOf(scope).find((x) => x.props.profile === profile);
     const to = a ? scopes.reportsTo(scope, a.props.role as Role) : null;
-    return to && to.profile !== MAIN ? to : null;
+    // the main agent stands between the PMs and the user (decided 9 Dec 2026): it settles what it can, like a manager
+    if (to?.profile === MAIN) return this.d.store.index.get('agent_profiles', MAIN) ? to : null;
+    return to;
   }
 
   private profileName(id: string): string {
@@ -355,6 +382,7 @@ When the user floats a new idea, capture it on an idea board if a package offers
     const head = by ?? { author: `agent:${q.profile}`, name: asker, text: 'Asks' };
     const post = this.post(where, { author: head.author, authorName: head.name, kind: 'text', text: `${head.text} ${name}:\n${listOf(q.questions)}`, session: q.session, attention: 'update' });
     const role = scopes.assignmentsOf(q.scope).find((a) => a.props.profile === q.profile)?.props.role ?? 'worker';
+    if (to.profile === MAIN) return this.askMain(q, post, String(role), name);
     const prompt = `${asker}, ${role} on ${scopes.title(q.scope)}, asks you${q.via.length ? ` (passed up by ${q.via.map((v) => v.name).join(', ')})` : ''}:
 ${listOf(q.questions)}
 
@@ -376,6 +404,51 @@ Answer it if you can, from the Brief (\`read_brief\`), the specs, what is alread
     return post;
   }
 
+  /**
+   * A question reaches the main agent, the user's deputy above every PM: it decides like a manager. It answers what the
+   * user settled already, and makes the judgement calls the user would likely agree with, saying why; it passes up to the
+   * user only what is theirs: money, risk, the product's direction, and their own approvals.
+   */
+  private askMain(q: Asked, post: string, role: string, name: string): string {
+    const asker = this.profileName(q.profile);
+    const ws = this.workspaceOf(q.scope);
+    const wsName = ws ? String(this.d.store.index.get('workspaces', ws)?.props.name ?? ws) : null;
+    const said = ws
+      ? this.d.store.index
+          .query('posts', { scope: `workspaces/${ws}` }, 500)
+          .filter((p) => p.props.author === 'user')
+          .sort((a, b) => String(a.props.at).localeCompare(String(b.props.at)))
+          .slice(-12)
+          .map((p) => `- (${String(p.props.at).slice(0, 16).replace('T', ' ')}) ${String(p.props.text ?? '').replace(/\s+/g, ' ').slice(0, 1200)}`)
+      : [];
+    const startedFrom = ws ? this.d.store.index.get('workspaces', ws)?.props.startedFrom : null;
+    const question = `${asker}, ${role} on ${this.d.scopes().title(q.scope)}${wsName && q.scope !== `workspaces/${ws}` ? ` in ${wsName}` : ''}, asks you${q.via.length ? ` (passed up by ${q.via.map((v) => v.name).join(', ')})` : ''}:
+${listOf(q.questions)}
+
+You are the user's deputy, above every workspace's PM. Decide like a manager would, so the user is not interrupted for what you can settle:
+- Answer from what the user already said or decided: in your conversations, in this workspace, in other workspaces, in its Brief (\`read_brief\`) and specs. Look with your tools.
+- Make the judgement calls the user would most likely agree with: a library or tool, the order of work, a technical trade-off, a default within the Brief. Say in one line why.
+- Pass it up to the user with \`ask_user\` (the same questions, in plain words, with what you know and what you would choose) only when it costs money or signs up for a service, is risky (security, people's data, deleting, legal), changes the product's direction (what it is, for whom, its scope), or is one of the user's own approvals (the Brief, a tech spec, a plan, landing changes, permissions).
+Call \`answer\` with your decision for each question (it goes back to ${asker}, who carries on, and the user is told what you decided), or \`ask_user\`. Do one or the other in this run.`;
+    const fresh = [this.digest(), said.length ? `What the user told ${wsName ?? 'that workspace'} lately, in their words:\n${said.join('\n')}` : '', typeof startedFrom === 'string' ? `What the user settled before ${wsName} started:\n${startedFrom.slice(0, 6000)}` : '', question].filter(Boolean).join('\n\n');
+    this.d.agents
+      .run({ prompt: fresh, profile: MAIN, worktree: false, resume: () => question }, { kind: 'daemon' }, false, this.d.automated(), { title: `${asker} asks: ${cut(q.questions[0].question, 60)}`, props: { scope: 'home', origin: 'wake', role: 'lead', asked: q } })
+      .then(
+        ({ session }) => {
+          setTimeout(() => {
+            this.unanswered(session, 'took too long');
+            try {
+              this.d.agents.cancel(session, { kind: 'daemon' }, true);
+            } catch {
+              // ended already
+            }
+          }, QUESTION_MS).unref?.();
+        },
+        (e) => this.up(q, { profile: MAIN, scope: 'home' }, { author: 'daemon', name: 'Drydock', text: `${name} cannot be run now (${(e as Error).message}), so ${asker}’s question goes to` }),
+      );
+    return post;
+  }
+
   private settle(session: string): void {
     const s = this.d.store.index.get('sessions', session)!;
     this.d.store.write('sessions', session, { ...s.props, settled: true }, null, { kind: 'daemon' });
@@ -393,7 +466,8 @@ Answer it if you can, from the Brief (\`read_brief\`), the specs, what is alread
 
   /** Those who passed a question up are told what was decided, in their own scopes. */
   private tell(q: Asked, text: string, skip: string | null): void {
-    for (const scope of new Set(q.via.map((v) => v.scope))) if (scope !== skip) this.post(scope, { author: 'daemon', authorName: 'Drydock', kind: 'line', text });
+    // the main agent passed it along from Home: no line there (the user answered it, or reads its decision there already)
+    for (const scope of new Set(q.via.map((v) => v.scope))) if (scope !== skip && scope !== 'home') this.post(scope, { author: 'daemon', authorName: 'Drydock', kind: 'line', text });
   }
 
   /** The agent woken with a question answers it: the answer is posted, the first asker runs on with it, and those in between are told. */
@@ -409,6 +483,8 @@ Answer it if you can, from the Brief (\`read_brief\`), the specs, what is alread
     const where = this.workspaceOf(q.scope) ?? q.scope;
     const post = this.post(where, { author: `agent:${s.props.profile}`, authorName: name, kind: 'text', text: `Answers ${asker}:\n${text}`, session: s.id, attention: 'update' });
     this.tell(q, `${name} answered ${asker}’s question: ${cut(text.replace(/\s+/g, ' '), 300)}`, where);
+    // the main agent decided in the user's place: they are told on Home, to read when they like
+    if (s.props.profile === MAIN) this.post('home', { author: `agent:${MAIN}`, authorName: name, kind: 'text', text: `Decided for ${asker}${where !== q.scope || where.startsWith('workspaces/') ? ` (${this.d.scopes().title(where)})` : ''}: ${listOf(q.questions)}\n${text}`, session: s.id, attention: 'fyi' });
     const was = this.d.store.index.get('sessions', q.session)?.props.title;
     const prompt = `${name} answers the question you asked on ${scopes.title(q.scope)}${was ? ` while on “${was}”` : ''}:
 ${listOf(q.questions)}
@@ -512,9 +588,15 @@ Carry on with your work there from here.`;
   }
 
   /** Give an agent a task. Its card, in the delegator's scope, follows the run. */
-  async delegate(caller: Caller, agent: string, task: string, scope?: string, fresh = false): Promise<{ session: string; post: string }> {
+  async delegate(caller: Caller, agent: string, task: string, scope?: string, fresh = false, size?: CardSize): Promise<{ session: string | null; post: string; queued?: string }> {
     const from = this.sessionOf(caller);
-    if (scope && scope !== String(from.props.scope ?? 'home')) return this.delegateBelow(caller, from, agent, task, scope, fresh);
+    const mine = String(from.props.scope ?? 'home');
+    // work in a project is always on a card, so the board follows it: the card the task names, else a new one
+    if (!scope || scope === mine) {
+      const card = this.cardFor(mine, task, fresh, size);
+      if (card) scope = `cards/${card}`;
+    } else if (size && scope.startsWith('cards/')) this.sizeCard(scope.slice('cards/'.length), size);
+    if (scope && scope !== mine) return this.delegateBelow(caller, from, agent, task, scope, fresh);
     const all = this.d.store.index.list('agent_profiles', 500, 0);
     const target = all.find((p) => p.id === agent) ?? all.find((p) => String(p.props.name).toLowerCase() === agent.toLowerCase());
     if (!target) throw new HomeError(`no agent ${agent}: the catalog lists them`, 'not-found');
@@ -528,8 +610,37 @@ Carry on with your work there from here.`;
     return { session, post };
   }
 
+  /**
+   * The card for work handed out on a project with none named: one the task points at (cards/<id>, still open),
+   * else a new card in progress, sized as the delegator said (S when it did not), marked as made for it.
+   * Null outside a project, without the Board, or for a fresh review (a review belongs to the card it reads).
+   */
+  private cardFor(scope: string, task: string, fresh: boolean, size?: CardSize): string | null {
+    if (!scope.startsWith('workspaces/') || !this.d.store.schema('cards')) return null;
+    const ws = scope.slice('workspaces/'.length);
+    for (const m of task.matchAll(/cards\/([A-Za-z0-9_-]+)/g)) {
+      const c = this.d.store.index.get('cards', m[1]);
+      if (c && c.props.workspace === ws && c.props.lane !== 'done') {
+        if (size) this.sizeCard(c.id, size);
+        return c.id;
+      }
+    }
+    if (fresh) return null;
+    const first = task.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) ?? 'A task';
+    const title = cut(first.split(/(?<=[.!?])\s/)[0], 90);
+    const id = newId();
+    const now = new Date().toISOString();
+    this.d.store.write('cards', id, { title, workspace: ws, lane: 'in_progress', laneSince: now, size: size ?? 'S', kind: 'chore', adhoc: true, order: Date.now(), description: task }, null, { kind: 'daemon' });
+    return id;
+  }
+
+  private sizeCard(id: string, size: CardSize): void {
+    const c = this.d.store.index.get('cards', id);
+    if (c && c.props.size !== size) this.d.store.write('cards', id, { ...c.props, size }, c.body ?? null, { kind: 'daemon' });
+  }
+
   /** Hand work to an agent on a scope below the delegator's: it is assigned there as a worker if it is not yet. */
-  private async delegateBelow(caller: Caller, from: Entity, agent: string, task: string, scope: string, fresh: boolean): Promise<{ session: string; post: string }> {
+  private async delegateBelow(caller: Caller, from: Entity, agent: string, task: string, scope: string, fresh: boolean): Promise<{ session: string | null; post: string; queued?: string }> {
     const scopes = this.d.scopes();
     scopes.check(scope);
     const mine = String(from.props.scope ?? 'home');
@@ -537,15 +648,17 @@ Carry on with your work there from here.`;
     const all = this.d.store.index.list('agent_profiles', 500, 0);
     const target = all.find((p) => p.id === agent) ?? all.find((p) => String(p.props.name).toLowerCase() === agent.toLowerCase());
     if (!target || target.props.main) throw new HomeError(`no agent ${agent}: the catalog lists them`, 'not-found');
-    if (!scopes.assignmentsOf(scope).some((a) => a.props.profile === target.id)) scopes.assign(scope, target.id, 'worker');
+    if (!scopes.assignmentsOf(scope).some((a) => a.props.profile === target.id)) scopes.assign(scope, target.id, fresh ? 'reviewer' : 'worker');
     const fromName = this.nameOf(from);
     const prompt = `${fromName} gives you this task, on ${scopes.title(scope)}:
 ${task}
 
 You work on ${scopes.title(scope)}: post there with \`post\`. When you are done, \`report\` up: a one-line headline, a short summary, and any issues (blocking ones first).`;
-    const session = await scopes.run(scope, target.id, prompt, 'delegate', caller, task.replace(/\s+/g, ' ').slice(0, 80), { delegatedBy: from.id, ...(fresh ? { fresh: true } : {}) });
-    const post = this.post(mine, { author: `agent:${from.props.profile}`, authorName: fromName, kind: 'card', summary: `${fromName} gave ${target.props.name} a task on ${scopes.title(scope)}: ${task.slice(0, 200)}`, card: { package: null, kind: 'task', data: { agent: String(target.props.name), task: task.slice(0, 500), scope } }, follows: `sessions/${session}`, session });
-    return { session, post };
+    const started = await scopes.start(scope, target.id, prompt, 'delegate', caller, task.replace(/\s+/g, ' ').slice(0, 80), { delegatedBy: from.id, ...(fresh ? { fresh: true } : {}) });
+    // queued: Drydock runs a few agents at a time, and starts this one by itself when there is room (scopes.ts start)
+    const session = 'session' in started ? started.session : null;
+    const post = this.post(mine, { author: `agent:${from.props.profile}`, authorName: fromName, kind: 'card', summary: `${fromName} gave ${target.props.name} a task on ${scopes.title(scope)}: ${task.slice(0, 200)}`, card: { package: null, kind: 'task', data: { agent: String(target.props.name), task: task.slice(0, 500), scope } }, ...(session ? { follows: `sessions/${session}`, session } : {}) });
+    return 'queued' in started ? { session, post, queued: `Queued, not started yet (${started.queued}). Drydock starts it by itself when there is room: do not hand it out again.` } : { session, post };
   }
 
   /** A session's report: a headline, a summary (its last answer and what it did), or its transcript. */

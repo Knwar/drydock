@@ -39,7 +39,8 @@ import { PmError, type Pm } from './pm.js';
 import { automatedRefusal, ProviderError, type Providers } from './providers.js';
 import { SecretsError, type Secrets } from './secrets.js';
 import { SchemaError, type Store } from './store.js';
-import { readLibraryFile, writeConfig, writeLibraryFile } from './library.js';
+import { readConfig, readLibraryFile, writeConfig, writeLibraryFile } from './library.js';
+import { runsByDay } from './usage-view.js';
 import { BackupError, type Backup } from './backup.js';
 import { availableBundled } from './bundled.js';
 
@@ -68,6 +69,7 @@ export interface Services {
   changes: Changes;
   workspaces: Workspaces;
   pm: Pm;
+  learning?: import('./learning.js').Learning;
   backup: Backup;
   processes: Processes;
   packageFiles: PackageFiles;
@@ -800,6 +802,16 @@ const HANDLERS: Handlers = {
     writeConfig({ requireTwoProviders: requireTwo });
     return s.providers.policy(s.clis.list().clis);
   },
+  'background.get': async (_params, _p, s) => {
+    const c = readConfig();
+    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false, runs: s.scopes.limits(), usage: await s.scopes.planUse() };
+  },
+  'background.set': async ({ background, safetyCheck, runs }, _p, s) => {
+    const c = writeConfig({ ...(background === undefined ? {} : { background }), ...(safetyCheck === undefined ? {} : { safetyCheck }), ...(runs === undefined ? {} : { runs: { ...(readConfig().runs ?? {}), ...runs } }) });
+    // a new budget changes what share is used: read again
+    return { background: c.background !== false, safetyCheck: c.safetyCheck !== false, runs: s.scopes.limits(), usage: await s.scopes.planUse(runs?.budget !== undefined) };
+  },
+  'background.runs': ({ days }, _p, s) => runsByDay(s.store.index.list('sessions', 5000, 0), days),
   'sandbox.status': (_params, _p, s) => s.sandbox.status(),
   'sandbox.setMode': ({ mode }, _p, s) => s.sandbox.setMode(mode),
   'sandbox.test': (_params, _p, s) => s.sandbox.test(),
@@ -822,7 +834,8 @@ const HANDLERS: Handlers = {
   'providers.delete': ({ name }, _p, s) => ({ deleted: s.providers.delete(name) }),
   'providers.check': ({ name }, _p, s) => secretsCall(() => s.providers.check(name)),
 
-  'agents.options': (_params, _p, s) => ({ options: s.agents.options(), default: s.agents.defaultOption()?.id ?? null, levels: s.agents.levels() }),
+  'agents.options': (_params, _p, s) => ({ options: s.agents.options(), default: s.agents.defaultOption()?.id ?? null, levels: s.agents.levels(), cardModels: s.agents.cardModels() }),
+  'agents.setCardModels': ({ option, models }, _p, s) => agentCall(() => s.agents.setCardModels(option, models)),
   'agents.setLevels': ({ option, levels }, _p, s) => agentCall(() => s.agents.setLevels(option, levels)),
 
   'agents.setDefault': ({ option }, _p, s) => {
@@ -951,6 +964,9 @@ Answer with the files and nothing else, each as:
   'profiles.models': ({ engine }, _p, s) => agentCall(() => s.agents.models(engine)),
   'profiles.decide': ({ proposal, approve, text }, _p, s) => ({ status: profileCall(() => s.profiles.decide(proposal, approve, text)) }),
   'profiles.pin': ({ id, text, pinned }, _p, s) => (profileCall(() => s.profiles.pin(id, text, pinned)), { ok: true as const }),
+  'profiles.forget': ({ id, kind, text, workspace }, _p, s) => (profileCall(() => s.profiles.forget(id, kind, text, workspace ?? null)), { ok: true as const }),
+  'profiles.scoreLearning': async (_a, _p, s) => (s.learning ? s.learning.score() : { kept: 0, held: 0, dropped: 0 }),
+  'profiles.learned': ({ id }, _p, s) => profileCall(() => s.profiles.learned(id ?? null)),
   'profiles.compact': ({ id }, _p, s) => profileCall(() => agentCall(() => s.profiles.compact(id))),
   'profiles.undoCompact': ({ id }, _p, s) => ({ restored: profileCall(() => s.profiles.undoCompact(id)) }),
   'profiles.me': (_params, p, s) => {
@@ -1018,9 +1034,9 @@ Answer with the files and nothing else, each as:
     return out;
   },
   'home.catalog': (_params, _p, s) => s.home.catalog(),
-  'home.delegate': ({ agent, task, scope, fresh }, p, s) => {
+  'home.delegate': ({ agent, task, scope, fresh, size }, p, s) => {
     if (!canSpawnAgents(p)) throw new Fault(ErrorCode.Forbidden, 'may not hand work to other agents');
-    return homeCall(() => scopeCall(() => agentCall(() => s.home.delegate(callerOf(p), agent, task, scope, fresh))));
+    return homeCall(() => scopeCall(() => agentCall(() => s.home.delegate(callerOf(p), agent, task, scope, fresh, size))));
   },
   'workspaces.create': (input, p, s) => workspaceCall(() => s.workspaces.create(input, callerOf(p))),
   'workspaces.update': ({ id, name, description }, p, s) => workspaceCall(() => s.workspaces.update(id, { name, description }, callerOf(p))),
@@ -1029,7 +1045,7 @@ Answer with the files and nothing else, each as:
   'workspaces.folder': ({ id }, _p, s) => workspaceCall(() => s.workspaces.folderInfo(id)),
   'workspaces.setFolder': ({ id, path, create }, p, s) => workspaceCall(() => s.workspaces.setFolder(id, path, create, callerOf(p))),
   'workspaces.setRemote': ({ id, url }, _p, s) => workspaceCall(() => s.workspaces.setRemote(id, url)),
-  'workspaces.setGit': ({ id, target, landing, push }, _p, s) => workspaceCall(() => s.workspaces.setGit(id, { target, landing, push })),
+  'workspaces.setGit': ({ id, target, landing, push, approver, phaseBranches }, _p, s) => workspaceCall(() => s.workspaces.setGit(id, { target, landing, push, approver, phaseBranches })),
   'workspaces.setAuto': ({ id, on }, _p, s) =>
     workspaceCall(() => {
       const was = s.store.index.get('workspaces', id)?.props.auto === true;
@@ -1078,9 +1094,21 @@ Answer with the files and nothing else, each as:
   'workspaces.gitStage': ({ id, paths }, _p, s) => workspaceCall(() => s.workspaces.gitStage(id, paths)),
   'workspaces.gitUnstage': ({ id, paths }, _p, s) => workspaceCall(() => s.workspaces.gitUnstage(id, paths)),
   'workspaces.gitDiscard': ({ id, paths }, _p, s) => workspaceCall(() => s.workspaces.gitDiscard(id, paths)),
-  'workspaces.gitCommit': ({ id, message, all }, _p, s) => workspaceCall(() => s.workspaces.gitCommit(id, message, all)),
-  'workspaces.gitSwitch': ({ id, branch, create }, _p, s) => workspaceCall(() => s.workspaces.gitSwitch(id, branch, create)),
-  'workspaces.gitPull': ({ id }, _p, s) => workspaceCall(() => s.workspaces.gitPull(id)),
+  'workspaces.gitCommit': ({ id, message, all, amend }, _p, s) => workspaceCall(() => s.workspaces.gitCommit(id, message, all, amend)),
+  'workspaces.gitSwitch': ({ id, branch, create, from }, _p, s) => workspaceCall(() => s.workspaces.gitSwitch(id, branch, create, from)),
+  'workspaces.gitPull': ({ id, how }, _p, s) => workspaceCall(() => s.workspaces.gitPull(id, how)),
+  'workspaces.gitSync': ({ id, how }, _p, s) => workspaceCall(() => s.workspaces.gitSync(id, how)),
+  'workspaces.gitFetch': ({ id, ifStale }, _p, s) => workspaceCall(() => s.workspaces.gitFetch(id, ifStale)),
+  'workspaces.gitRenameBranch': ({ id, from, to }, _p, s) => workspaceCall(() => s.workspaces.gitRenameBranch(id, from, to)),
+  'workspaces.gitDeleteBranch': ({ id, branch, force }, _p, s) => workspaceCall(() => s.workspaces.gitDeleteBranch(id, branch, force)),
+  'workspaces.gitMerge': ({ id, from }, _p, s) => workspaceCall(() => s.workspaces.gitMerge(id, from)),
+  'workspaces.gitAbort': ({ id }, _p, s) => workspaceCall(() => s.workspaces.gitAbort(id)),
+  'workspaces.gitContinue': ({ id }, _p, s) => workspaceCall(() => s.workspaces.gitContinue(id)),
+  'workspaces.gitUndoCommit': ({ id }, _p, s) => workspaceCall(() => s.workspaces.gitUndoCommit(id)),
+  'workspaces.gitStashes': ({ id }, _p, s) => workspaceCall(() => s.workspaces.gitStashes(id)),
+  'workspaces.gitStash': ({ id, message }, _p, s) => workspaceCall(() => s.workspaces.gitStash(id, message)),
+  'workspaces.gitUnstash': ({ id, index, pop }, _p, s) => workspaceCall(() => s.workspaces.gitUnstash(id, index, pop)),
+  'workspaces.gitDropStash': ({ id, index }, _p, s) => workspaceCall(() => s.workspaces.gitDropStash(id, index)),
   'workspaces.gitPush': ({ id }, _p, s) => workspaceCall(() => s.workspaces.gitPush(id)),
   'workspaces.gitLog': ({ id, ref, limit, skip }, _p, s) => workspaceCall(() => s.workspaces.gitLog(id, ref, limit, skip)),
   'workspaces.gitShow': ({ id, sha }, _p, s) => workspaceCall(() => s.workspaces.gitShow(id, sha)),
@@ -1156,7 +1184,25 @@ Answer with the files and nothing else, each as:
   'changes.undo': ({ id }, _p, s) => (changeCall(() => s.changes.undo(id)), { ok: true as const }),
   'changes.undoAuto': ({ post }, _p, s) => (changeCall(() => s.changes.undoAuto(post)), { ok: true as const }),
   'changes.submit': ({ summary }, p, s) => changeCall(() => s.changes.submit(callerOf(p), summary)),
-  'changes.review': ({ verdict, comments }, p, s) => changeCall(() => s.changes.review(callerOf(p), verdict, comments)),
+  'changes.review': async ({ verdict, comments }, p, s) => {
+    const out = changeCall(() => s.changes.review(callerOf(p), verdict, comments));
+    if (!out.lands || !out.ready) return { status: out.status };
+    // the reviewer approves for the workspace: it lands now, as the user's approval would, packages' holds included
+    const ids = out.ready;
+    try {
+      for (const id of ids) {
+        const changeset = s.store.index.get('changesets', id);
+        if (!changeset) continue;
+        const held = await s.bus.filter('changeset.approve.before', { changeset, caller: callerOf(p) });
+        if ('veto' in held) throw new Error(held.veto.message);
+      }
+      s.changes.approve(ids);
+      return { status: 'applied' };
+    } catch (e) {
+      s.changes.toUser(ids, (e as Error).message);
+      return { status: 'ready' };
+    }
+  },
   'scopes.get': ({ scope }, p, s) => (readable(p, 'assignments'), scopeCall(() => s.scopes.info(scope))),
   'scopes.assign': ({ scope, profile, role, budget }, _p, s) => ({ id: scopeCall(() => s.scopes.assign(scope, profile, role, budget)) }),
   'scopes.unassign': ({ scope, profile }, _p, s) => ({ removed: s.scopes.unassign(scope, profile) }),
@@ -1230,7 +1276,7 @@ Answer with the files and nothing else, each as:
 };
 
 /** The plan and tech-spec decisions a user makes from Home: the only tools a device may call. */
-export const DEVICE_TOOLS = ['plan.approve', 'plan.send_back', 'techspec.approve', 'techspec.send_back', 'board.list'];
+export const DEVICE_TOOLS = ['plan.approve', 'plan.send_back', 'plan.start_phase', 'plan.roadmap', 'techspec.approve', 'techspec.send_back', 'board.list'];
 const noFiles = (x: { attachments?: string[] }) => (x.attachments?.length ? 'attach files on your computer' : null);
 
 /**

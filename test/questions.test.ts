@@ -68,11 +68,12 @@ describe('questions up the hierarchy', () => {
     const [c] = await until(async () => ((await questions()).length ? questions() : null), 30_000, 'the card');
     await idle();
     assert.equal(c.authorName, 'Dev', 'the card says who first asked');
-    assert.match(c.summary!, /^Dev asks \(passed up by Garage PM\): Which database\?/);
+    assert.match(c.summary!, /^Dev asks \(passed up by Garage PM, Drydock\): Which database\?/);
     const data = c.card!.data as { scope: string; profile: string; questions: { question: string; options: string[]; multiple: boolean }[]; via: { name: string }[] };
-    assert.deepEqual([data.scope, data.profile, data.via.map((v) => v.name)], [`workspaces/${ws}`, ids.Dev, ['Garage PM']]);
+    assert.deepEqual([data.scope, data.profile, data.via.map((v) => v.name)], [`workspaces/${ws}`, ids.Dev, ['Garage PM', 'Drydock']]);
     assert.deepEqual(data.questions.map((q) => [q.options, q.multiple]), [[['Postgres', 'SQLite'], false], [['Me', 'The client'], true]], 'its options and several answers kept on the way');
-    assert.ok((await feed(`workspaces/${ws}`)).some((p) => p.authorName === 'Garage PM' && p.kind === 'line' && p.text === 'Passes Dev’s question up to you.'));
+    assert.ok((await feed(`workspaces/${ws}`)).some((p) => p.authorName === 'Garage PM' && /^Passes Dev’s question up to Drydock:/.test(p.text ?? '')), 'the PM passes it to the main agent');
+    assert.ok((await feed(`workspaces/${ws}`)).some((p) => p.authorName === 'Drydock' && p.kind === 'line' && p.text === 'Passes Dev’s question up to you.'), 'which passes it to the user');
     await d.client.call('home.answer', { post: c.id, answers: [{ picked: ['SQLite'] }, { picked: ['Me'] }] });
     await found(`workspaces/${ws}`, (p) => p.authorName === 'Dev' && /The user says:\nMy answers:\n1\. Which database\? \[PM=up\]\n {3}SQLite/.test(p.text ?? ''), 'the answer reaching Dev');
     assert.ok((await feed(`workspaces/${ws}`)).some((p) => p.kind === 'line' && p.text === 'The user answered Dev’s question: Which database? [PM=up] SQLite · Who signs off? Me'), 'the PM is told');
@@ -94,10 +95,10 @@ describe('questions up the hierarchy', () => {
 
   it('a lead that fails, then a PM that stays silent: it moves up to the user, and never hangs', async () => {
     await d.client.call('chat.send', { scope: `teams/${team}`, to: 'Wes', text: 'ask-up:Mo=fail;PM=silent' });
-    await found(`workspaces/${ws}`, (p) => p.text === 'Mo did not answer, so Wes’s question goes to Garage PM:\n1. Which database? [Mo=fail;PM=silent] (one of: Postgres / SQLite)\n2. Who signs off? (one or more of: Me / The client)', 'moved past Mo');
-    await found(`workspaces/${ws}`, (p) => p.kind === 'line' && p.text === 'Garage PM did not answer, so Wes’s question goes to you.', 'moved past the PM');
+    await found(`workspaces/${ws}`, (p) => p.text === 'Mo failed, so Wes’s question goes to Garage PM:\n1. Which database? [Mo=fail;PM=silent] (one of: Postgres / SQLite)\n2. Who signs off? (one or more of: Me / The client)', 'moved past Mo');
+    await found(`workspaces/${ws}`, (p) => /^Garage PM did not answer, so Wes’s question goes to Drydock:/.test(p.text ?? ''), 'moved past the PM');
     const c = await found(`workspaces/${ws}`, (p) => p.card?.kind === 'question' && (p.card.data as { status: string }).status === 'open', 'the card');
-    assert.deepEqual((c.card!.data as { via: { name: string }[] }).via.map((v) => v.name), ['Mo', 'Garage PM']);
+    assert.deepEqual((c.card!.data as { via: { name: string }[] }).via.map((v) => v.name), ['Mo', 'Garage PM', 'Drydock']);
     await idle();
     await d.client.call('home.answer', { post: c.id, answers: [{ picked: ['Postgres'] }, {}] });
     await found(`teams/${team}`, (p) => p.authorName === 'Wes' && /The user says:\nMy answers:/.test(p.text ?? ''), 'the answer reaching Wes');
@@ -113,12 +114,22 @@ describe('questions up the hierarchy', () => {
     await idle();
   });
 
-  it('the PM’s own question is a card for the user, as before; answering one never needs a permission', async () => {
+  it('the main agent decides like a manager: it answers the PM, and the user is told on Home', async () => {
+    await d.client.call('chat.send', { scope: `workspaces/${ws}`, to: 'Dev', text: 'ask-up:PM=up;Drydock=answer' });
+    await found(`workspaces/${ws}`, (p) => p.authorName === 'Drydock' && p.text === 'Answers Dev:\nPostgres, says Drydock', 'the main agent answering');
+    await found(`workspaces/${ws}`, (p) => p.authorName === 'Dev' && /Drydock answers the question you asked/.test(p.text ?? ''), 'Dev carrying on');
+    const told = await found('home', (p) => p.authorName === 'Drydock' && /^Decided for Dev \(Garage\):/.test(p.text ?? ''), 'the user told on Home');
+    assert.equal(told.attention, 'fyi', 'to read when they like, not a decision');
+    await idle();
+    assert.deepEqual((await questions()).filter((p) => (p.card!.data as { status: string }).status === 'open'), [], 'nothing reached the user');
+  });
+
+  it('the PM’s own question goes through the main agent, which passes it up; answering one never needs a permission', async () => {
     const before = (await questions()).length;
     await d.client.call('workspaces.send', { id: ws, text: 'ask-user' });
     const c = await until(async () => ((await questions()).length > before ? (await questions()).at(-1) : null), 30_000, 'the PM’s card');
     assert.equal(c.authorName, 'Garage PM');
-    assert.equal((c.card!.data as { via?: unknown }).via, undefined);
+    assert.deepEqual((c.card!.data as { via: { name: string }[] }).via.map((v) => v.name), ['Drydock']);
     await idle();
     await d.client.call('workspaces.send', { id: ws, text: 'use-tool: mcp__drydock__answer' });
     await found(`workspaces/${ws}`, (p) => /Tool: allow/.test(p.text ?? ''), 'the tool allowed');
@@ -126,3 +137,32 @@ describe('questions up the hierarchy', () => {
     await assert.rejects(d.client.call('home.reply', { text: 'x' }), /only an agent session/);
   });
 });
+
+describe('a report while all that is left waits on the user', () => {
+  it('does not wake the PM; the user’s next word does, with the report', async () => {
+    const pmWakes = async () => (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).filter((x) => x.props.origin === 'wake' && x.props.scope === `workspaces/${ws}`).length;
+    await d.client.call('workspaces.send', { id: ws, text: 'brief:Bookings' });
+    await idle();
+    await d.client.call('workspaces.send', { id: ws, text: 'submit-brief' });
+    await idle();
+    const a = await d.client.call('workspaces.activity', { id: ws });
+    assert.ok(a.items.length && a.items.every((i) => i.waiting === 'you'), `parked on the user: ${JSON.stringify(a.items.map((i) => i.text))}`);
+    const before = await pmWakes();
+    await d.client.call('chat.send', { scope: `workspaces/${ws}`, to: 'Dev', text: 'report: Wired the booking form' });
+    await found(`workspaces/${ws}`, (p) => p.card?.kind === 'report' && p.authorName === 'Dev', 'the report');
+    await idle();
+    await new Promise((r) => setTimeout(r, 1500)); // more than a wake's batch (300 ms)
+    assert.equal(await pmWakes(), before, 'the PM is not woken for it');
+    // the user acts: the PM is woken, and told what was held
+    await d.client.call('workspaces.approveBrief', { id: ws });
+    await until(async () => {
+      for (const x of (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).filter((x) => x.props.scope === `workspaces/${ws}` && x.props.role === 'lead')) {
+        const first = (await d.client.call('agents.transcript', { session: x.id, after: 0 })).entries.find((e) => e.kind === 'user')?.text ?? '';
+        if (/Reports that came in while the work waited on the user[^\n]*\n- Dev, worker on Garage, reports: Wired the booking form/.test(first) && /approved the Brief/i.test(first)) return true;
+      }
+      return null;
+    }, 30_000, 'the PM run with the held report');
+    await idle();
+  });
+});
+

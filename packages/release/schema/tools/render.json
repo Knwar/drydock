@@ -1,0 +1,7 @@
+{
+  "type": "object",
+  "properties": {
+    "workspace": { "type": "string" },
+    "what": { "type": "string", "enum": ["screenshots", "images", "all"], "description": "optional: all when left out" }
+  }
+}

@@ -1,10 +1,42 @@
 {
   "type": "object",
-  "required": ["card", "from", "to"],
+  "required": [
+    "card",
+    "from",
+    "to"
+  ],
   "properties": {
-    "card": { "type": "string" },
-    "workspace": { "type": "string" },
-    "from": { "enum": ["backlog", "queued", "in_progress", "in_review", "done"] },
-    "to": { "enum": ["backlog", "queued", "in_progress", "in_review", "done"] }
+    "card": {
+      "type": "string"
+    },
+    "workspace": {
+      "type": "string"
+    },
+    "from": {
+      "enum": [
+        "backlog",
+        "queued",
+        "in_progress",
+        "in_review",
+        "done"
+      ]
+    },
+    "to": {
+      "enum": [
+        "backlog",
+        "queued",
+        "in_progress",
+        "in_review",
+        "done"
+      ]
+    },
+    "by": {
+      "enum": [
+        "drydock",
+        "agent",
+        "user"
+      ],
+      "description": "Who moved it: Drydock as its work went on (a worker started, a change moved), an agent, or the user"
+    }
   }
 }

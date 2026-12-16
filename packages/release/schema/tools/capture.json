@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "workspace": {
+      "type": "string"
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Screenshot size ids to capture (apple-iphone-69, play-phone\u2026); default: every App Store and Play size of the release"
+    },
+    "note": {
+      "type": "string",
+      "description": "Anything the capturing agent should know"
+    },
+    "failed": {
+      "type": "string",
+      "description": "As the agent asked: why the screens could not be captured"
+    }
+  }
+}

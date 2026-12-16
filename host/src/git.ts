@@ -182,6 +182,8 @@ export function unland(repo: string, o: { target: string; commit: string; messag
 
 /** Remove a worktree and, when asked, its branch; quiet when either is already gone. */
 export function removeWorktree(repo: string, dir: string | null, branch?: string | null): void {
+  // Drydock locks a card's worktree (changes.ts workdir), so a prune when another card lands cannot unlink it
+  if (dir) attempt(repo, ['worktree', 'unlock', dir]);
   if (dir && existsSync(dir)) attempt(repo, ['worktree', 'remove', '--force', dir]);
   attempt(repo, ['worktree', 'prune']);
   if (branch) attempt(repo, ['branch', '-D', branch]);

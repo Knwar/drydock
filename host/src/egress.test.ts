@@ -1,7 +1,7 @@
 // The agents' proxy: a client that hangs up mid-answer (a refused one often
 // does: npm's postinstall downloads, a browser) must not take Drydock down.
 import { strict as assert } from 'node:assert';
-import { connect } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { describe, it } from 'node:test';
 import { Egress } from './egress.js';
 
@@ -40,6 +40,34 @@ describe('the egress proxy', () => {
       assert.equal(answer, 'HTTP/1.1 407 Proxy Authentication Required');
     } finally {
       process.off('uncaughtException', onError);
+      egress.stop();
+    }
+  });
+
+  it('asked first without the password (as git does), it answers 407 and lets the same connection ask again with it', async () => {
+    const egress = new Egress();
+    await egress.start();
+    const echo = createServer((c) => c.pipe(c));
+    await new Promise<void>((r) => echo.listen(0, '127.0.0.1', r));
+    const port = (echo.address() as { port: number }).port;
+    const proxy = new URL(egress.open('s1', () => ['127.0.0.1'], () => {}));
+    const auth = Buffer.from(`${proxy.username}:${proxy.password}`).toString('base64');
+    try {
+      const said = await new Promise<string>((done, fail) => {
+        let all = '';
+        const s = connect(Number(proxy.port), proxy.hostname, () => s.write(`CONNECT 127.0.0.1:${port} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`));
+        s.on('error', fail);
+        s.on('close', () => done(all));
+        s.on('data', (d) => {
+          all += d.toString();
+          if (all.endsWith('Content-Length: 0\r\n\r\n')) s.write(`CONNECT 127.0.0.1:${port} HTTP/1.1\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`);
+          else if (all.endsWith('Connection Established\r\n\r\n')) s.write('hello');
+          else if (all.endsWith('hello')) s.end();
+        });
+      });
+      assert.match(said, /^HTTP\/1\.1 407 Proxy Authentication Required\r\n[\s\S]*HTTP\/1\.1 200 Connection Established\r\n\r\nhello$/);
+    } finally {
+      echo.close();
       egress.stop();
     }
   });

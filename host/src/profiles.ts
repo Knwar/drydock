@@ -331,6 +331,8 @@ export class Profiles {
     const same = kept.find((l) => nearCopy(l.text, clean));
     if (same) return { id: null, status: 'duplicate', like: same.text };
     const twin = this.waiting(p.id, ws).find((pr) => pr.props.kind === kind && (kind === 'learning' || (pr.props.workspace ?? null) === ws) && nearCopy(String(pr.props.text), clean));
+    // the same lesson again: it counts for more when it is scored (learning.ts)
+    if (twin) this.d.store.write('agent_proposals', twin.id, { ...twin.props, seen: Number(twin.props.seen ?? 1) + 1 }, null, { kind: 'daemon' });
     if (twin) return { id: twin.id, status: 'duplicate', like: String(twin.props.text) };
     this.d.store.write('agent_proposals', id, { profile: p.id, kind, text: clean, ...(why ? { why } : {}), session, ...(ws ? { workspace: ws } : {}), ...(project ? { project } : {}), status: 'proposed', risk, findings: findings.map((f) => f.message) }, null, { kind: 'daemon' });
     if (p.props.approval === 'auto' && (risk === 'none' || risk === 'low')) {
@@ -342,12 +344,12 @@ export class Profiles {
   }
 
   /** Keep a proposal (as worded, or reworded) or turn it down. Keeping may trigger compaction. */
-  decide(proposalId: string, approve: boolean, text?: string): 'approved' | 'rejected' {
+  decide(proposalId: string, approve: boolean, text?: string, by: { decidedBy: 'you' | 'score'; reason?: string } = { decidedBy: 'you' }): 'approved' | 'rejected' {
     const pr = this.d.store.index.get('agent_proposals', proposalId);
     if (!pr) throw new ProfileError('no such proposal', 'not-found');
     if (pr.props.status !== 'proposed') throw new ProfileError(`it was ${pr.props.status} already`, 'conflict');
     const status = approve ? 'approved' : 'rejected';
-    this.d.store.write('agent_proposals', proposalId, { ...pr.props, ...(text ? { text } : {}), status }, null, { kind: 'daemon' });
+    this.d.store.write('agent_proposals', proposalId, { ...pr.props, ...(text ? { text } : {}), status, ...by }, null, { kind: 'daemon' });
     if (approve) {
       const p = this.get(String(pr.props.profile));
       const ws = pr.props.kind === 'memory' && typeof pr.props.workspace === 'string' ? pr.props.workspace : null;
@@ -361,6 +363,31 @@ export class Profiles {
       void this.compactIfOver(p.id, ws).catch((e) => this.d.log('compaction failed', { profile: p.id, error: String(e) }));
     }
     return status;
+  }
+
+  /** Remove a line the agent keeps (the user's call, from the Learned list). */
+  forget(id: string, kind: 'memory' | 'learning', text: string, ws: string | null): void {
+    const p = this.get(id);
+    const lines = kind === 'memory' ? this.memory(p, ws) : this.learnings(p);
+    const left = lines.filter((l) => l.text !== text);
+    if (left.length === lines.length) throw new ProfileError(`no such ${kind === 'memory' ? 'memory' : 'learning'}`, 'not-found');
+    if (kind === 'memory') this.writeMemory(p, ws, left);
+    else this.write(this.note(p, 'Learnings'), render('Learnings', left));
+  }
+
+  /** What was scored: kept by itself, held, or dropped, newest first; with whether a kept line is still there. */
+  learned(id: string | null): { proposal: string; profile: string; agent: string; kind: 'memory' | 'learning'; text: string; workspace: string | null; status: 'kept' | 'held' | 'dropped'; score: number | null; reason: string | null; at: string; session: string | null; kept: boolean }[] {
+    const all = this.d.store.index.query('agent_proposals', id ? { profile: id } : {}, 5000).filter((pr) => pr.props.decidedBy === 'score' || (pr.props.status === 'proposed' && typeof pr.props.score === 'number'));
+    return all
+      .map((pr) => {
+        const p = this.d.store.index.get('agent_profiles', String(pr.props.profile));
+        const kind = pr.props.kind === 'memory' ? 'memory' : 'learning';
+        const ws = typeof pr.props.workspace === 'string' ? pr.props.workspace : null;
+        const status = pr.props.status === 'approved' ? 'kept' : pr.props.status === 'rejected' ? 'dropped' : 'held';
+        const lines = p && status === 'kept' ? (kind === 'memory' ? this.memory(p, ws) : this.learnings(p)) : [];
+        return { proposal: pr.id, profile: String(pr.props.profile), agent: String(p?.props.name ?? 'An agent'), kind, text: String(pr.props.text), workspace: ws, status, score: typeof pr.props.score === 'number' ? pr.props.score : null, reason: typeof pr.props.reason === 'string' ? pr.props.reason : null, at: new Date(pr.updatedAt).toISOString(), session: typeof pr.props.session === 'string' ? pr.props.session : null, kept: lines.some((l) => l.text === String(pr.props.text)) } as const;
+      })
+      .sort((a, b) => b.at.localeCompare(a.at));
   }
 
   pin(id: string, text: string, pinned: boolean): void {

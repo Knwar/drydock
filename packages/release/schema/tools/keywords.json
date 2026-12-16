@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "workspace": {
+      "type": "string"
+    },
+    "popularity": {
+      "description": "Popularity numbers from the user's own keyword tool: an object (idea \u2192 number), or the pasted text, a line each (\"group trips: 45\"). Replaces what was pasted before; {} clears it.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        {
+          "type": "string"
+        }
+      ]
+    }
+  }
+}

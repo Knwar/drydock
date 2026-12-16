@@ -11,7 +11,14 @@
     },
     "section": {
       "type": "string",
-      "description": "optional: one section, by its heading (e.g. \"Design\" or \"Data model\"). A long spec is returned as its outline: read its sections this way"
+      "description": "optional: one section, by its heading (e.g. \"Design\"), or its number (\"6\" or \"\u00a76\"). A long spec is returned as its outline: read the sections you need this way"
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "optional: several sections in one call, each as in section"
     },
     "whole": {
       "type": "boolean",

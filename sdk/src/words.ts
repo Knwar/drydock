@@ -17,7 +17,9 @@ const DRYDOCK_TOOLS: Record<string, string> = {
 const KINDS: Record<string, string> = { execute: 'run a command', edit: 'change a file', delete: 'delete a file', move: 'move a file', fetch: 'fetch something from the web', read: 'read a file' };
 
 /** What an agent asks to do, in words: Drydock's own tools as what they do ("hand work to another agent", not mcp__drydock__delegate), another server's tools with where they come from, else by kind. */
-export function actionOf(a: { title: string; kind?: string | null }): string {
+export function actionOf(a: { title: string; kind?: string | null; plain?: { says: string } | null }): string {
+  // the safety check's own words, when it read the request (agents.ts)
+  if (a.plain?.says) return a.plain.says.charAt(0).toLowerCase() + a.plain.says.slice(1);
   const tool = /^(mcp__drydock__|mcp\.drydock\.)(.+)$/.exec(a.title);
   if (tool) return DRYDOCK_TOOLS[tool[2]] ?? `use one of Drydock’s tools (${tool[2].replace(/_/g, ' ')})`;
   const other = /^mcp__(.+?)__(.+)$/.exec(a.title);
@@ -190,4 +192,46 @@ export const GLOSSARY: { term: string; also?: string[]; means: string; own?: boo
 export function meaningOf(word: string): string | null {
   const w = word.trim().toLowerCase();
   return GLOSSARY.find((g) => g.term.toLowerCase() === w || g.also?.some((a) => a.toLowerCase() === w))?.means ?? null;
+}
+
+// ── what waits on the user, by its kind ──
+
+/** How Home and the Overview group what waits on the user. */
+export type WaitGroup = 'Review' | 'Permission' | 'Approve' | 'Answer' | 'Decide' | 'Stuck';
+
+const GROUP: Record<string, WaitGroup> = { change: 'Review', permission: 'Permission', access: 'Permission', brief: 'Approve', spec: 'Approve', plan: 'Approve', question: 'Answer', chat: 'Answer', stuck: 'Stuck', phase: 'Decide', team: 'Decide', vertical: 'Decide', checks: 'Decide', memories: 'Decide', deploy: 'Decide', other: 'Decide' };
+
+/**
+ * What an item waiting on the user asks of them: from the kind whoever added it gave, else (an item from an older
+ * package, with no kind) guessed from what it links to and says.
+ */
+export function waitGroup(i: { kind?: string; href?: string; text: string }): WaitGroup {
+  if (i.kind && GROUP[i.kind]) return GROUP[i.kind];
+  return i.href?.startsWith('pr/') ? 'Review' : /permission/i.test(i.text) ? 'Permission' : /stuck on the Board/.test(i.text) ? 'Stuck' : /approv/i.test(i.text) ? 'Approve' : /ask(s|ed) you|answer/i.test(i.text) ? 'Answer' : 'Decide';
+}
+
+/** The button's words for an item with a kind (null without one: the caller guesses, as before). */
+export function waitButton(i: { kind?: string; text: string }, pm: string): string | null {
+  switch (i.kind) {
+    case 'brief': return 'Approve the Brief';
+    case 'change': return 'Review the change';
+    case 'spec': return /could not read/.test(i.text) ? 'Fix the reader' : 'Approve the spec';
+    case 'plan': return 'Approve the plan';
+    case 'phase': return /in review/.test(i.text) ? 'Review the changes' : 'Start it';
+    case 'permission': return 'Allow or refuse';
+    case 'access': return 'Allow access';
+    case 'team': return 'Decide on the team';
+    case 'vertical': return 'Decide on a new part';
+    case 'checks': return 'Choose how changes are tested';
+    case 'stuck': return 'Unblock stuck tasks';
+    case 'deploy': return 'See the deploy';
+    case 'memories': return 'Review what agents learned';
+    case 'question': {
+      const more = Number(/\(and (\d+) more\)/.exec(i.text)?.[1] ?? 0);
+      if (more) return `Answer ${more + 1} questions`;
+      return `Answer ${/^(.+?) (?:asks|asked) you\b/.exec(i.text)?.[1] ?? pm}`;
+    }
+    case 'chat': return `Answer ${pm}`;
+    default: return null;
+  }
 }

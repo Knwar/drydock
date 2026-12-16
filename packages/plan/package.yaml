@@ -6,7 +6,7 @@
 # bigger than the largest size allowed, nor a phase than its cap (Settings ›
 # Planning, or per workspace on its Plan tab).
 name: plan
-version: 0.5.1
+version: 0.6.0
 description: Phases and their cards, planned by the PM and sized in points.
 hostApi: ">=0.1 <1"
 
@@ -44,6 +44,10 @@ tools:
     ask: false
     schema: schema/tools/settings.json
     description: "The sizing in force for a workspace: the points of each size, the largest card size, the phase size cap, whether independent phases run in parallel. workspace: its id (yours when left out, for a PM)."
+  # reading the roadmap changes nothing: the Overview, and a paired phone, show it
+  - name: plan.roadmap
+    ask: false
+    description: "A workspace's roadmap in plain words: its steps (phases) in order, each with where it stands (planned, can start, under way, done), how many of its tasks are done, and what it waits for; and what waits on the user: a proposed plan or changes to it (with what approving starts and how many tasks), or a step that waits for the user to start it. workspace: its id."
   - name: plan.approve
     description: The user approves a proposed plan (or revision) from its card.
   - name: plan.send_back
@@ -58,6 +62,7 @@ hooks:
   - point: entity.save.after
   # on the workspace's live panel: a plan or a phase that waits for you, and how far the phase under way is
   - point: workspace.status
+    timeout_ms: 2000
 
 provides:
   cards:

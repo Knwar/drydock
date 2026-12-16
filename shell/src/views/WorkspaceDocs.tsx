@@ -37,7 +37,7 @@ export function WorkspaceDocs({ ws, pick }: { ws: Entity; pick?: string }) {
     <div className={`ib${pick ? ' has-pick' : ''}`}>
       <section className="ib-list" aria-label="Documents">
         <div className="ib-head"><h2>Docs</h2><span className="muted">What the work follows</span></div>
-        {row('brief', 'The Brief', briefStatus, brief ? `${brief.split(/\s+/).length} words · what the workspace is for` : 'The PM writes it from Kickoff')}
+        {row('brief', 'The Brief', briefStatus, brief ? 'What the workspace is for' : 'The PM writes it from Kickoff')}
         {specTab && (
           <>
             <h3 className="ib-sub">Tech specs</h3>

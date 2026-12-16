@@ -1,0 +1,676 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="common.css">
+<style>
+.layout { display: grid; grid-template-columns: 220px 1fr; gap: 18px; padding: 16px 18px 28px; align-items: start; }
+@media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
+nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; }
+nav button { display: flex; align-items: center; gap: 8px; text-align: left; border: 0; background: transparent; padding: 7px 10px; border-radius: var(--radius, 6px); cursor: pointer; }
+nav button:hover { background: var(--hover); }
+nav button[aria-current="page"] { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); font-weight: 600; }
+nav .dot { width: 8px; height: 8px; border-radius: 99px; background: var(--border2); flex: none; }
+nav .dot.g { background: var(--g-fg); } nav .dot.a { background: var(--a-fg); } nav .dot.b { background: var(--text); }
+nav .name { flex: 1; }
+nav .num { color: var(--muted); font-size: 12px; width: 14px; }
+h2 { margin: 0 0 4px; font-size: 18px; }
+.lead { color: var(--muted); margin: 0 0 14px; }
+.next { border: 1px solid var(--border2); border-radius: calc(var(--radius, 8px) + 4px); padding: 14px 16px; background: var(--surface); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.next b { display: block; font-size: 15px; }
+.steps { display: flex; flex-direction: column; }
+.step { display: grid; grid-template-columns: 24px 1fr auto; gap: 10px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--border); cursor: pointer; }
+.step:first-child { border-top: 0; }
+.step:hover { background: var(--hover); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
+.word .opt { display: grid; grid-template-columns: 20px 1fr; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius, 6px); margin-bottom: 6px; cursor: pointer; }
+.word .opt:hover { background: var(--hover); }
+.word .opt input { width: auto; margin-top: 3px; }
+.word .opt .txt { white-space: pre-wrap; }
+.checks { font-size: 12px; margin-top: 4px; }
+.checks .p { color: var(--r-fg); } .checks .w { color: var(--a-fg); }
+.approved { white-space: pre-wrap; padding: 8px 10px; border-left: 3px solid var(--g-fg); background: var(--bg); border-radius: 4px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
+.shots figure { margin: 0; }
+.shots figcaption { font-size: 12px; color: var(--muted); margin-top: 4px; word-break: break-all; display: flex; gap: 6px; align-items: center; }
+.frame { display: grid; grid-template-columns: 70px 1fr; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.frame:first-child { border-top: 0; }
+.frame .id { font-size: 12px; color: var(--muted); }
+.designs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.design { border: 1px solid var(--border); border-radius: var(--radius, 6px); padding: 8px 10px; cursor: pointer; font-size: 12.5px; }
+.design[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.design b { display: block; font-size: 13px; }
+.kv { display: grid; grid-template-columns: 170px 1fr auto; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--border); align-items: start; }
+.kv:first-child { border-top: 0; }
+.kv .v { white-space: pre-wrap; max-height: 9em; overflow: auto; }
+.checkline { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+.checkline input { width: auto; }
+.empty { padding: 40px 18px; max-width: 560px; }
+.inv { width: 100%; border-collapse: collapse; font-size: 13px; }
+.inv th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.inv td { padding: 8px; border-top: 1px solid var(--border); vertical-align: top; }
+.inv tr.gone td { opacity: .55; text-decoration: line-through; }
+.inv select { width: auto; padding: 2px 4px; font-size: 12px; }
+.inv .datum { margin-bottom: 8px; }
+.inv .flags { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
+.inv .flags label { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.inv td.what { width: 26%; } .inv td.found { width: 20%; } .inv td.acts { width: 1%; white-space: nowrap; }
+.chip { display: inline-block; padding: 1px 7px; border-radius: 99px; background: var(--hover); font-size: 12px; margin: 0 4px 4px 0; }
+.chip.q { background: var(--a-bg, #fff3cd); color: var(--a-fg); }
+.q-row { display: grid; grid-template-columns: 1fr 260px; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--border); align-items: start; }
+.q-row:first-child { border-top: 0; }
+@media (max-width: 760px) { .q-row { grid-template-columns: 1fr; } }
+.q-row .opts { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.q-row .row { flex-wrap: nowrap; }
+.q-row .row select { width: auto; min-width: 170px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="common.js"></script>
+<script>
+// Release: one page with a step list on the left (docs/release-plan.md §2). Everything it shows comes from
+// release.state; every change goes through the add-on's tools, as an agent's would.
+let ws = null, s = null, view = 'overview', timer = null, msg = null, busy = false, picked = {}, edited = {};
+const app = document.getElementById('app');
+const STEP_VIEWS = { details: 'details', words: 'words', screens: 'screens', screenshots: 'screenshots', images: 'images', forms: 'forms', kit: 'kit' };
+
+async function load() {
+  try {
+    s = await tool('state', { workspace: ws });
+  } catch (e) {
+    s = null;
+    msg = { tone: 'r', text: e.message };
+  }
+  render();
+  clearTimeout(timer);
+  const r = s?.release;
+  const working = r && (['queued', 'writing'].includes(r.storyStatus) || ['queued', 'rendering'].includes(r.renderStatus) || s.words.some((w) => ['queued', 'writing'].includes(w.status)));
+  if (working) timer = setTimeout(load, 4000);
+}
+
+/** Asking an agent to capture the storyline's screens, and how that is going. */
+function captureCard() {
+  const c = s.capture;
+  if (!c || !c.targets.length) return null;
+  const frames = s.release.frames;
+  if (!frames.length) return el('div', { class: 'card', style: 'margin-bottom:12px' }, el('div', { class: 'body small muted' }, 'Once the storyline is written (Screenshots), an agent can capture a screen for each of its frames.'));
+  const at = c.askedAt ? new Date(c.askedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  const line =
+    c.status === 'asked' && c.stale ? el('div', { class: 'note a' }, 'No screens yet. Ask again, or add them yourself.')
+    : c.status === 'asked' ? el('div', { class: 'note' }, `Asked the team at ${at}. Screens arrive here as the capture test writes them (${c.have} of ${c.of} frames have one).`)
+    : c.status === 'arrived' ? el('div', { class: 'note' }, `${c.have} of ${c.of} frames have a screen.`)
+    : c.status === 'failed' ? el('div', { class: 'note r' }, `The agent couldn’t capture them: ${c.note}`)
+    : null;
+  const boxes = c.targets.map((t) => el('input', { type: 'checkbox', checked: true, value: t.id, 'aria-label': t.label }));
+  const note = el('textarea', { rows: 2, placeholder: 'A note for the agent (optional): which simulator, a test account to use…', 'aria-label': 'Note for the agent', style: 'width:100%' });
+  return el('div', { class: 'card', style: 'margin-bottom:12px' },
+    el('div', { class: 'head' }, el('h3', {}, 'Ask an agent to capture them'), el('span', { class: 'small muted' }, `One screen per frame of the storyline (${frames.length}), from the project’s integration test, with made-up data and a clean status bar.`)),
+    el('div', { class: 'body', style: 'display:flex;flex-direction:column;gap:8px' },
+      line,
+      el('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap' }, c.targets.map((t, i) => el('label', { class: 'checkline' }, boxes[i], t.label, el('span', { class: 'muted small' }, `${t.device}_…png`)))),
+      note,
+      el('div', { class: 'row' }, el('button', { class: 'btn primary', disabled: busy, onclick: () => {
+        const targets = boxes.filter((b) => b.checked).map((b) => b.value);
+        if (!targets.length) return;
+        act(() => tool('capture', { workspace: ws, targets, ...(note.value.trim() ? { note: note.value.trim() } : {}) }), 'Asked the team’s lead: the brief is in the workspace’s chat.');
+      } }, c.status === 'none' ? 'Ask an agent to capture them' : 'Ask again'))));
+}
+
+/** A frame's callout: what it points at, and the editor to draw it (on the designs that show one). */
+function calloutLine(f, i, setFrame) {
+  const shows = s.designs.find((d) => d.id === s.release.design)?.callout;
+  const shot = f.file && s.screens.find((x) => x.path === f.file);
+  if (!shot) return null;
+  const c = f.callout;
+  return el('div', { class: 'row small', style: 'gap:8px' },
+    el('button', { class: 'btn small', disabled: busy, onclick: () => pointAt(shot, c, (box) => setFrame(i, 'callout', box)) }, c ? 'Change what it points at' : 'Point at something'),
+    c ? el('button', { class: 'btn small', disabled: busy, onclick: () => setFrame(i, 'callout', undefined) }, 'Remove') : null,
+    c && !shows ? el('span', { class: 'muted' }, 'This design doesn’t enlarge a part of the screen: Edit, Mesh and Note do.') : null);
+}
+
+/** Draw a box on the screen: what the design enlarges beside it. */
+function pointAt(shot, current, save) {
+  let box = current ? { ...current } : null;
+  const mark = el('div', { class: 'mark', style: 'position:absolute;border:3px solid var(--accent, #3b82f6);background:rgba(59,130,246,.15);pointer-events:none;display:none' });
+  const img = thumb(ws, shot, 'point-img');
+  img.style.cssText = 'display:block;max-height:70vh;max-width:100%;user-select:none;-webkit-user-drag:none';
+  img.draggable = false;
+  const stage = el('div', { style: 'position:relative;display:inline-block;cursor:crosshair;touch-action:none' }, img, mark);
+  const area = el('span', { class: 'small muted' });
+  const draw = () => {
+    if (!box) return void (mark.style.display = 'none', (area.textContent = 'Drag over the part to enlarge.'));
+    Object.assign(mark.style, { display: 'block', left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` });
+    const a = box.w * box.h;
+    area.textContent = `${Math.round(a * 100)}% of the screen${a < 0.03 ? ': too small to read once enlarged' : a > 0.6 ? ': so large that enlarging it shows little more' : ''}`;
+  };
+  let start = null;
+  const at = (e) => {
+    const r = img.getBoundingClientRect();
+    return { x: Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), y: Math.min(Math.max((e.clientY - r.top) / r.height, 0), 1) };
+  };
+  stage.addEventListener('pointerdown', (e) => { start = at(e); stage.setPointerCapture(e.pointerId); });
+  stage.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const p = at(e);
+    box = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+    draw();
+  });
+  stage.addEventListener('pointerup', () => { start = null; if (box && (box.w < 0.01 || box.h < 0.01)) box = null; draw(); });
+  const close = () => dlg.remove();
+  const dlg = el('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Point at something', style: 'position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50', onkeydown: (e) => e.key === 'Escape' && close() },
+    el('div', { class: 'card', style: 'max-width:min(720px,92vw);padding:16px;display:flex;flex-direction:column;gap:10px' },
+      el('h3', {}, 'Point at something'),
+      el('p', { class: 'small muted', style: 'margin:0' }, 'Drag a box over the part of the screen the frame is about. The design shows it enlarged beside the screen.'),
+      el('div', { style: 'text-align:center' }, stage),
+      area,
+      el('div', { class: 'row' }, el('span', { class: 'spacer' }), el('button', { class: 'btn', onclick: close }, 'Cancel'), el('button', { class: 'btn primary', onclick: () => { if (box) save(box); close(); } }, 'Save'))));
+  document.body.append(dlg);
+  draw();
+  dlg.querySelector('button.primary').focus();
+}
+
+/** The optional first image: the app's promise and up to three tags. */
+function introCard() {
+  const r = s.release;
+  if (!r.frames.length) return null;
+  const i = r.intro ?? { on: false, headline: '', tags: [] };
+  const headline = el('input', { value: i.headline, maxlength: 60, placeholder: 'The app’s promise, in one line', 'aria-label': 'Intro headline' });
+  const tags = el('input', { value: i.tags.join(', '), placeholder: 'Up to three short tags, with commas: Offline, No ads', 'aria-label': 'Intro tags' });
+  const save = (on) => act(() => tool('frames', { workspace: ws, intro: { on, headline: headline.value.trim(), tags: tags.value.split(',').map((t) => t.trim()).filter(Boolean) } }), on ? 'The intro is the first image now: render to see it.' : 'The intro is off.');
+  return el('div', { class: 'card', style: 'margin-top:12px' },
+    el('div', { class: 'head' }, el('h3', {}, 'Intro image'), el('span', { class: 'small muted' }, i.on ? 'On: the first image of the set, before the storyline.' : 'Off. An optional first image: the app’s icon, its promise and a few tags over three of its screens.')),
+    el('div', { class: 'body', style: 'display:flex;flex-direction:column;gap:8px' }, headline, tags,
+      el('div', { class: 'row' }, el('button', { class: 'btn primary', disabled: busy, onclick: () => save(true) }, i.on ? 'Save' : 'Add the intro'), i.on ? el('button', { class: 'btn', disabled: busy, onclick: () => save(false) }, 'Turn it off') : null)));
+}
+
+async function act(fn, ok) {
+  busy = true;
+  render();
+  try {
+    await fn();
+    msg = ok ? { tone: 'g', text: ok } : null;
+  } catch (e) {
+    msg = { tone: 'r', text: e.message };
+  }
+  busy = false;
+  await load();
+}
+
+const pill = (tone, text) => el('span', { class: `pill ${tone}` }, tone === 'b' ? el('span', { class: 'spin', 'aria-hidden': 'true' }) : null, text);
+const flash = () => (msg ? el('div', { class: `note ${msg.tone}`, role: msg.tone === 'r' ? 'alert' : 'status', style: 'margin-bottom:12px' }, msg.text, el('span', { class: 'spacer' }), el('button', { class: 'btn small', onclick: () => ((msg = null), render()) }, 'Dismiss')) : null);
+
+function render() {
+  app.replaceChildren();
+  if (!s) return app.append(el('div', { class: 'empty' }, flash() || el('p', { class: 'muted' }, 'Loading…')));
+  if (!s.release) return app.append(startView());
+  const steps = s.steps;
+  const nav = el('nav', { 'aria-label': 'Release steps' },
+    el('button', { 'aria-current': view === 'overview' ? 'page' : null, onclick: () => show('overview') }, el('span', { class: 'num' }), el('span', { class: 'name' }, 'Overview')),
+    steps.map((st, i) => el('button', { 'aria-current': view === st.id ? 'page' : null, onclick: () => show(st.id), title: st.status }, el('span', { class: 'num' }, String(i + 1)), el('span', { class: 'name' }, st.name), el('span', { class: `dot ${st.tone}`, 'aria-label': st.status }))));
+  const main = el('main', {}, flash(), views[view]?.() ?? views.overview());
+  app.append(el('div', { class: 'layout' }, nav, main));
+}
+function show(v) {
+  view = v;
+  msg = null;
+  render();
+}
+
+function startView() {
+  const chosen = new Set(['ios', 'android']);
+  const box = (id, label) => el('label', { class: 'checkline' }, el('input', { type: 'checkbox', checked: chosen.has(id), onchange: (e) => (e.target.checked ? chosen.add(id) : chosen.delete(id)) }), label);
+  return el('div', { class: 'empty' }, flash(),
+    el('h2', {}, 'Get ready to release'),
+    el('p', { class: 'lead' }, 'Store listings, screenshots and launch images for this project, written from its Brief and checked against each store’s rules. You approve every word; nothing is sent to the stores.'),
+    el('div', { class: 'card' }, el('div', { class: 'body' },
+      el('p', { style: 'margin:0 0 8px' }, 'Where does it ship?'),
+      el('div', { class: 'row', style: 'gap:18px' }, box('ios', 'App Store (iOS)'), box('android', 'Google Play'), box('web', 'The web')),
+      el('label', { class: 'f', style: 'margin-top:12px;max-width:200px' }, 'Version', el('input', { id: 'ver', value: '1.0' })),
+      el('div', { class: 'row', style: 'margin-top:14px' }, el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('start', { workspace: ws, platforms: [...chosen], version: document.getElementById('ver').value })) }, 'Start the release')))));
+}
+
+const pick = (name, label, value, options, hint) => el('label', { class: 'f' }, label,
+  el('select', { name }, el('option', { value: '' }, 'Choose…'), options.map(([v, t]) => el('option', { value: v, selected: value === v }, t))), hint ? el('small', {}, hint) : null);
+
+/** For the stores' reviewers. The demo sign-in goes straight into Drydock's secret store from here: Release never reads it back. */
+function reviewerCard(r, has) {
+  const rv = s.reviewer ?? { demo: {}, gated: [] };
+  const c = rv.contactDetails ?? {};
+  const account = r.signIn && r.signIn !== 'none';
+  const user = el('input', { autocomplete: 'off', placeholder: rv.demo.user ? 'Saved: type to replace' : 'demo@example.com' });
+  const password = el('input', { type: 'password', autocomplete: 'new-password', placeholder: rv.demo.password ? 'Saved: type to replace' : '' });
+  const saveDemo = () => act(async () => {
+    if (user.value) await call('secrets.put', { name: `release:${ws}.demo-user`, value: user.value });
+    if (password.value) await call('secrets.put', { name: `release:${ws}.demo-password`, value: password.value });
+  }, 'The demo sign-in is saved. Only the kit sees it, and only when you ask.');
+  const removeDemo = () => act(async () => {
+    await call('secrets.remove', { name: `release:${ws}.demo-user` });
+    await call('secrets.remove', { name: `release:${ws}.demo-password` });
+  }, 'The demo sign-in is removed.');
+  const text = (k, label, value, hint, attrs = {}) => el('label', { class: 'f' }, label, el('input', { name: k, value: value ?? '', ...attrs }), hint ? el('small', {}, hint) : null);
+  return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'For the reviewer')), el('div', { class: 'body grid2' },
+    pick('signIn', 'Does someone need an account to use the app?', r.signIn, [['none', 'No'], ['optional', 'Only for some features'], ['required', 'Yes']], 'Both stores reject an app their reviewer can’t get into.'),
+    pick('hasPurchases', 'Paid features', r.hasPurchases, [['none', 'None'], ['purchases', 'One-off purchases'], ['subscription', 'A subscription'], ['both', 'Both']]),
+    el('label', { class: 'f', style: 'grid-column:1/-1' }, 'What is behind sign-in, payment or special hardware', el('textarea', { name: 'gated', rows: 3, placeholder: 'Export to PDF: open a trip, then Share › PDF' }, (rv.gated ?? []).map((g) => `${g.feature}: ${g.how}`).join('\n')), el('small', {}, 'One a line: the feature, a colon, how to reach it.')),
+    el('label', { class: 'f', style: 'grid-column:1/-1' }, 'Anything else a reviewer needs to get in', el('textarea', { name: 'accessNotes', rows: 2, placeholder: 'Never a password: that goes below.' }, r.accessNotes ?? '')),
+    account ? el('div', { class: 'f', style: 'grid-column:1/-1' },
+      el('span', {}, 'Demo sign-in', rv.demo.user && rv.demo.password ? el('span', { class: 'pill g', style: 'margin-left:8px' }, `Saved ${day(String(rv.demo.updatedAt).slice(0, 10))}`) : null),
+      el('div', { class: 'grid2' }, el('label', { class: 'f' }, 'User name', user), el('label', { class: 'f' }, 'Password', password)),
+      el('div', { class: 'row' }, el('button', { class: 'btn small', type: 'button', disabled: busy, onclick: saveDemo }, 'Save sign-in'), rv.demo.user || rv.demo.password ? el('button', { class: 'btn small danger', type: 'button', disabled: busy, onclick: removeDemo }, 'Remove') : null),
+      el('small', {}, 'An account that never expires and needs no code sent to a phone. It is kept encrypted by Drydock; no model or agent sees it, and it goes into the kit only when you build it with the sign-in.')) : null,
+    has('ios') ? el('div', { class: 'f', style: 'grid-column:1/-1' }, el('span', {}, 'Apple’s review contact'), el('div', { class: 'grid2' },
+      text('reviewFirstName', 'First name', c.reviewFirstName), text('reviewLastName', 'Last name', c.reviewLastName),
+      text('reviewPhone', 'Phone', c.reviewPhone, null, { placeholder: '+44 …' }), text('reviewEmail', 'Email', c.reviewEmail)),
+      el('small', {}, 'Who Apple calls with questions. Kept once for all your projects.')) : null,
+    has('android') ? pick('playAccount', 'Play developer account', r.playAccount, [['personal-new', 'Personal, made after Nov 2023'], ['personal-old', 'Personal, older'], ['organisation', 'An organisation']], 'New personal accounts need a closed test (12 testers, 14 days) before going live.') : null));
+}
+
+/** Yes / No / ? for one of a datum's answers. */
+const tri = (v, on) => el('select', { onchange: (e) => on(e.target.value === '' ? null : e.target.value === 'y') }, el('option', { value: '', selected: v === null || v === undefined }, '?'), el('option', { value: 'y', selected: v === true }, 'Yes'), el('option', { value: 'n', selected: v === false }, 'No'));
+
+function inventoryCard(inv) {
+  if (!inv) return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'What data the app handles')), el('div', { class: 'body' },
+    el('p', { class: 'muted' }, 'Release reads the project’s dependency files and permissions and lists what each one is known to collect. Nothing leaves this machine.'),
+    el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('inventory', { workspace: ws, scan: true }), 'Scanned.') }, 'Scan the project')));
+  const label = (id) => inv.dataTypes.find((d) => d.id === id)?.label ?? id;
+  const purposeLabel = (id) => inv.purposes.find((p) => p.id === id)?.label ?? id;
+  // approved: read-only until the user asks to edit (any change takes the approval back)
+  const approved = inv.status === 'approved' && !inv.stale && !edited.invEdit;
+  // edits wait here until saved; each row's data as the user changed it
+  const draft = (edited.inv ??= {});
+  const dataOf = (r) => draft[r.id] ?? r.data;
+  const setDatum = (r, i, k, v) => { draft[r.id] = dataOf(r).map((d, j) => (j === i ? { ...d, [k]: v } : d)); };
+  const save = (r, extra = {}) => act(() => tool('inventory_set', { workspace: ws, rows: [{ id: r.id, ...(draft[r.id] ? { data: draft[r.id] } : {}), ...extra }] }).then(() => { delete draft[r.id]; }), null);
+  const live = inv.rows.filter((r) => r.state !== 'removed');
+  const row = (r) => el('tr', { class: r.gone ? 'gone' : '' },
+    el('td', { class: 'what' }, el('b', {}, r.name), r.vendor ? el('div', { class: 'small muted' }, r.vendor) : null,
+      r.state === 'confirmed' ? el('div', {}, pill('g', 'Kept')) : r.state === 'disputed' ? el('div', {}, pill('a', 'Questioned')) : null,
+      r.by.startsWith('agent:') ? el('div', { class: 'small muted' }, `Suggested by ${r.by.slice(6)}`) : null,
+      !r.sure && r.source === 'sdk' ? el('div', { class: 'small' }, 'Check this against the SDK’s own page', r.docs ? [' · ', el('a', { href: '#', onclick: (e) => { e.preventDefault(); parent.postMessage({ drydock: 'open', url: r.docs }, '*'); } }, 'open it')] : null) : null,
+      r.note ? el('div', { class: 'small muted' }, r.note) : null, r.why ? el('div', { class: 'small muted' }, r.why) : null,
+      r.gone ? el('div', { class: 'small' }, 'No longer found: remove?') : null),
+    el('td', { class: 'small muted found' }, r.evidence.slice(0, 3).map((e) => el('div', {}, `${e.file}${e.line ? `, line ${e.line}` : ''}`))),
+    el('td', {}, dataOf(r).length ? dataOf(r).map((d, i) => el('div', { class: 'datum' },
+      el('div', {}, el('b', { class: 'small' }, label(d.type)), ' ', d.collected ? (d.purposes.length ? d.purposes.map((p) => el('span', { class: 'chip' }, purposeLabel(p))) : el('span', { class: 'chip q' }, 'What is it for?')) : null),
+      el('div', { class: 'flags' },
+        approved
+          ? el('span', { class: 'small muted' }, d.collected ? `Leaves the device · Linked: ${d.linked ? 'Yes' : 'No'} · Tracking: ${d.tracking ? 'Yes' : 'No'} · Shared: ${d.shared ? 'Yes' : 'No'} · ${d.optional ? 'Optional' : 'Required'}` : 'Stays on the device')
+          : [el('label', {}, 'Leaves the device', tri(d.collected, (v) => setDatum(r, i, 'collected', v))),
+            d.collected ? [['linked', 'Linked to the person'], ['tracking', 'Tracking'], ['shared', 'Shared'], ['optional', 'Optional']].map(([k, t]) => el('label', {}, t, tri(d[k], (v) => setDatum(r, i, k, v)))) : null])))
+      : el('span', { class: 'small muted' }, r.source === 'permission' ? 'No data type' : 'What does it store?')),
+    el('td', { class: 'acts' }, approved ? null : [
+      el('button', { class: 'btn small', disabled: busy, onclick: () => save(r, { keep: true }) }, draft[r.id] ? 'Save and keep' : 'Keep'), ' ',
+      el('button', { class: 'btn small', disabled: busy, onclick: () => save(r, { remove: true }) }, 'Not in the app')]));
+  const answers = (edited.answers ??= {});
+  const question = (q) => {
+    const cur = answers[q.id] ?? q.answer;
+    const set = (v) => { answers[q.id] = v; };
+    const ctrl = q.text ? el('input', { value: cur ?? '', oninput: (e) => set(e.target.value), placeholder: q.id === 'deletionUrl' ? 'https://' : '' })
+      : q.multi ? el('div', { class: 'opts' }, q.options.map(([v, t]) => el('label', { class: 'checkline' }, el('input', { type: 'checkbox', checked: (cur ?? []).includes(v), onchange: (e) => set(e.target.checked ? [...(answers[q.id] ?? cur ?? []).filter((x) => x !== 'none' || v === 'none'), v].filter((x) => v !== 'none' || x === 'none') : (answers[q.id] ?? cur ?? []).filter((x) => x !== v)) }), t)))
+      : el('select', { onchange: (e) => set(e.target.value) }, el('option', { value: '' }, 'Choose…'), q.options.map(([v, t]) => el('option', { value: v, selected: cur === v }, t)));
+    return el('div', { class: 'q-row' }, el('div', {}, q.question, q.suggestion ? el('div', { class: 'small muted' }, `Suggested by ${String(q.suggestion.by).replace(/^agent:/, '')}: ${JSON.stringify(q.suggestion.value)}${q.suggestion.reason ? `, because ${q.suggestion.reason}` : ''}`) : null, cur === 'unsure' ? el('div', { class: 'small', style: 'color:var(--a-fg)' }, 'Find out before approving: an agent can check the code.') : null), approved ? el('div', {}, q.text ? cur : [].concat(cur ?? []).map((v) => q.options.find(([k]) => k === v)?.[1] ?? v).join(', ')) : ctrl);
+  };
+  return el('div', { class: 'card' },
+    el('div', { class: 'head' }, el('h3', {}, 'What data the app handles'), el('span', { class: 'spacer' }),
+      inv.status === 'approved' && !inv.stale ? pill('g', `Approved ${day(inv.approvedAt.slice(0, 10))}`) : inv.stale ? pill('a', 'The project changed') : pill('a', `${inv.counts.toCheck} to check`),
+      approved ? el('button', { class: 'btn small', style: 'margin-left:8px', onclick: () => { edited.invEdit = true; render(); } }, 'Edit') : null,
+      el('button', { class: 'btn small', disabled: busy, style: 'margin-left:8px', onclick: () => act(() => tool('inventory', { workspace: ws, scan: true }), 'Scanned again.') }, 'Scan again')),
+    inv.stale ? el('div', { class: 'note a', style: 'margin:10px 14px' }, `The project changed since you approved this${inv.added.length ? `: ${inv.added.join(', ')} added` : ''}${inv.gone.length ? `; ${inv.gone.join(', ')} gone` : ''}. Review it and approve again.`) : null,
+    el('div', { class: 'body', style: 'overflow:auto' }, el('table', { class: 'inv' }, el('tr', {}, el('th', {}, 'What'), el('th', {}, 'Found in'), el('th', {}, 'Data'), el('th', {}, '')), live.map(row)),
+      el('p', { class: 'small muted' }, '“Shared” means given to another company for its own use. A service working for you (analytics, crash reports, a backend) isn’t sharing.'),
+      inv.unknown.length ? el('div', {}, el('h4', {}, 'Not recognised: look at these'), inv.unknown.map((u) => el('div', { class: 'small' }, `${u.name} (${u.file})`)), el('p', { class: 'small muted' }, 'If one of them sends data, ask an agent to add a row for it with where it is used.')) : null,
+      inv.skipped.length ? el('div', {}, el('h4', {}, 'Not read'), inv.skipped.map((x) => el('div', { class: 'small' }, `${x.file}: ${x.why}`))) : null),
+    el('div', { class: 'head', style: 'border-top:1px solid var(--border)' }, el('h3', {}, 'About your own code')),
+    el('div', {}, inv.questions.map(question)),
+    approved ? null : el('div', { class: 'body row' },
+      el('button', { class: 'btn', disabled: busy, onclick: () => act(() => tool('inventory_set', { workspace: ws, answers: Object.fromEntries(Object.entries(answers).filter(([, v]) => v !== '' && v !== undefined)) }).then(() => { edited.answers = {}; }), 'Answers saved.') }, 'Save answers'),
+      el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('inventory_approve', { workspace: ws }).then(() => { edited.invEdit = false; }), 'Approved. The privacy forms are made from it.') }, 'Approve the inventory'),
+      el('span', { class: 'small muted' }, 'You are saying this is what the app does. The privacy forms and the policy are made from it.')));
+}
+
+function privacyCard() {
+  const f = s.forms;
+  if (!f.applePrivacy) return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Privacy forms')), el('div', { class: 'body muted' }, 'Made once the inventory is approved.'));
+  const a = f.applePrivacy;
+  const d = f.dataSafety;
+  return el('div', { class: 'card', style: f.stale ? 'opacity:.6' : '' }, el('div', { class: 'head' }, el('h3', {}, 'Privacy forms'), f.stale ? pill('a', 'From an older inventory') : null),
+    el('div', { class: 'body grid2' },
+      el('div', {}, el('h4', { style: 'margin-top:0' }, 'App Store: App Privacy'),
+        el('p', {}, `Do you collect data from this app? ${a.collects ? 'Yes' : 'No'}`),
+        a.types.map((t) => el('div', { class: 'kv', style: 'grid-template-columns:1fr auto' }, el('div', {}, el('b', {}, t.type), el('div', { class: 'small muted' }, `${t.purposes.join(', ')} · Linked: ${t.linked ? 'Yes' : 'No'} · Tracking: ${t.tracking ? 'Yes' : 'No'}`)), el('button', { class: 'btn small', onclick: (e) => copy(`${t.type}\nPurposes: ${t.purposes.join(', ')}\nLinked to the user: ${t.linked ? 'Yes' : 'No'}\nUsed for tracking: ${t.tracking ? 'Yes' : 'No'}`, e.target) }, 'Copy'))),
+        a.collects ? el('p', { class: 'small' }, `The label: Used to track you: ${a.label.track.join(', ') || 'none'} · Linked to you: ${a.label.linked.join(', ') || 'none'} · Not linked: ${a.label.notLinked.join(', ') || 'none'}`) : null,
+        a.warnings.map((w) => el('div', { class: 'note a small' }, w)),
+        el('p', { class: 'small muted' }, 'Apple has no import for this: enter it in App Store Connect › App Privacy, type by type.')),
+      d ? el('div', {}, el('h4', { style: 'margin-top:0' }, 'Google Play: Data safety'),
+        el('p', {}, `Collects or shares data: ${d.summary.collected ? 'Yes' : 'No'}${d.summary.collected ? ` · Shared: ${d.summary.shared ? 'Yes' : 'No'} · Encrypted in transit: ${d.summary.encrypted}` : ''}`),
+        d.summary.types.map((t) => el('div', { class: 'small' }, `${t.label}: ${t.shared ? 'collected and shared' : 'collected'}, ${t.optional ? 'optional' : 'required'}, for ${t.purposes.join(', ')}`)),
+        d.problems.map((w) => el('div', { class: 'note r small' }, w)), d.warnings.map((w) => el('div', { class: 'note a small' }, w)),
+        el('div', { class: 'row', style: 'margin-top:8px' },
+          el('button', { class: 'btn small', disabled: busy || !!d.problems.length, onclick: () => act(async () => {
+            const k = await tool('kit', { workspace: ws });
+            const f2 = await call('packageFiles.read', { workspace: ws, path: `${k.path.replace(/\.zip$/, '')}/Google Play/Data safety.csv` });
+            download('Data safety.csv', f2.data, 'text/csv');
+          }, null) }, 'Download the CSV'),
+          el('label', { class: 'btn small' }, d.template === 'own' ? 'Replace my export' : 'Use my own export as the template', el('input', { type: 'file', accept: '.csv,text/csv', style: 'display:none', onchange: (e) => act(async () => {
+            const file = e.target.files[0];
+            const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
+            await call('packageFiles.write', { workspace: ws, path: 'forms/data-safety-export.csv', data });
+          }, 'Your export is the template now.') }))),
+        el('p', { class: 'small muted' }, `${d.template === 'own' ? 'From your own export.' : 'Recommended: export the form from Play Console and use it here; Google changes this form’s rows.'} In Play Console: App content › Data safety › Import from CSV. Importing replaces every answer there.`)) : null));
+}
+
+function ratingCard() {
+  const r = s.forms.ageRating;
+  const busyR = ['queued', 'writing'].includes(r.status);
+  const pending = (edited.rating ??= {});
+  const levelName = { NONE: 'None', INFREQUENT_OR_MILD: 'Infrequent or mild', FREQUENT_OR_INTENSE: 'Frequent or intense' };
+  const show = (v) => (v === true ? 'Yes' : v === false ? 'No' : levelName[v] ?? '—');
+  const control = (q) => {
+    const cur = q.id in pending ? pending[q.id] : q.value;
+    return el('select', { onchange: (e) => { pending[q.id] = q.kind === 'bool' ? e.target.value === 'true' : e.target.value; } }, cur === undefined || q.disagree ? el('option', { value: '' }, 'Choose…') : null, q.options.map((o) => el('option', { value: String(o), selected: !q.disagree && cur === o }, show(o))));
+  };
+  const groups = [...new Set(r.questions.map((q) => q.group))];
+  const easy = r.questions.filter((q) => !q.confirmed && !q.disagree && (q.value === false || q.value === 'NONE'));
+  if (r.status === 'none' && !edited.rateSelf) return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Age rating')), el('div', { class: 'body' },
+    el('p', { class: 'muted' }, 'Apple asks 26 questions about what the app shows and lets people do; the rating follows from the answers. Play asks its own, similar ones.'),
+    el('div', { class: 'row' }, el('button', { class: 'btn primary', disabled: busy, onclick: () => act(() => tool('rating', { workspace: ws }), 'The models are suggesting answers; you confirm each one.') }, 'Suggest answers'),
+      el('button', { class: 'btn', onclick: () => { edited.rateSelf = true; render(); } }, 'Answer myself')),
+    el('p', { class: 'small muted' }, 'Some US states now have app-store age laws. Release does not advise on them.')));
+  return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Age rating'), el('span', { class: 'spacer' }),
+      r.status === 'confirmed' ? pill('g', `Confirmed ${day(String(r.confirmedAt).slice(0, 10))} · ${r.rating}`) : busyR ? pill('b', 'Suggesting answers') : r.status !== 'none' ? pill('a', `${r.toConfirm} to confirm`) : null,
+      el('button', { class: 'btn small', style: 'margin-left:8px', disabled: busy || busyR, onclick: () => act(() => tool('rating', { workspace: ws }), 'The models are suggesting answers; you confirm each one.') }, r.status === 'none' ? 'Suggest answers' : 'Suggest again')),
+    r.error ? el('div', { class: 'note r', style: 'margin:10px 14px' }, r.error) : null,
+    el('div', {}, groups.map((g) => el('div', {}, el('h4', { style: 'margin:12px 14px 4px' }, g), r.questions.filter((q) => q.group === g).map((q) => el('div', { class: 'q-row' },
+      el('div', {}, q.question, q.reason ? el('div', { class: 'small muted' }, q.reason) : null,
+        q.disagree ? el('div', { class: 'small', style: 'color:var(--a-fg)' }, `The models disagree: ${show(q.value)} (${q.reason ?? ''}) or ${show(q.disagree.value)} (${q.disagree.reason}). Pick one.`) : null),
+      el('div', { class: 'row' }, control(q), q.confirmed ? pill('g', 'Confirmed') : q.value !== undefined ? el('span', { class: 'chip q' }, 'CHECK') : null)))))),
+    el('div', { class: 'body row' },
+      el('button', { class: 'btn', disabled: busy || !Object.keys(pending).length, onclick: () => act(() => tool('rating_set', { workspace: ws, answers: pending, confirm: true }).then(() => { edited.rating = {}; }), 'Confirmed.') }, 'Confirm my answers'),
+      easy.length ? el('button', { class: 'btn', disabled: busy, onclick: () => act(() => tool('rating_set', { workspace: ws, answers: Object.fromEntries(easy.map((q) => [q.id, q.value])), confirm: true }), `Confirmed ${easy.length}.`) }, `Confirm all ${easy.length} that say None or No`) : null,
+      el('span', { class: 'small muted' }, `These answers give ${r.rating}${r.rating === 'Unrated' ? ': Apple will not publish this on the App Store' : ''}.`)),
+    s.forms.crossChecks.length ? el('div', { class: 'body' }, s.forms.crossChecks.map((w) => el('div', { class: 'note a small' }, w))) : null,
+    el('div', { class: 'head', style: 'border-top:1px solid var(--border)' }, el('h3', {}, 'Google Play (IARC) worksheet')),
+    el('div', { class: 'body' }, el('p', { class: 'small muted' }, 'Play’s questionnaire changes with the category you pick. Use this as notes while you fill it in; the answers come from the ones you confirmed above.'),
+      r.iarc.map((t) => el('div', { class: 'small' }, `${t.topic}${t.maybe ? ' (may be asked)' : ''}: ${t.suggestion === 'yes' ? 'Yes' : t.suggestion === 'no' ? 'No' : 'decide from the app'}`)),
+      el('p', { class: 'small muted' }, 'Some US states now have app-store age laws. Release does not advise on them.')));
+}
+
+const views = {
+  overview() {
+    const n = s.next;
+    return el('div', {},
+      el('h2', {}, `${s.release.appName || s.name} ${s.release.version}`),
+      el('p', { class: 'lead' }, `For ${s.release.platforms.map((p) => ({ ios: 'the App Store', android: 'Google Play', web: 'the web' })[p]).join(', ')}. Nothing is sent to the stores: the kit is what you paste in.`),
+      n ? el('div', { class: 'next' }, el('div', { style: 'flex:1;min-width:220px' }, el('span', { class: 'small muted' }, 'Next'), el('b', {}, n.title), n.line ? el('span', { class: 'small muted' }, n.line) : null), el('button', { class: 'btn primary', onclick: () => show(STEP_VIEWS[n.step]) }, 'Go')) : el('div', { class: 'note g', style: 'margin-bottom:14px' }, 'Everything is ready. Open the kit to paste it into the stores.'),
+      el('div', { class: 'card steps' }, s.steps.map((st, i) => el('div', { class: 'step', role: 'button', tabindex: '0', onclick: () => show(st.id), onkeydown: (e) => e.key === 'Enter' && show(st.id) },
+        el('span', { class: 'muted' }, String(i + 1)),
+        el('div', {}, el('div', {}, st.name), el('div', { class: 'small muted' }, st.detail)),
+        pill(st.tone, st.status)))),
+      s.release.platforms.includes('android') && s.release.playAccount === 'personal-new' ? el('div', { class: 'note a', style: 'margin-top:12px' }, 'Your Play account is a new personal one: before you can publish, the app needs a closed test with at least 12 testers for 14 days in a row. Start it early.') : null,
+      !s.chrome && s.release.platforms.length ? el('p', { class: 'small muted', style: 'margin-top:12px' }, 'Images are rendered with Google Chrome on this Mac; it isn’t installed yet.') : null,
+      el('p', { class: 'small muted', style: 'margin-top:12px' }, `Store rules last checked ${day(s.rulesChecked)}.`));
+  },
+
+  details() {
+    const r = s.release;
+    const has = (p) => r.platforms.includes(p);
+    const field = (k, label, hint, attrs = {}) => el('label', { class: 'f' }, label, el('input', { name: k, value: r[k] ?? '', ...attrs }), hint ? el('small', {}, hint) : null);
+    const form = el('form', { onsubmit: (e) => {
+      e.preventDefault();
+      const d = Object.fromEntries(new FormData(form));
+      d.platforms = ['ios', 'android', 'web'].filter((p) => d[`p-${p}`]);
+      if (typeof d.capsAllow === 'string') d.capsAllow = d.capsAllow.split(/[\s,]+/).filter(Boolean);
+      // "feature: how to reach it", one a line
+      if (typeof d.gated === 'string') d.gated = d.gated.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(':'); return i > 0 ? { feature: l.slice(0, i).trim(), how: l.slice(i + 1).trim() } : { feature: l, how: '' }; });
+      for (const k of Object.keys(d)) if (d[k] === '' && /^(signIn|hasPurchases|playAccount|review\w+)$/.test(k)) delete d[k];
+      for (const p of ['ios', 'android', 'web']) delete d[`p-${p}`];
+      act(() => tool('details', { workspace: ws, ...d }), 'Saved.');
+    } },
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'The app')), el('div', { class: 'body grid2' },
+        field('appName', 'App name', 'Up to 30 characters', { maxlength: 30 }),
+        field('version', 'Version', null),
+        el('div', { class: 'f', style: 'grid-column:1/-1' }, el('span', { class: 'small muted' }, 'Ships on'), el('div', { class: 'row', style: 'gap:18px' }, ['ios', 'android', 'web'].map((p) => el('label', { class: 'checkline' }, el('input', { type: 'checkbox', name: `p-${p}`, checked: has(p) }), { ios: 'App Store', android: 'Google Play', web: 'The web' }[p])))),
+        field('brand', 'Brand colour', 'Used for the launch images, e.g. #1f6feb', { placeholder: '#1f6feb' }),
+        el('label', { class: 'f', style: 'grid-column:1/-1' }, 'How the words should sound', el('textarea', { name: 'voice', rows: 2, placeholder: 'e.g. calm and plain, for people who hate fuss' }, r.voice ?? '')))),
+      has('ios') ? el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'App Store')), el('div', { class: 'body grid2' }, field('bundleId', 'Bundle ID', null, { placeholder: 'com.example.app' }), field('appleCategory', 'Category', null), field('supportUrl', 'Support URL', 'Required', { placeholder: 'https://' }), field('marketingUrl', 'Marketing URL', null, { placeholder: 'https://' }))) : null,
+      has('android') ? el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Google Play')), el('div', { class: 'body grid2' }, field('playPackage', 'Package name', null, { placeholder: 'com.example.app' }), field('playCategory', 'Category', null), field('contactEmail', 'Contact email', 'Shown on the listing', { type: 'email' }))) : null,
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Both')), el('div', { class: 'body grid2' }, field('privacyUrl', 'Privacy policy URL', has('ios') || has('android') ? 'Both stores require one' : null, { placeholder: 'https://' }),
+        // shown once there is a word to allow, or one was allowed
+        r.capsAllow?.length || capsFired() ? el('label', { class: 'f' }, 'Words that are meant to be capitals', el('input', { name: 'capsAllow', value: (r.capsAllow ?? []).join(', '), placeholder: 'e.g. NASA' }), el('small', {}, 'Your brand or an acronym, so the all-capitals check leaves it alone.')) : null)),
+      has('ios') || has('android') ? reviewerCard(r, has) : null,
+      el('div', { class: 'row', style: 'margin-top:12px' }, el('button', { class: 'btn primary', type: 'submit', disabled: busy }, 'Save'), s.missing.length ? el('span', { class: 'small muted' }, `Still missing: ${s.missing.join(', ')}`) : null));
+    return el('div', {}, el('h2', {}, 'Store details'), el('p', { class: 'lead' }, 'The facts the stores ask for. Nothing here is invented: fill in what you know.'), form);
+  },
+
+  words() {
+    const writing = s.words.filter((w) => ['queued', 'writing'].includes(w.status)).length;
+    const groups = [...new Set(s.words.map((w) => w.group))];
+    return el('div', {},
+      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'Words'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy || writing > 0, onclick: () => act(() => tool('draft', { workspace: ws }), 'Writing the missing fields. Each takes a minute or two.') }, writing ? `Writing ${writing}…` : 'Write the missing ones')),
+      el('p', { class: 'lead' }, 'Each field gets options written from the Brief, edited by a second model, and checked against the store’s rules. Pick one, change it if you like, and approve it.'),
+      groups.map((g) => el('section', {}, el('h3', { style: 'font-size:13px;color:var(--muted);margin:18px 0 8px;font-weight:600' }, g), s.words.filter((w) => w.group === g).map(wordCard))));
+  },
+
+  screens() {
+    const input = el('input', { type: 'file', accept: 'image/png,image/jpeg', multiple: true, style: 'display:none', onchange: () => upload(input.files) });
+    return el('div', {},
+      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'The app’s screens'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy, onclick: () => input.click() }, 'Add screens'), input),
+      el('p', { class: 'lead' }, 'Real screens of the app with demo data: PNGs from a simulator, an emulator or a browser, as tall as the store’s phone shots. An agent can capture them with an integration test and add them with release.screens.'),
+      s.release.platforms.includes('android') && s.screens.length < 4 ? el('div', { class: 'note a', style: 'margin-bottom:12px' }, 'Google Play shows apps in its recommendations only with 4 or more screenshots.') : null,
+      captureCard(),
+      s.screens.length ? el('div', { class: 'shots' }, s.screens.map((f) => el('figure', {}, thumb(ws, f), el('figcaption', {}, el('span', { style: 'flex:1' }, f.path.replace(/^screens\//, '')), el('button', { class: 'btn small', 'aria-label': `Remove ${f.path}`, onclick: () => act(() => call('packageFiles.remove', { workspace: ws, path: f.path })) }, 'Remove')), problems(null, false, s.screenInfo?.[f.path]?.warnings)))) : el('div', { class: 'card' }, el('div', { class: 'body muted' }, 'No screens yet.')));
+  },
+
+  screenshots() {
+    const r = s.release;
+    const story = ['queued', 'writing'].includes(r.storyStatus);
+    const rendering = ['queued', 'rendering'].includes(r.renderStatus) && r.renderWhat !== 'images';
+    const frames = r.frames;
+    const files = s.screens.map((f) => f.path);
+    const setFrame = (i, k, v) => {
+      const next = frames.map((f, j) => (j === i ? { ...f, [k]: v || undefined } : f));
+      act(() => tool('frames', { workspace: ws, frames: next }));
+    };
+    const picker = el('div', { class: 'designs' }, s.designs.map((d) => el('div', { class: 'design', role: 'button', tabindex: '0', 'aria-pressed': String(r.design === d.id), onclick: () => act(() => tool('details', { workspace: ws, design: d.id })) }, el('b', {}, d.name), el('span', { class: 'muted' }, d.blurb))));
+    const targets = s.targets.filter((t) => r.platforms.includes(t.store === 'apple' ? 'ios' : 'android'));
+    const sizes = el('div', { class: 'body', style: 'display:flex;flex-direction:column;gap:6px' }, targets.map((t) => el('label', { class: 'checkline' }, el('input', { type: 'checkbox', checked: r.targets.includes(t.id), onchange: (e) => act(() => tool('details', { workspace: ws, targets: e.target.checked ? [...r.targets, t.id] : r.targets.filter((x) => x !== t.id) })) }), `${t.label}`, el('span', { class: 'muted small' }, `${t.width} × ${t.height}${t.required ? ' · required' : ''}`))));
+    const made = s.renders;
+    return el('div', {},
+      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'Screenshots'), el('span', { class: 'spacer' }),
+        el('button', { class: 'btn', disabled: busy || story, onclick: () => act(() => tool('storyline', { workspace: ws }), 'Writing the storyline from the Brief. It takes a minute or two.') }, story ? 'Writing…' : frames.length ? 'Rewrite the storyline' : 'Write the storyline'),
+        el('button', { class: 'btn primary', disabled: busy || rendering || !frames.length || !s.chrome, title: s.chrome ? null : 'Google Chrome isn’t installed', onclick: () => act(() => tool('render', { workspace: ws, what: 'screenshots' })) }, rendering ? `Rendering ${r.renderDone ?? 0} of ${r.renderTotal || '…'}` : 'Render')),
+      el('p', { class: 'lead' }, 'One story across the frames: most people only see the first two or three. Each frame shows one of the app’s screens.'),
+      !s.chrome ? el('div', { class: 'note a', style: 'margin-bottom:12px' }, 'Rendering needs Google Chrome on this Mac. Install it from google.com/chrome; the storyline can be written meanwhile.') : null,
+      r.storyStatus === 'failed' ? el('div', { class: 'note r', style: 'margin-bottom:12px' }, `The storyline could not be written: ${r.storyError}`) : null,
+      r.renderStatus === 'failed' && r.renderWhat !== 'images' ? el('div', { class: 'note r', style: 'margin-bottom:12px' }, `Rendering failed: ${r.renderError}`) : null,
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, r.storyTitle || 'Storyline'), r.storyPremise ? el('span', { class: 'small muted' }, r.storyPremise) : null),
+        frames.length ? el('div', {}, frames.map((f, i) => el('div', { class: 'frame' },
+          f.file && files.includes(f.file) ? thumb(ws, s.screens.find((x) => x.path === f.file)) : el('div', { class: 'small muted' }, 'No screen'),
+          el('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+            el('div', { class: 'row' }, el('span', { class: 'id' }, `${f.id} · ${f.role}`)),
+            el('input', { value: f.headline, 'aria-label': `Headline of ${f.id}`, maxlength: 60, onchange: (e) => setFrame(i, 'headline', e.target.value) }),
+            el('input', { value: f.sub ?? '', placeholder: 'Sub-line (optional)', 'aria-label': `Sub-line of ${f.id}`, onchange: (e) => setFrame(i, 'sub', e.target.value) }),
+            el('div', { class: 'small muted' }, f.screen),
+            calloutLine(f, i, setFrame),
+            el('select', { 'aria-label': `Screen of ${f.id}`, onchange: (e) => setFrame(i, 'file', e.target.value) }, el('option', { value: '' }, files.length ? 'Pick the screen it shows…' : 'Add the app’s screens first'), files.map((p) => { const o = el('option', { value: p }, p.replace(/^screens\//, '')); o.selected = p === f.file; return o; }))))))
+          : el('div', { class: 'body muted' }, story ? 'Writing…' : 'No storyline yet.'),
+        s.storyProblems.length || s.storyWarnings.length ? el('div', { class: 'body checks' }, s.storyProblems.map((p) => el('div', { class: 'p' }, p)), s.storyWarnings.map((p) => el('div', { class: 'w' }, p))) : null),
+      introCard(),
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Design'), textHeavy() ? el('span', { class: 'small', style: 'color:var(--a-fg)' }, textHeavy()) : null), el('div', { class: 'body' }, picker)),
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Sizes')), sizes),
+      r.targets.map((t) => {
+        const list = made.filter((f) => f.path.startsWith(`renders/${t}/`));
+        if (!list.length) return null;
+        return el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, s.targets.find((x) => x.id === t)?.label ?? t)), el('div', { class: 'body shots' }, list.map((f) => el('figure', {}, thumb(ws, f), el('figcaption', {}, f.path.split('/').pop()), problems(s.checks[f.path], false, s.warnings[f.path])))));
+      }));
+  },
+
+  images() {
+    const r = s.release;
+    const store = r.platforms.some((p) => p !== 'web');
+    const rendering = ['queued', 'rendering'].includes(r.renderStatus) && r.renderWhat !== 'screenshots';
+    const icon = s.images.find((f) => f.path === 'images/icon.png');
+    const input = el('input', { type: 'file', accept: 'image/png', style: 'display:none', onchange: () => upload(input.files, 'images/icon.png') });
+    return el('div', {},
+      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'Images'), el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy || rendering || !s.chrome, onclick: () => act(() => tool('render', { workspace: ws, what: 'images' })) }, rendering ? 'Rendering…' : 'Render the images')),
+      el('p', { class: 'lead' }, `Launch images in your brand colour, with the approved tagline${store ? ', and the app icon checked against the stores’ rules' : ''}.`),
+      !s.chrome ? el('div', { class: 'note a', style: 'margin-bottom:12px' }, 'Rendering needs Google Chrome on this Mac.') : null,
+      r.renderStatus === 'failed' && r.renderWhat !== 'screenshots' ? el('div', { class: 'note r', style: 'margin-bottom:12px' }, `Rendering failed: ${r.renderError}`) : null,
+      store ? el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'App icon'), el('span', { class: 'spacer' }), el('button', { class: 'btn small', onclick: () => input.click() }, icon ? 'Replace' : 'Add the icon'), input),
+        el('div', { class: 'body row', style: 'align-items:flex-start' }, icon ? el('div', { style: 'width:96px' }, thumb(ws, icon)) : null, el('div', { style: 'flex:1' }, el('div', { class: 'small muted' }, '1024 × 1024 PNG, no transparency. The Play icon (512 × 512) is made from it.'), icon ? problems(s.checks['images/icon.png'], true) : null))) : null,
+      el('div', { class: 'card' }, el('div', { class: 'head' }, el('h3', {}, 'Made')), el('div', { class: 'body shots', style: 'grid-template-columns:repeat(auto-fill,minmax(220px,1fr))' }, s.imageTargets.map((t) => {
+        const f = s.images.find((x) => x.path === `images/${t.id}.png`);
+        return el('figure', {}, f ? thumb(ws, f) : el('div', { class: 'thumb muted small', style: `aspect-ratio:${t.width}/${t.height};display:grid;place-items:center` }, 'Not made yet'), el('figcaption', {}, `${t.label} · ${t.width} × ${t.height}${t.launch ? ' · optional' : ''}`), f ? problems(s.checks[f.path], false, s.warnings[f.path]) : null);
+      }))));
+  },
+
+  forms() {
+    if (!s.forms && s.inventory === undefined) return el('div', {}, el('h2', {}, 'Forms'), el('p', { class: 'lead' }, 'Only store releases have these.'));
+    return el('div', {}, el('h2', {}, 'Forms'), el('p', { class: 'lead' }, 'What the stores ask about the app’s data and its content. The answers are made from the project’s own files and what you confirm.'),
+      inventoryCard(s.inventory), s.forms ? privacyCard() : null, s.forms ? ratingCard() : null);
+  },
+
+  kit() {
+    const ready = s.steps.every((x) => x.done);
+    const demo = s.release.signIn && s.release.signIn !== 'none' && s.reviewer?.demo.user && s.reviewer?.demo.password;
+    const withSignIn = el('input', { type: 'checkbox' });
+    return el('div', {},
+      el('div', { class: 'row', style: 'margin-bottom:4px' }, el('h2', {}, 'Kit'), el('span', { class: 'spacer' }),
+        demo ? el('label', { class: 'checkline', style: 'margin-right:10px' }, withSignIn, 'Put the demo sign-in in it') : null,
+        el('button', { class: 'btn primary', disabled: busy, onclick: () => act(async () => {
+        const k = await tool('kit', { workspace: ws, ...(withSignIn.checked ? { signIn: true } : {}) });
+        const f = await call('packageFiles.read', { workspace: ws, path: k.path });
+        download(k.name, f.data, 'application/zip');
+      }, 'The kit was saved through your browser; a copy is in the project’s .drydock/files/release/kit/.') }, 'Download the kit')),
+      demo ? el('p', { class: 'small muted' }, 'With the sign-in, the reviewer files hold the password as plain text: delete the kit once you have submitted.') : null,
+      s.release.platforms.some((p) => p !== 'web') ? el('div', { class: 'row', style: 'margin-bottom:12px' },
+        el('button', { class: 'btn', disabled: busy, onclick: () => act(async () => {
+          const x = await tool('export', { workspace: ws, ...(withSignIn.checked ? { signIn: true } : {}) });
+          const f = await call('packageFiles.read', { workspace: ws, path: x.path });
+          download('fastlane.zip', f.data, 'application/zip');
+        }, 'Saved fastlane.zip: copy its folders into your project’s fastlane folder.') }, 'Export for fastlane'),
+        el('span', { class: 'small muted' }, 'The same content in the folders fastlane’s deliver and supply read, for your own lanes and keys.')) : null,
+      el('p', { class: 'lead' }, ready ? 'Everything is approved and made. Paste each field into the store’s console.' : 'Some steps aren’t ready yet; what is missing shows as not approved.'),
+      s.kit.map((st) => el('div', { class: 'card' },
+        el('div', { class: 'head' }, el('h3', {}, st.title), el('span', { class: 'spacer' }), st.console ? el('button', { class: 'btn small', onclick: () => parent.postMessage({ drydock: 'open', url: st.console }, '*') }, 'Open the console') : null),
+        st.fields.map((f) => el('div', { class: 'kv' }, el('span', { class: 'muted small' }, f.label), f.value ? el('div', { class: 'v' }, f.value) : el('span', { class: 'pill a' }, f.kind ? 'Not approved yet' : 'Not filled in'), f.value ? el('button', { class: 'btn small', onclick: (e) => copy(f.value, e.target) }, 'Copy') : el('span'))))));
+  },
+};
+
+function problems(list, okLine, warns) {
+  if (!list && !warns?.length) return null;
+  if (!list?.length && !warns?.length) return okLine ? el('div', { class: 'checks', style: 'color:var(--g-fg)' }, 'Meets the stores’ rules') : null;
+  return el('div', { class: 'checks' }, (list ?? []).map((p) => el('div', { class: 'p' }, p)), (warns ?? []).map((p) => el('div', { class: 'w' }, p)));
+}
+
+/** Problems in red (they block approval) and things to look at in amber; a word in capitals can be allowed from its line. */
+function checkLines(c) {
+  const line = (cls, p) => {
+    const word = /^All capitals: "([^"]+)"/.exec(p)?.[1];
+    return el('div', { class: cls }, p, word ? el('button', { class: 'btn small', style: 'margin-left:8px', disabled: busy, onclick: () => act(() => tool('details', { workspace: ws, capsAllow: [...(s.release.capsAllow ?? []), word] }), `${word} is allowed in capitals.`) }, `Allow ${word}`) : null);
+  };
+  return el('div', { class: 'checks' }, c.problems.map((p) => line('p', p)), c.warnings.map((p) => line('w', p)));
+}
+
+/** "Text over 20% on Play: 3 of 5 frames", after a render of the current design. */
+function textHeavy() {
+  const play = Object.entries(s.warnings).filter(([p]) => /^renders\/play-/.test(p));
+  const over = play.filter(([, w]) => w.some((x) => /^Text covers about/.test(x))).length;
+  return over ? `Text over 20% on Play: ${over} of ${play.length} ${play.length === 1 ? 'image' : 'images'}` : '';
+}
+
+const capsFired = () => s.words.some((w) => w.checks.some((c) => [...c.problems, ...c.warnings].some((p) => /^All capitals:/.test(p))));
+const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+function wordCard(w) {
+  const card = wordCardBody(w);
+  if (w.kind === 'keyword-ideas' && s.keywords?.length) card.append(keywordTable());
+  return card;
+}
+
+/** Each idea: where the App Store already finds it, what adding it costs, and pasted popularity. */
+function keywordTable() {
+  const where = { name: 'In the name', subtitle: 'In the subtitle', keywords: 'In the keywords', nowhere: 'Nowhere yet' };
+  const paste = el('textarea', { rows: 3, placeholder: 'Paste popularity from your keyword tool, a line each: group trips: 45', 'aria-label': 'Keyword popularity' });
+  return el('div', { class: 'body', style: 'border-top:1px solid var(--line, #e5e7eb)' },
+    el('h4', { style: 'margin:0 0 6px' }, 'Where each idea is covered'),
+    el('table', { class: 'small', style: 'width:100%;border-collapse:collapse' },
+      el('thead', {}, el('tr', {}, ['Idea', 'Covered', 'Bytes to add', 'Popularity'].map((h) => el('th', { style: 'text-align:left;padding:4px 6px' }, h)))),
+      el('tbody', {}, s.keywords.map((k) => el('tr', {},
+        el('td', { style: 'padding:4px 6px' }, k.idea),
+        el('td', { style: `padding:4px 6px;${k.where === 'nowhere' ? 'color:var(--a-fg)' : ''}` }, where[k.where]),
+        el('td', { style: 'padding:4px 6px' }, k.where === 'nowhere' ? String(k.bytes) : '–'),
+        el('td', { style: 'padding:4px 6px' }, k.popularity ?? '–'))))),
+    el('p', { class: 'small muted' }, 'The App Store finds words in the name, the subtitle and the keyword field, so each needs to be in only one of them. Drydock looks nothing up: popularity is what you paste.'),
+    paste,
+    el('div', { class: 'row' }, el('button', { class: 'btn small', disabled: busy, onclick: () => act(() => tool('keywords', { workspace: ws, popularity: paste.value }), 'Popularity saved.') }, 'Save popularity')));
+}
+
+function wordCardBody(w) {
+  const working = ['queued', 'writing'].includes(w.status);
+  const tone = { approved: 'g', ready: 'a', failed: 'r', queued: 'b', writing: 'b', none: '' }[w.status];
+  const label = { approved: 'Approved', ready: 'To approve', failed: 'Failed', queued: 'Waiting', writing: 'Writing', none: 'Not written' }[w.status];
+  const sel = picked[w.kind] ?? (w.options.length ? 0 : null);
+  const text = edited[w.kind] ?? (sel !== null ? w.options[sel] : w.text ?? '');
+  const ta = el('textarea', { rows: w.long ? 8 : 2, 'aria-label': `${w.label} text`, oninput: (e) => (edited[w.kind] = e.target.value) }, text);
+  const count = () => `${[...(ta.value || '')].length}${w.max ? ` / ${w.max}` : ''}`;
+  const counter = el('span', { class: 'small muted' }, count());
+  ta.addEventListener('input', () => (counter.textContent = count()));
+  return el('div', { class: 'card word' },
+    el('div', { class: 'head' }, el('h3', {}, w.label), w.max ? el('span', { class: 'small muted' }, `up to ${w.max}${w.unit === 'bytes' ? ' bytes' : ''}`) : null, w.optional ? el('span', { class: 'small muted' }, w.kind === 'keyword-ideas' ? 'For you, not sent to the store' : 'optional') : null, el('span', { class: 'spacer' }), tone !== undefined ? pill(tone, label) : null,
+      el('button', { class: 'btn small', disabled: busy || working || w.needsInventory, onclick: () => act(() => tool('draft', { workspace: ws, kinds: [w.kind] })) }, w.options.length || w.text ? 'Rewrite' : 'Write')),
+    w.needed ? el('div', { class: 'small', style: 'padding:6px 14px 0;color:var(--a-fg)' }, w.needed) : null,
+    w.needsInventory ? el('div', { class: 'small muted', style: 'padding:6px 14px 0' }, 'Written from the data inventory: approve it in Forms first.') : null,
+    w.stale ? el('div', { class: 'note a small', style: 'margin:8px 14px 0' }, 'Written from an older inventory: the project changed since. Rewrite it once the inventory is approved again.') : null,
+    el('div', { class: 'body' },
+      w.error && w.status !== 'writing' ? el('div', { class: 'note r', style: 'margin-bottom:8px' }, w.error) : null,
+      w.text ? el('div', { style: 'margin-bottom:10px' }, el('div', { class: 'small muted', style: 'margin-bottom:4px' }, 'Approved'), el('div', { class: 'approved' }, w.text), w.textChecks ? checkLines({ problems: [], warnings: w.textChecks.warnings }) : null) : null,
+      w.options.length ? el('div', { role: 'radiogroup', 'aria-label': `${w.label} options` }, w.options.map((o, i) => el('label', { class: 'opt' },
+        el('input', { type: 'radio', name: `o-${w.kind}`, checked: sel === i, onchange: () => { picked[w.kind] = i; delete edited[w.kind]; render(); } }),
+        el('div', {}, el('div', { class: 'txt' }, o), w.checks[i] ? checkLines(w.checks[i]) : null)))) : null,
+      w.editorNote ? el('p', { class: 'small muted', style: 'margin:4px 0 8px' }, `Editor: ${w.editorNote}${w.by ? ` (${w.by})` : ''}`) : null,
+      w.options.length || w.text ? el('div', { style: 'display:flex;flex-direction:column;gap:6px' }, ta, el('div', { class: 'row' }, counter, el('span', { class: 'spacer' }), el('button', { class: 'btn primary', disabled: busy || !ta.value.trim(), onclick: () => act(async () => { await tool('approve', { workspace: ws, kind: w.kind, text: ta.value }); delete edited[w.kind]; delete picked[w.kind]; }, `${w.label} approved.`) }, w.status === 'approved' && ta.value.trim() === w.text ? 'Approved' : 'Approve'))) : working ? el('div', { class: 'small muted' }, 'Writing options from the Brief…') : el('div', { class: 'small muted' }, w.guide)));
+}
+
+async function upload(list, as) {
+  const files = [...list];
+  await act(async () => {
+    for (const f of files) {
+      if (!/^image\/(png|jpeg)$/.test(f.type)) throw new Error(`${f.name}: a PNG or JPEG`);
+      if (f.size > 7 * 1024 * 1024) throw new Error(`${f.name}: at most 7 MB`);
+      const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(f); });
+      const name = as ?? `screens/${f.name.replace(/[^\w.@+-]+/g, '-').replace(/^[.-]+/, '').slice(0, 100) || 'screen.png'}`;
+      await call('packageFiles.write', { workspace: ws, path: name, data });
+    }
+  }, files.length === 1 ? 'Added.' : `Added ${files.length}.`);
+}
+
+async function copy(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const t = el('textarea', { style: 'position:fixed;opacity:0' }, text);
+    document.body.append(t);
+    t.select();
+    document.execCommand('copy');
+    t.remove();
+  }
+  btn.textContent = 'Copied';
+  setTimeout(() => (btn.textContent = 'Copy'), 1500);
+}
+
+window.onInit = (params, context) => {
+  ws = context.workspace;
+  const pick = context.open ?? params[0];
+  if (pick && (pick === 'overview' || STEP_VIEWS[pick])) view = pick;
+  load();
+};
+window.onChanged = (c) => {
+  if (!c.collection || ['releases', 'release_copy', 'release_inventory', 'release_forms', 'release_settings'].includes(c.collection)) load();
+};
+window.onTheme = render;
+</script>
+</body>
+</html>

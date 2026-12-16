@@ -1,10 +1,13 @@
 // Source control, as in an IDE, for your own folder: the agents' work at the
-// top (what waits for you first), then your branch (switch or make one, pull
-// and push), a message and Commit, and your files by where they are (staged,
-// changed, new) with stage, unstage and discard. Each file opens its diff in a
-// tab; the history opens each commit in one. All git runs in the daemon.
+// top (what waits for you first), then your branch (fetch, sync, pull, push;
+// switch, make from any branch, merge in, rename, delete; local and remote), a
+// merge or rebase to continue or abort, a message and Commit (amend, commit and
+// push), your files by where they are (staged, changed, new) with stage, unstage
+// and discard, stashes, the branch's pull request on GitHub, and undoing the last
+// commit. Each file opens its diff in a tab; the history opens each commit in one.
+// All git runs in the daemon; Drydock never pushes to the main branch.
 import type { CodeInfo, CommitDetail, GitFile, RepoStatus } from '@drydock/sdk';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, FileText, GitBranch, Minus, Plus, RefreshCw, Undo2 } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Download, FileText, GitBranch, GitMerge, GitPullRequest, Minus, Pencil, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { DiffText } from '../components/DiffText';
 import { api, message, useQuery } from '../lib/api';
@@ -50,10 +53,25 @@ export function SourceControl({ id, c, st, setSt, work, current, show }: { id: s
   const [branching, setBranching] = useState(false);
   const [name, setName] = useState('');
   const [shut, setShut] = useState<Set<string>>(new Set());
+  const [from, setFrom] = useState('');
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<{ branch: string; force: boolean } | null>(null);
+  const [amend, setAmend] = useState(false);
+  const [diverged, setDiverged] = useState(false);
+  const [stashList, setStashList] = useState<{ index: number; message: string; at: string }[]>([]);
+  const loadStashes = () => api.call('workspaces.gitStashes', { id }).then(setStashList, () => setStashList([]));
+  // as an IDE does: what the remote has, when the Code tab opens (at most every 3 minutes)
+  useEffect(() => {
+    api.call('workspaces.gitFetch', { id, ifStale: true }).then(setSt, () => {});
+  }, [id]);
+  useEffect(() => {
+    void loadStashes();
+  }, [id, st?.stashes]);
   const run = async (what: string, fn: () => Promise<RepoStatus | { status: RepoStatus }>, done?: string) => {
     setBusy(what);
     setError(null);
     setNote(null);
+    setDiverged(false);
     try {
       const r = await fn();
       setSt('status' in r && !('git' in r) ? r.status : (r as RepoStatus));
@@ -61,6 +79,7 @@ export function SourceControl({ id, c, st, setSt, work, current, show }: { id: s
       return true;
     } catch (e) {
       setError(message(e));
+      if (/both moved on/.test(message(e))) setDiverged(true);
       return false;
     } finally {
       setBusy(null);
@@ -70,7 +89,37 @@ export function SourceControl({ id, c, st, setSt, work, current, show }: { id: s
   const groups = groupsOf(work);
   const nStaged = st.staged.length;
   const nAll = st.changes.length + st.untracked.length;
-  const commit = (all: boolean) => run('commit', () => api.call('workspaces.gitCommit', { id, message: msg, all }), 'Committed.').then((ok) => ok && setMsg(''));
+  const onMain = !!st.branch && st.branch === st.main;
+  const commit = async (all: boolean, thenPush = false) => {
+    const ok = await run('commit', () => api.call('workspaces.gitCommit', { id, message: msg, all, amend }), amend ? 'Amended.' : 'Committed.');
+    if (!ok) return;
+    setMsg('');
+    setAmend(false);
+    if (thenPush) await run('push', () => api.call('workspaces.gitPush', { id }), 'Committed and pushed.');
+  };
+  const pull = (how: 'ff' | 'merge' | 'rebase') => run('pull', () => api.call('workspaces.gitPull', { id, how }), 'Pulled.');
+  const sync = () => run('sync', () => api.call('workspaces.gitSync', { id }), onMain ? 'Pulled.' : 'Synced.');
+  const mergeIn = (b: string) =>
+    run('merge', async () => {
+      const r = await api.call('workspaces.gitMerge', { id, from: b });
+      setNote(r.conflicts.length ? `Merging ${b}: ${r.conflicts.length} file${r.conflicts.length === 1 ? '' : 's'} in conflict.` : `Merged ${b}.`);
+      return r.status;
+    }).then((ok) => ok && setBranching(false));
+  const removeBranch = async () => {
+    const d = deleting!;
+    setBusy('delete');
+    setError(null);
+    try {
+      setSt(await api.call('workspaces.gitDeleteBranch', { id, branch: d.branch, force: d.force }));
+      setNote(`Deleted ${d.branch}.`);
+      setDeleting(null);
+    } catch (e) {
+      if (!d.force && /on no other branch/.test(message(e))) setDeleting({ branch: d.branch, force: true });
+      else (setError(message(e)), setDeleting(null));
+    } finally {
+      setBusy(null);
+    }
+  };
   const lists: { key: string; label: string; files: GitFile[]; mode: Mode }[] = [
     { key: 'staged', label: 'Staged', files: st.staged, mode: 'staged' },
     { key: 'changes', label: 'Changes', files: st.changes, mode: 'unstaged' },
@@ -90,10 +139,11 @@ export function SourceControl({ id, c, st, setSt, work, current, show }: { id: s
 
       <div className="ide-sec scm-head">
         <span>Your folder</span>
+        {st.remote && <button type="button" className="icon-btn" disabled={!!busy} title="Fetch: see what the remote has now" aria-label="Fetch from the remote" onClick={() => run('fetch', () => api.call('workspaces.gitFetch', { id }), 'Fetched.')}><Download size={13} aria-hidden /></button>}
         <button type="button" className="icon-btn" title="Look again" aria-label="Look at your folder again" onClick={() => run('refresh', () => api.call('workspaces.gitStatus', { id }))}><RefreshCw size={13} aria-hidden /></button>
       </div>
       <div className="scm-branch">
-        <button type="button" className="btn quiet scm-switch" aria-expanded={branching} onClick={() => (setBranching((x) => !x), setName(''))} title="Switch branch, or make a new one">
+        <button type="button" className="btn quiet scm-switch" aria-expanded={branching} onClick={() => (setBranching((x) => !x), setName(''), setFrom(''))} title="Branches: switch, make, merge, rename or delete">
           <GitBranch size={14} aria-hidden /> <span className="mono">{st.branch ?? `(detached at ${st.head ?? '?'})`}</span> <ChevronDown size={13} aria-hidden />
         </button>
         {st.upstream && (
@@ -103,27 +153,81 @@ export function SourceControl({ id, c, st, setSt, work, current, show }: { id: s
         )}
         {st.remote && (
           <span className="row" style={{ gap: 4, marginLeft: 'auto' }}>
-            <button type="button" className="btn quiet" disabled={!!busy || !!st.busy || !st.upstream} title={st.upstream ? `Pull ${st.upstream}, fast-forward only` : 'Nothing to pull from: push the branch first'} onClick={() => run('pull', () => api.call('workspaces.gitPull', { id }), 'Pulled.')}>{busy === 'pull' ? 'Pulling…' : 'Pull'}</button>
-            <button type="button" className="btn quiet" disabled={!!busy || !!st.busy || !st.branch} title={st.upstream ? `Push to ${st.upstream}; never forced` : 'Publish this branch to origin'} onClick={() => run('push', () => api.call('workspaces.gitPush', { id }), 'Pushed.')}>{busy === 'push' ? 'Pushing…' : st.upstream ? 'Push' : 'Publish'}</button>
+            {st.upstream && <button type="button" className="btn quiet" disabled={!!busy || !!st.busy} title={onMain ? `Pull ${st.upstream} (Drydock never pushes to ${st.main})` : `Pull ${st.upstream}, then push`} onClick={() => sync()}>{busy === 'sync' ? 'Syncing…' : onMain ? 'Sync (pull)' : 'Sync'}</button>}
+            <button type="button" className="btn quiet" disabled={!!busy || !!st.busy || !st.upstream} title={st.upstream ? `Pull ${st.upstream}, fast-forward only` : 'Nothing to pull from: publish the branch first'} onClick={() => pull('ff')}>{busy === 'pull' ? 'Pulling…' : 'Pull'}</button>
+            <button type="button" className="btn quiet" disabled={!!busy || !!st.busy || !st.branch || onMain} title={onMain ? `Drydock never pushes to ${st.main}: make a branch, push that, and open a pull request` : st.upstream ? `Push to ${st.upstream}; never forced` : 'Publish this branch to origin'} onClick={() => run('push', () => api.call('workspaces.gitPush', { id }), 'Pushed.')}>{busy === 'push' ? 'Pushing…' : st.upstream ? 'Push' : 'Publish'}</button>
           </span>
         )}
       </div>
       {branching && (
         <div className="scm-branches">
           {st.branches.filter((b) => b !== st.branch).map((b) => (
-            <button key={b} type="button" className="ide-row" disabled={!!busy} onClick={() => run('switch', () => api.call('workspaces.gitSwitch', { id, branch: b }), `Switched to ${b}.`).then((ok) => ok && setBranching(false))}>
-              <span className="ide-name mono">{b}</span>
-              {b.startsWith('drydock/') && <span className="muted ide-meta">an agent’s</span>}
-            </button>
+            <div key={b} className="ide-row scm-file">
+              <button type="button" className="scm-open" disabled={!!busy} onClick={() => run('switch', () => api.call('workspaces.gitSwitch', { id, branch: b }), `Switched to ${b}.`).then((ok) => ok && setBranching(false))} title={`Switch to ${b}`}>
+                <span className="ide-name mono">{b}</span>
+                {b === st.main && <span className="muted ide-meta">main</span>}
+                {b.startsWith('drydock/') && <span className="muted ide-meta">an agent’s</span>}
+              </button>
+              <span className="scm-acts">
+                <button type="button" className="icon-btn" title={`Merge ${b} into ${st.branch ?? 'this'}`} aria-label={`Merge ${b} into the current branch`} disabled={!!busy || !!st.busy || !st.branch} onClick={() => mergeIn(b)}><GitMerge size={13} aria-hidden /></button>
+                <button type="button" className="icon-btn" title="Rename" aria-label={`Rename ${b}`} disabled={!!busy} onClick={() => (setRenaming(b), setName(b))}><Pencil size={13} aria-hidden /></button>
+                <button type="button" className="icon-btn" title="Delete this branch here (never on the remote)" aria-label={`Delete ${b}`} disabled={!!busy || b === st.main} onClick={() => setDeleting({ branch: b, force: false })}><Trash2 size={13} aria-hidden /></button>
+              </span>
+            </div>
           ))}
-          <form className="row scm-new" onSubmit={(e) => (e.preventDefault(), name.trim() && run('switch', () => api.call('workspaces.gitSwitch', { id, branch: name.trim(), create: true }), `Made ${name.trim()} and switched to it.`).then((ok) => ok && setBranching(false)))}>
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={`New branch from ${st.branch ?? 'here'}`} aria-label="New branch name" />
-            <button className="btn" disabled={!name.trim() || !!busy}>Make</button>
+          {renaming && (
+            <form className="row scm-new" onSubmit={(e) => (e.preventDefault(), name.trim() && run('rename', () => api.call('workspaces.gitRenameBranch', { id, from: renaming, to: name.trim() }), `Renamed ${renaming} to ${name.trim()}.`).then((ok) => ok && (setRenaming(null), setName(''))))}>
+              <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} aria-label={`New name for ${renaming}`} />
+              <button className="btn" disabled={!name.trim() || name.trim() === renaming || !!busy}>Rename</button>
+              <button type="button" className="btn quiet" onClick={() => (setRenaming(null), setName(''))}>Cancel</button>
+            </form>
+          )}
+          {deleting && (
+            <div className="scm-confirm" role="alert">
+              <span>{deleting.force ? <>Delete <span className="mono">{deleting.branch}</span> anyway? Its commits are on no other branch and are lost.</> : <>Delete <span className="mono">{deleting.branch}</span> here? The remote’s copy stays.</>}</span>
+              <span className="row" style={{ gap: 6 }}>
+                <button type="button" className="btn danger" autoFocus onClick={() => removeBranch()}>Delete</button>
+                <button type="button" className="btn" onClick={() => setDeleting(null)}>Keep it</button>
+              </span>
+            </div>
+          )}
+          {st.remoteBranches.length > 0 && <div className="scm-sub">On the remote</div>}
+          {st.remoteBranches.map((b) => (
+            <div key={b} className="ide-row scm-file">
+              <button type="button" className="scm-open" disabled={!!busy} onClick={() => run('switch', () => api.call('workspaces.gitSwitch', { id, branch: b }), `Switched to ${b.slice(7)}, tracking ${b}.`).then((ok) => ok && setBranching(false))} title={`Switch to ${b.slice(7)}, a new local branch tracking ${b}`}>
+                <span className="ide-name mono">{b}</span>
+              </button>
+              <span className="scm-acts">
+                <button type="button" className="icon-btn" title={`Merge ${b} into ${st.branch ?? 'this'}`} aria-label={`Merge ${b} into the current branch`} disabled={!!busy || !!st.busy || !st.branch} onClick={() => mergeIn(b)}><GitMerge size={13} aria-hidden /></button>
+              </span>
+            </div>
+          ))}
+          <form className="row scm-new" onSubmit={(e) => (e.preventDefault(), name.trim() && !renaming && run('switch', () => api.call('workspaces.gitSwitch', { id, branch: name.trim(), create: true, ...(from ? { from } : {}) }), `Made ${name.trim()} and switched to it.`).then((ok) => ok && setBranching(false)))}>
+            <input className="input" value={renaming ? '' : name} disabled={!!renaming} onChange={(e) => setName(e.target.value)} placeholder="New branch" aria-label="New branch name" />
+            <select className="input scm-from" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="Start it from">
+              <option value="">from {st.branch ?? 'here'}</option>
+              {[...st.branches.filter((b) => b !== st.branch), ...(st.main && !st.remoteBranches.includes(`origin/${st.main}`) ? [`origin/${st.main}`] : []), ...st.remoteBranches].map((b) => <option key={b} value={b}>from {b}</option>)}
+            </select>
+            <button className="btn" disabled={!name.trim() || !!busy || !!renaming}>Make</button>
           </form>
         </div>
       )}
-      {st.busy && <div className="pr-note bad scm-note">Your folder is in the middle of {st.busy === 'merging' ? 'a merge' : st.busy === 'rebasing' ? 'a rebase' : st.busy}. Finish it, or abort it, in a terminal; until then nothing can be committed, switched, pulled or pushed here.</div>}
+      {st.busy && (
+        <div className="pr-note bad scm-note">
+          <div>Your folder is in the middle of {st.busy === 'merging' ? 'a merge' : st.busy === 'rebasing' ? 'a rebase' : st.busy}. {st.conflicted.length ? `Resolve the ${st.conflicted.length} file${st.conflicted.length === 1 ? '' : 's'} in conflict below, stage each, then continue; or abort to go back.` : 'Nothing is in conflict now: continue to finish it, or abort to go back.'}</div>
+          <span className="row" style={{ gap: 6, marginTop: 6 }}>
+            <button type="button" className="btn" disabled={!!busy || st.conflicted.length > 0} onClick={() => run('continue', () => api.call('workspaces.gitContinue', { id }), st.busy === 'merging' ? 'Merged.' : 'Done.')}>{st.busy === 'merging' ? 'Commit the merge' : 'Continue'}</button>
+            <button type="button" className="btn quiet" disabled={!!busy} onClick={() => run('abort', () => api.call('workspaces.gitAbort', { id }), 'Aborted: your folder is back where it was.')}>Abort</button>
+          </span>
+        </div>
+      )}
       {error && <pre className="error scm-error" role="alert">{error}</pre>}
+      {diverged && (
+        <div className="row scm-note" style={{ gap: 6 }}>
+          <button type="button" className="btn" disabled={!!busy} onClick={() => pull('merge')}>Pull with a merge</button>
+          <button type="button" className="btn quiet" disabled={!!busy} onClick={() => pull('rebase')}>Pull with a rebase</button>
+        </div>
+      )}
       {note && <div className="muted scm-note" role="status">{note}</div>}
 
       <div className="scm-commit">
@@ -136,17 +240,23 @@ export function SourceControl({ id, c, st, setSt, work, current, show }: { id: s
           aria-label="Commit message"
           onKeyDown={(e) => {
             // what is staged only: committing everything is the button that says so
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && msg.trim() && !busy) (e.preventDefault(), nStaged ? void commit(false) : setNote('Nothing is staged: stage files below, or use Commit all changes.'));
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && msg.trim() && !busy) (e.preventDefault(), nStaged || amend ? void commit(false) : setNote('Nothing is staged: stage files below, or use Commit all changes.'));
           }}
         />
-        {nStaged > 0 || nAll === 0 ? (
-          <button type="button" className="btn primary" disabled={!msg.trim() || !nStaged || !!busy || !!st.busy} onClick={() => commit(false)}>{busy === 'commit' ? 'Committing…' : `Commit${nStaged ? ` ${nStaged} staged` : ''}`}</button>
-        ) : (
-          <>
+        <label className="row muted scm-hint" style={{ gap: 6 }} title={st.pushed ? 'The last commit is already pushed: it is not rewritten' : 'Change the last commit instead of making a new one'}>
+          <input type="checkbox" checked={amend} disabled={st.pushed || !st.head} onChange={(e) => setAmend(e.target.checked)} /> Amend the last commit
+        </label>
+        <span className="row" style={{ gap: 6 }}>
+          {nStaged > 0 || nAll === 0 || amend ? (
+            <button type="button" className="btn primary" disabled={!msg.trim() || (!nStaged && !amend) || !!busy || st.busy === 'rebasing'} onClick={() => commit(false)}>{busy === 'commit' ? 'Committing…' : amend ? 'Amend' : `Commit${nStaged ? ` ${nStaged} staged` : ''}`}</button>
+          ) : (
             <button type="button" className="btn primary" disabled={!msg.trim() || !!busy || !!st.busy} onClick={() => commit(true)}>{busy === 'commit' ? 'Committing…' : `Commit all ${nAll} changes`}</button>
-            <span className="muted scm-hint">Nothing is staged: this stages every change, new files too, then commits. Or stage files one by one below.</span>
-          </>
-        )}
+          )}
+          {st.remote && st.branch && !onMain && !amend && (
+            <button type="button" className="btn" disabled={!msg.trim() || (!nStaged && !nAll) || !!busy || !!st.busy} title={`Commit, then ${st.upstream ? 'push' : 'publish'} ${st.branch}`} onClick={() => commit(!nStaged, true)}>{st.upstream ? 'Commit and push' : 'Commit and publish'}</button>
+          )}
+        </span>
+        {!nStaged && nAll > 0 && !amend && <span className="muted scm-hint">Nothing is staged: this stages every change, new files too, then commits. Or stage files one by one below.</span>}
       </div>
 
       {st.conflicted.length > 0 && (
@@ -201,10 +311,100 @@ export function SourceControl({ id, c, st, setSt, work, current, show }: { id: s
       {!st.staged.length && !st.changes.length && !st.untracked.length && !st.conflicted.length && <div className="muted ide-empty">Nothing changed since the last commit.</div>}
       {st.truncated && <div className="muted ide-empty">More files changed than are listed here.</div>}
 
+      <div className="ide-sec scm-head">
+        <span>Stashes{st.stashes ? ` (${st.stashes})` : ''}</span>
+        <button type="button" className="icon-btn" disabled={!!busy || !!st.busy || (!nStaged && !nAll)} title="Stash your changes, new files too" aria-label="Stash your changes" onClick={() => run('stash', () => api.call('workspaces.gitStash', { id, message: msg.trim() }), 'Stashed: your folder is back to the last commit.').then(() => loadStashes())}><Archive size={13} aria-hidden /></button>
+      </div>
+      {st.stashes === 0 && <div className="muted ide-empty">No stashes. Stash puts your changes aside (the message above names it).</div>}
+      {stashList.map((x) => (
+        <div key={x.index} className="ide-row scm-file">
+          <span className="ide-name" title={`${x.message} · ${ago(x.at)} ago`}>{x.message || `stash ${x.index}`} <span className="muted">{ago(x.at)} ago</span></span>
+          <span className="scm-acts">
+            <button type="button" className="icon-btn" title="Apply (keep the stash)" aria-label={`Apply ${x.message}`} disabled={!!busy || !!st.busy} onClick={() => run('unstash', () => api.call('workspaces.gitUnstash', { id, index: x.index, pop: false }), 'Applied.').then(() => loadStashes())}><Undo2 size={13} aria-hidden /></button>
+            <button type="button" className="icon-btn" title="Pop (apply, then drop it)" aria-label={`Pop ${x.message}`} disabled={!!busy || !!st.busy} onClick={() => run('unstash', () => api.call('workspaces.gitUnstash', { id, index: x.index, pop: true }), 'Popped.').then(() => loadStashes())}><ArrowUp size={13} aria-hidden /></button>
+            <button type="button" className="icon-btn" title="Drop (cannot be undone)" aria-label={`Drop ${x.message}`} disabled={!!busy} onClick={() => run('drop', () => api.call('workspaces.gitDropStash', { id, index: x.index }), 'Dropped.').then(() => loadStashes())}><Trash2 size={13} aria-hidden /></button>
+          </span>
+        </div>
+      ))}
+
+      <BranchPr id={id} st={st} remote={c.remote} push={() => api.call('workspaces.gitPush', { id }).then(setSt)} />
+
       <div className="ide-sec">More</div>
+      <button type="button" className="ide-row" disabled={!!busy || !!st.busy || st.pushed || !st.head} title={st.pushed ? 'The last commit is already pushed: it is not undone here' : 'Undo the last commit; its changes stay, staged'} onClick={() => run('undo', () => api.call('workspaces.gitUndoCommit', { id }), 'Undid the last commit: its changes are staged.')}><span className="ide-name">Undo the last commit</span></button>
       <button type="button" className={`ide-row${current === 'history' ? ' on' : ''}`} onClick={() => show('history', true)}><span className="ide-name">History</span><span className="muted ide-meta mono">{st.branch ?? ''}</span></button>
       <button type="button" className={`ide-row${current === 'branches' ? ' on' : ''}`} onClick={() => show('branches', true)}><span className="ide-name">Branches and pull requests</span><span className="muted ide-meta">{c.branches.length}</span></button>
     </div>
+  );
+}
+
+type PrLine = { number: number; url: string; state: string; title: string; base: string; draft: boolean };
+type BranchPrInfo = { server: string | null; ready: boolean; reason?: string; repo?: string; base?: string; pr?: PrLine | null };
+
+/** The current branch's pull request on GitHub (or Gitea), opened there with your token: shown with its link, or opened from here once the branch is pushed. Never from the main branch. */
+function BranchPr({ id, st, remote, push }: { id: string; st: RepoStatus; remote: string | null; push: () => Promise<void> }) {
+  const branch = st.branch;
+  const onMain = !!branch && branch === st.main;
+  const [info, setInfo] = useState<BranchPrInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [writing, setWriting] = useState(false);
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = () =>
+    !branch || !remote || onMain
+      ? Promise.resolve(setInfo(null))
+      : api.call('tools.call', { tool: 'git.branch_pr', args: { workspace: id, branch, remote } }).then(
+          (r) => (setInfo(r.result as BranchPrInfo), setError(null)),
+          (e) => (setInfo(null), setError(/no tool|not enabled|unknown tool/i.test(message(e)) ? null : message(e))),
+        );
+  useEffect(() => {
+    void load();
+  }, [id, branch, remote, st.upstream]);
+  if (!remote || !branch) return null;
+  const open = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      // the branch goes up first, as an IDE does: a pull request needs it on the server
+      if (!st.upstream || st.ahead > 0) await push();
+      const pr = (await api.call('tools.call', { tool: 'git.open_pr', args: { workspace: id, branch, remote, title: title.trim() || branch, body } })).result as PrLine;
+      setInfo((x) => (x ? { ...x, pr } : x));
+      setWriting(false);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className="ide-sec">Pull request</div>
+      {onMain && <div className="muted ide-empty">You are on {branch}, the main branch: Drydock never pushes to it. Make a branch for your work; its pull request opens here.</div>}
+      {error && <pre className="error scm-error" role="alert">{error}</pre>}
+      {!onMain && info && !info.ready && <div className="muted ide-empty">No pull requests here: {info.reason}.</div>}
+      {!onMain && info?.ready && info.pr && (
+        <a className="ide-row" href={info.pr.url} target="_blank" rel="noreferrer" title={`Open it on ${info.server}`}>
+          <GitPullRequest size={13} aria-hidden /> <span className="ide-name">#{info.pr.number} {info.pr.title}</span>
+          <span className="muted ide-meta">{info.pr.draft ? 'draft · ' : ''}{info.pr.state} · into {info.pr.base}</span>
+        </a>
+      )}
+      {!onMain && info?.ready && (!info.pr || info.pr.state !== 'open') && !writing && (
+        <button type="button" className="ide-row" onClick={() => (setWriting(true), setTitle(st.branch ?? ''))}>
+          <GitPullRequest size={13} aria-hidden /> <span className="ide-name">Open a pull request on {info.server}</span><span className="muted ide-meta">{branch} → {info.base}</span>
+        </button>
+      )}
+      {writing && info?.ready && (
+        <form className="scm-commit" onSubmit={(e) => (e.preventDefault(), void open())}>
+          <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title" aria-label="Pull request title" autoFocus />
+          <textarea className="input" rows={3} value={body} onChange={(e) => setBody(e.target.value)} placeholder="What it changes, and why (Markdown)" aria-label="Pull request description" />
+          <span className="row" style={{ gap: 6 }}>
+            <button className="btn primary" disabled={busy || !title.trim()}>{busy ? 'Opening…' : `${!st.upstream || st.ahead > 0 ? 'Push and open' : 'Open'} on ${info.server}`}</button>
+            <button type="button" className="btn quiet" onClick={() => setWriting(false)}>Cancel</button>
+          </span>
+          <span className="muted scm-hint">{branch} into {info.base}, on {info.repo}.</span>
+        </form>
+      )}
+    </>
   );
 }
 

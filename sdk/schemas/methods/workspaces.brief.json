@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "A workspace’s Brief (Markdown; empty before the PM writes one). Without `id`, an agent gets the Brief of the workspace it works in. Needs read access to workspaces.",
+  "description": "A workspace’s Brief (Markdown; empty before the PM writes one), with the phase it is in, a hash of the text (to tell whether it changed) and when it last changed. Without `id`, an agent gets the Brief of the workspace it works in. Needs read access to workspaces.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "default": {},
@@ -22,14 +22,29 @@
       "name": {
         "type": "string"
       },
+      "phase": {
+        "type": "string"
+      },
       "text": {
         "type": "string"
+      },
+      "hash": {
+        "type": "string"
+      },
+      "changedAt": {
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [
       "workspace",
       "name",
-      "text"
+      "phase",
+      "text",
+      "hash",
+      "changedAt"
     ],
     "additionalProperties": false
   }

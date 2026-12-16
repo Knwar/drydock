@@ -136,8 +136,11 @@ describe('a skill too long to paste', () => {
 });
 
 describe('learning from mistakes', () => {
-  it('trouble in a turn makes the agent reflect; its lesson waits for the user', async () => {
+  it('a failed step alone is no reason to reflect; the user correcting the agent is', async () => {
     const { session } = await d.client.call('agents.run', { prompt: 'please break the build', profile: reviewer });
+    await settled(session);
+    assert.doesNotMatch(await said(session), /Reflected:/, 'a failed tool call does not start a reflection');
+    await d.client.call('agents.prompt', { session, prompt: 'no, that is wrong: read the build log first' });
     // an earlier run may have proposed the same lesson already: it is not proposed twice
     await until(async () => /Reflected: (proposed|duplicate)/.test(await said(session)) || null, 30_000, 'the reflection');
     const all = (await proposals()).filter((x) => x.props.text === 'When the build tool fails, run it again with --verbose before guessing.');
@@ -235,5 +238,37 @@ describe('compaction', () => {
     const text = 'When test suite 3 fails, read the error message in full before changing any code at all.';
     await d.client.call('profiles.pin', { id: reviewer, text, pinned: true });
     assert.ok((await d.client.call('profiles.get', { id: reviewer })).learnings.find((l) => l.text === text)!.pinned);
+  });
+});
+
+describe('scored learning: nothing waits on the user', () => {
+  it('kept when it matters, held when it may, dropped when basic or about Drydock itself; held and seen again, kept; removable', async () => {
+    const p = await d.client.call('profiles.save', { name: 'Scorer', soul: 'Keeps notes.' });
+    const propose = async (text: string) => {
+      const { session } = await d.client.call('agents.run', { prompt: `remember: ${text}`, profile: p.id });
+      await until(async () => /Remembered: (proposed|duplicate)/.test(await said(session)) || null, 30_000, `proposed: ${text}`);
+      await d.client.call('agents.close', { session });
+    };
+    const texts = ['IMPORTANT the deploy script needs NODE_ENV=production', 'MAYBE the user likes short commit messages', 'run the tests', 'board_move takes the card id, not its title'];
+    for (const t of texts) await propose(t);
+    // (other tests' proposals are scored too: each of these is checked by itself below)
+    const first = await d.client.call('profiles.scoreLearning', {});
+    assert.ok(first.kept >= 1 && first.held >= 1 && first.dropped >= 2, JSON.stringify(first));
+    const mem = (await d.client.call('profiles.get', { id: p.id })).memory.map((x) => x.text);
+    assert.deepEqual(mem, ['IMPORTANT the deploy script needs NODE_ENV=production'], 'only what matters is kept');
+    const learned = await d.client.call('profiles.learned', { id: p.id });
+    const by = (t: string) => learned.find((x) => x.text === t)!;
+    assert.deepEqual([by(texts[0]).status, by(texts[0]).score, by(texts[0]).kept], ['kept', 9, true]);
+    assert.deepEqual([by(texts[1]).status, by(texts[1]).score], ['held', 6]);
+    assert.deepEqual([by(texts[2]).status, by(texts[2]).reason], ['dropped', 'scored 2 of 10: too basic to keep']);
+    assert.match(by(texts[3]).reason!, /Drydock’s own tools/);
+    // the held one comes up again: 6 + 2, kept without another model call
+    await propose(texts[1]);
+    assert.ok((await d.client.call('profiles.scoreLearning', {})).kept >= 1);
+    assert.ok((await d.client.call('profiles.get', { id: p.id })).memory.some((x) => x.text === texts[1]));
+    // the user removes what they do not want
+    await d.client.call('profiles.forget', { id: p.id, kind: 'memory', text: texts[0] });
+    assert.ok(!(await d.client.call('profiles.get', { id: p.id })).memory.some((x) => x.text === texts[0]));
+    assert.equal((await d.client.call('profiles.learned', { id: p.id })).find((x) => x.text === texts[0])!.kept, false, 'listed as removed');
   });
 });

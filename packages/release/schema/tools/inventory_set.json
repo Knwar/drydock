@@ -1,0 +1,107 @@
+{
+  "type": "object",
+  "properties": {
+    "workspace": {
+      "type": "string",
+      "description": "optional: the workspace's id (yours when left out)"
+    },
+    "rows": {
+      "type": "array",
+      "maxItems": 60,
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "a row's id from release.inventory, or new:<slug> to add one"
+          },
+          "keep": {
+            "type": "boolean",
+            "description": "the user only: keep the row as it stands"
+          },
+          "remove": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "party": {
+            "type": "string",
+            "enum": [
+              "first",
+              "third"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "description": "a data type id (release.inventory lists them)"
+                },
+                "purposes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "collected": {
+                  "type": "boolean"
+                },
+                "linked": {
+                  "type": "boolean"
+                },
+                "tracking": {
+                  "type": "boolean"
+                },
+                "shared": {
+                  "type": "boolean"
+                },
+                "optional": {
+                  "type": "boolean"
+                },
+                "ephemeral": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "why": {
+            "type": "string",
+            "description": "one line: where in the code this was seen"
+          }
+        }
+      }
+    },
+    "answers": {
+      "type": "object",
+      "description": "first-party answers by question id",
+      "additionalProperties": true
+    }
+  }
+}

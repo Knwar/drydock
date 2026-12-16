@@ -1,0 +1,21 @@
+{
+  "name": "release_settings",
+  "title": "Release settings",
+  "version": 1,
+  "fields": {
+    "reviewFirstName": {
+      "type": "text",
+      "description": "Apple's review contact: first name"
+    },
+    "reviewLastName": {
+      "type": "text"
+    },
+    "reviewPhone": {
+      "type": "text",
+      "description": "+ and the country code"
+    },
+    "reviewEmail": {
+      "type": "text"
+    }
+  }
+}

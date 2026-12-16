@@ -3,8 +3,8 @@
 // its remote (pushes go to bare repositories through git's pushInsteadOf).
 // Nothing is pushed where a workspace does not allow it; where it does, a card's
 // version is pushed and its pull request opened on its own server; CI set to
-// block holds landing while it runs, fails or cannot be read; landed, the target
-// is pushed and the pull request closed. Against the fake agent.
+// block holds landing while it runs, fails or cannot be read; landed, main is
+// never pushed and the pull request stays open to be merged on the server. Against the fake agent.
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -26,7 +26,7 @@ interface Fake {
   url: string;
   calls: { method: string; path: string; body: any; auth: string }[];
   ci: unknown;
-  prs: Map<number, { state: string; merged: boolean }>;
+  prs: Map<number, { state: string; merged: boolean; head?: string; title?: string; base?: string }>;
   broken: boolean;
 }
 function fake(kind: 'github' | 'gitea', repo: string): Promise<Fake> {
@@ -46,6 +46,11 @@ function fake(kind: 'github' | 'gitea', repo: string): Promise<Fake> {
         const list = [{ name: repo.split('/')[1], full_name: repo, description: `The ${repo} repository`, private: true, clone_url: `${f.url}/${repo}.git`, ssh_url: `git@example:${repo}.git`, updated_at: '2026-11-01T00:00:00Z' }, { name: 'other', full_name: 'acme/other', description: null, private: false, clone_url: `${f.url}/acme/other.git`, ssh_url: 'git@example:acme/other.git', updated_at: '2026-10-01T00:00:00Z' }];
         return send(200, kind === 'github' ? list : { ok: true, data: list });
       }
+      // the repository itself: its default branch
+      if (req.url === `${root}/repos/${repo}` && req.method === 'GET') {
+        if (req.headers.authorization !== auth) return send(401, { message: 'Bad credentials' });
+        return send(200, { full_name: repo, default_branch: 'main' });
+      }
       if (!req.url!.startsWith(`${root}/repos/${repo}/`)) return send(404, { message: `not here: ${req.url}` });
       const path = req.url!.slice(root.length + `/repos/${repo}`.length);
       f.calls.push({ method: req.method!, path, body, auth: String(req.headers.authorization) });
@@ -53,8 +58,13 @@ function fake(kind: 'github' | 'gitea', repo: string): Promise<Fake> {
       let m: RegExpExecArray | null;
       if (req.method === 'POST' && path === '/pulls') {
         const number = f.prs.size + 1;
-        f.prs.set(number, { state: 'open', merged: false });
-        return send(201, { number, html_url: `${f.url}/${repo}/pulls/${number}`, state: 'open' });
+        f.prs.set(number, { state: 'open', merged: false, head: body.head, title: body.title, base: body.base });
+        return send(201, { number, html_url: `${f.url}/${repo}/pulls/${number}`, state: 'open', title: body.title, base: { ref: body.base }, head: { ref: body.head } });
+      }
+      if (req.method === 'GET' && path.startsWith('/pulls?')) {
+        const head = new URL(path, 'http://x').searchParams.get('head');
+        const list = [...f.prs.entries()].map(([number, p]) => ({ number, html_url: `${f.url}/${repo}/pulls/${number}`, state: p.state, merged: p.merged, title: p.title, base: { ref: p.base }, head: { ref: p.head } }));
+        return send(200, head ? list.filter((p) => `${repo.split('/')[0]}:${p.head.ref}` === head) : list);
       }
       if ((m = /^\/pulls\/(\d+)$/.exec(path))) {
         const pr = f.prs.get(Number(m[1]))!;
@@ -85,8 +95,8 @@ const feed = async (scope: string) => (await d.client.call('home.feed', { scope,
 const idle = () => until(async () => ((await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).every((s) => ['closed', 'failed', 'ready'].includes(String(s.props.status))) ? true : null), 30_000, 'agents idle');
 const tool = async (t: string, args: object) => ((await d.client.call('tools.call', { tool: `git.${t}`, args })) as any).result;
 const setOf = async (card: string) => (await d.client.call('entities.query', { collection: 'changesets', where: { scope: `cards/${card}` } })).at(-1)!;
-const work = async (where: 'shop' | 'garage', title: string, file: string) => {
-  const card = (await d.client.call('entities.save', { collection: 'cards', props: { title, workspace: ws[where], lane: 'queued' } })).id;
+const work = async (where: 'shop' | 'garage', title: string, file: string, phase?: string) => {
+  const card = (await d.client.call('entities.save', { collection: 'cards', props: { title, workspace: ws[where], lane: 'queued', ...(phase ? { phase } : {}) } })).id;
   await d.client.call('scopes.assign', { scope: `cards/${card}`, profile: dev, role: 'worker' });
   await d.client.call('scopes.say', { scope: `cards/${card}`, to: dev, text: `write:${file}=${title.replace(/ /g, '_')} submit: ${title}` });
   await until(async () => ((await setOf(card))?.props.status === 'ready' ? true : null), 30_000, `${title} ready`);
@@ -163,7 +173,7 @@ describe('GitHub and Gitea', () => {
     assert.equal(gh.calls.length + gt.calls.length, 0);
   });
 
-  it('on Gitea: pushed, opened with its token; its statuses and review comments shown; CI that runs, fails or cannot be read holds landing; landed and closed', async () => {
+  it('on Gitea: pushed, opened with its token; its statuses and review comments shown; CI that runs, fails or cannot be read holds landing; landed, main never pushed, the pull request left open', async () => {
     await d.client.call('workspaces.setGit', { id: ws.garage, push: true });
     await tool('settings', { workspace: ws.garage, ci: 'block' });
     const card = await work('garage', 'Checkout', 'checkout.txt');
@@ -186,11 +196,13 @@ describe('GitHub and Gitea', () => {
     gt.broken = false;
     gt.ci = { state: 'success', statuses: [{ id: 4, context: 'ci/build', status: 'success' }] };
     await d.client.call('changes.approve', { ids: [cs.id] });
-    await until(() => (gt.prs.get(1)!.state === 'closed' ? true : null), 10_000, 'closed on Gitea');
-    assert.equal(git(bare.garage, 'rev-parse', 'main'), git(folder('garage'), 'rev-parse', 'main'), 'main pushed');
+    // Drydock never pushes to main: the pull request stays open, to be merged on the server
+    await until(() => gt.calls.find((c) => c.method === 'POST' && /\/issues\/1\/comments$/.test(c.path) && /never pushes to `main`/.test(String(c.body?.body))) ?? null, 10_000, 'told on Gitea');
+    assert.equal(gt.prs.get(1)!.state, 'open');
+    assert.notEqual(git(bare.garage, 'rev-parse', 'main'), git(folder('garage'), 'rev-parse', 'main'), 'main not pushed');
   });
 
-  it('on GitHub, found from its github.com remote: pushed, opened with its token, its line comments shown, landed and closed', async () => {
+  it('on GitHub, found from its github.com remote: pushed, opened with its token, its line comments shown, landed, main never pushed', async () => {
     await d.client.call('workspaces.setGit', { id: ws.shop, push: true });
     const card = await work('shop', 'Cart', 'cart.txt');
     const cs = await setOf(card);
@@ -200,8 +212,47 @@ describe('GitHub and Gitea', () => {
     const st = await tool('status', { changeset: cs.id });
     assert.deepEqual([st.server, st.checks.map((c: any) => c.conclusion), st.comments[0].line], ['GitHub', ['success'], 1]);
     await d.client.call('changes.approve', { ids: [cs.id] });
-    await until(() => (gh.prs.get(1)!.state === 'closed' ? true : null), 10_000, 'closed on GitHub');
-    assert.equal(git(bare.shop, 'rev-parse', 'main'), git(folder('shop'), 'rev-parse', 'main'));
+    await until(() => gh.calls.find((c) => c.method === 'POST' && /\/issues\/1\/comments$/.test(c.path) && /never pushes to `main`/.test(String(c.body?.body))) ?? null, 10_000, 'told on GitHub');
+    assert.equal(gh.prs.get(1)!.state, 'open');
+    assert.notEqual(git(bare.shop, 'rev-parse', 'main'), git(folder('shop'), 'rev-parse', 'main'), 'main not pushed');
     assert.equal(gt.prs.size, 1, 'Gitea saw only its own workspace’s pull request');
+  });
+  it('a branch of your own: its pull request found on the server, or opened there into the default branch; never from main', async () => {
+    const remote = 'https://github.com/acme/shop.git';
+    let r = await tool('branch_pr', { workspace: ws.shop, branch: 'feature/hours', remote });
+    assert.deepEqual([r.server, r.ready, r.repo, r.base, r.pr], ['GitHub', true, 'acme/shop', 'main', null]);
+    const pr = await tool('open_pr', { workspace: ws.shop, branch: 'feature/hours', remote, title: 'Opening hours', body: 'Shows them.' });
+    assert.deepEqual([pr.title, pr.base, pr.state], ['Opening hours', 'main', 'open']);
+    const posted = gh.calls.filter((c) => c.method === 'POST' && c.path === '/pulls').at(-1)!;
+    assert.deepEqual([posted.body.head, posted.body.base, posted.auth], ['feature/hours', 'main', 'Bearer ghp_test']);
+    r = await tool('branch_pr', { workspace: ws.shop, branch: 'feature/hours', remote });
+    assert.equal(r.pr.number, pr.number);
+    assert.equal((await tool('open_pr', { workspace: ws.shop, branch: 'feature/hours', remote })).number, pr.number, 'the open one, not a second');
+    await assert.rejects(tool('open_pr', { workspace: ws.shop, branch: 'main', remote }), /is the main branch/);
+    r = await tool('branch_pr', { workspace: ws.shop, branch: 'x', remote: 'https://example.com/a/b.git' });
+    assert.equal(r.ready, false);
+  });
+  it('a branch for each phase: its cards land on phases/<name>, pushed; one pull request into main when the phase lands; main never pushed', async () => {
+    const before = git(bare.shop, 'rev-parse', 'main');
+    const opened = gh.calls.filter((c) => c.method === 'POST' && c.path === '/pulls').length;
+    const a = await work('shop', 'Menu', 'menu.txt', 'Launch');
+    const b = await work('shop', 'Prices', 'prices.txt', 'Launch');
+    const [sa, sb] = [await setOf(a), await setOf(b)];
+    assert.deepEqual([sa.props.target, sb.props.target], ['phases/launch', 'phases/launch']);
+    assert.equal(gh.calls.filter((c) => c.method === 'POST' && c.path === '/pulls').length, opened, 'no pull request for each card');
+    await d.client.call('changes.approve', { ids: [sa.id, sb.id] });
+    const pr = await until(() => gh.calls.find((c) => c.method === 'POST' && c.path === '/pulls' && c.body.head === 'phases/launch') ?? null, 15_000, 'the phase’s pull request');
+    assert.deepEqual([pr.body.base, pr.body.title], ['main', 'Launch']);
+    assert.match(pr.body.body, /- \*\*Menu\*\*[\s\S]*- \*\*Prices\*\*/);
+    assert.equal(git(bare.shop, 'rev-parse', 'phases/launch'), git(folder('shop'), 'rev-parse', 'phases/launch'), 'the phase branch pushed');
+    assert.equal(git(bare.shop, 'rev-parse', 'main'), before, 'main never pushed');
+    assert.ok(!git(folder('shop'), 'log', '--format=%s', 'main').includes('Menu'), 'nothing landed on main here either');
+    const rec = (await d.client.call('entities.query', { collection: 'git_prs', where: { phase: 'Launch' } }))[0];
+    assert.equal(rec.props.state, 'open');
+    // the next phase starts on top of this one while its pull request is open
+    const c = await work('shop', 'Hours', 'hours2.txt', 'Grow');
+    const sc = await setOf(c);
+    assert.equal(sc.props.target, 'phases/grow');
+    assert.equal(git(folder('shop'), 'merge-base', '--is-ancestor', 'phases/launch', 'phases/grow') === '', true, 'stacked on the open phase');
   });
 });

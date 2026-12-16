@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "The card's id (by default the card you are working on)"
+    },
+    "to": {
+      "type": "string",
+      "description": "The lane: backlog, queued, in_progress, in_review or done (\"In review\" and the like are read as these)"
+    },
+    "force": {
+      "type": "boolean",
+      "description": "The user only: finish a card whose criteria are not all met"
+    },
+    "order": {
+      "type": "number",
+      "description": "Where in the lane (cards sort by it)"
+    }
+  }
+}

@@ -85,7 +85,7 @@ export function WorkspacesTree({ route }: { route: string[] }) {
               <button className="ws-caret" aria-expanded={open} aria-label={`${open ? 'Fold' : 'Open'} ${name}`} onClick={() => setToggled((t) => ({ ...t, [w.id]: !open }))}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>
               <a href={href('workspaces', w.id)}>{name}</a>
               <a className={`ws-gear${route[2] === 'settings' && w.id === inRoute ? ' on' : ''}`} href={href('workspaces', w.id, 'settings')} title={`${name}: settings`} aria-label={`${name}: settings`}><Settings size={13} aria-hidden /></a>
-              <span className={`ws-phase ${w.props.phase === 'active' ? 'g' : 'a'}`}>{(PHASE[String(w.props.phase ?? 'kickoff')] ?? PHASE.kickoff)[0]}</span>
+              {w.props.phase !== 'active' && <span className="ws-phase a">{(PHASE[String(w.props.phase ?? 'kickoff')] ?? PHASE.kickoff)[0]}</span>}
             </div>
             {open && <div className="ws-sub"><WorkspacePlaces ws={w} section={w.id === inRoute ? (route[2] ?? 'overview') : null} /></div>}
           </div>
@@ -104,13 +104,12 @@ function WorkspacePlaces({ ws, section }: { ws: Entity; section: string | null }
   const working = activity.data?.working.length ?? 0;
   const forYou = activity.data?.items.filter((i) => i.waiting === 'you') ?? [];
   const reviews = forYou.filter((i) => i.href?.startsWith('pr/')).length;
-  const done = (cards.data ?? []).filter((c) => c.props.lane === 'done').length;
   const review = (cards.data ?? []).filter((c) => c.props.lane === 'in_review').length;
   // what waits on you: everything on Overview; posts you have not seen on Chat; reviews on Code
-  const badge: Record<string, [number, string]> = { overview: [forYou.length, 'Waiting on you'], chat: [unread, 'New since you last opened it'], code: [reviews, 'Reviews waiting on you'] };
+  // (reviews are among what Overview counts: one badge for them, not two)
+  const badge: Record<string, [number, string]> = { overview: [forYou.length, 'Waiting on you'], chat: [unread, 'New since you last opened it'] };
   const note: Record<string, ReactNode> = {
     chat: working ? <><span className="dot-live" aria-hidden /> {working} working</> : null,
-    'board.board': cards.data?.length ? `${done}/${cards.data.length}` : null,
     code: review && !reviews ? `${review} in review` : null,
   };
   const tabs = inSlot(ui.data, 'workspace.tabs');
@@ -490,7 +489,7 @@ export function WorkspacePage({ id, tab = 'overview', open }: { id: string; tab?
           {current.key !== 'overview' && <span className="ws-crumb"> / {viewOf[current.key] ? CORE[viewOf[current.key]] ?? current.label : current.key === 'settings' ? 'Workspace settings' : current.label}</span>}
         </h1>
         <a className={`btn quiet ws-head-gear${current.key === 'settings' ? ' on' : ''}`} href={href('workspaces', id, 'settings')} title="Workspace settings" aria-label="Workspace settings"><Settings size={15} aria-hidden /></a>
-        <span className={`pill ${ws.props.phase === 'active' ? 'g' : 'a'}`} title={phase[1]}>{phase[0]}</span>
+        {ws.props.phase !== 'active' && <span className="pill a" title={phase[1]}>{phase[0]}</span>}
         {ws.props.status !== 'active' && <span className="muted">{String(ws.props.status)}</span>}
         <AutoSwitch ws={ws} />
       </div>
@@ -663,11 +662,12 @@ function WorkspaceFrame({ ws, header, body, flush, open }: { ws: Entity; header:
           <div className={flush ? 'ws-body flush' : 'ws-body'}>{body}</div>
         ) : (
           <>
+            {/* above the conversation, not floating over it */}
+            <div className="hm-modes"><ChatModes value={mode} onChange={setMode} /></div>
             <section ref={feed.box} className="hm-feed" aria-label="Conversation" aria-live="polite">
               {feed.error && <div className="error">{feed.error}</div>}
               <Older feed={feed} />
               {feed.posts && posts.length === 0 && !opening && <div className="muted hm-empty">{pm ? `Talk to ${pm.name}, this workspace’s PM: what you want, decisions, questions.` : 'This workspace has no PM.'}</div>}
-              <ChatModes value={mode} onChange={setMode} />
               {mode === 'needs-you' && posts.length === 0 && <div className="muted hm-empty">Nothing here asks you anything.</div>}
               <Conversation posts={posts} mode={mode} draw={(p) => <PostView post={p} open={() => go('workspaces', ws.id, 'chat', p.id)} working={p.author === 'user' && !!p.session && busy.has(p.session) && !answered.has(p.session) && !live.runs.some((r) => r.id === p.session)} />} />
               {mode !== 'needs-you' && <LiveReplies live={live} posts={all} />}

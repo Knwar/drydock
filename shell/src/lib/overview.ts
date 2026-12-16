@@ -1,11 +1,11 @@
 // What a workspace's Overview leads with, decided from what the daemon says:
 // how the project stands (its health mark), the one next step for the user and
 // the rest grouped by what they do with it, and the starter list's steps.
-import type { StatusItem, WorkspaceState } from '@drydock/sdk';
+import { waitGroup, type StatusItem, type WorkspaceState } from '@drydock/sdk';
 
 export type Kind = 'Review' | 'Permission' | 'Approve' | 'Answer' | 'Decide' | 'Stuck';
-/** What an item asks of you, from what it links to and says. */
-export const kindOf = (item: StatusItem): Kind => (item.href?.startsWith('pr/') ? 'Review' : /permission/i.test(item.text) ? 'Permission' : /stuck on the Board/.test(item.text) ? 'Stuck' : /approv/i.test(item.text) ? 'Approve' : /ask(s|ed) you|answer/i.test(item.text) ? 'Answer' : 'Decide');
+/** What an item asks of you: from its kind (sdk words.ts), else guessed from what it links to and says. */
+export const kindOf = (item: StatusItem): Kind => waitGroup(item);
 export const TONE: Record<Kind, string> = { Review: 'v', Approve: 'b', Permission: 'a', Answer: 'a', Decide: 'a', Stuck: 'r' };
 /** What the user does with each kind, as a heading, in the order they come. */
 export const VERB: Record<Kind, string> = { Approve: 'Approve', Review: 'Review', Permission: 'Allow', Answer: 'Answer', Decide: 'Decide', Stuck: 'Unblock' };

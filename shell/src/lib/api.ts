@@ -51,7 +51,12 @@ export function onAgentUpdate(fn: (session: string) => void): () => void {
  * Load something from the API and load it again whenever an entity in one of
  * `collections` changes (any collection when omitted).
  */
-export function useQuery<T>(load: () => Promise<T>, deps: unknown[], collections?: string[]) {
+/**
+ * Data from the daemon, loaded again when `deps` change (cleared first: it is other data then), when one of
+ * `collections` changes, and every `every` ms if given (kept while it loads, so nothing on screen blinks or replays
+ * its entrance).
+ */
+export function useQuery<T>(load: () => Promise<T>, deps: unknown[], collections?: string[], every?: number) {
   const [data, setData] = useState<T | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const loadRef = useRef(load);
@@ -72,6 +77,11 @@ export function useQuery<T>(load: () => Promise<T>, deps: unknown[], collections
   }, deps);
   const key = collections?.join(',');
   useEffect(() => onChange((c) => (!collections || c.collection === '*' || collections.includes(c.collection)) && reload()), [key, reload]);
+  useEffect(() => {
+    if (!every) return;
+    const t = setInterval(reload, every);
+    return () => clearInterval(t);
+  }, [every, reload]);
   return { data, error, reload };
 }
 

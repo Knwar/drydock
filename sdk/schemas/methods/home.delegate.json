@@ -1,6 +1,6 @@
 {
   "access": "granted",
-  "description": "For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back. `fresh`: it runs with its soul and skill but without its memory and learnings (a review that should not lean on what it remembers).",
+  "description": "For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back. `fresh`: it runs with its soul and skill but without its memory and learnings (a review that should not lean on what it remembers). In a project the work is always on a card: the one `scope` or the task names (cards/<id>), else a new one Drydock makes, in progress, sized by `size` (S when not given). Drydock runs a few agents at a time: a task with no room yet is queued and starts by itself (`queued` says why), as does one for an agent still at work on that card.",
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -19,6 +19,15 @@
       "fresh": {
         "default": false,
         "type": "boolean"
+      },
+      "size": {
+        "type": "string",
+        "enum": [
+          "XS",
+          "S",
+          "M",
+          "L"
+        ]
       }
     },
     "required": [
@@ -31,9 +40,17 @@
     "type": "object",
     "properties": {
       "session": {
-        "type": "string"
+        "description": "null when the task is queued",
+        "type": [
+          "string",
+          "null"
+        ]
       },
       "post": {
+        "type": "string"
+      },
+      "queued": {
+        "description": "why it has not started yet: Drydock runs a few agents at a time and starts it when there is room",
         "type": "string"
       }
     },

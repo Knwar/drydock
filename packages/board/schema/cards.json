@@ -1,7 +1,7 @@
 {
   "name": "cards",
   "title": "Cards",
-  "version": 7,
+  "version": 8,
   "fields": {
     "title": {
       "type": "text",
@@ -79,6 +79,14 @@
         "spike"
       ],
       "description": "What kind of work: a bug needs a reproduction (board.repro) that fails before the fix and passes after"
+    },
+    "adhoc": {
+      "type": "boolean",
+      "description": "Made by Drydock for work handed out with no card (a request in chat, a small job)"
+    },
+    "blockedWhy": {
+      "type": "text",
+      "description": "Why it is blocked, in plain words: what it waits for"
     }
   }
 }

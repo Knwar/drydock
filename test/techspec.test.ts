@@ -68,8 +68,8 @@ describe('the package', () => {
 describe('before a spec', () => {
   it('the PM is told to start one, and a plan is refused', async () => {
     await pm('spec-context plan-it');
-    await answered(/Spec context: .*Tech specs: new work is planned only from an approved tech spec/);
-    await answered(/Your team has no architect: for software work of any size, propose one/);
+    await answered(/Spec context: .*Tech specs: work sized L \(several features, a new area\) is planned only from an approved tech spec/);
+    await answered(/Your team has no architect: when work sized L comes, propose one/);
     await answered(/Planned: plan new work from an approved tech spec: start one with techspec\.start/);
     await idle();
   });
@@ -100,19 +100,26 @@ describe('writing it', () => {
 });
 
 describe('a long spec', () => {
-  it('is read as its outline, a section at a time, and revised one section at a time', async () => {
+  it('is read as its outline, by section (several in one call), and revised by section', async () => {
     const before = String((await specRec()).props.text);
     const long = before.replace('## Design\nAbout design.', `## Design\n${'The slot table holds one row per bay per hour. '.repeat(300)}`);
     await tool('write', { spec, text: long });
     const r = await tool('read', { spec });
     assert.equal(r.text, undefined, 'a long text is not returned whole');
     assert.deepEqual(r.outline.map((x: any) => x.heading), ['## Context', '## Goals and non-goals', '## Design', '## Alternatives', '## Risks', '## Testing', '## Rollout', '## Open questions']);
-    assert.match(r.note, /read it a section at a time with section/);
+    assert.match(r.note, /read the sections you need in one call \(sections: \[\.\.\.\]\)/);
+    const two = await tool('read', { spec, sections: ['design', 'Risks', 'Pricing'] });
+    assert.deepEqual(two.sections.map((x: any) => x.section), ['Design', 'Risks']);
+    assert.deepEqual([two.notFound, two.headings.length], [['Pricing'], 8], 'one not there is named; the others still come');
     assert.match((await tool('read', { spec, section: 'design' })).text, /^## Design\nThe slot table/);
     assert.equal((await tool('read', { spec, whole: true })).text, long, 'the page still gets it whole');
 
     await tool('write', { spec, section: 'Design', text: '## Design\nAbout design.' });
     assert.equal(String((await specRec()).props.text), before, 'only that section changed');
+    await tool('write', { spec, sections: [{ section: 'Risks', text: 'Bays double-booked.' }, { section: 'Rollout', text: '## Rollout\nAll at once.' }] });
+    const now = String((await specRec()).props.text);
+    assert.match(now, /## Risks\nBays double-booked\.\n\n## Testing/);
+    assert.match(now, /## Rollout\nAll at once\.\n\n## Open questions/);
     await assert.rejects(tool('write', { spec, section: 'Pricing', text: 'x' }), /there is no section "Pricing"; the sections are: Context; Goals and non-goals; Design/);
   });
 });
@@ -242,7 +249,7 @@ describe('approved', () => {
     const planned = await answered(/Planned: \{"plan"/);
     const plan = JSON.parse(/Planned: (\{.*\})/.exec(planned.text!)![1]).plan;
     await idle();
-    assert.ok((await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.source === 'plan' && i.waiting === 'you' && /waits for your approval$/.test(i.text)), 'the plan waits for the user on the live panel');
+    assert.ok((await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.source === 'plan' && i.waiting === 'you' && /waits for your approval/.test(i.text)), 'the plan waits for the user on the live panel');
     await d.client.call('tools.call', { tool: 'plan.approve', args: { plan } });
     await until(async () => ((await specRec()).props.planned === plan ? true : null), 10_000, 'the spec used up by the plan');
     await idle();
@@ -286,24 +293,24 @@ describe('changed after it was approved', () => {
     await idle();
   });
 
-  it('after three fresh readings in a row it goes on as it is, with what the reader still guessed', async () => {
+  it('one fresh reading a round: once its author has compared it, what it submits next goes on unread', async () => {
     // (earlier tests left the stand-in reader's markers in it)
     let text = String((await specRec()).props.text).replace(/ ?READER-(FAILS|REFUSED)/g, '');
-    for (let n = 1; n <= 3; n++) {
-      text = text.replace('## Design\n', `## Design\nStop cancels the running tools (${n}).\n`);
-      await tool('write', { spec, text });
-      await tool('submit', { spec, summary: 'A booking site on Postgres; Stop cancels tools.' });
-      if (n < 3) {
-        await until(async () => ((await specRec()).props.status === 'checked' ? true : null), 30_000, `reading ${n}`);
-        assert.equal((await specRec()).props.roundReadings, n);
-      }
-      await idle();
-    }
-    // the third reading still guessed: on to the reviewer, not back to its author
-    await until(async () => ((await specRec()).props.status === 'in_review' ? true : null), 30_000, 'gone on after the third');
+    const before = Number((await specRec()).props.readings ?? 0);
+    text = text.replace('## Design\n', `## Design\nStop cancels the running tools (1).\n`);
+    await tool('write', { spec, text });
+    await tool('submit', { spec, summary: 'A booking site on Postgres; Stop cancels tools.' });
+    await until(async () => ((await specRec()).props.status === 'checked' ? true : null), 30_000, 'the reading');
+    assert.equal((await specRec()).props.roundReadings, 1);
+    await idle();
+    // the author revises after comparing, and submits: on to the reviewer, not read again
+    text = text.replace('## Design\n', `## Design\nStop cancels the running tools (2).\n`);
+    await tool('write', { spec, text });
+    const out = await tool('submit', { spec, summary: 'A booking site on Postgres; Stop cancels tools.' });
+    assert.equal(out.status, 'in_review', 'gone on unread');
+    assert.equal((await specRec()).props.readings, before + 1, 'read once this round');
     assert.equal((await specRec()).props.roundReadings, 0, 'counted afresh from here');
     assert.deepEqual((await tool('read', { spec })).reading.guesses, ['how a booking is stored'], 'what it guessed stays on the spec');
-    assert.ok((await feed()).some((p) => /still had to guess 1 point\. After 3 readings in a row it goes on as it is, with those guesses listed on it/.test(p.text ?? '')));
     await idle();
     await tool('approve', { spec });
     assert.deepEqual([(await specRec()).props.status, !!(await specRec()).props.planned], ['approved', true], 'approved again; its plan stays');

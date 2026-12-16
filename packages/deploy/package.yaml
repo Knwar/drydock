@@ -124,6 +124,7 @@ hooks:
   - point: agent.run.before
   # what needs the user: an environment down, a deploy that failed
   - point: workspace.status
+    timeout_ms: 2000
   # deploy's records are the user's: agents read them, never change them
   - point: entity.save.before
   - point: entity.delete.before

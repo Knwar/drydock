@@ -1,0 +1,43 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="common.css">
+<style>
+body { padding: 2px; }
+.bar { display: flex; gap: 3px; margin: 8px 0; }
+.bar span { flex: 1; height: 5px; border-radius: 99px; background: var(--border2); }
+.bar span.g { background: var(--g-fg); } .bar span.a { background: var(--a-fg); } .bar span.b { background: var(--text); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="common.js"></script>
+<script>
+// Release on the workspace's Overview: how many steps are ready and the next one.
+let ws = null;
+const app = document.getElementById('app');
+async function load() {
+  let s;
+  try {
+    s = await tool('state', { workspace: ws });
+  } catch {
+    return app.replaceChildren();
+  }
+  if (!s.release) return app.replaceChildren(el('div', { class: 'row' }, el('span', { class: 'muted small', style: 'flex:1' }, 'Getting ready for the stores? Store listings, screenshots and launch images, from the Brief.'), el('button', { class: 'btn small', onclick: () => goTab('release') }, 'Open Release')));
+  const done = s.steps.filter((x) => x.done).length;
+  app.replaceChildren(
+    el('div', { class: 'row' }, el('b', {}, `${s.release.appName || s.name} ${s.release.version}`), el('span', { class: 'spacer' }), el('span', { class: 'small muted' }, `${done} of ${s.steps.length} ready`)),
+    el('div', { class: 'bar', 'aria-hidden': 'true' }, s.steps.map((x) => el('span', { class: x.tone, title: `${x.name}: ${x.status}` }))),
+    s.next ? el('div', { class: 'row' }, el('span', { class: 'small', style: 'flex:1' }, s.next.title), el('button', { class: 'btn small', onclick: () => goTab('release', s.next.step) }, 'Go')) : el('div', { class: 'small', style: 'color:var(--g-fg)' }, 'Ready to submit: the kit is in Release.'));
+}
+window.onInit = (_p, context) => {
+  ws = context.workspace;
+  load();
+};
+window.onChanged = (c) => {
+  if (!c.collection || ['releases', 'release_copy'].includes(c.collection)) load();
+};
+</script>
+</body>
+</html>

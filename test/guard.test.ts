@@ -3,6 +3,7 @@
 // any rm -rf), the guard refuses what is never right and brings what is risky
 // to the user with its reason, and auto mode runs the rest without asking.
 import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -75,11 +76,11 @@ describe('the command guard', () => {
   });
 
   it('brings what is risky to the user with its reason on the card', async () => {
-    const out = await run('git push --force origin main');
+    const out = await run('git push --force origin feature');
     assert.ok('card' in out, 'asked');
     assert.match(String((out.card.card!.data as { guard?: string }).guard), /force-pushes/);
-    assert.match(out.card.summary ?? '', /asks your permission to run a command\. Drydock’s safety check: it force-pushes/);
-    assert.match(out.card.detail ?? '', /git push --force origin main/, 'the exact command is in the detail');
+    assert.match(out.card.summary ?? '', /asks your permission to overwrite or delete work in the project’s online copy \(such as GitHub\)\. Work others sent there can be lost for good$/, 'in everyday words, with what could go wrong');
+    assert.match(out.card.detail ?? '', /git push --force origin feature/, 'the exact command is in the detail');
     await reject(out.card);
   });
 });
@@ -101,7 +102,7 @@ describe('auto mode', () => {
   });
 
   it('on: the risky still asks, and the refused is still refused', async () => {
-    const push = await run('git push --force origin main');
+    const push = await run('git push --force origin feature');
     assert.ok('card' in push, 'a force-push still comes to the user');
     await reject(push.card);
     assert.deepEqual(await run('dd if=/dev/zero of=/dev/disk2'), { said: 'reject' });
@@ -109,8 +110,8 @@ describe('auto mode', () => {
   });
 
   it('a workspace’s allowlist lets a named command through; nothing lets a refusal through', async () => {
-    await d.client.call('workspaces.setGuardAllow', { id: ws, allow: ['git push origin main', 'dd if=/dev/zero of=/dev/disk2'] });
-    assert.deepEqual(await run('git push origin main'), { said: 'allow' });
+    await d.client.call('workspaces.setGuardAllow', { id: ws, allow: ['git push origin feature', 'dd if=/dev/zero of=/dev/disk2'] });
+    assert.deepEqual(await run('git push origin feature'), { said: 'allow' });
     await idle();
     assert.deepEqual(await run('dd if=/dev/zero of=/dev/disk2'), { said: 'reject' });
     await idle();
@@ -188,13 +189,19 @@ describe('inside its own workspace an agent does not ask; outside it, it does', 
     assert.equal(await attempt(`edit-file: ${join(box.dir, 'DOCK', 'README.md')}`), 'allow');
   });
 
-  it('a task the PM hands on works in the workspace’s folder, not the library', async () => {
+  it('a task the PM hands on goes on a card of its own, in progress, and is worked on that card’s branch of the project', async () => {
     await d.client.call('profiles.save', { name: 'Helper', soul: 'Does small jobs.', autonomy: 'ask' });
     const before = (await dockFeed()).length;
     await d.client.call('workspaces.send', { id: dock, text: 'delegate: check the README' });
     const card = await until(async () => (await dockFeed()).slice(before).find((p) => p.card?.kind === 'task') ?? null, 20_000, 'the task card');
     const rec = (await d.client.call('entities.get', { collection: 'sessions', id: card.follows!.slice('sessions/'.length) }))!.props;
-    assert.equal(realpathSync(String(rec.cwd)), realpathSync(folder));
+    const scope = String(rec.scope);
+    assert.match(scope, /^cards\//);
+    const made = (await d.client.call('entities.get', { collection: 'cards', id: scope.slice('cards/'.length) }))!.props;
+    assert.deepEqual([made.title, made.workspace, made.lane, made.size, made.adhoc], ['check the README', dock, 'in_progress', 'S', true]);
+    // a worktree of the project on the card's own branch: never the library's folder, never your checkout
+    assert.equal(execFileSync('git', ['-C', String(rec.cwd), 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).trim(), `drydock/${scope.replace('/', '-')}`);
+    assert.equal(realpathSync(execFileSync('git', ['-C', String(rec.cwd), 'rev-parse', '--git-common-dir'], { encoding: 'utf8' }).trim()), realpathSync(join(folder, '.git')));
     await idle();
   });
 
@@ -211,7 +218,7 @@ describe('inside its own workspace an agent does not ask; outside it, it does', 
 
   it('a risky command still asks', async () => {
     const before = (await dockFeed()).length;
-    await d.client.call('workspaces.send', { id: dock, text: 'run-command: git push --force origin main' });
+    await d.client.call('workspaces.send', { id: dock, text: 'run-command: git push --force origin feature' });
     const card = await until(async () => (await dockFeed()).slice(before).find((p) => p.card?.kind === 'approval') ?? null, 20_000, 'asked');
     assert.match(String((card.card!.data as { guard?: string }).guard), /force-pushes/);
     await reject(card);

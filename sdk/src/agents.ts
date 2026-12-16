@@ -15,6 +15,31 @@ export type ModelLevel = z.infer<typeof ModelLevel>;
 export const LevelTable = z.object({ high: z.string().nullable(), moderate: z.string().nullable(), light: z.string().nullable() });
 export type LevelTable = z.infer<typeof LevelTable>;
 
+/** A card's size: XS, S, M, L. */
+export const CardSizeName = z.enum(['XS', 'S', 'M', 'L']);
+export type CardSizeName = z.infer<typeof CardSizeName>;
+/** Who works on a card: the developer who builds it, the reviewer who checks it. */
+export const CardRole = z.enum(['developer', 'reviewer']);
+export type CardRole = z.infer<typeof CardRole>;
+const CardCell = z.object({ developer: z.string().nullable(), reviewer: z.string().nullable() });
+/**
+ * One option's model for card work, by the card's size and who works on it (null: the default for that cell, from the
+ * level table: XS and S on moderate, M developers on moderate and reviewers on high, L on high).
+ */
+export const CardModels = z.object({ XS: CardCell, S: CardCell, M: CardCell, L: CardCell });
+export type CardModels = z.infer<typeof CardModels>;
+/** The level an unchosen card cell uses: XS and S on moderate; M built on moderate and reviewed on high; L on high. */
+export const cardLevel = (size: CardSizeName, role: CardRole): ModelLevel => (size === 'L' || (size === 'M' && role === 'reviewer') ? 'high' : 'moderate');
+export const EMPTY_CARD_MODELS: CardModels = { XS: { developer: null, reviewer: null }, S: { developer: null, reviewer: null }, M: { developer: null, reviewer: null }, L: { developer: null, reviewer: null } };
+
+/** How many agent runs Drydock starts at once, and at what share of the plan's 5-hour limit new cards wait. */
+/** `budget`: millions of weighted tokens a 5-hour window holds, for when the plan reports no usage (Drydock measures it from transcripts); 0: off. */
+export const RunLimits = z.object({ perWorkspace: z.number().int().min(1).max(50), total: z.number().int().min(1).max(100), holdAtPercent: z.number().min(10).max(100), budget: z.number().min(0).max(1000) });
+/** The 5-hour limit as Drydock last read it: from the plan, or measured against the budget. */
+export const PlanUse = z.object({ percent: z.number(), resetsAt: z.string().nullable(), source: z.enum(['plan', 'measured']), used: z.number().optional() });
+export type PlanUse = z.infer<typeof PlanUse>;
+export type RunLimits = z.infer<typeof RunLimits>;
+
 /** One way to run an agent: which agent, signed in how. What the picker lists. */
 export const AgentOption = z.object({
   /** e.g. claude:cli (the CLI's own sign-in), claude:key:work (the API-key profile "work") or openrouter:or (the OpenRouter key "or") */
@@ -44,7 +69,7 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
   name: 'sessions',
   title: 'Agent sessions',
   owner: 'core',
-  version: 7,
+  version: 8,
   views: [],
   fields: {
     title: { type: 'text', required: true, multiple: false, description: 'The first prompt, shortened' },
@@ -63,6 +88,9 @@ export const SESSIONS_SCHEMA: CollectionSchema = {
     startedBy: { type: 'text', required: true, multiple: false, description: 'user, local, package:<name> or agent:<id>' },
     turns: { type: 'number', required: true, multiple: false, description: 'Prompts sent' },
     contextTokens: { type: 'number', required: false, multiple: false, description: 'Tokens in its context, as the agent last reported' },
+    engineSession: { type: 'text', required: false, multiple: false, description: 'The engine’s own id for the conversation (ACP), to carry it on later' },
+    keep: { type: 'boolean', required: false, multiple: false, description: 'A later run of the same agent on the same scope may carry this conversation on' },
+    resumedFrom: { type: 'text', required: false, multiple: false, description: 'The session whose conversation this one carried on' },
     cost: { type: 'number', required: false, multiple: false, description: 'Cost so far in US dollars, when the agent reports it' },
     contextChars: { type: 'number', required: true, multiple: false, description: 'Characters packages added through agent.run.before' },
     contextSources: { type: 'text', required: false, multiple: true, description: 'Packages that added context' },
@@ -114,6 +142,8 @@ export const PendingPermission = z.object({
   options: z.array(z.object({ optionId: z.string(), name: z.string(), kind: z.string() })),
   /** why the command guard brings it to the user, when it does (a risky command: it always asks) */
   guard: z.string().nullable().default(null),
+  /** what it does and what could go wrong, in everyday words: the safety check's (checked), else the guard rule's own */
+  plain: z.object({ says: z.string(), risk: z.string(), checked: z.boolean() }).nullable().default(null),
 });
 export type PendingPermission = z.infer<typeof PendingPermission>;
 

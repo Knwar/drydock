@@ -5,7 +5,7 @@
 // shell/src/lib/home.ts and the parts of shell/src/lib/overview.ts it uses
 // (what counts as waiting, the order, the desk button's words). The web Home
 // still assembles its own from the same calls; keep the two in step.
-import { accessWords, actionOf, ITEM_KINDS, type Entity, type HomeItem, type HomeLine, type HomeSummary, type ItemAction, type MemberCard, type Post, type Question, type QuestionAnswer, type StatusItem, type WaitItem, type WaitKind, type WorkspaceActivity, type WorkspaceState } from '@drydock/sdk';
+import { accessWords, actionOf, ITEM_KINDS, waitButton, waitGroup, type Entity, type HomeItem, type HomeLine, type HomeSummary, type ItemAction, type MemberCard, type Post, type Question, type QuestionAnswer, type StatusItem, type WaitItem, type WaitKind, type WorkspaceActivity, type WorkspaceState } from '@drydock/sdk';
 import { createHash } from 'node:crypto';
 import type { Services } from './api.js';
 import { HomeError } from './home.js';
@@ -22,7 +22,7 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` 
 // ── ported from shell/src/lib/overview.ts ──
 
 type Kind = 'Review' | 'Permission' | 'Approve' | 'Answer' | 'Decide' | 'Stuck';
-const kindOf = (item: StatusItem): Kind => (item.href?.startsWith('pr/') ? 'Review' : /permission/i.test(item.text) ? 'Permission' : /stuck on the Board/.test(item.text) ? 'Stuck' : /approv/i.test(item.text) ? 'Approve' : /ask(s|ed) you|answer/i.test(item.text) ? 'Answer' : 'Decide');
+const kindOf = (item: StatusItem): Kind => waitGroup(item);
 const ORDER: Kind[] = ['Approve', 'Review', 'Permission', 'Answer', 'Decide', 'Stuck'];
 const isBrief = (i: StatusItem, ws: string) => i.href === `workspaces/${ws}/brief`;
 
@@ -66,6 +66,8 @@ const long = (ms: number) => {
 };
 
 export function gateOf(i: StatusItem, ws: string, pm: string): string {
+  const said = waitButton(i, pm);
+  if (said) return said;
   if (ws && isBrief(i, ws)) return 'Approve the Brief';
   switch (kindOf(i)) {
     case 'Review': return 'Review the change';
@@ -201,6 +203,8 @@ export function ownPosts(feed: Post[], ix: S['store']['index']): Post[] {
 
 /** A waiting item's kind and an id that stays the same while it waits. */
 function keyOf(s: S, i: StatusItem, ws: string): { kind: WaitKind; id: string } {
+  // whoever added it said what it is: nothing to guess
+  if (i.kind && i.subject) return { kind: i.kind, id: i.subject };
   const h = i.href ?? '';
   let m: RegExpExecArray | null;
   if (ws && isBrief(i, ws)) return { kind: 'brief', id: ws };
@@ -315,11 +319,7 @@ export async function homeSummary(s: S, now = Date.now()): Promise<HomeSummary> 
       queued: queued.filter((c) => c.props.workspace === w.id).map((c) => String(c.props.title)),
     };
   });
-  // what a project's agents want to remember is that project's to decide
-  for (const l of inputs) {
-    const n = learn.filter((pr) => projectOf(pr) === l.ws).length;
-    if (n) l.items = [...l.items, { text: `Agents want to remember ${n} thing${n === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: `${LEARNINGS}/${l.ws}`, source: 'core' }];
-  }
+  // what agents learned is not a decision for the user: it waits, unshown, in Settings › Agents (until it is scored, docs/agents.md)
 
   // what waits on the user outside any project: the main agent's questions, reviews of changes in no project, a run asking that no project lists, memories
   const inProjects = new Set([...per.values()].flatMap((p) => p.activity?.working.map((r) => r.session) ?? []));
@@ -327,14 +327,12 @@ export async function homeSummary(s: S, now = Date.now()): Promise<HomeSummary> 
   const mine: StatusItem[] = [];
   for (const p of feed) {
     const q = p.card?.kind === 'question' ? (p.card.data as { status?: string; questions?: Question[] }) : null;
-    if (q?.status === 'open') mine.push({ text: `${p.authorName} asks you: ${q.questions?.[0]?.question ?? 'a question'}${(q.questions?.length ?? 0) > 1 ? ` (and ${q.questions!.length - 1} more)` : ''}`, waiting: 'you', href: `home/${p.id}`, since: p.at, source: 'core' });
+    if (q?.status === 'open') mine.push({ text: `${p.authorName} asks you: ${q.questions?.[0]?.question ?? 'a question'}${(q.questions?.length ?? 0) > 1 ? ` (and ${q.questions!.length - 1} more)` : ''}`, waiting: 'you', kind: 'question', subject: p.id, href: `home/${p.id}`, since: p.at, source: 'core' });
     const r = p.card?.kind === 'review' ? (p.card.data as { ids: string[]; title: string }) : null;
-    if (r && r.ids.length && r.ids.every((id) => readyIds.has(id))) mine.push({ text: `Changes on “${r.title}” are ready for your review`, waiting: 'you', href: `pr/${r.ids.join(',')}`, since: p.at, source: 'core' });
+    if (r && r.ids.length && r.ids.every((id) => readyIds.has(id))) mine.push({ text: `Changes on “${r.title}” are ready for your review`, waiting: 'you', kind: 'change', subject: r.ids.join(','), href: `pr/${r.ids.join(',')}`, since: p.at, source: 'core' });
   }
-  for (const x of sessions.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(x.props.label).split(' · ')[0]} asks your permission${permissionOf(s, x.id)}`, waiting: 'you', href: `agents/${x.id}`, since: new Date(x.updatedAt).toISOString(), source: 'core' });
+  for (const x of sessions.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(x.props.label).split(' · ')[0]} asks your permission${permissionOf(s, x.id)}`, waiting: 'you', kind: 'permission', subject: x.id, href: `agents/${x.id}`, since: new Date(x.updatedAt).toISOString(), source: 'core' });
   const projectIds = new Set(list.map((w) => w.id));
-  const outside = learn.filter((pr) => !projectIds.has(projectOf(pr))).length;
-  if (outside) mine.push({ text: `Agents want to remember ${outside} thing${outside === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
   const homeIn: LineIn = { id: 'home', name: main, pm: main, ws: '', items: mine, working: sessions.filter((x) => x.props.scope === 'home' && LIVE.includes(String(x.props.status))).map(runOf), recent: [], posts: ownPosts(feed, ix).slice(-4), starter: null, queued: [] };
 
   const projects = new Set(list.map((w) => w.id));
@@ -425,7 +423,7 @@ export function homeItem(s: S, kind: string, id: string): HomeItem {
       const p = s.home.waiting().find((x) => x.session === id || `${x.session}:${x.id}` === id);
       if (!p) throw new HomeError('nothing waits on your permission there now', 'not-found');
       const answer = (label: string, optionId: string | null): ItemAction => ({ label, method: 'agents.permit', params: { session: p.session, request: p.id, optionId }, fill: [] });
-      return { kind, id, session: p.session, request: p.id, agent: p.agent, project: p.project, on: p.on, title: p.title, command: p.detail || p.title, toolKind: p.kind, guard: p.guard, at: p.at, options: p.options, actions: [...p.options.map((o) => answer(o.name, o.optionId)), answer('Refuse', null)] };
+      return { kind, id, session: p.session, request: p.id, agent: p.agent, project: p.project, on: p.on, title: p.title, command: p.detail || p.title, toolKind: p.kind, guard: p.guard, plain: p.plain ?? null, at: p.at, options: p.options, actions: [...p.options.map((o) => answer(o.name, o.optionId)), answer('Refuse', null)] };
     }
     case 'question': {
       const post = ix.get('posts', id);

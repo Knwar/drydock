@@ -8,7 +8,7 @@ import type { StatusItem, WaitingPermission } from '@drydock/sdk';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ShieldAlert } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, message, useQuery } from '../lib/api';
-import { clip, fullNameOf, fullOf, isDangerous, ordered, optionLabel, pillOf, requestFor, shownWhole, titleWith, whatOf, whereOf } from '../lib/permissions';
+import { clip, explained, fullNameOf, fullOf, isDangerous, ordered, optionLabel, pillOf, requestFor, riskOf, shownWhole, titleWith, whatOf, whereOf } from '../lib/permissions';
 import { href } from '../lib/router';
 import { ago } from '../lib/when';
 
@@ -117,11 +117,16 @@ function Request({ p }: { p: WaitingPermission }) {
     <div className="pt-body">
       <div className="pt-who"><b>{p.agent}</b> wants to {whatOf(p)}</div>
       <div className="muted pt-where">{whereOf(p)} · waiting {ago(p.at)} · <a href={href('agents', p.session)}>see what it is doing</a></div>
-      {isDangerous(p) && <div className="guard-note"><ShieldAlert size={13} aria-hidden /> <b>Drydock’s safety check:</b> {p.guard}. It always asks you about this, even when agents here don’t ask first. Read the whole {fullNameOf(p)} before you allow it.</div>}
-      {isDangerous(p) || expanded ? (
+      {riskOf(p) && (
+        <div className={isDangerous(p) ? 'guard-note' : 'muted pt-risk'}>
+          {isDangerous(p) && <ShieldAlert size={13} aria-hidden />} <b>What could go wrong:</b> {riskOf(p)}{isDangerous(p) ? ' Drydock always asks you about this.' : ''}
+        </div>
+      )}
+      {isDangerous(p) && !riskOf(p) && <div className="guard-note"><ShieldAlert size={13} aria-hidden /> <b>Drydock’s safety check:</b> {p.guard}. It always asks you about this, even when agents here don’t ask first. Read the whole {fullNameOf(p)} before you allow it.</div>}
+      {(isDangerous(p) && !explained(p)) || expanded ? (
         <div className={`mono hm-cmd pt-cmd${whole ? '' : ' cut'}`}>{whole ? full : clip(full, 160)}</div>
       ) : null}
-      {!isDangerous(p) && (
+      {(!isDangerous(p) || explained(p)) && (
         <button className="pt-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? <ChevronUp size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}{expanded ? `Hide the exact ${fullNameOf(p)}` : `Show the exact ${fullNameOf(p)}`}
         </button>

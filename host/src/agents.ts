@@ -12,18 +12,21 @@
 //      transcript and agent.run.stream, and agent.run.after follows.
 // A subscription is used only by running the vendor's own CLI or SDK, which
 // signs in by itself; Drydock never touches its credentials.
+import { createHash } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { attempt, run } from './git.js';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { readOnlyCommand, staysInside } from './command-check.js';
 import { guard, keyReadRules } from './command-guard.js';
+import { ownsProcesses, scratchOf, sweepScratch } from './agent-folders.js';
+import { checkMayAllow, checkPrompt, parseCheck, plainOf, type Plain } from './safety-check.js';
 import { onDisk } from './on-disk.js';
 import { homedir } from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientConnection, type ContentBlock, type NewSessionResponse, type PromptResponse, type RequestPermissionRequest, type RequestPermissionResponse, type SessionUpdate } from '@agentclientprotocol/sdk/unstable';
-import { SESSIONS_SCHEMA, type AgentKind, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type LevelTable, type ModelLevel, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
+import { cardLevel, EMPTY_CARD_MODELS, SESSIONS_SCHEMA, type AgentKind, type CardModels, type CardRole, type CardSizeName, type Entity, type AgentOption, type AgentUsage, type Caller, type CliAgent, type HookPayload, type LevelTable, type ModelLevel, type PendingPermission, type ProviderKind, type ProviderProfile, type TranscriptEntry } from '@drydock/sdk';
 import type { Auth } from './auth.js';
 import { claudePlanUsage, type PlanUsage } from './claude-usage.js';
 import { codexPlanUsage } from './codex-usage.js';
@@ -65,6 +68,14 @@ const CLAUDE_ADAPTER = join(createRequire(import.meta.url).resolve('@agentclient
 /** agent.run.before: at most this many characters from one package, and in all. */
 export const CONTEXT_PER_SOURCE = 4000;
 export const CONTEXT_TOTAL = 12000;
+/** How long a finished conversation may be carried on, and how big it may have grown (past it, a fresh start is also the cheaper one). */
+const KEPT_FOR_MS = 12 * 3_600_000;
+const KEPT_MAX_TOKENS = 120_000;
+/** A lead (a workspace's PM) is woken many times an hour: past this it starts afresh, told where the work stands. */
+const KEPT_LEAD_MAX_TOKENS = 80_000;
+/** Idle this long, a conversation past KEPT_IDLE_MAX_TOKENS starts afresh: the engine's cache is gone, and re-reading it all costs more than a new start. */
+const KEPT_IDLE_MS = 3_600_000;
+const KEPT_IDLE_MAX_TOKENS = 40_000;
 const TOKEN_TTL_MS = 24 * 3600_000;
 const INTERRUPTED = 'Drydock stopped while it was working';
 /** Runs that may be run again after they were cut off: a conversation's, or a wake's (a delegated task follows its own run). */
@@ -72,12 +83,28 @@ const RETRYABLE = ['home', 'wake'];
 /** Plan usage is read again after this long, or after a run on that plan. */
 const PLAN_USAGE_TTL_MS = 5 * 60_000;
 
+/**
+ * How every agent works so a run takes few steps and keeps its conversation small: each step re-reads all of it (one
+ * evening's 20 cards took 1,770 model calls, a median of 57k tokens each; docs/calm-plan.md).
+ */
+export const WORK_NOTE = [
+  'Working economically: every response you give re-reads your whole conversation, so take few, full steps and keep it small.',
+  '- For maximum efficiency, whenever you need to perform multiple independent operations, invoke all relevant tools simultaneously rather than sequentially. Err on the side of maximizing parallel tool calls: when reading 3 files, run 3 tool calls in parallel; plan the reads you need, make them in one batch, then act. Edits that do not depend on each other go in one response too.',
+  '- Read what you need: a line range, or grep for the place, rather than whole large files. Start from the files your task names.',
+  '- Tests while you work: run only the ones for what you changed, and keep the output short (the summary and the failures, e.g. `2>&1 | tail -20`). The whole suite, typecheck and lint once, before you submit. Drydock runs the workspace\'s checks again on submit and tells you if they fail.',
+  '- A tool result you already have stays in your conversation: do not fetch the same spec section, change or record again. Drydock answers a repeated read with a short note when nothing changed.',
+  '- Git: the credential helper is already off for you (GIT_CONFIG_* is set); do not set it yourself.',
+  '- On a card, `submit` is your report: its summary reaches your lead. Call `report` only when you end without submitting (blocked, or nothing to change).',
+].join('\n');
+
 /** What a sandboxed agent is told about its sandbox (toolchains.ts): where it writes, its tools, and how it asks for more. */
-export function sandboxNote(network: boolean, flutter: string | null): string {
+export function sandboxNote(network: boolean, flutter: string | null, scratch: string | null = null): string {
   return [
     'Your sandbox: you run inside an operating-system sandbox. You write only in your working folder, your home folder (HOME) and what this workspace adds; elsewhere writes fail with "Operation not permitted". Tools keep their caches and global installs in your home (npm install -g, go install, cargo install, pub global): use them as usual.',
     ...(network ? ['The network reaches package registries, build tool downloads and your model provider; other sites are refused. Servers on this machine (localhost) are reachable: run a dev server and test it there.'] : []),
     ...(flutter ? [`Flutter: this workspace has its own Flutter SDK at ${flutter} (on your PATH, FLUTTER_ROOT), which you may write; never point to another one or copy one into your home. It is at the version the workspace asks for (Workspace settings › Flutter, else the project's .fvmrc or .tool-versions, else the one installed): when the project needs another release, add a .fvmrc with it ({"flutter": "3.44.9"}) and say so; Drydock makes the copy at that release, engine included, when an agent next starts. Build and test on the iOS simulator (flutter build ios --simulator, xcrun simctl install/launch, screenshots with xcrun simctl io <device> screenshot) and in tests. A real phone is not reachable from the sandbox: when the work is ready to try on a phone, say so; the user runs it from Workspace settings › Run on a device.`] : []),
+    `Scratch: throwaway copies, experiments, review checkouts and notes go in $DRYDOCK_SCRATCH${scratch ? ` (${scratch})` : ''}, a folder of your own for this work (kept a few days after it is last touched), never loose in your home and never anywhere else. Writing and deleting there never asks the user.`,
+    'Long commands (tests, builds, checks): run them in the foreground with a timeout and finish your work in the same turn. Never start one in the background and end your turn to wait for it: your run ends with your turn, nothing wakes you when it finishes, and the work is left undone.',
     'Browsers: launch them headless with --no-sandbox (the sandbox holds them; Playwright does this by default) and test pages served on localhost.',
     'When the sandbox refuses something the work truly needs, do not work around it (no copies of whole toolchains, no other paths in): ask with `request_access` for one folder or one domain, say why, and end your turn.',
   ].join('\n');
@@ -152,6 +179,7 @@ const SPECS: Spec[] = [
 const specOf = (agent: AgentKind) => SPECS.find((s) => s.agent === agent)!;
 
 /** Each level's family in an engine's model list: Claude's Opus, Sonnet and Haiku; OpenAI's GPT (Codex), its mini for light. */
+const RANK: Record<ModelLevel, number> = { light: 0, moderate: 1, high: 2 };
 const FAMILIES: Record<ModelLevel, { family: RegExp; word: string }> = {
   high: { family: /opus(?!plan)|^(?!.*(mini|nano)).*(gpt|codex)/i, word: 'high' },
   moderate: { family: /sonnet|^(?!.*(mini|nano)).*(gpt|codex)/i, word: 'medium' },
@@ -195,6 +223,10 @@ const who = (c: Caller) => (c.kind === 'package' || c.kind === 'agent' ? `${c.ki
 
 interface Live {
   id: string;
+  /** runs in the sandbox, with the agents' own home as HOME */
+  boxed?: boolean;
+  /** its scratch folder in the agents' home (a sandboxed run's DRYDOCK_SCRATCH) */
+  scratch?: string;
   /** takes its sandbox's way out and its temp folder away */
   unbox?: () => void;
   option: AgentOption;
@@ -286,7 +318,7 @@ function detailOf(input: unknown): string | null {
 }
 
 /** Asked at the end of a turn on which something went wrong, of an agent with a profile. */
-export const REFLECT = 'Before you finish: something in this task went wrong (an error, a refusal, or a correction). If it taught you a lesson that will help next time, record it with the `learn` tool: one sentence each ("When X, do Y, because Z"), at most two. If there is nothing worth keeping, reply only: Nothing to learn.';
+export const REFLECT = 'Before you finish: the user corrected you, refused a step or stopped you in this task. If it taught you a lesson that will help next time, record it with the `learn` tool: one sentence each ("When X, do Y, because Z"), at most two. If there is nothing worth keeping, reply only: Nothing to learn.';
 
 /**
  * Drydock's own tools an agent may use without asking: reading the library,
@@ -333,10 +365,15 @@ export interface AgentDeps {
   /** each option's model for each level, from ~/.drydock/config.json, and saving them */
   levels: () => Record<string, LevelTable>;
   setLevels: (levels: Record<string, LevelTable>) => void;
+  /** each option's model for card work, by size and role (config.json cardModels), and saving them */
+  cardModels: () => Record<string, CardModels>;
+  setCardModels: (models: Record<string, CardModels>) => void;
   home: string;
   env: NodeJS.ProcessEnv;
   /** must agents be sandboxed? (config.json; DRYDOCK_SANDBOX overrides it) */
   sandbox: () => SandboxMode;
+  /** does the safety check read a permission before the user does (safety-check.ts)? On unless config.json says safetyCheck: false */
+  safetyCheck?: () => boolean;
   egress: Egress;
   /** where a sandboxed Claude Code's placeholder becomes the token Drydock keeps (model-gate.ts) */
   gate: ModelGate;
@@ -435,7 +472,6 @@ export class Agents {
     const answer = (verdict: 'allow' | 'refuse', why: string): RequestPermissionResponse => {
       const pick = params.options.find((o) => o.kind === (verdict === 'allow' ? 'allow_once' : 'reject_once')) ?? params.options.find((o) => o.kind.startsWith(verdict === 'allow' ? 'allow' : 'reject'));
       this.add(l, { kind: 'permission', text: `${title}: ${verdict === 'allow' ? 'allowed' : 'refused'} (${why})` });
-      if (verdict === 'refuse') l.signals.add('refused');
       return { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } };
     };
     if (!run.tools) {
@@ -450,7 +486,10 @@ export class Agents {
     const scope = String(this.d.store.index.get('sessions', l.id)?.props.scope ?? 'home');
     const ws = this.d.workspaceOf?.(scope) ?? null;
     const inTree = (run.cwd + sep).startsWith(join(this.d.store.lib.data, 'worktrees') + sep);
-    const verdict = guard(call, { cwd: run.cwd, home: homedir(), worktree: inTree, allow: ws?.allow });
+    const agentHome = l.boxed ? this.agentHome() : null;
+    // the agents' own processes run in their home, their worktrees or a temp folder
+    const theirs = [...(agentHome ? [agentHome] : []), join(this.d.store.lib.data, 'worktrees'), '/tmp', '/private/tmp', '/private/var/folders'];
+    const verdict = guard(call, { cwd: run.cwd, home: homedir(), agentHome, worktree: inTree, allow: ws?.allow, owns: (prog, args) => ownsProcesses(prog, args, theirs) });
     if (verdict) this.d.log('command guard', { session: l.id, scope, level: verdict.level, rule: verdict.rule, title });
     if (verdict?.level === 'refuse') return answer('refuse', `the command guard: ${verdict.reason}`);
     // what answers without the user (never what the guard marks risky); keeping its memory is only ever a proposal to the user, so it is always allowed
@@ -464,8 +503,16 @@ export class Agents {
       auto = profile && (SAFE_DRYDOCK_TOOL.test(title) || this.unasked(title) || this.unattended(call, run.cwd) || own) ? 'allow' : profile ? decide(profile.autonomy, call.kind) : 'ask';
       // auto mode answers what would have come to the user; a read-only agent stays read-only
       if (auto === 'ask' && ws?.auto) (auto = 'allow'), (why = 'auto mode');
+      // in its own copy of the project, what the guard finds nothing risky in goes ahead: the copy is reviewed before it reaches the project
+      if (auto === 'ask' && inTree && profile && profile.autonomy !== 'read-only') (auto = 'allow'), (why = 'in its own copy of the project');
     }
     if (auto !== 'ask') return answer(auto, why);
+    // the safety check reads it first: in plain words for the user, and where the rules leave room, harmless goes ahead
+    const plain = await this.safetyCheck(l, call, params, run.cwd, inTree, verdict);
+    if (plain?.allow) {
+      this.d.log('safety check allowed', { session: l.id, scope, rule: verdict?.rule ?? null, says: plain.says });
+      return answer('allow', `the safety check: ${plain.says}`);
+    }
     return new Promise((resolve) => {
       const pid = newId();
       l.pending.set(pid, {
@@ -474,6 +521,7 @@ export class Agents {
         detail: detailOf(call.rawInput),
         options: params.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })),
         guard: verdict?.reason ?? null,
+        plain: plain ? { says: plain.says, risk: plain.risk, checked: plain.checked } : null,
         kind: call.kind ?? null,
         at: new Date().toISOString(),
         answer: (optionId, by) => {
@@ -490,8 +538,54 @@ export class Agents {
       this.record(l.id, { status: 'waiting' });
       this.updated(l.id);
       const waiting = l.pending.get(pid)!;
-      for (const fn of this.waitListeners) fn(l.id, { id: waiting.id, title: waiting.title, detail: waiting.detail, options: waiting.options, guard: waiting.guard, kind: waiting.kind });
+      for (const fn of this.waitListeners) fn(l.id, { id: waiting.id, title: waiting.title, detail: waiting.detail, options: waiting.options, guard: waiting.guard, plain: waiting.plain, kind: waiting.kind });
     });
+  }
+
+  /**
+   * What the safety check makes of a request that would come to the user:
+   * plain words always (its own, else the guard rule's), and `allow` when it
+   * found it harmless where the rules let it decide. Only for commands and
+   * file changes with an allow option; any failure leaves it to the user.
+   */
+  private async safetyCheck(l: Live, call: RequestPermissionRequest['toolCall'], params: RequestPermissionRequest, cwd: string, worktree: boolean, verdict: ReturnType<typeof guard>): Promise<(Plain & { allow: boolean }) | null> {
+    const fallback = plainOf(verdict);
+    const kind = call.kind ?? '';
+    if (!['execute', 'edit', 'delete', 'move'].includes(kind) || !params.options.some((o) => o.kind.startsWith('allow')) || this.d.safetyCheck?.() === false) return fallback && { ...fallback, allow: false };
+    // the same action in the same place has the same answer: asked once a day, not each time
+    const raw0 = (call.rawInput ?? {}) as Record<string, unknown>;
+    const key = JSON.stringify([kind, typeof raw0.command === 'string' ? raw0.command : (detailOf(call.rawInput) ?? call.title ?? ''), cwd, verdict?.rule ?? null]);
+    const known = this.checked.get(key);
+    if (known && Date.now() - known.at < 24 * 3600_000) return known.result;
+    const result = await this.checkOnce(l, call, kind, cwd, worktree, verdict, fallback);
+    if (result?.checked) {
+      this.checked.set(key, { at: Date.now(), result });
+      // a few hundred kept, oldest out first
+      if (this.checked.size > 500) this.checked.delete(this.checked.keys().next().value!);
+    }
+    return result;
+  }
+
+  private checked = new Map<string, { at: number; result: (Plain & { allow: boolean }) | null }>();
+
+  private async checkOnce(l: Live, call: RequestPermissionRequest['toolCall'], kind: string, cwd: string, worktree: boolean, verdict: ReturnType<typeof guard>, fallback: Plain | null): Promise<(Plain & { allow: boolean }) | null> {
+    const raw = (call.rawInput ?? {}) as Record<string, unknown>;
+    const action = typeof raw.command === 'string' ? raw.command : (detailOf(call.rawInput) ?? call.title ?? '');
+    const projects = this.d.store.index.list('workspaces', 500).map((w) => w.props.folder).filter((f): f is string => typeof f === 'string' && !!f);
+    // the user's own project folders: changed there, it is always the user's call (compared without case, as a Mac's disk does)
+    const low = action.toLowerCase();
+    const file = [raw.file_path, raw.path, raw.notebook_path].find((x) => typeof x === 'string') as string | undefined;
+    const touchesProject = projects.some((f) => low.includes(f.toLowerCase())) || (!worktree && kind !== 'execute' && (!file || !isAbsolute(file) || projects.some((f) => (file.toLowerCase() + sep).startsWith(f.toLowerCase() + sep))));
+    try {
+      const prompt = checkPrompt({ kind, action, cwd, worktree, agentHome: l.boxed ? this.agentHome() : null, scratch: l.scratch ?? null, projects, verdict });
+      const { text } = await this.ask(undefined, prompt, 'Safety check', 90_000, 'light');
+      const c = parseCheck(text);
+      if (!c) return fallback && { ...fallback, allow: false };
+      return { says: c.says, risk: c.risk, checked: true, allow: c.verdict === 'allow' && checkMayAllow(verdict, touchesProject) };
+    } catch (e) {
+      this.d.log('safety check failed; the user decides', { session: l.id, error: (e as Error).message });
+      return fallback && { ...fallback, allow: false };
+    }
   }
 
   private unasked(title: string): boolean {
@@ -617,6 +711,28 @@ export class Agents {
   }
 
   /** Every option's model for each level; null where none is chosen. */
+  /**
+   * The model for work on a card of this size, by who does it: the one chosen in Card work, else the level that size
+   * defaults to (XS and S on moderate; M: developers moderate, reviewers high; L on high). Null: the engine's own.
+   */
+  cardModel(option: string, size: CardSizeName, role: CardRole): string | null {
+    const chosen = this.d.cardModels()[option]?.[size]?.[role];
+    if (chosen) return chosen;
+    return this.d.levels()[option]?.[cardLevel(size, role)] ?? null;
+  }
+
+  cardModels(): Record<string, CardModels> {
+    const saved = this.d.cardModels();
+    return Object.fromEntries(this.options().map((o) => [o.id, { ...EMPTY_CARD_MODELS, ...(saved[o.id] ?? {}) }]));
+  }
+
+  setCardModels(optionId: string, table: CardModels): CardModels {
+    const o = this.option(optionId);
+    if (!o) throw new AgentError(`no agent option ${optionId}`, 'not-found');
+    this.d.setCardModels({ ...this.d.cardModels(), [o.id]: table });
+    return table;
+  }
+
   levels(): Record<string, LevelTable> {
     const saved = this.d.levels();
     return Object.fromEntries(this.options().map((o) => [o.id, { high: saved[o.id]?.high ?? null, moderate: saved[o.id]?.moderate ?? null, light: saved[o.id]?.light ?? null }]));
@@ -669,7 +785,7 @@ export class Agents {
    * wall, the session is refused, or (when the user lets agents run without
    * one) runs as before and says so.
    */
-  private box(id: string, option: AgentOption, cwd: string, scope: string, launch: Launch, flutter: string | null = null): { launch: Launch; state: 'on' | 'partial' | 'off'; note: string | null; undo: () => void; onDenied: (fn: (host: string) => void) => void } {
+  private box(id: string, option: AgentOption, cwd: string, scope: string, launch: Launch, flutter: string | null = null): { launch: Launch; state: 'on' | 'partial' | 'off'; note: string | null; scratch?: string; undo: () => void; onDenied: (fn: (host: string) => void) => void } {
     const mode = this.d.sandbox();
     const none = (note: string) => ({ launch, state: 'off' as const, note, undo: () => {}, onDenied: () => {} });
     if (mode === 'off') return none('The safety box is switched off (Settings › Safety).');
@@ -684,6 +800,9 @@ export class Agents {
     const agentHome = this.agentHome();
     const tmp = join(agentHome, 'tmp', id);
     mkdirSync(tmp, { recursive: true });
+    // where throwaway copies and experiments go, one folder per card or project, kept a few days (agent-folders.ts)
+    const scratch = scratchOf(agentHome, scope);
+    mkdirSync(scratch, { recursive: true });
     const lib = this.d.store.lib;
     const inLibrary = cwd === lib.root || (cwd + sep).startsWith(lib.root + sep);
     const worktree = (cwd + sep).startsWith(join(lib.data, 'worktrees') + sep);
@@ -734,6 +853,7 @@ export class Agents {
       HOME: agentHome,
       TMPDIR: tmp,
       CLAUDE_CODE_TMPDIR: tmp,
+      DRYDOCK_SCRATCH: scratch,
       // these would point the agent back at the user's own home
       CLAUDE_CONFIG_DIR: null,
       CODEX_HOME: null,
@@ -746,11 +866,12 @@ export class Agents {
     return {
       launch: { ...wrapped, env },
       state: proxy ? 'on' : 'partial',
+      scratch,
       note: proxy ? null : 'Files are walled in; the network is not (on Linux the sandbox cannot yet limit it to a list of domains).',
       undo: () => {
         this.d.egress.close(id);
         gate?.close();
-        rmSync(tmp, { recursive: true, force: true });
+        this.sweep(tmp);
       },
       onDenied: (fn) => void listeners.push(fn),
     };
@@ -768,7 +889,14 @@ export class Agents {
     const cli = this.d.clis().find((c) => c.id === option.agent);
     const base = override ? (JSON.parse(override) as Omit<Launch, 'env'>) : spec.launch(cli, searchDirs(this.d.env));
     if (typeof base === 'string') throw new AgentError(base);
-    const env: Record<string, string | null> = {};
+    // git's credential helper off: the system one (osxkeychain) puts a keychain dialog on the user's screen, and agents
+    // spent a step setting this themselves before every git command; and its proxy password sent at once (asked first
+    // without it, git costs a round trip)
+    const env: Record<string, string | null> = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_VALUE_0: '', GIT_CONFIG_KEY_1: 'http.proxyAuthMethod', GIT_CONFIG_VALUE_1: 'basic' };
+    // Claude Code hides MCP tools until the agent searches for them: nearly every run spent a step loading Drydock's own
+    // a command's or a tool's output stays in the conversation and is re-read on every later step: kept short (Claude
+    // Code's own defaults are 30,000 characters and 25,000 tokens; a full test run printed up to 30k each time)
+    if (option.agent === 'claude') Object.assign(env, { ENABLE_TOOL_SEARCH: 'false', BASH_MAX_OUTPUT_LENGTH: '15000', MAX_MCP_OUTPUT_TOKENS: '10000' });
     if (option.profile) {
       const key = this.d.secrets.get(keyName(option.profile));
       if (!key) throw new AgentError(`the API key of ${option.profile} is not set`);
@@ -865,7 +993,7 @@ export class Agents {
    * without letting it act on anything.
    */
   async run(
-    input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean },
+    input: { prompt: string; option?: string; profile?: string; cwd?: string; worktree: boolean; level?: ModelLevel; card?: { size: CardSizeName; role: CardRole }; resume?: (since: string) => string },
     caller: Caller,
     owner: boolean,
     /** why an automated run may not start now (providers.ts), or null */
@@ -886,7 +1014,11 @@ export class Agents {
     if ('veto' in sel) throw new AgentError(sel.veto.message, 'vetoed');
     let option = options.find((o) => o.id === sel.value.chosen && o.available) ?? wanted;
     // an agent's own model, else its option's model for its level; a run with no agent (a package's ask, a review), its option's model for moderate
-    const model = profile ? (profile.model ?? this.d.levels()[option.id]?.[profile.level] ?? null) : (this.d.levels()[option.id]?.moderate ?? null);
+    // a run may ask for a lighter level than its agent's (a small card's review), never a stronger one
+    const at = profile ? (input.level && RANK[input.level] < RANK[profile.level] ? input.level : profile.level) : (input.level ?? 'moderate');
+    // work on a card: the model for its size and role (Settings › AI accounts › Card work), unless the agent names its own
+    const forCard = input.card ? this.cardModel(option.id, input.card.size, input.card.role) : null;
+    const model = profile ? (profile.model ?? forCard ?? this.d.levels()[option.id]?.[at] ?? null) : (forCard ?? this.d.levels()[option.id]?.[at] ?? null);
     if (profile) profile = { ...profile, model };
     // OpenRouter: the engine for the model it runs on
     const routedModel = this.gatewayOf(option) ? model || this.gatewayOf(option)!.model : null;
@@ -922,7 +1054,8 @@ export class Agents {
     }
     const launch = box.launch;
     // an agent in the sandbox is told what it is like there, so it does not fight it
-    if (profile && box.state !== 'off') profile = { ...profile, instructions: `${profile.instructions}\n\n${sandboxNote(box.state === 'on', flutter)}` };
+    if (profile && box.state !== 'off') profile = { ...profile, instructions: `${profile.instructions}\n\n${sandboxNote(box.state === 'on', flutter, box.scratch ?? null)}` };
+    if (profile) profile = { ...profile, instructions: `${profile.instructions}\n\n${WORK_NOTE}` };
     this.record(id, {
       title: opts.title ?? input.prompt.replace(/\s+/g, ' ').slice(0, 80),
       option: option.id,
@@ -949,7 +1082,7 @@ export class Agents {
     let stderr = '';
     proc.stderr!.on('data', (b) => (stderr = (stderr + b).slice(-4000)));
 
-    const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {}, profile, preamble: null, signals: new Set(), reflecting: false, turnStart: 0, unbox: box.undo } as unknown as Live;
+    const l = { id, option, proc, token, entries: [], pending: new Map(), busy: false, startedBy: who(caller), usage: {}, profile, preamble: null, signals: new Set(), reflecting: false, turnStart: 0, unbox: box.undo, boxed: box.state !== 'off', scratch: box.scratch } as unknown as Live;
     box.onDenied((host) => this.add(l, { kind: 'status', text: `Blocked a connection to ${host}: it is not one of the sites agents here may reach. The agent can ask you for it; you can also add it in Workspace settings › What agents can reach.` }));
     const app = client({ name: 'drydock' })
       .onNotification(methods.client.session.update, ({ params }) => this.onUpdate_(l, params.update))
@@ -967,21 +1100,36 @@ export class Agents {
       // an agent's instructions: added to the engine's system prompt where it takes one (ACP's systemPrompt, unstable), else to the first prompt
       const systemPrompt = Boolean(init.agentCapabilities?.sessionCapabilities?.systemPrompt);
       if (profile && !systemPrompt) l.preamble = profile.instructions;
-      const created: NewSessionResponse = await l.conn.agent.request(methods.agent.session.new, {
+      const setup = {
         cwd,
         mcpServers: tools ? [{ name: 'drydock', command: process.execPath, args: [BIN, 'mcp'], env: [{ name: 'DRYDOCK_MCP_TOKEN', value: token }, { name: 'DRYDOCK_HOME', value: this.d.home }, { name: 'DRYDOCK_MCP_URL', value: this.d.url() }] }] : [],
-        ...(profile && systemPrompt ? { systemPrompt: { mode: 'append', content: [{ type: 'text', text: profile.instructions }] } } : {}),
+        ...(profile && systemPrompt ? { systemPrompt: { mode: 'append' as const, content: [{ type: 'text' as const, text: profile.instructions }] } } : {}),
         // Claude Code reads without asking: its own deny rules keep files with keys out of the model's context
         _meta: { claudeCode: { options: { settings: { permissions: { deny: keyReadRules() } } } } },
-      });
-      l.acpSession = created.sessionId;
-      const engineModel = modelName(created.configOptions);
+      };
+      // kept sessions (docs/calm-plan.md): the same agent on the same scope, in the same folder, carries on its last
+      // conversation where the engine can resume one, and is told only what is new; else (or if resuming fails) fresh
+      const prior = input.resume && init.agentCapabilities?.sessionCapabilities?.resume ? this.keptFor(profile, option.id, cwd, scope, opts.props?.fresh === true, opts.props?.role) : null;
+      let created: NewSessionResponse | null = null as NewSessionResponse | null;
+      if (prior) {
+        created = (await l.conn.agent.request(methods.agent.session.resume, { ...setup, sessionId: String(prior.props.engineSession) }).catch((e: Error) => (this.d.log('could not resume a session; starting fresh', { session: id, from: prior.id, error: e.message }), null))) as NewSessionResponse | null;
+        if (created) {
+          created = { ...created, sessionId: String(prior.props.engineSession) };
+          input = { ...input, prompt: input.resume!(String(prior.props.endedAt ?? new Date(prior.updatedAt).toISOString())) };
+          // what packages told it before is in the conversation it carries on: not sent again unless it changed
+          this.record(id, { resumedFrom: prior.id, ...(prior.props.contextHashes ? { contextHashes: prior.props.contextHashes } : {}) });
+        }
+      }
+      const started: NewSessionResponse = created ?? (await l.conn.agent.request(methods.agent.session.new, setup));
+      l.acpSession = started.sessionId;
+      this.record(id, { engineSession: started.sessionId, ...(input.resume && !opts.props?.fresh ? { keep: true } : {}) });
+      const engineModel = modelName(started.configOptions);
       if (engineModel) this.record(id, { model: engineModel });
       // after the engine's own model: the agent's choice replaces it on the record
       // (an OpenRouter option's model was set when it started: the engine's own list does not have it)
       const routed = launch.env.DRYDOCK_MODEL;
-      if (profile) await this.applyProfile(l, routed ? { ...profile, model: null } : profile, created);
-      else if (model && !routed) await this.chooseModel(l, model, created);
+      if (profile) await this.applyProfile(l, routed ? { ...profile, model: null } : profile, started);
+      else if (model && !routed) await this.chooseModel(l, model, started);
       if (routed) this.record(id, { model: routed });
     } catch (e) {
       this.end(l, 'failed', `the agent did not start: ${(e as Error).message}${stderr ? ` (${stderr.trim().split('\n').slice(-2).join(' ')})` : ''}`);
@@ -989,6 +1137,26 @@ export class Agents {
     }
     void this.turn(l, input.prompt);
     return { session: id, option: option.id };
+  }
+
+  /** The last conversation an agent may carry on here: its own, on this scope, in this folder, on this engine, ended lately and not too long. */
+  private keptFor(profile: RunProfile | null, option: string, cwd: string, scope: string, fresh: boolean, role: unknown): Entity | null {
+    if (!profile || fresh) return null;
+    const now = Date.now();
+    const mine = this.d.store.index
+      .query('sessions', { profile: profile.id }, 500)
+      .filter((s) => s.props.keep === true && s.props.scope === scope && s.props.option === option && s.props.cwd === cwd && typeof s.props.engineSession === 'string' && !this.live.has(s.id));
+    // the newest first, then whether it may be carried on: never an older run of the same conversation when the newest
+    // has outgrown it (that resumed a PM conversation of 447k tokens as if it were the 117k it had been hours before)
+    const last = mine.filter((s) => ['closed', 'ready'].includes(String(s.props.status))).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!last || now - last.updatedAt >= KEPT_FOR_MS) return null;
+    // how big the conversation is: the most any of its runs said (a run that ended early may have said nothing)
+    const size = mine.filter((s) => s.props.engineSession === last.props.engineSession).reduce((m, s) => Math.max(m, Number(s.props.contextTokens ?? 0)), 0);
+    // a lead (a PM; the main agent on Home) is run often and re-reads all of it each time: it starts afresh sooner, told where things stand
+    if (size >= (role === 'lead' || scope === 'home' ? Number(this.d.env.DRYDOCK_KEPT_LEAD_TOKENS ?? KEPT_LEAD_MAX_TOKENS) : KEPT_MAX_TOKENS)) return null;
+    // long idle, the engine's cache is gone: carrying on writes the whole conversation again, a fresh start writes far less
+    if (size >= KEPT_IDLE_MAX_TOKENS && now - last.updatedAt >= KEPT_IDLE_MS) return null;
+    return last;
   }
 
   /** An agent's model and autonomy, set through the engine's own options where it has them. */
@@ -1025,7 +1193,6 @@ export class Agents {
         break;
       case 'tool_call_update': {
         const t = [...l.entries].reverse().find((e) => e.kind === 'tool' && (e.data as { id?: string })?.id === u.toolCallId);
-        if (u.status === 'failed') l.signals.add('tool failed');
         if (t) {
           t.data = { ...(t.data as object), ...(u.status ? { status: u.status } : {}) };
           if (u.title) t.text = u.title;
@@ -1061,11 +1228,16 @@ export class Agents {
       this.record(l.id, { status: 'ready' });
       return;
     }
-    // packages' context: labeled, capped per package and in all, its size kept on the record
+    // packages' context: labeled, capped per package and in all, its size kept on the record. A block the conversation
+    // already has, word for word, is not sent again (the Tech spec block went with every one of a PM's prompts)
+    const sent = { ...((rec.props.contextHashes as Record<string, string> | undefined) ?? {}) };
     let room = CONTEXT_TOTAL;
     const context = before.value.context
       .map((c) => {
         const text = c.text.slice(0, Math.min(CONTEXT_PER_SOURCE, room));
+        const hash = createHash('sha256').update(text).digest('hex').slice(0, 16);
+        if (sent[c.source] === hash) return { source: c.source, text: '' };
+        sent[c.source] = hash;
         room -= text.length;
         return { source: c.source, text };
       })
@@ -1080,7 +1252,7 @@ export class Agents {
     this.add(l, { kind: 'user', text: before.value.prompt });
     for (const c of context) this.add(l, { kind: 'context', text: c.text, data: { source: c.source } });
     const sources = [...new Set([...((rec.props.contextSources as string[]) ?? []), ...context.map((c) => c.source)])];
-    this.record(l.id, { status: 'running', turns: Number(rec.props.turns ?? 0) + 1, contextChars: Number(rec.props.contextChars ?? 0) + chars, ...(sources.length ? { contextSources: sources } : {}) });
+    this.record(l.id, { status: 'running', turns: Number(rec.props.turns ?? 0) + 1, contextChars: Number(rec.props.contextChars ?? 0) + chars, ...(sources.length ? { contextSources: sources } : {}), ...(Object.keys(sent).length ? { contextHashes: sent } : {}) });
 
     let ok = false;
     try {
@@ -1091,7 +1263,6 @@ export class Agents {
     } catch (e) {
       if (!this.live.has(l.id)) return;
       this.add(l, { kind: 'error', text: (e as Error).message });
-      l.signals.add('error');
     }
     l.busy = false;
     if (!this.live.has(l.id)) return;
@@ -1100,7 +1271,9 @@ export class Agents {
     this.d.store.index.appendEvent('agent.run.after', { session: l.id, agent: l.option.id, ok });
     this.d.kick();
     this.plans.delete(l.option.id);
-    // an agent that met trouble reflects once, before the turn counts as done
+    // an agent the user corrected, refused or stopped reflects once, before the turn counts as done. Only the user's
+    // signals count: a failed tool call or a rule's refusal taught agents mostly about Drydock's own tools
+    // (145 of 156 reflections in a week came from a failed call, and almost none of their lessons were kept).
     if (l.profile && l.signals.size && !l.reflecting && this.live.has(l.id)) {
       this.add(l, { kind: 'status', text: `Reflecting on what went wrong (${[...l.signals].join(', ')}).` });
       l.signals.clear();
@@ -1127,13 +1300,13 @@ export class Agents {
   private turnEnded = new Map<string, () => void>();
 
   /** One prompt, no tools: the agent's answer as text. The session is closed after; its record stays. */
-  async ask(option: string | undefined, prompt: string, title: string, timeoutMs = 5 * 60_000): Promise<{ text: string; option: AgentOption }> {
+  async ask(option: string | undefined, prompt: string, title: string, timeoutMs = 5 * 60_000, level: ModelLevel = 'moderate'): Promise<{ text: string; option: AgentOption }> {
     // an empty folder of its own in the agents' home: it has no tools, but its CLI must be able to start
     // there, and the sandbox hides the library's data (where these runs used to start, and could not)
     mkdirSync(join(this.agentHome(), 'asks'), { recursive: true });
     const cwd = mkdtempSync(join(this.agentHome(), 'asks', 'run-'));
-    const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false }, { kind: 'daemon' }, true, null, { tools: false, title }).catch((e) => {
-      rmSync(cwd, { recursive: true, force: true });
+    const { session, option: used } = await this.run({ prompt, option, cwd, worktree: false, level }, { kind: 'daemon' }, true, null, { tools: false, title }).catch((e) => {
+      this.sweep(cwd);
       throw e;
     });
     const l = this.live.get(session);
@@ -1154,7 +1327,7 @@ export class Agents {
     } finally {
       this.turnEnded.delete(session);
       if (this.live.has(session)) this.end(this.live.get(session)!, 'closed');
-      rmSync(cwd, { recursive: true, force: true });
+      this.sweep(cwd);
     }
   }
 
@@ -1250,6 +1423,44 @@ export class Agents {
 
   close(id: string, caller: Caller, owner: boolean): void {
     this.end(this.get(id, caller, owner), 'closed');
+  }
+
+  /** Clears the scratch folders nothing has touched for a few days (agent-folders.ts), never one a live run has. */
+  sweepScratch(): void {
+    const cleared = sweepScratch(this.agentHome(), new Set([...this.live.values()].map((l) => l.scratch).filter((x): x is string => !!x)));
+    if (cleared.length) this.d.log('cleared old scratch folders', { count: cleared.length });
+    // run folders something kept writing to when their run ended (agents.ts sweep), once nothing has touched them for a day
+    const tmp = join(this.agentHome(), 'tmp');
+    let left = 0;
+    try {
+      for (const id of readdirSync(tmp)) {
+        if (this.live.has(id)) continue;
+        const dir = join(tmp, id);
+        if (Date.now() - statSync(dir).mtimeMs < 86_400_000) continue;
+        try {
+          rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+          left++;
+        } catch {
+          // still in use: next time
+        }
+      }
+    } catch {
+      // no run folders yet
+    }
+    if (left) this.d.log('cleared left-behind run folders', { count: left });
+  }
+
+  /**
+   * Remove a run's scratch folder. A process the agent left running (a test
+   * runner, a dev server) can still be writing into it: then the folder stays,
+   * and that is logged, never thrown — a leftover folder must not stop Drydock.
+   */
+  private sweep(dir: string): void {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch (e) {
+      this.d.log('could not remove a run folder; left in place', { dir, error: (e as Error).message });
+    }
   }
 
   private end(l: Live, status: 'closed' | 'failed', error?: string, interrupted = false): void {

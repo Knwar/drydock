@@ -49,7 +49,7 @@ after(async () => {
 describe('sizing', () => {
   it('defaults: points per size, the largest card M, a phase at most 20 points, parallel phases', async () => {
     const s = await tool('settings', { workspace: ws });
-    assert.deepEqual(s, { scale: { XS: 1, S: 2, M: 3, L: 5, XL: 8 }, maxCard: 'M', phaseCap: 20, parallel: true, overridden: false });
+    assert.deepEqual(s, { scale: { XS: 1, S: 2, M: 3, L: 5, XL: 8 }, maxCard: 'M', phaseCap: 20, parallel: true, askToStart: false, overridden: false });
   });
 
   it('a card above the largest size is refused, and the PM is told to split it', async () => {
@@ -106,16 +106,19 @@ describe('a plan', () => {
     await idle();
   });
 
-  it('done, a phase lets the next become ready; the user starts it from its card', async () => {
+  it('done, a phase lets the next start by itself: the user approved the whole plan', async () => {
     await finish(await cardsOf((await phases())[0].id));
-    await until(async () => ((await status()).booking === 'ready' ? true : null), 10_000, 'booking ready');
+    await until(async () => ((await status()).booking === 'active' ? true : null), 10_000, 'booking started');
     assert.equal((await status()).foundations, 'done');
     assert.ok((await feed()).some((p) => p.text?.startsWith('Foundations is done: 2 cards, 5 points; it took 0 agent runs')));
-    const ready = await until(async () => (await feed()).find((p) => p.card?.kind === 'phase') ?? null, 10_000, 'the phase card');
-    assert.equal(ready.summary, 'Customer booking can start: 2 cards, 6 points');
+    assert.ok(!(await d.client.call('workspaces.activity', { id: ws })).items.some((i) => /is ready: start it/.test(i.text)), 'nothing asks the user to start it');
     await idle();
-    await tool('start_phase', { phase: (ready.card!.data as { phase: string }).phase });
-    assert.equal((await status()).booking, 'active');
+  });
+
+  it('asked to, a later phase waits as ready for the user to start it from its card', async () => {
+    const s = await tool('settings', { workspace: ws });
+    await tool('save_settings', { workspace: ws, scale: s.scale, maxCard: s.maxCard, phaseCap: s.phaseCap, parallel: s.parallel, askToStart: true });
+    assert.equal((await tool('settings', { workspace: ws })).askToStart, true);
     await idle();
   });
 
@@ -132,6 +135,39 @@ describe('a plan', () => {
     await idle();
     await tool('approve', { plan: (c.card!.data as { plan: string }).plan });
     assert.deepEqual(await status(), { foundations: 'done', booking: 'done', reminders2: 'active' });
+    await idle();
+  });
+
+  it('changes proposed before their phase started are out of date: approving them is refused, and nothing waits on the user for them', async () => {
+    // as it was live: changes to the plan proposed for a phase that then started (and here, under another key) by another plan
+    const again = (await d.client.call('entities.save', { collection: 'plans', props: { workspace: ws, title: 'Reminders, sooner', status: 'proposed', revision: true, points: 2, by: 'Garage PM', draft: [{ key: 'rem3', name: 'Reminders', goal: 'Customers get a reminder.', dependsOn: ['foundations'], cards: [{ title: 'Send the SMS', size: 'S' }] }] } })).id;
+    await idle();
+    assert.ok(!(await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.kind === 'plan'), 'out of date before anyone clicks it: nothing waits on the user');
+    await assert.rejects(tool('approve', { plan: again }), /out of date: Reminders started after they were proposed/);
+    assert.equal((await d.client.call('entities.get', { collection: 'plans', id: again }))!.props.status, 'superseded');
+    assert.deepEqual(await status(), { foundations: 'done', booking: 'done', reminders2: 'active' }, 'nothing started twice');
+    assert.ok(!(await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.kind === 'plan'));
+  });
+
+  it('a phase whose cards are in review is the reviewer’s work, not the user’s', async () => {
+    const phase = (await phases()).find((p) => p.props.key === 'reminders2')!;
+    for (const c of await cardsOf(phase.id)) await d.client.call('entities.save', { collection: 'cards', id: c.id, props: { ...c.props, lane: 'in_review' } });
+    await until(async () => ((await status()).reminders2 === 'review' ? true : null), 10_000, 'the phase in review');
+    const items = (await d.client.call('workspaces.activity', { id: ws })).items.filter((i) => i.text.startsWith('Reminders'));
+    assert.deepEqual(items.map((i) => [i.text, i.waiting]), [['Reminders is under way: 0 of 1 card done, 1 being reviewed', 'agent']]);
+    for (const c of await cardsOf(phase.id)) await d.client.call('entities.save', { collection: 'cards', id: c.id, props: { ...c.props, lane: 'queued' } });
+    await until(async () => ((await status()).reminders2 === 'active' ? true : null), 10_000, 'the phase under way again');
+  });
+
+  it('the roadmap says each step, where it stands and what waits on the user, with what approving starts', async () => {
+    const r = await tool('roadmap', { workspace: ws });
+    assert.deepEqual(r.steps.map((s: any) => [s.name, s.status, s.done, s.total]), [['Foundations', 'done', 2, 2], ['Customer booking', 'done', 2, 2], ['Reminders', 'active', 0, 1]]);
+    assert.deepEqual(r.waiting, []);
+    const plan = (await d.client.call('entities.save', { collection: 'plans', props: { workspace: ws, title: 'Admin next', status: 'proposed', revision: true, points: 3, by: 'Garage PM', draft: [{ key: 'admin2', name: 'Admin', goal: 'Staff see bookings.', dependsOn: ['foundations'], cards: [{ title: 'Day view', size: 'S' }, { title: 'Week view', size: 'XS' }] }] } })).id;
+    const w = (await tool('roadmap', { workspace: ws })).waiting;
+    assert.deepEqual(w.map((x: any) => [x.kind, x.title, x.starts, x.tasks]), [['plan', 'Admin next', ['Admin'], 2]]);
+    assert.ok((await d.client.call('workspaces.activity', { id: ws })).items.some((i) => i.text === 'Changes to the plan “Admin next” wait for your approval: approving starts “Admin” (2 tasks)'));
+    await tool('send_back', { plan, comments: 'Not now' });
     await idle();
   });
 

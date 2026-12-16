@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spacesOf, type Services } from './api.js';
 import { Agents, agentHomeOf } from './agents.js';
+import { Meter } from './budget.js';
 import { Egress } from './egress.js';
 import { FlutterCopies } from './toolchains.js';
 import { DeviceRuns } from './devices.js';
@@ -38,6 +39,7 @@ import { Store } from './store.js';
 import { Watcher } from './watcher.js';
 import { Workspaces } from './workspaces.js';
 import { Pm } from './pm.js';
+import { Learning } from './learning.js';
 import { Processes } from './processes.js';
 import { PackageFiles } from './package-files.js';
 import { Previews } from './previews.js';
@@ -117,9 +119,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     getDefault: () => readConfig(env).defaultAgent ?? null,
     levels: () => readConfig(env).levels ?? {},
     setLevels: (levels) => void writeConfig({ levels }, env),
+    cardModels: () => readConfig(env).cardModels ?? {},
+    setCardModels: (cardModels) => void writeConfig({ cardModels }, env),
     home: drydockHome(env),
     env,
     sandbox: () => sandboxMode(env, readConfig(env).sandbox),
+    safetyCheck: () => env.DRYDOCK_SAFETY_CHECK !== '0' && readConfig(env).safetyCheck !== false,
     egress,
     gate,
     flutter,
@@ -159,8 +164,24 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   });
   const automated = () => automatedRefusal(providers.policy(clis.list().clis));
   const home: Home = new Home({ store, agents, profiles, packages, automated, log, scopes: () => scopes });
-  const scopes: Scopes = new Scopes({ store, packages, agents, home: () => home, automated, env, log, changes: () => changes, context: (ws, profile) => pm.context(ws, profile) });
-  const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log });
+  // the agents' sessions and the user's own share one plan: both are counted
+  const meter = new Meter([join(agentHomeOf(drydockHome(env)), '.claude', 'projects'), join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects')]);
+  const scopes: Scopes = new Scopes({ background: () => readConfig(env).background !== false, store, packages, agents, home: () => home, automated, env, log, changes: () => changes, context: (ws, profile) => pm.context(ws, profile), since: (ws, profile, since) => pm.since(ws, profile, since), waitsOnUser: (ws) => pm.waitsOnUser(ws),
+    runs: () => readConfig(env).runs ?? {},
+    // the 5-hour window of the default option's plan (Claude Code reports it); DRYDOCK_PLAN_PERCENT stands in for it in tests
+    planUsage: async () => {
+      if (env.DRYDOCK_PLAN_PERCENT) return { usedPercent: Number(env.DRYDOCK_PLAN_PERCENT), resetsAt: null, source: 'plan' as const };
+      const u = await agents.usage(undefined, false).catch(() => null);
+      const w = u?.windows.find((x) => /5-hour/i.test(x.label));
+      if (w) return { usedPercent: w.usedPercent, resetsAt: w.resetsAt, source: 'plan' as const };
+      // the plan reports nothing (a Max sign-in): measured from the transcripts, against the budget set in Settings › Background work
+      const budget = scopes.limits().budget;
+      if (!budget) return null;
+      const m = meter.measure();
+      return { usedPercent: (100 * m.used) / (budget * 1e6), resetsAt: m.resetsAt, source: 'measured' as const, used: m.used };
+    },
+  });
+  const changes: Changes = new Changes({ store, packages, scopes: () => scopes, home: () => home, log, suggestChecks: (id) => workspaces.suggestChecks(id) });
   const skills = new Skills({
     store,
     paths: { home: env.HOME ?? homedir(), drydock: drydockHome(env) },
@@ -171,8 +192,14 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   });
   const manager = new PackageManager(lib, store, packages, bus, ext, kick, skills);
   let watcher: Watcher | null = null;
-  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, packages, bus, kick, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 10 * 60_000) });
-  const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
+  const pm = new Pm({ store, profiles: () => profiles, scopes: () => scopes, home: () => home, agents: () => agents, packages, bus, kick, log, stallMs: Number(env.DRYDOCK_STALL_MS ?? 2 * 60_000), nudgeGapMs: Number(env.DRYDOCK_NUDGE_MS ?? 60 * 60_000), background: () => readConfig(env).background !== false });
+  const workspaces = new Workspaces({ store, bus, scopes: () => scopes, watcher: () => watcher, manager: () => manager, pm: () => pm, kick, log, githubToken: () => {
+    try {
+      return secrets.get('github-token');
+    } catch {
+      return null;
+    }
+  }, projects: () => readConfig(env).projects ?? null, setProjects: (path) => void writeConfig({ projects: path }, env) });
   // the library backed up to the user's remote, daily when they ask
   const backup = new Backup(lib, log);
   // commands packages run, and the apps they show at <workspace>.localhost
@@ -231,7 +258,10 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
       return sandbox.status();
     },
   };
-  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, backup, processes, packageFiles: new PackageFiles((id) => { const f = store.index.get('workspaces', id)?.props.folder; return typeof f === 'string' ? f : null; }), previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), flutter, devices, live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
+  // what agents learned: scored, kept or dropped without the user (learning.ts), every half hour
+  // scoring what agents learned is background work: paused with the rest (Settings › Background work)
+  const learning = new Learning({ store, profiles: () => profiles, agents: () => agents, automated: () => (readConfig(env).background === false ? 'background work is paused' : automated()), log });
+  const services: Services = { store, bus, dispatcher, packages, ext, manager, auth, secrets, providers, clis, signIn, sandbox, agents, skills, profiles, home, scopes, changes, workspaces, pm, learning, backup, processes, packageFiles: new PackageFiles((id) => { const f = store.index.get('workspaces', id)?.props.folder; return typeof f === 'string' ? f : null; }), previews, net, passwords, presence, standing: new StandingApprovals(join(drydockHome(env), 'standing.json')), remote: new Remote(auth, env), flutter, devices, live: new Live(Number(env.DRYDOCK_EVENTS_KEPT ?? 1000)), startedAt: Date.now(), kick };
 
   packages.load();
   // after packages: a task's or spec's project is known only from its package's scopes
@@ -244,14 +274,36 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   scopes.prune();
   // worktrees and branches that closed work left behind
   backup.start();
+  // each workspace's default branch, learnt now so the command guard knows it before any push; hourly after,
+  // a fetch too, which brings the main branch here up to what was merged on the server (fast-forward only)
+  let first = true;
+  const learnDefaults = () => {
+    for (const w of store.index.list('workspaces', 500)) void (first ? workspaces.learnDefault(w.id) : workspaces.gitFetch(w.id)).catch(() => {});
+    first = false;
+  };
+  learnDefaults();
+  const defaultsTimer = setInterval(learnDefaults, 60 * 60_000);
+  defaultsTimer.unref();
   try {
     changes.housekeep();
   } catch (e) {
     log('git housekeeping failed', { error: String(e) });
   }
   // the keeper: work an agent has and nobody is on wakes the PM, so workspaces move on by themselves
+  const scorer = setInterval(() => void learning.score().catch((e) => log('scoring what agents learned failed', { error: String(e) })), Number(env.DRYDOCK_LEARN_MS ?? 30 * 60_000));
   const keeper = setInterval(() => void pm.keep().catch((e) => log('keeper failed', { error: String(e) })), Number(env.DRYDOCK_KEEP_MS ?? 60_000));
   keeper.unref();
+  // scratch folders agents left untouched for days are cleared, now and every few hours
+  const sweep = () => {
+    try {
+      agents.sweepScratch();
+    } catch (e) {
+      log('clearing old scratch folders failed', { error: String(e) });
+    }
+  };
+  sweep();
+  const sweeper = setInterval(sweep, 6 * 3600_000);
+  sweeper.unref();
 
   const server = new ApiServer(auth, services, join(lib.data, 'log'), log, opts.webPort);
   await egress.start();
@@ -321,9 +373,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
     stop() {
       stopping ??= (async () => {
         clearInterval(tick);
+        clearInterval(defaultsTimer);
         clearInterval(scheduled);
         clearInterval(rescan);
         clearInterval(keeper);
+        clearInterval(sweeper);
+        clearInterval(scorer);
         backup.stop();
         agents.stopAll();
         devices.stopAll();

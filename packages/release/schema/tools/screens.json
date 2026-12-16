@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "required": [
+    "paths"
+  ],
+  "properties": {
+    "workspace": {
+      "type": "string"
+    },
+    "paths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "PNG or JPEG files, relative to the workspace's folder"
+    },
+    "attach": {
+      "type": "boolean",
+      "description": "Attach files named <device>_<frame id>.png or <frame id>.png to their frames (default true)"
+    },
+    "replace": {
+      "type": "boolean",
+      "description": "Replace a frame's screen it already has (default false)"
+    }
+  }
+}

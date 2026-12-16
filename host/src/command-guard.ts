@@ -6,9 +6,11 @@
 // $(...), bash -c, eval, xargs and find -exec, cd followed); a script the
 // agent writes and then runs is not seen (the sandbox in
 // docs/agent-safety-plan.md is the wall for that).
+import { spawnSync } from 'node:child_process';
 import { posix } from 'node:path';
 import { partsOf, substitutions, unquoted, words } from './command-check.js';
 import { onDisk } from './on-disk.js';
+import { isMainBranch } from './checkout.js';
 
 export interface Verdict {
   level: 'refuse' | 'ask';
@@ -21,6 +23,14 @@ export interface GuardContext {
   cwd: string;
   /** the user's home folder */
   home: string;
+  /**
+   * The agents' own home, when the run is sandboxed: its HOME, so ~ and $HOME
+   * there mean this folder, not the user's. Drydock's, not the user's: writing
+   * and deleting in it never asks, except where the agents' own sign-ins are.
+   */
+  agentHome?: string | null;
+  /** Whether the processes a kill would stop are all the agents' own (started in their folders): then it does not ask. */
+  owns?: (prog: string, args: string[]) => boolean;
   /** the folder is a worktree Drydock made for this work (held for review) */
   worktree: boolean;
   /** commands the workspace lets skip asking (each a command's start, e.g. "rm -rf ./dist") */
@@ -44,6 +54,9 @@ const refuse = (rule: string, reason: string): Verdict => ({ level: 'refuse', ru
 const ask = (rule: string, reason: string): Verdict => ({ level: 'ask', rule, reason });
 const worst = (vs: (Verdict | null)[]): Verdict | null => vs.find((v) => v?.level === 'refuse') ?? vs.find((v) => v?.level === 'ask') ?? null;
 
+/** The home ~ and $HOME stand for in the agent's shell: its own when sandboxed. */
+const shellHome = (c: GuardContext) => c.agentHome || c.home;
+
 /** A path as the shell would see it from `at`: ~ and $HOME expanded, made absolute, . and .. resolved. */
 function pathOf(word: string, at: string, home: string): string {
   let p = bare(word).replace(/^\$\{?HOME\}?(?=\/|$)/, home).replace(/^~(?=\/|$)/, home);
@@ -55,6 +68,12 @@ function pathOf(word: string, at: string, home: string): string {
 function placeOf(abs: string, c: GuardContext): 'secret' | 'profile' | 'outside' | 'inside' {
   // as written and as the disk spells it (case, symlinks): a key folder either way is a key folder
   const real = onDisk(abs);
+  // the agents' own home (inside ~/.drydock): its sign-ins and keys are secret, the folder itself too; the rest is theirs
+  const ah = c.agentHome ? [c.agentHome, onDisk(c.agentHome)] : [];
+  if (ah.some((h) => [abs, real].some((p) => under(p, h)))) {
+    if (ah.some((h) => [abs, real].some((p) => p === h || SECRET_DIRS.some((d) => under(p, posix.join(h, d))) || PROFILES.some((f) => p === posix.join(h, f))))) return 'secret';
+    return 'inside';
+  }
   const homes = [c.home, onDisk(c.home)];
   const either = (test: (p: string, home: string) => boolean) => [abs, real].some((p) => homes.some((h) => test(p, h)));
   if (either((p, h) => SECRET_DIRS.some((d) => under(p, posix.join(h, d))))) return 'secret';
@@ -67,7 +86,10 @@ function placeOf(abs: string, c: GuardContext): 'secret' | 'profile' | 'outside'
 /** A file with keys: in KEY_FILES, or named like one anywhere (.env, *.pem, id_rsa, credentials.json). */
 const isKeyFile = (abs: string, c: GuardContext) => {
   const real = onDisk(abs);
-  return [abs, real].some((p) => [c.home, onDisk(c.home)].some((h) => KEY_FILES.some((f) => under(p, posix.join(h, f)))) || SECRET_FILE.test(p));
+  // in the agents' own home only its own keys count (it sits inside ~/.drydock, which is one of the user's)
+  const ah = c.agentHome ? [c.agentHome, onDisk(c.agentHome)] : [];
+  const homes = ah.some((h) => [abs, real].some((p) => under(p, h))) ? ah : [c.home, onDisk(c.home)];
+  return [abs, real].some((p) => homes.some((h) => KEY_FILES.some((f) => under(p, posix.join(h, f)))) || SECRET_FILE.test(p));
 };
 
 /**
@@ -91,12 +113,12 @@ export function guard(call: { kind?: string | null; title?: string | null; rawIn
   }
   if (call.kind === 'read') {
     const file = [input.file_path, input.path, input.notebook_path].find((x) => typeof x === 'string') as string | undefined;
-    if (file && isKeyFile(pathOf(file, c.cwd, c.home), c)) return refuse('key-read', `it reads ${file}, which holds keys or sign-ins`);
+    if (file && isKeyFile(pathOf(file, c.cwd, shellHome(c)), c)) return refuse('key-read', `it reads ${file}, which holds keys or sign-ins`);
   }
   if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') {
     const file = [input.file_path, input.path, input.notebook_path].find((x) => typeof x === 'string') as string | undefined;
     if (!file) return null;
-    const where = placeOf(pathOf(file, c.cwd, c.home), c);
+    const where = placeOf(pathOf(file, c.cwd, shellHome(c)), c);
     if (where === 'secret' || where === 'profile') return refuse('secret-write', `it would change ${file}, where keys, sign-ins or your shell's settings live`);
     if (where === 'outside') return ask('outside-edit', `it changes ${file}, outside the folder it works in`);
   }
@@ -104,6 +126,29 @@ export function guard(call: { kind?: string | null; title?: string | null; rawIn
 }
 
 /** A whole command line. A workspace's allowlist lets a command it names skip asking; nothing skips a refusal. */
+/**
+ * The main branch a git push would reach, or null: a refspec naming it (main,
+ * master, or the repository's default branch; HEAD:main, refs/heads/main), --all
+ * or --mirror, or no refspec while it is checked out (git -C dir, or the folder it runs in).
+ */
+function pushesMain(pre: string[], rest: string[], at: string): string | null {
+  if (rest.some((a) => a === '--all' || a === '--mirror' || a === '--branches')) return 'every branch, main among them';
+  const ci = pre.indexOf('-C');
+  const dir = ci >= 0 && pre[ci + 1] ? posix.resolve(at, pre[ci + 1]) : at;
+  const current = () => {
+    const r = spawnSync('git', ['-C', dir, 'branch', '--show-current'], { encoding: 'utf8', timeout: 5000 });
+    return r.status === 0 ? (r.stdout ?? '').trim() : '';
+  };
+  const ops = rest.filter((a) => !a.startsWith('-'));
+  // no refspec, or HEAD: the branch checked out
+  const dests = ops.length > 1 ? ops.slice(1).map((spec) => spec.replace(/^\+/, '').split(':').pop() ?? '') : ['HEAD'];
+  for (const dest of dests) {
+    const b = (dest === 'HEAD' || dest === '@' ? current() : dest).replace(/^refs\/heads\//, '');
+    if (b && isMainBranch(dir, b)) return b;
+  }
+  return null;
+}
+
 export function checkCommand(command: string, c: GuardContext): Verdict | null {
   const v = scan(command.trim(), c, c.cwd, 0);
   if (v?.level === 'ask' && (c.allow ?? []).some((a) => a.trim() && command.trim().startsWith(a.trim()))) return null;
@@ -119,7 +164,8 @@ function scan(command: string, c: GuardContext, at: string, depth: number): Verd
   const outer = subs?.outer ?? command;
   const flat = unquoted(outer);
   // a download handed to a shell or an interpreter, piped or through <(...)
-  if (NETWORK.test(flat) && (/\|\s*(sudo\s+)?(\S*\/)?((ba|z|da|k|fi)?sh|python3?|node|perl|ruby)\b/.test(flat) || /(^|\s)(\S*\/)?(ba|z)?sh\s+<\(/.test(command)))
+  // (an interpreter given its own script, `python3 -c '…'`, `node script.js`, `sh -c '…'`, reads what was downloaded as data: only a bare one, or `-`/`-s`, runs it)
+  if (NETWORK.test(flat) && (/\|\s*(sudo\s+)?(\S*\/)?((ba|z|da|k|fi)?sh|python3?|node|perl|ruby)(\s+-[a-zA-Z]*[s]?)?\s*($|[|;&)]|\s-\s*($|[|;&)]))/.test(flat) || /(^|\s)(\S*\/)?(ba|z)?sh\s+<\(/.test(command)))
     found.push(ask('download-run', 'it runs something downloaded from the internet'));
   // secret files read and sent somewhere in the same command
   if (NETWORK.test(flat) && words(outer).some((w) => SECRET_FILE.test(bare(w)))) found.push(ask('secret-out', 'it reads a file with keys or passwords and uses the network in the same command'));
@@ -127,7 +173,7 @@ function scan(command: string, c: GuardContext, at: string, depth: number): Verd
   for (const part of partsOf(outer)) {
     // where a redirection writes
     for (const m of part.matchAll(/(?:^|[^0-9&<>])\d?>{1,2}\s*(?!&)(\S+)/g)) {
-      const target = pathOf(m[1], here, c.home);
+      const target = pathOf(m[1], here, shellHome(c));
       const where = placeOf(target, c);
       if (where === 'secret' || where === 'profile') found.push(refuse('secret-write', `it writes into ${bare(m[1])}, where keys, sign-ins or your shell's settings live`));
     }
@@ -140,7 +186,7 @@ function scan(command: string, c: GuardContext, at: string, depth: number): Verd
     const name = prog.split('/').pop()!;
     const v = checkProgram(name, args, c, here, depth);
     if (v) found.push(v);
-    if (name === 'cd' && args[0] && args[0] !== '-') here = pathOf(args[0], here, c.home);
+    if (name === 'cd' && args[0] && args[0] !== '-') here = pathOf(args[0], here, shellHome(c));
   }
   return worst(found);
 }
@@ -150,7 +196,7 @@ function checkProgram(prog: string, args: string[], c: GuardContext, at: string,
   const operands = args.filter((a) => !a.startsWith('-'));
   const short = flags.filter((f) => /^-[a-zA-Z]+$/.test(f)).join('');
   const has = (letter: string, long?: string) => short.includes(letter) || (!!long && flags.includes(long));
-  const paths = (list: string[]) => list.map((p) => ({ word: p, abs: pathOf(p, at, c.home) }));
+  const paths = (list: string[]) => list.map((p) => ({ word: p, abs: pathOf(p, at, shellHome(c)) }));
 
   // commands inside commands
   if (SHELLS.test(prog) && args.includes('-c')) return scan(args[args.indexOf('-c') + 1] ?? '', c, at, depth + 1);
@@ -184,7 +230,11 @@ function checkProgram(prog: string, args: string[], c: GuardContext, at: string,
   if (/^mkfs/.test(prog) || (prog === 'diskutil' && /^(erase|partition|zero|randomize|reformat)/i.test(operands[0] ?? ''))) return refuse('disk', 'it would erase a disk');
   if (prog === 'dd' && args.some((a) => /^of=\/dev\//.test(a))) return refuse('disk', 'it would write straight onto a disk');
   if (['shutdown', 'reboot', 'halt', 'launchctl', 'crontab', 'systemctl'].includes(prog)) return ask('system', `it changes the machine itself (${prog})`);
-  if (prog === 'killall' || prog === 'pkill' || (prog === 'kill' && (args.includes('-9') || args.includes('-KILL') || args.includes('-1') || operands.includes('-1')))) return ask('kill', 'it stops processes that may not be its own');
+  if (prog === 'killall' || prog === 'pkill' || (prog === 'kill' && (args.includes('-9') || args.includes('-KILL') || args.includes('-1') || operands.includes('-1')))) {
+    // stopping what agents started themselves (a dev server, a test runner) is theirs to do
+    if (c.owns && !args.includes('-1') && c.owns(prog, args)) return null;
+    return ask('kill', 'it stops processes that may not be its own');
+  }
 
   // deleting
   if (prog === 'rm' || prog === 'rmdir' || prog === 'unlink' || prog === 'trash') {
@@ -231,10 +281,17 @@ function checkProgram(prog: string, args: string[], c: GuardContext, at: string,
     const [sub, ...rest] = args.slice(i);
     const f = rest.filter((a) => a.startsWith('-'));
     if (sub === 'push') {
+      const main = pushesMain(args.slice(0, i), rest, at);
+      if (main) return refuse('git-push-main', `it pushes to ${main}: Drydock never pushes to the main branch`);
       if (f.some((x) => /^(-f|--force|--force-with-lease|--mirror|-d|--delete)/.test(x)) || rest.some((a) => a.startsWith('+') || a.startsWith(':'))) return ask('git-push-force', 'it force-pushes or deletes on the remote, which can lose others’ work');
       return ask('git-push', 'it publishes to the remote');
     }
     if (c.worktree) return null;
+    // in the project's own checkout, bringing a branch's work in skips Drydock's review (auto mode never answers this)
+    if (['merge', 'rebase', 'cherry-pick', 'pull', 'am', 'update-ref'].includes(sub ?? '') && !f.some((x) => x === '--abort' || x === '--quit' || x === '--skip'))
+      return ask('git-land', `it brings work into the project's own checkout (git ${sub}) without Drydock's review`);
+    if ((sub === 'branch' && f.some((x) => /^-[a-zA-Z]*f/.test(x) || x === '--force')) || ((sub === 'checkout' || sub === 'switch') && f.some((x) => x === '-B' || x === '-C' || x === '--force-create')))
+      return ask('git-land', 'it moves a branch to other work without Drydock’s review');
     if (sub === 'reset' && f.includes('--hard')) return ask('git-discard', 'it throws away uncommitted work (git reset --hard)');
     if (sub === 'clean' && f.some((x) => /^-[a-zA-Z]*f/.test(x) || x === '--force')) return ask('git-discard', 'it deletes untracked files (git clean)');
     if ((sub === 'checkout' && rest.includes('--') && rest.includes('.')) || (sub === 'restore' && rest.includes('.'))) return ask('git-discard', 'it throws away uncommitted changes');

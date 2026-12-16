@@ -15,10 +15,11 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
-import { CHANGESETS_SCHEMA, type Caller, type ChangeItem, type ChangeProgress, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
+import { CHANGESETS_SCHEMA, type CardRole, type Caller, type ChangeItem, type ChangeProgress, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
 import { newId } from './files.js';
+import { mainOf } from './checkout.js';
 import { attempt, behind, conflicts, defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
-import type { Home } from './home.js';
+import type { CardSize, Home } from './home.js';
 import type { Packages } from './packages.js';
 import type { Scopes } from './scopes.js';
 import type { Store } from './store.js';
@@ -59,9 +60,20 @@ interface Undo {
 }
 
 /** A workspace's git settings (workspaces.setGit): the branch cards land on, and how. */
+/** A phase's own branch, kept on its workspace: where it started (its pull request goes there), and whether it was pushed. */
+export interface PhaseBranch {
+  branch: string;
+  from: string;
+  name: string;
+  at: string;
+  pushed?: boolean;
+}
+
 export interface GitSettings {
   target?: string;
   landing?: 'squash' | 'merge';
+  /** who approves agents' work once it is reviewed: the reviewer agent (it lands then, the default) or the user */
+  approver?: 'reviewer' | 'you';
   checks?: ChecksSettings;
 }
 
@@ -101,7 +113,12 @@ export interface ChangesDeps {
   scopes: () => Scopes;
   home: () => Home;
   log: (msg: string, data?: object) => void;
+  /** the checks a workspace's project suggests (package.json scripts, Makefile, Flutter…) */
+  suggestChecks?: (workspace: string) => ChecksSettings;
 }
+
+/** Files whose change is never reviewed lightly: dependencies, CI, containers, migrations, secrets, sign-in and permissions. */
+const SENSITIVE = /(^|\/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.(toml|lock)|go\.(mod|sum)|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|Gemfile(\.lock)?|Podfile(\.lock)?|pubspec\.(yaml|lock)|build\.gradle(\.kts)?|\.github\/|\.gitlab-ci|Dockerfile|docker-compose|migrations?\/|[^/]*\.sql$|\.env|[^/]*secret|[^/]*auth|[^/]*permission|[^/]*sandbox|[^/]*\.entitlements$)/i;
 
 export class Changes {
   constructor(private d: ChangesDeps) {
@@ -221,13 +238,18 @@ export class Changes {
       } catch {
         git(repo, ['commit', '-q', '--allow-empty', '-m', 'Start']);
       }
-      // from the branch it will land on, not whatever is checked out
-      const target = this.targetOf(scope, repo);
+      // from the branch it will land on, not whatever is checked out: its phase's own branch, where the workspace has one for each
+      const target = this.phaseTarget(scope, repo) ?? this.targetOf(scope, repo);
       const base = String(cs.props.base ?? revOf(repo, target) ?? git(repo, ['rev-parse', 'HEAD']));
       const exists = git(repo, ['branch', '--list', branch]);
       git(repo, exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, base]);
       this.save(cs, { repo, branch, base, target, worker });
+    } else {
+      // a worktree whose link to the repository was lost (pruned when another card landed): linked again before anyone works in it
+      attempt(repo, ['worktree', 'repair', dir]);
     }
+    // locked: `git worktree prune` (each landing runs one) leaves it alone; removeWorktree unlocks it
+    attempt(repo, ['worktree', 'lock', '--reason', 'Drydock: a card is worked on here', dir]);
     return dir;
   }
 
@@ -245,6 +267,55 @@ export class Changes {
     const target = defaultTarget(repo);
     if (ws) this.d.store.write('workspaces', ws.id, { ...ws.props, git: { ...((ws.props.git as GitSettings) ?? {}), target } }, ws.body ?? null, { kind: 'daemon' });
     return target;
+  }
+
+  /**
+   * A phase's own branch (phases/<name>), where the workspace works on a branch for
+   * each phase: made when its first card starts, from the last phase's branch while
+   * that one is not merged yet (stacked, so work does not wait on a merge), else
+   * from the main branch as the remote has it. Kept on the workspace (git.phases),
+   * with the branch it started from: its pull request goes there. A phase whose
+   * cards already have a target keeps it. Null: no phase, or not this workspace.
+   */
+  private phaseTarget(scope: string, repo: string): string | null {
+    const ws = this.workspaceOf(scope);
+    const rec = this.record(scope);
+    const field = rec ? this.phaseField(rec.collection) : null;
+    const phase = rec && field && typeof rec.props[field] === 'string' ? String(rec.props[field]) : null;
+    if (!ws || !phase) return null;
+    const settings = (ws.props.git ?? {}) as GitSettings & { phaseBranches?: boolean; phases?: Record<string, PhaseBranch> };
+    const remote = attempt(repo, ['remote', 'get-url', 'origin']).ok;
+    if (!(settings.phaseBranches ?? remote)) return null;
+    const phases = settings.phases ?? {};
+    if (phases[phase] && revOf(repo, phases[phase].branch)) return phases[phase].branch;
+    // a card of the phase already on its way keeps the phase where it began (before the setting was on, say)
+    const siblings = new Set(this.phaseRecords(scope, rec!.collection, field!, phase).map((r) => `${r.collection}/${r.id}`));
+    siblings.delete(scope);
+    const begun = this.d.store.index.list('changesets', 10_000, 0).find((c) => siblings.has(String(c.props.scope)) && typeof c.props.target === 'string');
+    if (begun) return String(begun.props.target);
+    const label = String(this.d.store.index.get('phases', phase)?.props.name ?? phase);
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'phase';
+    let branch = `phases/${slug}`;
+    for (let n = 2; revOf(repo, branch); n++) branch = `phases/${slug}-${n}`;
+    const main = mainOf(repo) ?? this.targetOf(scope, repo);
+    // the last phase still open: its branch exists and is not in the main branch yet (nor deleted on the server after it was pushed, as a merge on GitHub can)
+    const open = Object.values(phases)
+      .filter((p) => p.branch !== branch && revOf(repo, p.branch))
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .find((p) => {
+        const there = `refs/remotes/origin/${main}`;
+        const into = attempt(repo, ['rev-parse', '--verify', '-q', there]).ok ? there : main;
+        if (attempt(repo, ['merge-base', '--is-ancestor', p.branch, into]).ok) return false;
+        return !(p.pushed && !attempt(repo, ['rev-parse', '--verify', '-q', `refs/remotes/origin/${p.branch}`]).ok);
+      });
+    const fromRef = open ? open.branch : attempt(repo, ['rev-parse', '--verify', '-q', `refs/remotes/origin/${main}`]).ok ? `origin/${main}` : main;
+    const r = attempt(repo, ['branch', '--no-track', branch, fromRef]);
+    if (!r.ok) return null;
+    const fresh = this.d.store.index.get('workspaces', ws.id) ?? ws;
+    const git = (fresh.props.git ?? {}) as Record<string, unknown>;
+    this.d.store.write('workspaces', ws.id, { ...fresh.props, git: { ...git, phases: { ...((git.phases as object) ?? {}), [phase]: { branch, from: open ? open.branch : main, name: label, at: new Date().toISOString() } } } }, fresh.body ?? null, { kind: 'daemon' });
+    this.d.home().post(`workspaces/${ws.id}`, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${label}: its cards land on a branch of its own, ${branch} (from ${open ? open.branch : main})` });
+    return branch;
   }
 
   /** Who an agent is in git: its name, marked as Drydock's, at an address that names it. */
@@ -333,7 +404,7 @@ export class Changes {
     const version = Number(cs.props.version) + 1;
     const scopes = this.d.scopes();
     const worker = String(s!.props.profile);
-    const reviewer = scopes.assignmentsOf(scope).find((a) => (a.props.role === 'reviewer' || a.props.role === 'senior') && a.props.profile !== worker);
+    const reviewer = this.reviewerOf(scope, worker);
     // the workspace's checks run first, on the code as submitted; then the reviewer, or the user
     const checks = dir ? this.checksOf(scope) : null;
     // a bug is fixed when its reproduction fails without the fix and passes with it: Drydock runs it both ways
@@ -344,6 +415,7 @@ export class Changes {
     this.d.home().post(scope, { author: `agent:${worker}`, authorName: this.name(worker), kind: 'card', summary: `v${version}: ${summary.split('\n')[0]}`, card: { package: null, kind: 'change', data: { changeset: cs.id, version } }, follows: `changesets/${cs.id}`, session: s!.id });
     if (checks || repro) void this.runChecks(cs.id, dir!, version, checks ?? { setup: null, checks: [], gate: 'block' }, repro ? { ...repro, repo: String(cs.props.repo), target: String(cs.props.target ?? this.targetOf(scope, String(cs.props.repo))) } : null).catch((e) => this.d.log('checks failed to run', { changeset: cs.id, error: String(e) }));
     else this.route(cs);
+    this.d.scopes().submitted(scope, worker, summary);
     return { id: cs.id, version, status };
   }
 
@@ -375,12 +447,92 @@ export class Changes {
       } catch {
         // gone already
       }
-      rmSync(tmp, { recursive: true, force: true });
+      try {
+        rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } catch {
+        // something still writes there; the folder stays, Drydock does not stop
+      }
     }
   }
 
-  /** The workspace's checks, when it has any. */
+  /**
+   * Who reviews a scope's work: a reviewer or senior on the card, else the nearest one above it (the
+   * workspace's team), else its lead; never the worker. One from above is put on the card as its
+   * reviewer when `assign` (an agent runs only where it is assigned). Null: it goes to the user.
+   */
+  reviewerOf(scope: string, worker: string, assign = false): string | null {
+    const scopes = this.d.scopes();
+    const chain = [scope, ...scopes.chain(scope)].filter((s) => s !== 'home');
+    const pick = (roles: string[]) => {
+      for (const s of chain) {
+        const a = scopes.assignmentsOf(s).find((x) => roles.includes(String(x.props.role)) && x.props.profile !== worker);
+        if (a) return { profile: String(a.props.profile), at: s };
+      }
+      return null;
+    };
+    // a reviewer first, anywhere up the chain: the architect (a senior) reviews code only when the team has no reviewer
+    const r = pick(['reviewer']) ?? pick(['senior']) ?? pick(['lead']);
+    if (!r) return null;
+    if (assign && r.at !== scope) {
+      try {
+        scopes.assign(scope, r.profile, 'reviewer');
+      } catch (e) {
+        this.d.log('could not put the reviewer on the card', { scope, error: String(e) });
+        return null;
+      }
+    }
+    return r.profile;
+  }
+
+  /**
+   * The size and role a card's run is chosen a model for (Settings › AI accounts › Card work; agents.ts cardModel).
+   * A reviewer reads a small card (XS, S) at its size, unless the diff is over 50 lines or 3 files, or touches
+   * dependencies, CI, migrations, secrets, auth or permissions: then as an M. A developer whose change was sent back
+   * twice or more moves up a size (an M to L): the cheaper model has not managed it. Null: not a card.
+   */
+  cardWork(scope: string, reviewer: boolean): { size: CardSize; role: CardRole } | null {
+    const card = this.record(scope);
+    if (!card || card.collection !== 'cards') return null;
+    const given = String(card.props.size ?? (card.props.adhoc ? 'S' : 'M'));
+    const size: CardSize = (['XS', 'S', 'M', 'L'] as const).find((x) => x === given) ?? 'M';
+    const sets = this.d.store.index.query('changesets', { scope }, 50);
+    if (reviewer) {
+      if (size !== 'XS' && size !== 'S') return { size, role: 'reviewer' };
+      const cs = sets.find((c) => ['checking', 'in_review'].includes(String(c.props.status)));
+      const code = ((cs?.props.items as ChangeItem[] | undefined) ?? []).filter((i) => i.kind === 'code');
+      const lines = code.reduce((n, i) => n + (i.additions ?? 0) + (i.deletions ?? 0), 0);
+      const raise = code.length > 3 || lines > 50 || code.some((i) => SENSITIVE.test(String(i.path ?? '')));
+      return { size: raise ? 'M' : size, role: 'reviewer' };
+    }
+    const open = sets.find((c) => !['applied', 'rejected', 'reverted'].includes(String(c.props.status)));
+    const sentBack = Math.max(0, (((open?.props.versions as unknown[]) ?? []).length) - 1);
+    const up: Record<CardSize, CardSize> = { XS: 'S', S: 'M', M: 'L', L: 'L' };
+    return { size: sentBack >= 2 ? up[size] : size, role: 'developer' };
+  }
+
+  /** Who approves reviewed work in a scope's workspace: the reviewer agent (the default) or the user. */
+  approverOf(scope: string): 'reviewer' | 'you' {
+    return (this.workspaceOf(scope)?.props.git as GitSettings | undefined)?.approver === 'you' ? 'you' : 'reviewer';
+  }
+
+  /**
+   * The workspace's checks, when it has any. The first time a change is checked in a workspace that never chose, the checks
+   * the project suggests are saved and used (the user said they are safe to run on their own, 9 Dec 2026), and its chat says so once.
+   */
   private checksOf(scope: string): ChecksSettings | null {
+    const ws = this.workspaceOf(scope);
+    if (ws && (ws.props.git as GitSettings | undefined)?.checks === undefined && this.d.suggestChecks) {
+      try {
+        const s = this.d.suggestChecks(ws.id);
+        const checks = { setup: s.setup, checks: s.checks, gate: 'block' as const };
+        const cur = this.d.store.index.get('workspaces', ws.id)!;
+        this.d.store.write('workspaces', ws.id, { ...cur.props, git: { ...((cur.props.git as object) ?? {}), checks } }, cur.body ?? null, { kind: 'daemon' });
+        const said = s.checks.length ? `Drydock tests agents' changes here with ${s.checks.map((c) => `${c.name.toLowerCase()} (\`${c.command}\`)`).join(', ')}, as the project suggests. Change them in Code › Settings.` : 'The project suggests no checks, so agents\' changes here are not tested before review. Add some in Code › Settings.';
+        this.d.home().post(`workspaces/${ws.id}`, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: said });
+      } catch (e) {
+        this.d.log('could not use the suggested checks', { workspace: ws.id, error: String(e) });
+      }
+    }
     const c = (this.workspaceOf(scope)?.props.git as GitSettings | undefined)?.checks;
     return c?.checks?.length ? { setup: c.setup ?? null, checks: c.checks, gate: c.gate ?? 'block' } : null;
   }
@@ -390,15 +542,16 @@ export class Changes {
     const scope = String(cs.props.scope);
     const worker = String(cs.props.worker ?? '');
     const scopes = this.d.scopes();
-    const reviewer = scopes.assignmentsOf(scope).find((a) => (a.props.role === 'reviewer' || a.props.role === 'senior') && a.props.profile !== worker);
+    const reviewer = this.reviewerOf(scope, worker, true);
     const run = cs.props.checks as ChecksRun | undefined;
     const checked =
       run && run.version === cs.props.version
-        ? ` Checks: ${run.results.map((r) => `${r.name} ${r.ok ? 'passed' : 'FAILED'}`).join(', ')}.${run.status === 'failed' ? ` The failures (the workspace only warns on them):\n${run.results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.output.slice(-800)}`).join('\n')}` : ''}`
-        : ' No checks ran: this workspace has none set up, so nothing has verified this change but you. Run the tests that cover it before you approve, and send back any criterion whose evidence doesn’t show it.';
+        ? ` Checks: ${run.results.map((r) => `${r.name} ${r.ok ? 'passed' : 'FAILED'}`).join(', ')}.${run.status === 'failed' ? ` The failures (the workspace only warns on them):\n${run.results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.output.slice(-800)}`).join('\n')}` : ''} Do not run these checks again: run a test yourself only for what they do not cover.`
+        : ' No checks ran: this workspace has none set up, so nothing has verified this change but you. Run the tests that cover it before you approve (only those, with short output), and send back any criterion whose evidence doesn’t show it.';
     if (reviewer) {
       cs = this.save(cs, { status: 'in_review' });
-      scopes.wake(String(reviewer.props.profile), scope, `${cs.props.pr ? 'The user' : this.name(worker)} submitted v${cs.props.version} of ${this.titleOf(cs)} for your review: ${cs.props.summary}.${checked} Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: approve it for the user, or send it back with comments.`, true);
+      const lands = !cs.props.pr && this.approverOf(scope) === 'reviewer';
+      scopes.wake(reviewer, scope, `${cs.props.pr ? 'The user' : this.name(worker)} submitted v${cs.props.version} of ${this.titleOf(cs)} for your review: ${cs.props.summary}.${checked} Read it with \`changes_of\` (change set ${cs.id}), then \`review_changes\`: ${lands ? 'approve it (it lands then, and the card is done: you are the last to look, so check each criterion’s evidence first, and run a test only where the checks do not show it)' : 'approve it for the user'}, or send it back with comments.`, true);
     } else this.ready(this.save(cs, { status: 'ready' }));
   }
 
@@ -452,7 +605,7 @@ export class Changes {
     this.route(cs);
   }
 
-  review(caller: Caller, verdict: 'approve' | 'changes', comments: string): { status: string } {
+  review(caller: Caller, verdict: 'approve' | 'changes', comments: string): { status: string; ready?: string[]; lands?: boolean } {
     const s = this.sessionOf(caller);
     const scope = s?.props.scope;
     if (typeof scope !== 'string') throw new ChangeError('only a reviewer on a card reviews', 'forbidden');
@@ -466,30 +619,44 @@ export class Changes {
       this.d.scopes().wake(String(cs.props.worker), scope, `The reviewer sent v${cs.props.version} back: ${comments}. Make the changes, then \`submit\` again.`, true);
       return { status: 'changes_requested' };
     }
-    this.ready(this.save(cs, { status: 'ready' }));
-    return { status: 'ready' };
+    const lands = !cs.props.pr && this.approverOf(scope) === 'reviewer';
+    const ids = this.ready(this.save(cs, { status: 'ready' }), lands);
+    return { status: 'ready', ...(ids ? { ready: ids } : {}), lands };
   }
 
-  /** Ready for the user: by itself, or once every card of its phase is. */
-  private ready(cs: Entity): void {
+  /** Reviewed work that could not land by itself (a check or a package held it): it goes to the user after all, with why. */
+  toUser(ids: string[], why: string): void {
+    const cs = this.d.store.index.get('changesets', ids[0]);
+    if (!cs || cs.props.status !== 'ready') return;
+    const workspace = cs.props.workspace as string | undefined;
+    if (workspace) this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.titleOf(cs)} was approved by its reviewer but didn’t land: ${why}. It waits for you.` });
+    this.ready(cs);
+  }
+
+  /** Ready for the user: by itself, or once every card of its phase is (the ids then; null while the phase waits). */
+  private ready(cs: Entity, quiet = false): string[] | null {
     const scope = String(cs.props.scope);
     const scopes = this.d.scopes();
     const rec = this.record(scope);
     const phaseField = rec ? this.phaseField(rec.collection) : null;
     const phase = phaseField && typeof rec!.props[phaseField] === 'string' ? String(rec!.props[phaseField]) : null;
     const workspace = cs.props.workspace as string | undefined;
-    if (workspace) this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.titleOf(cs)}: v${cs.props.version} ready for review${phase ? ` (phase ${phase})` : ''}` });
+    if (workspace && !quiet) this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${this.titleOf(cs)}: v${cs.props.version} ready for review${phase ? ` (phase ${phase})` : ''}` });
     let ids = [cs.id];
     let title = this.titleOf(cs);
-    if (phase && rec) {
-      const siblings = this.d.store.index.query(rec.collection, { [phaseField!]: phase }, 500).filter((r) => scopes.parentOf(`${r.collection}/${r.id}`) === scopes.parentOf(scope));
+    // the card's change knows its phase: the milestone is reached when every card of the phase has landed
+    if (phase) this.save(this.get(cs.id), { phase });
+    // the reviewer lands each card when it approves it; only a user who approves every change themselves gets the phase's together
+    if (phase && rec && !quiet) {
+      const siblings = this.phaseRecords(scope, rec.collection, phaseField!, phase);
       const sets = siblings.map((r) => this.d.store.index.query('changesets', { scope: `${r.collection}/${r.id}` }, 50).find((c) => c.props.status === 'ready'));
-      if (sets.some((x) => !x)) return; // the phase waits for its other cards
+      if (sets.some((x) => !x)) return null; // the phase waits for its other cards
       ids = sets.map((x) => x!.id);
       title = `${phase} (${ids.length} card${ids.length > 1 ? 's' : ''})`;
       // every card of the phase knows it: its milestone is reached when they have all landed
       for (const x of ids) this.save(this.get(x), { phase });
     }
+    if (quiet) return ids; // the reviewer's approval lands it: nothing asks the user
     const items = ids.flatMap((id) => (this.d.store.index.get('changesets', id)!.props.items as ChangeItem[]) ?? []);
     const code = items.filter((i) => i.kind === 'code');
     const add = code.reduce((n, i) => n + (i.additions ?? 0), 0);
@@ -498,6 +665,17 @@ export class Changes {
     const where = workspace ? scopes.title(workspace) : '';
     // in its project's chat (the project's line on Home asks for the review); Home for a change in no project
     this.d.home().post(workspace ? (this.d.home().workspaceOf(workspace) ?? 'home') : 'home', { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `Ready for review: ${title}${where ? ` · ${where}` : ''} (${counts})`, card: { package: null, kind: 'review', data: { ids, title, workspace: workspace ?? null, phase, counts } } });
+    return ids;
+  }
+
+  /** The records of one phase beside a scope's (same parent): the cards that make up its milestone. */
+  private phaseRecords(scope: string, collection: string, field: string, phase: string): Entity[] {
+    const scopes = this.d.scopes();
+    // in the board's order, else as they were made (ids grow with time)
+    return this.d.store.index
+      .query(collection, { [field]: phase }, 500)
+      .filter((r) => scopes.parentOf(`${r.collection}/${r.id}`) === scopes.parentOf(scope))
+      .sort((a, b) => Number(a.props.order ?? 0) - Number(b.props.order ?? 0) || a.id.localeCompare(b.id));
   }
 
   private phaseField(collection: string): string | null {
@@ -735,6 +913,10 @@ export class Changes {
         .filter((c) => c.props.workspace === workspace && c.props.phase === phase)
         .sort((a, b) => String(a.props.appliedAt ?? '').localeCompare(String(b.props.appliedAt ?? '')) || ids(a) - ids(b));
       if (!all.length || all.some((c) => c.props.status !== 'applied')) continue;
+      // cards land one by one: every card of the phase must have landed, not only those marked so far
+      const rec = this.record(String(cs.props.scope));
+      const field = rec ? this.phaseField(rec.collection) : null;
+      if (rec && field && this.phaseRecords(String(cs.props.scope), rec.collection, field, phase).some((r) => !all.some((c) => c.props.scope === `${r.collection}/${r.id}`))) continue;
       const ws = this.d.store.index.get('workspaces', workspace.slice('workspaces/'.length));
       const marks = ((ws?.props.git as { milestones?: Record<string, unknown> } | undefined)?.milestones ?? {}) as Record<string, unknown>;
       if (!ws || marks[phase]) continue;
@@ -758,6 +940,10 @@ export class Changes {
       this.d.store.write('notes', note, {}, `# ${name}: ${label}\n\n${lines.join('\n')}\n${range ? `\nCommits: \`${range}\`${tag ? ` · tag \`${tag}\`` : ''}\n` : ''}`, { kind: 'daemon' });
       this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `${label} landed: ${all.length} card${all.length === 1 ? '' : 's'}`, card: { package: null, kind: 'text', data: { title: `${label} landed`, body: `${lines.join('\n')}\n\n${range ? `Commits \`${range}\`${tag ? `, tagged \`${tag}\`` : ''}. ` : ''}Release notes: [[${note}]]` } } });
       this.d.store.write('workspaces', ws.id, { ...ws.props, git: { ...((ws.props.git as object) ?? {}), milestones: { ...marks, [phase]: { tag, range, note, at: new Date().toISOString() } } } }, ws.body ?? null, { kind: 'daemon' });
+      // a phase on its own branch: its last landing says so, and the git package opens the phase's pull request on the server
+      const own = ((ws.props.git as { phases?: Record<string, PhaseBranch> } | undefined)?.phases ?? {})[phase];
+      const last = all.at(-1)!;
+      if (own && last.props.target === own.branch) this.save(this.get(last.id), { milestone: { phase, branch: own.branch, into: own.from, title: label, body: `${lines.join('\n')}\n${range ? `\nCommits \`${range}\`${tag ? `, tagged \`${tag}\`` : ''}.\n` : ''}\nReviewed and landed in Drydock, card by card.` } });
     }
   }
 

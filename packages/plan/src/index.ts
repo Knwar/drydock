@@ -8,7 +8,7 @@
 
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'] as const;
 type Size = (typeof SIZES)[number];
-const DEFAULTS = { scale: { XS: 1, S: 2, M: 3, L: 5, XL: 8 } as Record<Size, number>, maxCard: 'M' as Size, phaseCap: 20, parallel: true };
+const DEFAULTS = { scale: { XS: 1, S: 2, M: 3, L: 5, XL: 8 } as Record<Size, number>, maxCard: 'M' as Size, phaseCap: 20, parallel: true, askToStart: false };
 type Settings = typeof DEFAULTS & { overridden: boolean };
 
 interface DraftCard {
@@ -48,7 +48,7 @@ async function settingsOf(ctx: any, workspace: string | null): Promise<Settings>
   const base = (await ctx.host.get('plan_settings', 'defaults'))?.props ?? {};
   const own = workspace ? (await ctx.host.get('plan_settings', workspace))?.props : null;
   const pick = (k: string) => (own && own[k] !== undefined ? own[k] : base[k] !== undefined ? base[k] : (DEFAULTS as any)[k]);
-  return { scale: { ...DEFAULTS.scale, ...(base.scale ?? {}), ...(own?.scale ?? {}) }, maxCard: pick('maxCard'), phaseCap: pick('phaseCap'), parallel: pick('parallel'), overridden: Boolean(own) };
+  return { scale: { ...DEFAULTS.scale, ...(base.scale ?? {}), ...(own?.scale ?? {}) }, maxCard: pick('maxCard'), phaseCap: pick('phaseCap'), parallel: pick('parallel'), askToStart: pick('askToStart'), overridden: Boolean(own) };
 }
 
 /** Checks a list of phases: sizes, the largest card, the cap, keys and what they depend on (no loops). */
@@ -146,12 +146,36 @@ async function start(ctx: any, phase: any) {
     made.push(card.id);
   }
   await ctx.host.save({ collection: 'phases', id: phase.id, props: { ...phase.props, status: 'active', started: now() }, ifHash: phase.hash });
+  await overtake(ctx, phase.props.workspace);
   await post(ctx, `workspaces/${phase.props.workspace}`, `Started ${phase.props.name}: ${made.length} card${made.length === 1 ? '' : 's'} on the board (${phase.props.points} points)`, null, undefined, `${phase.props.name} has started: ${made.length} cards are queued on the board (${made.map((id) => `cards/${id}`).join(', ')}). Hand each to an agent by what it is good at, with \`delegate\` on its card.`);
 }
 
-/** Phases whose dependencies are done: the first wave starts at once, later ones are ready for the user to start. */
-async function advance(ctx: any, workspace: string, startNow: boolean) {
+/** A proposed revision that would replace a phase which has started since is out of date: it can no longer be approved as it is. */
+function staleIn(plan: any, phases: any[]): string[] {
+  // by key, or by name: two proposals of the same change rarely keep the key
+  const started = phases.filter((p: any) => !['planned', 'ready'].includes(p.props.status) && p.props.plan !== plan.id);
+  const name = (v: unknown) => String(v ?? '').trim().toLowerCase();
+  return started.filter((p: any) => (plan.props.draft ?? []).some((d: any) => d.key === p.props.key || name(d.name) === name(p.props.name))).map((p: any) => String(p.props.name));
+}
+
+async function overtake(ctx: any, workspace: string) {
+  const phases = await phasesOf(ctx, workspace);
+  for (const plan of await ctx.host.query('plans', { workspace, status: 'proposed' }, { limit: 20 })) {
+    if (!plan.props.revision) continue;
+    const stale = staleIn(plan, phases);
+    if (!stale.length) continue;
+    await ctx.host.save({ collection: 'plans', id: plan.id, props: { ...plan.props, status: 'superseded', overtaken: stale } });
+    await post(ctx, `workspaces/${workspace}`, `The proposed changes to the plan, “${plan.props.title}”, are out of date: ${stale.join(', ')} started since. Nothing waits for you on them.`, null);
+  }
+}
+
+/**
+ * Phases whose dependencies are done start: the user approved the whole plan, so a later phase starts by itself when
+ * the one before is done. With "ask before each phase" set, a later one waits as ready for the user to start it.
+ */
+async function advance(ctx: any, workspace: string, approved: boolean) {
   const s = await settingsOf(ctx, workspace);
+  const startNow = approved || !s.askToStart;
   const all = await phasesOf(ctx, workspace);
   const done = new Set(all.filter((p: any) => p.props.status === 'done').map((p: any) => p.props.key));
   const busy = all.some((p: any) => ['ready', 'active', 'review'].includes(p.props.status));
@@ -196,16 +220,27 @@ export default {
       const ws = String(payload.workspace);
       const tab = `workspaces/${ws}/plan.plan`;
       const items: any[] = [];
-      for (const p of await ctx.host.query('plans', { workspace: ws, status: 'proposed' }, { limit: 20 }))
-        items.push({ text: `${p.props.revision ? 'A revised plan' : 'The plan'} “${p.props.title}” waits for your approval`, waiting: 'you', href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' });
-      for (const p of await phasesOf(ctx, ws)) {
+      const phases = await phasesOf(ctx, ws);
+      const finished = new Set(phases.filter((p: any) => p.props.status === 'done').map((p: any) => p.props.key));
+      for (const p of await ctx.host.query('plans', { workspace: ws, status: 'proposed' }, { limit: 20 })) {
+        // changes overtaken by a step that started since wait on nobody (approving them is refused)
+        if (p.props.revision && staleIn(p, phases).length) continue;
+        // what it holds back: the steps approving starts at once, and their tasks
+        const first = ((p.props.draft ?? []) as DraftPhase[]).filter((d) => (d.dependsOn ?? []).every((k) => finished.has(k)));
+        const n = first.reduce((k, d) => k + d.cards.length, 0);
+        const starts = first.length ? `: approving starts ${first.map((d) => `“${d.name}”`).join(', ')} (${n} task${n === 1 ? '' : 's'})` : '';
+        items.push({ text: `${p.props.revision ? 'Changes to the plan' : 'The plan'} “${p.props.title}” ${p.props.revision ? 'wait' : 'waits'} for your approval${starts}`, waiting: 'you', kind: 'plan', subject: p.id, href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' });
+      }
+      for (const p of phases) {
         const at = { href: tab, since: new Date(p.updatedAt).toISOString(), source: 'plan' };
-        if (p.props.status === 'ready') items.push({ text: `${p.props.name} is ready: start it from its card on the plan`, waiting: 'you', ...at });
-        else if (p.props.status === 'review') items.push({ text: `${p.props.name} is in review: its changes wait for you`, waiting: 'you', ...at });
-        else if (p.props.status === 'active') {
+        if (p.props.status === 'ready') items.push({ text: `${p.props.name} is ready: start it from its card on the plan`, waiting: 'you', kind: 'phase', subject: p.id, ...at });
+        else if (p.props.status === 'active' || p.props.status === 'review') {
           const cards = await ctx.host.query('cards', { phase: p.id }, { limit: 500 });
           const done = cards.filter((c: any) => c.props.lane === 'done').length;
-          items.push({ text: `${p.props.name} is under way: ${done} of ${cards.length} card${cards.length === 1 ? '' : 's'} done`, waiting: 'agent', agent: 'The PM', scope: `workspaces/${ws}`, ...at });
+          // progress only: its cards' own agents have the work (and the Board says when one stalls), so it never counts as the PM's stall
+          // a phase in review is its reviewer's work; a change that waits for the user is listed on its own (the workspace's status)
+          const reading = cards.filter((c: any) => c.props.lane === 'in_review').length;
+          items.push({ text: `${p.props.name} is under way: ${done} of ${cards.length} card${cards.length === 1 ? '' : 's'} done${reading ? `, ${reading} being reviewed` : ''}`, waiting: 'agent', agent: 'The team', ...at });
         }
       }
       if (!items.length) return;
@@ -226,6 +261,30 @@ export default {
   },
 
   tools: {
+    async roadmap(args: any, ctx: any) {
+      const ws = str(args?.workspace) || String(ctx.caller?.workspace ?? '');
+      if (!ws) fail('say which workspace');
+      const all = (await phasesOf(ctx, ws)).sort((a: any, b: any) => a.props.order - b.props.order);
+      const byKey = new Map(all.map((p: any) => [p.props.key, p.props.name]));
+      const steps = [];
+      for (const p of all) {
+        const cards = ['active', 'review', 'done'].includes(p.props.status) ? await ctx.host.query('cards', { phase: p.id }, { limit: 500 }) : [];
+        const total = cards.length || (p.props.draft ?? []).length;
+        steps.push({ id: p.id, name: p.props.name, goal: p.props.goal ?? null, status: p.props.status === 'review' ? 'active' : p.props.status, done: cards.filter((c: any) => c.props.lane === 'done').length, total, after: (p.props.dependsOn ?? []).map((k: string) => byKey.get(k) ?? k) });
+      }
+      const waiting: any[] = [];
+      for (const plan of (await ctx.host.query('plans', { workspace: ws, status: 'proposed' }, { limit: 20 })).sort((a: any, b: any) => a.updatedAt - b.updatedAt)) {
+        if (plan.props.revision && staleIn(plan, all).length) continue;
+        const draft: DraftPhase[] = plan.props.draft ?? [];
+        const done = new Set(all.filter((p: any) => p.props.status === 'done').map((p: any) => p.props.key));
+        // what approving starts at once: its phases that wait for nothing not done
+        const first = draft.filter((d) => (d.dependsOn ?? []).every((k) => done.has(k)));
+        waiting.push({ kind: 'plan', id: plan.id, title: plan.props.title, revision: Boolean(plan.props.revision), steps: draft.length, starts: first.map((d) => d.name), tasks: first.reduce((n, d) => n + d.cards.length, 0), dropping: plan.props.dropping ?? [] });
+      }
+      for (const p of all.filter((x: any) => x.props.status === 'ready')) waiting.push({ kind: 'phase', id: p.id, title: p.props.name, tasks: (p.props.draft ?? []).length });
+      return { steps, waiting, askToStart: (await settingsOf(ctx, ws)).askToStart };
+    },
+
     async settings(args: any, ctx: any) {
       // an agent's own workspace unless it names another by id
       const asked = str(args?.workspace);
@@ -251,7 +310,7 @@ export default {
       if (!SIZES.includes(maxCard as Size)) fail(`the largest card must be one of ${SIZES.join(', ')}`);
       const phaseCap = Number(args?.phaseCap ?? DEFAULTS.phaseCap);
       if (!Number.isFinite(phaseCap) || phaseCap < scale[maxCard as Size]) fail(`a phase must hold at least one ${maxCard} card (${scale[maxCard as Size]} points)`);
-      await ctx.host.save({ collection: 'plan_settings', id, props: { scale, maxCard, phaseCap, parallel: args?.parallel !== false } });
+      await ctx.host.save({ collection: 'plan_settings', id, props: { scale, maxCard, phaseCap, parallel: args?.parallel !== false, askToStart: args?.askToStart === true } });
       return settingsOf(ctx, id === 'defaults' ? null : id);
     },
 
@@ -286,6 +345,12 @@ export default {
       const workspace = plan.props.workspace;
       const s = await settingsOf(ctx, workspace);
       const existing = await phasesOf(ctx, workspace);
+      // a revision written before one of its phases started would start it again: refuse it, and say so
+      const stale = plan.props.revision ? staleIn(plan, existing) : [];
+      if (stale.length) {
+        await ctx.host.save({ collection: 'plans', id: plan.id, props: { ...plan.props, status: 'superseded', overtaken: stale }, ifHash: plan.hash });
+        fail(`these changes are out of date: ${stale.join(', ')} started after they were proposed. Ask the PM for new changes if they still matter`);
+      }
       // a revision replaces the phases not started yet; a new plan sits beside what is there
       if (plan.props.revision) for (const p of existing.filter((x: any) => ['planned', 'ready'].includes(x.props.status))) await ctx.host.delete('phases', p.id);
       let order = existing.reduce((n: number, p: any) => Math.max(n, p.props.order ?? 0), 0);

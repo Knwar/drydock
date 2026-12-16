@@ -169,9 +169,13 @@ describe('your folder’s git', () => {
   });
 
   it('pushes the current branch, publishing one with no upstream; pulls fast-forward only', async () => {
-    let st = await d.client.call('workspaces.gitPush', { id: ws });
+    // never to main: it is pushed here by hand
+    const was = execFileSync('git', ['-C', origin, 'rev-parse', 'main'], { encoding: 'utf8' }).trim();
+    await assert.rejects(d.client.call('workspaces.gitPush', { id: ws }), /never pushes to main/);
+    assert.equal(execFileSync('git', ['-C', origin, 'rev-parse', 'main'], { encoding: 'utf8' }).trim(), was, 'main is untouched');
+    git('push', '-q', 'origin', 'main');
+    let st = await d.client.call('workspaces.gitStatus', { id: ws });
     assert.deepEqual([st.ahead, st.behind], [0, 0]);
-    assert.equal(execFileSync('git', ['-C', origin, 'rev-parse', 'main'], { encoding: 'utf8' }).trim(), git('rev-parse', 'main'));
     await d.client.call('workspaces.gitSwitch', { id: ws, branch: 'feature/hours' });
     st = await d.client.call('workspaces.gitPush', { id: ws });
     assert.equal(st.upstream, 'origin/feature/hours');
@@ -194,13 +198,25 @@ describe('your folder’s git', () => {
     write('mine.txt', 'mine\n');
     await d.client.call('workspaces.gitCommit', { id: ws, message: 'Mine', all: true });
     const before = git('rev-parse', 'HEAD');
-    await assert.rejects(d.client.call('workspaces.gitPull', { id: ws }), /fast-forward|Not possible|diverg/i);
+    await assert.rejects(d.client.call('workspaces.gitPull', { id: ws }), /both moved on: pull with a merge or a rebase/);
     assert.equal(git('rev-parse', 'HEAD'), before);
-    await assert.rejects(d.client.call('workspaces.gitPush', { id: ws }), /rejected|fetch first|non-fast-forward/i);
+    await assert.rejects(d.client.call('workspaces.gitPush', { id: ws }), /never pushes to main/);
     git('reset', '-q', '--hard', 'origin/main');
   });
 
-  it('refuses everything while git is in the middle of a merge', async () => {
+  it('pushes a branch made from origin/main to its own name, never to main', async () => {
+    const main = execFileSync('git', ['-C', origin, 'rev-parse', 'main'], { encoding: 'utf8' }).trim();
+    git('switch', '-q', '-c', 'fix/tracks-main', '--track', 'origin/main');
+    write('fix.txt', 'fix\n');
+    await d.client.call('workspaces.gitCommit', { id: ws, message: 'Fix', all: true });
+    const st = await d.client.call('workspaces.gitPush', { id: ws });
+    assert.equal(st.upstream, 'origin/fix/tracks-main');
+    assert.equal(execFileSync('git', ['-C', origin, 'rev-parse', 'main'], { encoding: 'utf8' }).trim(), main, 'main is untouched');
+    assert.equal(execFileSync('git', ['-C', origin, 'rev-parse', 'fix/tracks-main'], { encoding: 'utf8' }).trim(), git('rev-parse', 'HEAD'));
+    git('switch', '-q', 'main');
+  });
+
+  it('in the middle of a merge: resolving is allowed, switching is not, and it can be aborted', async () => {
     git('switch', '-q', '-c', 'side');
     write('README.md', 'side\n');
     git('commit', '-q', '-am', 'side');
@@ -213,11 +229,16 @@ describe('your folder’s git', () => {
     const st = await d.client.call('workspaces.gitStatus', { id: ws });
     assert.equal(st.busy, 'merging');
     assert.deepEqual(st.conflicted, [{ path: 'README.md', status: '!' }]);
-    await assert.rejects(d.client.call('workspaces.gitCommit', { id: ws, message: 'x', all: true }), /in the middle of a merge/);
+    await assert.rejects(d.client.call('workspaces.gitCommit', { id: ws, message: 'x' }), /still in conflict/);
+    await assert.rejects(d.client.call('workspaces.gitContinue', { id: ws }), /still in conflict/);
     await assert.rejects(d.client.call('workspaces.gitSwitch', { id: ws, branch: 'side' }), /in the middle of a merge/);
-    await assert.rejects(d.client.call('workspaces.gitStage', { id: ws, paths: ['README.md'] }), /in the middle of a merge/);
-    git('merge', '--abort');
-    assert.equal((await d.client.call('workspaces.gitStatus', { id: ws })).busy, null);
+    await assert.rejects(d.client.call('workspaces.gitPull', { id: ws }), /in the middle of a merge/);
+    const staged = await d.client.call('workspaces.gitStage', { id: ws, paths: ['README.md'] });
+    assert.deepEqual(staged.conflicted, [], 'staging marks it resolved');
+    const st2 = await d.client.call('workspaces.gitAbort', { id: ws });
+    assert.equal(st2.busy, null);
+    assert.equal(readFileSync(join(repo, 'README.md'), 'utf8'), 'main\n');
+    await assert.rejects(d.client.call('workspaces.gitAbort', { id: ws }), /not in the middle/);
   });
 
   it('lists the history with the cards commits came from, and shows one commit with its files and diffs', async () => {
@@ -233,6 +254,125 @@ describe('your folder’s git', () => {
     assert.deepEqual(c.files.map((f) => [f.path, f.status, f.additions]), [['.gitignore', 'A', 1], ['README.md', 'A', 2], ['src/app.ts', 'A', 2], ['src/old.ts', 'A', 1]]);
     assert.match((await d.client.call('workspaces.gitDiff', { id: ws, path: 'src/app.ts', mode: 'commit', sha: start.sha })).diff, /\+export const hello = "world";/);
     await assert.rejects(d.client.call('workspaces.gitShow', { id: ws, sha: 'abcdef12' }), /no commit abcdef12/);
+  });
+
+  it('merges a branch in; conflicts are resolved, staged and the merge continued', async () => {
+    let r = await d.client.call('workspaces.gitMerge', { id: ws, from: 'side' });
+    assert.deepEqual([r.conflicts, r.status.busy], [['README.md'], 'merging']);
+    write('README.md', 'both\n');
+    await d.client.call('workspaces.gitStage', { id: ws, paths: ['README.md'] });
+    const st = await d.client.call('workspaces.gitContinue', { id: ws });
+    assert.equal(st.busy, null);
+    assert.equal(git('rev-list', '--count', '--merges', 'HEAD~1..HEAD'), '1', 'a merge commit');
+    assert.match(git('log', '-1', '--format=%s'), /Merge branch 'side'/);
+    await assert.rejects(d.client.call('workspaces.gitMerge', { id: ws, from: 'nope' }), /no branch nope/);
+    r = await d.client.call('workspaces.gitMerge', { id: ws, from: 'side' });
+    assert.deepEqual(r.conflicts, [], 'already merged: nothing to do');
+  });
+
+  it('undoes and amends a commit not pushed yet; a pushed one is never rewritten', async () => {
+    write('undo.txt', 'one\n');
+    await d.client.call('workspaces.gitCommit', { id: ws, message: 'Undo me', all: true });
+    let st = await d.client.call('workspaces.gitStatus', { id: ws });
+    assert.equal(st.pushed, false);
+    st = await d.client.call('workspaces.gitUndoCommit', { id: ws });
+    assert.deepEqual(st.staged, [{ path: 'undo.txt', status: 'A' }], 'its changes stay, staged');
+    await d.client.call('workspaces.gitCommit', { id: ws, message: 'First try' });
+    await d.client.call('workspaces.gitCommit', { id: ws, message: 'Second try', amend: true });
+    assert.equal(git('log', '-1', '--format=%s'), 'Second try');
+    assert.equal(git('log', '-2', '--format=%s').split('\n')[1].startsWith('Merge'), true, 'amended in place');
+    git('reset', '-q', '--hard', 'origin/main');
+    st = await d.client.call('workspaces.gitStatus', { id: ws });
+    assert.equal(st.pushed, true);
+    await assert.rejects(d.client.call('workspaces.gitUndoCommit', { id: ws }), /already pushed/);
+    await assert.rejects(d.client.call('workspaces.gitCommit', { id: ws, message: 'x', amend: true }), /already pushed/);
+  });
+
+  it('stashes changes, new files too; lists, applies, pops and drops them', async () => {
+    await assert.rejects(d.client.call('workspaces.gitStash', { id: ws, message: '' }), /no changes to stash/);
+    write('README.md', 'stashed\n');
+    write('new.txt', 'new\n');
+    let st = await d.client.call('workspaces.gitStash', { id: ws, message: 'half done' });
+    assert.deepEqual([st.changes, st.untracked, st.stashes], [[], [], 1]);
+    const list = await d.client.call('workspaces.gitStashes', { id: ws });
+    assert.deepEqual(list.map((x) => [x.index, x.message]), [[0, 'half done']]);
+    st = await d.client.call('workspaces.gitUnstash', { id: ws, index: 0, pop: false });
+    assert.deepEqual([st.changes.map((f) => f.path), st.untracked.map((f) => f.path), st.stashes], [['README.md'], ['new.txt'], 1]);
+    git('checkout', '--', 'README.md');
+    git('clean', '-qf', 'new.txt');
+    st = await d.client.call('workspaces.gitUnstash', { id: ws, index: 0, pop: true });
+    assert.deepEqual([st.changes.map((f) => f.path), st.stashes], [['README.md'], 0]);
+    await d.client.call('workspaces.gitStash', { id: ws, message: '' });
+    st = await d.client.call('workspaces.gitDropStash', { id: ws, index: 0 });
+    assert.equal(st.stashes, 0);
+    await assert.rejects(d.client.call('workspaces.gitDropStash', { id: ws, index: 0 }), /no stash 0/);
+  });
+
+  it('fetches; switches to a remote branch; makes a branch from origin/main that publishes under its own name; renames and deletes', async () => {
+    const other = join(box.dir, 'other2');
+    execFileSync('git', ['clone', '-q', origin, other]);
+    execFileSync('git', ['-C', other, 'switch', '-q', '-c', 'theirs/feature']);
+    writeFileSync(join(other, 'f.txt'), 'f\n');
+    execFileSync('git', ['-C', other, 'add', '-A']);
+    execFileSync('git', ['-C', other, '-c', 'user.name=O', '-c', 'user.email=o@o', 'commit', '-q', '-m', 'Feature']);
+    execFileSync('git', ['-C', other, 'push', '-q', '-u', 'origin', 'theirs/feature']);
+    let st = await d.client.call('workspaces.gitFetch', { id: ws });
+    assert.ok(st.remoteBranches.includes('origin/theirs/feature'));
+    assert.equal(st.main, 'main');
+    st = await d.client.call('workspaces.gitSwitch', { id: ws, branch: 'origin/theirs/feature' });
+    assert.deepEqual([st.branch, st.upstream], ['theirs/feature', 'origin/theirs/feature']);
+    assert.ok(!st.remoteBranches.includes('origin/theirs/feature'), 'now a local branch');
+    st = await d.client.call('workspaces.gitSwitch', { id: ws, branch: 'fix/from-main', create: true, from: 'origin/main' });
+    assert.deepEqual([st.branch, st.upstream], ['fix/from-main', null], 'it does not track main');
+    write('fix2.txt', 'x\n');
+    await d.client.call('workspaces.gitCommit', { id: ws, message: 'Fix 2', all: true });
+    st = await d.client.call('workspaces.gitSync', { id: ws });
+    assert.equal(st.upstream, 'origin/fix/from-main');
+    st = await d.client.call('workspaces.gitRenameBranch', { id: ws, from: 'fix/from-main', to: 'fix/renamed' });
+    assert.equal(st.branch, 'fix/renamed');
+    await assert.rejects(d.client.call('workspaces.gitDeleteBranch', { id: ws, branch: 'fix/renamed' }), /checked out/);
+    await d.client.call('workspaces.gitSwitch', { id: ws, branch: 'main' });
+    git('switch', '-q', '-c', 'scratch');
+    write('s.txt', 's\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'Scratch');
+    git('switch', '-q', 'main');
+    await assert.rejects(d.client.call('workspaces.gitDeleteBranch', { id: ws, branch: 'scratch' }), /on no other branch/);
+    st = await d.client.call('workspaces.gitDeleteBranch', { id: ws, branch: 'scratch', force: true });
+    assert.ok(!st.branches.includes('scratch'));
+    assert.match(execFileSync('git', ['-C', origin, 'branch'], { encoding: 'utf8' }), /theirs\/feature/, 'the remote’s branches are never deleted');
+  });
+
+  it('pulls with a merge or a rebase when both sides moved; syncs on main by pulling only; catches main up after a merge on the server', async () => {
+    const other = join(box.dir, 'other3');
+    execFileSync('git', ['clone', '-q', origin, other]);
+    const theirs = (msg: string, file: string) => {
+      writeFileSync(join(other, file), `${msg}\n`);
+      execFileSync('git', ['-C', other, 'add', '-A']);
+      execFileSync('git', ['-C', other, '-c', 'user.name=O', '-c', 'user.email=o@o', 'commit', '-q', '-m', msg]);
+      execFileSync('git', ['-C', other, 'push', '-q', 'origin', 'HEAD:main']);
+    };
+    theirs('Theirs A', 'a.txt');
+    write('mine2.txt', 'mine\n');
+    await d.client.call('workspaces.gitCommit', { id: ws, message: 'Mine 2', all: true });
+    await d.client.call('workspaces.gitFetch', { id: ws });
+    await assert.rejects(d.client.call('workspaces.gitPull', { id: ws }), /both moved on: pull with a merge or a rebase/);
+    let st = await d.client.call('workspaces.gitPull', { id: ws, how: 'rebase' });
+    assert.deepEqual([st.busy, st.behind, st.ahead], [null, 0, 1]);
+    assert.equal(git('log', '-1', '--format=%s'), 'Mine 2', 'replayed on top');
+    theirs('Theirs B', 'b.txt');
+    st = await d.client.call('workspaces.gitSync', { id: ws, how: 'merge' });
+    assert.deepEqual([st.behind, st.ahead], [0, 2], 'pulled with a merge, and nothing pushed to main');
+    git('reset', '-q', '--hard', 'origin/main');
+    // merged on the server while you are on another branch: main here moves up, your folder untouched
+    git('switch', '-q', 'fix/renamed');
+    theirs('Theirs C', 'c.txt');
+    const before = git('rev-parse', 'main');
+    st = await d.client.call('workspaces.gitFetch', { id: ws });
+    assert.notEqual(git('rev-parse', 'main'), before);
+    assert.equal(git('rev-parse', 'main'), git('rev-parse', 'origin/main'));
+    assert.equal(st.branch, 'fix/renamed');
+    git('switch', '-q', 'main');
   });
 
   it('is the owner’s only: an agent’s token is refused, for reading and for changing', async () => {

@@ -13,12 +13,15 @@ export interface ApprovalData {
   detail?: string | null;
   options?: { optionId: string; name: string; kind: string }[];
   guard?: string;
+  /** what it does and what could go wrong, in everyday words (the safety check's, else the guard rule's) */
+  plain?: Plain | null;
   /** the tool call's kind (execute, edit, …), on posts since the tray */
   kind?: string | null;
   answer?: { optionId: string | null; name: string | null; kind: string | null; by: 'you' | 'stopped'; at: string };
 }
 
-type Asked = { title: string; detail?: string | null; kind?: string | null };
+export type Plain = { says: string; risk: string; checked: boolean };
+type Asked = { title: string; detail?: string | null; kind?: string | null; plain?: Plain | null };
 
 /** Oldest first; requests asked at the same moment keep the daemon's order. */
 export const ordered = (list: WaitingPermission[]): WaitingPermission[] =>
@@ -86,12 +89,18 @@ export const isLong = (s: string) => s.length > 160 || s.split('\n').length > 3;
 export const isDangerous = (p: { guard?: string | null }) => !!p.guard;
 
 /** Whether the request shows in full: a dangerous one always (so it is read whole before it can be allowed), a short one too; otherwise once expanded. */
-export const shownWhole = (p: Asked & { guard?: string | null }, expanded: boolean) => isDangerous(p) || expanded || !isLong(fullOf(p));
+export const shownWhole = (p: Asked & { guard?: string | null }, expanded: boolean) => (isDangerous(p) && !explained(p)) || expanded || !isLong(fullOf(p));
+
+/** The safety check put it in everyday words: then the exact command is there to open, not read first. */
+export const explained = (p: Asked) => !!p.plain?.checked;
+
+/** What could go wrong, in a sentence, when anything could. */
+export const riskOf = (p: Asked): string | null => p.plain?.risk?.trim() || null;
 
 /** What it asks, as a phrase after "to": "run npm install", "hand work to another agent", "change a file (Edit plan.md)". */
 export function phraseOf(a: Asked): string {
   const what = whatOf(a);
-  if (/^mcp__|^mcp\.drydock\./.test(a.title)) return what;
+  if (a.plain?.says || /^mcp__|^mcp\.drydock\./.test(a.title)) return what;
   if (a.kind === 'execute') return `run ${clip(shortOf(a), 60)}`;
   return `${what} (${clip(shortOf(a), 60)})`;
 }

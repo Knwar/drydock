@@ -156,7 +156,7 @@ function ProfileForm({ initial, soul, done, cancel }: { initial?: Profile; soul?
 
 // ── one agent ──
 
-function Lines({ lines, pin }: { lines: MemoryLine[]; pin?: (l: MemoryLine) => void }) {
+function Lines({ lines, pin, forget }: { lines: MemoryLine[]; pin?: (l: MemoryLine) => void; forget?: (l: MemoryLine) => void }) {
   if (!lines.length) return <div className="muted">Nothing yet.</div>;
   return (
     <ul style={{ margin: 0, paddingLeft: 18 }}>
@@ -164,6 +164,7 @@ function Lines({ lines, pin }: { lines: MemoryLine[]; pin?: (l: MemoryLine) => v
         <li key={l.text} style={{ margin: '3px 0' }}>
           {l.text}{' '}
           {pin && <button className="sk-chip" style={{ padding: '0 7px' }} title={l.pinned ? 'Pinned: kept as it is when compacting' : 'Pin it: keep it as it is when compacting'} onClick={() => pin(l)}>{l.pinned ? '📌 pinned' : 'pin'}</button>}
+          {forget && <button className="sk-chip" style={{ padding: '0 7px' }} title="Remove it: the agent no longer keeps it" onClick={() => forget(l)}>remove</button>}
         </li>
       ))}
     </ul>
@@ -173,6 +174,7 @@ function Lines({ lines, pin }: { lines: MemoryLine[]; pin?: (l: MemoryLine) => v
 function ProfilePage({ id, back }: { id: string; back: () => void }) {
   const data = useQuery(() => api.call('profiles.get', { id }), [id], ['agent_profiles', 'notes', 'skills', 'assignments']);
   const proposals = useQuery(() => api.call('entities.query', { collection: 'agent_proposals', where: { profile: id, status: 'proposed' }, limit: 100 }), [id], ['agent_proposals']);
+  const learned = useQuery(() => api.call('profiles.learned', { id }), [id], ['agent_proposals', 'notes']);
   const sessions = useQuery(() => api.call('entities.query', { collection: 'sessions', where: { profile: id }, limit: 20 }), [id], ['sessions']);
   const options = useQuery(() => api.call('agents.options'), []);
   const [editing, setEditing] = useState(false);
@@ -200,10 +202,33 @@ function ProfilePage({ id, back }: { id: string; back: () => void }) {
       <div className="muted" style={{ marginTop: 4 }}>Runs on {runsOn(p, options.data)}{p.folder ? `, in ${p.folder}` : ''}. Notes in <a href={href('notes', `${notes}/SOUL`)}>{notes}</a>.</div>
       {error && <div className="error">{error}</div>}
 
-      {(proposals.data?.length ?? 0) > 0 && (
-        <>
-          <h3 className="sk-h">Waiting for you ({proposals.data!.length})</h3>
-          {proposals.data!.map((x) => (
+      <h3 className="sk-h">Learned by itself</h3>
+      <div className="muted" style={{ fontSize: 12.5, marginBottom: 6 }}>What it proposes to keep is scored every half hour: the important is kept, the basic dropped. Remove anything you do not want it to keep.</div>
+      {(() => {
+        const kept = (learned.data ?? []).filter((x) => x.status === 'kept' && x.kept);
+        const held = (learned.data ?? []).filter((x) => x.status === 'held').length;
+        const dropped = (learned.data ?? []).filter((x) => x.status === 'dropped').length;
+        return (
+          <>
+            {kept.length ? (
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {kept.map((x) => (
+                  <li key={x.proposal} style={{ margin: '3px 0' }}>
+                    {x.text} <span className="muted" style={{ fontSize: 12 }}>· {new Date(x.at).toLocaleDateString()}{x.score !== null ? ` · scored ${x.score}` : ''}{x.session ? <> · <a href={href('agents', x.session)}>from this session</a></> : null}</span>{' '}
+                    <button className="sk-chip" style={{ padding: '0 7px' }} disabled={!!busy} onClick={() => run('forget', () => api.call('profiles.forget', { id, kind: x.kind, text: x.text, workspace: x.workspace }))}>remove</button>
+                  </li>
+                ))}
+              </ul>
+            ) : <div className="muted">Nothing kept by itself yet.</div>}
+            {held + dropped > 0 && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{held ? `${held} held, kept if it comes up again` : ''}{held && dropped ? ' · ' : ''}{dropped ? `${dropped} dropped as too basic` : ''}</div>}
+          </>
+        );
+      })()}
+
+      {(proposals.data?.filter((x) => typeof x.props.score !== 'number').length ?? 0) > 0 && (
+        <details style={{ marginTop: 10 }}>
+          <summary className="muted">Not scored yet ({proposals.data!.filter((x) => typeof x.props.score !== 'number').length}): keep or turn down any now, if you like</summary>
+          {proposals.data!.filter((x) => typeof x.props.score !== 'number').map((x) => (
             <div key={x.id} className="card" style={{ marginBottom: 8 }}>
               <div className="row">
                 <span className="pill">{x.props.kind === 'memory' ? 'remember' : 'learning'}</span>
@@ -218,23 +243,23 @@ function ProfilePage({ id, back }: { id: string; back: () => void }) {
               {x.props.session ? <div className="muted" style={{ fontSize: 12 }}>From <a href={href('agents', String(x.props.session))}>this session</a></div> : null}
             </div>
           ))}
-        </>
+        </details>
       )}
 
       <h3 className="sk-h">Soul</h3>
       <div className="card" style={{ whiteSpace: 'pre-wrap' }}>{d.soul || <span className="muted">Not written yet.</span>}</div>
 
       <h3 className="sk-h">Learnings ({d.learnings.length})</h3>
-      <Lines lines={d.learnings} pin={(l) => run('pin', () => api.call('profiles.pin', { id, text: l.text, pinned: !l.pinned }))} />
+      <Lines lines={d.learnings} pin={(l) => run('pin', () => api.call('profiles.pin', { id, text: l.text, pinned: !l.pinned }))} forget={(l) => run('forget', () => api.call('profiles.forget', { id, kind: 'learning', text: l.text }))} />
       <h3 className="sk-h">Memory ({d.memory.length})</h3>
-      <Lines lines={d.memory} />
+      <Lines lines={d.memory} forget={(l) => run('forget', () => api.call('profiles.forget', { id, kind: 'memory', text: l.text }))} />
 
       <h3 className="sk-h">Workspaces ({d.workspaces.length})</h3>
       {d.workspaces.length ? (
         d.workspaces.map((w) => (
           <div key={w.id} style={{ marginBottom: 8 }}>
             <a href={href('workspaces', w.id)}>{w.name}</a> <span className="muted">{w.roles.join(', ')}</span>
-            {w.memory.length ? <Lines lines={w.memory} /> : <div className="muted" style={{ fontSize: 12 }}>Nothing remembered about it yet; what it keeps there is told to it only there.</div>}
+            {w.memory.length ? <Lines lines={w.memory} forget={(l) => run('forget', () => api.call('profiles.forget', { id, kind: 'memory', text: l.text, workspace: w.id }))} /> : <div className="muted" style={{ fontSize: 12 }}>Nothing remembered about it yet; what it keeps there is told to it only there.</div>}
           </div>
         ))
       ) : (
@@ -263,13 +288,10 @@ function ProfilePage({ id, back }: { id: string; back: () => void }) {
 
 function ProfileCard({ p, open, options }: { p: Profile; open: () => void; options: { options: AgentOption[]; default: string | null; levels: Record<string, LevelTable> } | undefined }) {
   const ctx = useQuery(() => api.call('profiles.get', { id: p.id }).then((r) => r.context), [p.id], ['notes', 'agent_profiles']);
-  const waiting = useQuery(() => api.call('entities.query', { collection: 'agent_proposals', where: { profile: p.id, status: 'proposed' }, limit: 100 }), [p.id], ['agent_proposals']);
-  const n = waiting.data?.length ?? 0;
   return (
     <div className="card" role="button" tabIndex={0} style={{ cursor: 'pointer' }} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open()}>
       <div className="row">
         <b style={{ fontSize: 15 }}>{p.props.name}</b>
-        {n > 0 && <span className="pill r">{n} waiting</span>}
         <span className="spacer" />
         <span className="pill">{AUTONOMY[p.props.autonomy]?.[0]}</span>
       </div>

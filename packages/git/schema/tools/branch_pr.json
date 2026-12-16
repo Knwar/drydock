@@ -1,0 +1,1 @@
+{ "type": "object", "required": ["workspace", "branch"], "properties": { "workspace": { "type": "string", "description": "The workspace's id" }, "branch": { "type": "string", "description": "The branch, as pushed" }, "remote": { "type": "string", "description": "The workspace's remote address (origin), to find its server and repository" } } }

@@ -89,6 +89,10 @@ export const StatusItem = z.object({
   text: z.string().min(1).max(400),
   /** you: only the user moves it on; agent: the agent named in `agent` has it */
   waiting: z.enum(['you', 'agent']),
+  /** what kind of thing waits on the user, said by whoever adds it (never guessed from its words): what its button does */
+  kind: z.enum(['permission', 'question', 'access', 'change', 'plan', 'spec', 'brief', 'chat', 'team', 'vertical', 'checks', 'stuck', 'phase', 'memories', 'deploy', 'other']).optional(),
+  /** the record it is about (a post, a change set, a session, a spec, a plan, a phase): one item per thing, wherever it is shown */
+  subject: z.string().max(200).optional(),
   /** the agent who has it, by name, when waiting on an agent */
   agent: z.string().max(200).optional(),
   /** the shell route that opens it, e.g. workspaces/<id>/brief or p/techspec/spec/<id> */
@@ -220,6 +224,8 @@ export const WorkspaceActivity = z.object({
   working: z.array(ActivityRun),
   items: z.array(StatusItem.extend({ stalled: z.boolean(), nudged: z.number().int() })),
   recent: z.array(ActivityRun),
+  /** packages that could not say what they have just now (their status check failed): what is under way is not fully known */
+  unchecked: z.array(z.string()).optional(),
 });
 export type WorkspaceActivity = z.infer<typeof WorkspaceActivity>;
 
@@ -268,6 +274,10 @@ export const FolderInfo = z.object({
   landing: z.enum(['squash', 'merge']).default('squash'),
   /** whether a package you approved with the push capability may push its branches to its remote */
   push: z.boolean().default(false),
+  /** who approves agents' reviewed work: the reviewer agent (its approval lands it) or you */
+  approver: z.enum(['reviewer', 'you']).default('reviewer'),
+  /** each phase works on a branch of its own (phases/<name>), pushed, with one pull request into the main branch when it lands */
+  phaseBranches: z.boolean().default(false),
 });
 export type FolderInfo = z.infer<typeof FolderInfo>;
 
@@ -278,6 +288,8 @@ export const CodeInfo = z.object({
   target: z.string().nullable(),
   landing: z.enum(['squash', 'merge']),
   push: z.boolean(),
+  approver: z.enum(['reviewer', 'you']),
+  phaseBranches: z.boolean().default(false),
   remote: z.string().nullable(),
   current: z.string().nullable(),
   dirty: z.array(z.object({ status: z.string(), path: z.string() })),
@@ -332,6 +344,14 @@ export const RepoStatus = z.object({
   conflicted: z.array(GitFile),
   /** the local branches, to switch to */
   branches: z.array(z.string()),
+  /** the remote's branches with no local branch of the same name (origin/x), to switch to as a new local branch that tracks it */
+  remoteBranches: z.array(z.string()).default([]),
+  /** the project's main branch (main, master, or the default branch the server names): Drydock never pushes to it */
+  main: z.string().nullable().default(null),
+  /** the commit checked out is already on the remote: it is not undone or amended here */
+  pushed: z.boolean().default(false),
+  /** how many stashes are kept */
+  stashes: z.number().int().default(0),
   /** more files changed than are listed */
   truncated: z.boolean(),
 });

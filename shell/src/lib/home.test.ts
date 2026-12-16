@@ -11,6 +11,13 @@ const base: LineIn = { id: 'w1', name: 'kusic', pm: 'kusic PM', ws: 'w1', items:
 const run = (agent: string, where: string, o: Partial<LineIn['working'][number]> = {}) => ({ agent, title: 'Chat run', where, status: 'running', started: ago(H), ended: null, ...o });
 
 describe('the desk button', () => {
+  it('reads an item’s kind when it has one, whatever its words', () => {
+    const k = (text: string, kind: StatusItem['kind']): StatusItem => ({ text, waiting: 'you', source: 'core', kind, subject: 'x' });
+    assert.equal(gateOf(k('Bookings waits for you', 'spec'), 'w1', 'PM'), 'Approve the spec');
+    assert.equal(gateOf(k('Something new is here', 'plan'), 'w1', 'PM'), 'Approve the plan');
+    assert.equal(gateOf(k('Phase 2 needs a go', 'phase'), 'w1', 'PM'), 'Start it');
+    assert.equal(gateOf(k('Anything at all', 'chat'), 'w1', 'Garage PM'), 'Answer Garage PM');
+  });
   it('names the top item by what you do with it', () => {
     assert.equal(gateOf(you('The Brief is ready: read it', 'workspaces/w1/brief'), 'w1', 'PM'), 'Approve the Brief');
     assert.equal(gateOf(you('The tech spec “Bookings” waits for your approval; plans start from it', 'p/techspec/spec/s1'), 'w1', 'PM'), 'Approve the spec');

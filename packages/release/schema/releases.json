@@ -1,0 +1,217 @@
+{
+  "name": "releases",
+  "title": "Releases",
+  "version": 3,
+  "fields": {
+    "workspace": {
+      "type": "relation",
+      "collection": "workspaces",
+      "required": true
+    },
+    "scope": {
+      "type": "text",
+      "description": "workspaces/<id>: keeps it in the workspace's folder"
+    },
+    "version": {
+      "type": "text",
+      "required": true
+    },
+    "platforms": {
+      "type": "select",
+      "options": [
+        "ios",
+        "android",
+        "web"
+      ],
+      "multiple": true
+    },
+    "appName": {
+      "type": "text"
+    },
+    "bundleId": {
+      "type": "text"
+    },
+    "playPackage": {
+      "type": "text"
+    },
+    "appleCategory": {
+      "type": "text"
+    },
+    "playCategory": {
+      "type": "text"
+    },
+    "supportUrl": {
+      "type": "text"
+    },
+    "marketingUrl": {
+      "type": "text"
+    },
+    "privacyUrl": {
+      "type": "text"
+    },
+    "contactEmail": {
+      "type": "text"
+    },
+    "brand": {
+      "type": "text",
+      "description": "#rrggbb"
+    },
+    "voice": {
+      "type": "text",
+      "description": "How the words should sound"
+    },
+    "design": {
+      "type": "select",
+      "options": [
+        "edit",
+        "mesh",
+        "note",
+        "band",
+        "talk",
+        "night",
+        "stack",
+        "clay"
+      ]
+    },
+    "targets": {
+      "type": "text",
+      "multiple": true,
+      "description": "Screenshot sizes to render"
+    },
+    "frames": {
+      "type": "text",
+      "description": "The storyline: a JSON list of frames"
+    },
+    "storyTitle": {
+      "type": "text"
+    },
+    "storyPremise": {
+      "type": "text"
+    },
+    "storyStatus": {
+      "type": "select",
+      "options": [
+        "none",
+        "queued",
+        "writing",
+        "ready",
+        "failed"
+      ]
+    },
+    "storyError": {
+      "type": "text"
+    },
+    "storyStartedAt": {
+      "type": "date"
+    },
+    "storyNote": {
+      "type": "text"
+    },
+    "storyBy": {
+      "type": "text"
+    },
+    "renderStatus": {
+      "type": "select",
+      "options": [
+        "idle",
+        "queued",
+        "rendering",
+        "done",
+        "failed"
+      ]
+    },
+    "renderWhat": {
+      "type": "select",
+      "options": [
+        "screenshots",
+        "images",
+        "all"
+      ]
+    },
+    "renderDone": {
+      "type": "number"
+    },
+    "renderTotal": {
+      "type": "number"
+    },
+    "renderError": {
+      "type": "text"
+    },
+    "renderStartedAt": {
+      "type": "date"
+    },
+    "renderedAt": {
+      "type": "date"
+    },
+    "checks": {
+      "type": "text",
+      "description": "What each rendered image's checks found: JSON, file \u2192 problems"
+    },
+    "warnings": {
+      "type": "text",
+      "description": "What to look at on each rendered image, not blocking it: JSON, file \u2192 warnings"
+    },
+    "capsAllow": {
+      "type": "text",
+      "multiple": true,
+      "description": "Words meant to be in capitals (a brand, an acronym)"
+    },
+    "signIn": {
+      "type": "select",
+      "options": [
+        "none",
+        "optional",
+        "required"
+      ],
+      "description": "Whether using the app needs an account"
+    },
+    "hasPurchases": {
+      "type": "select",
+      "options": [
+        "none",
+        "purchases",
+        "subscription",
+        "both"
+      ]
+    },
+    "gated": {
+      "type": "text",
+      "description": "What is behind sign-in, payment or hardware, and how to reach it: JSON [{feature, how}]"
+    },
+    "accessNotes": {
+      "type": "text",
+      "description": "Anything else a reviewer needs to get in (never a password)"
+    },
+    "playAccount": {
+      "type": "select",
+      "options": [
+        "personal-new",
+        "personal-old",
+        "organisation"
+      ]
+    },
+    "captureStatus": {
+      "type": "select",
+      "options": [
+        "none",
+        "asked",
+        "arrived",
+        "failed"
+      ]
+    },
+    "captureAskedAt": {
+      "type": "date"
+    },
+    "captureNote": {
+      "type": "text"
+    },
+    "intro": {
+      "type": "text",
+      "description": "The optional first image: JSON {on, headline, tags}"
+    },
+    "keywordPopularity": {
+      "type": "text",
+      "description": "Pasted keyword popularity: JSON idea \u2192 number"
+    }
+  }
+}

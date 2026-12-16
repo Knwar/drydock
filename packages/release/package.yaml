@@ -1,0 +1,129 @@
+# Release (docs/release-plan.md): getting a workspace's project ready for the
+# stores and its launch. Store details, the listing's words (written from the
+# Brief, checked against each store's rules, approved by you), the app's
+# screens, screenshots told as a story in one of eight designs, launch images,
+# and a kit to paste into App Store Connect and Play Console.
+#
+# Nothing is sent to the stores or posted anywhere. Images are rendered with
+# Google Chrome on this machine, from pages that fetch nothing (the fonts ship
+# with the package). Ported from the user's personal dashboard (PORTING.md).
+name: release
+version: 0.1.0
+description: Store listings, screenshots and launch images for a project, ready to paste into the stores.
+hostApi: ">=0.1 <1"
+
+collections:
+  - schema/releases.json
+  - schema/release_copy.json
+  # Apple's review contact, kept once in the library for every project
+  - schema/release_settings.json
+  # what the app handles (from its own files), and the age rating answers
+  - schema/release_inventory.json
+  - schema/release_forms.json
+
+capabilities:
+  collections:
+    read: [releases, release_copy, release_settings, release_inventory, release_forms, workspaces]
+    write: [releases, release_copy, release_settings, release_inventory, release_forms]
+  # writing the words and the storyline: questions to a model with no tools
+  ask: true
+  # asking an agent in the workspace to capture the app's screens: a post in its thread that wakes the lead
+  post: true
+  # Chrome renders the images, cp adds screens, zip makes the kit: each checked by the command guard
+  processes: true
+  # screens, rendered images and the kit, in <workspace folder>/.drydock/files/release/
+  files: true
+  # the reviewer's demo sign-in: set by you in Release's page, never read back by the package, a model or an
+  # agent; it reaches the kit only when you ask, through a command's stdin
+  secretSpace: release
+
+hooks:
+  # queued words, storylines and renders are done here
+  - point: entity.save.after
+
+tools:
+  - name: release.state
+    ask: false
+    schema: schema/tools/workspace.json
+    description: "Where a workspace's release stands (yours when no workspace is given): the steps and which are ready, what is next, each field of the listing (options, approved text), the screens, the storyline, the images made and what their checks found."
+  - name: release.start
+    ask: false
+    schema: schema/tools/start.json
+    description: "Start a release for a workspace (or change its version and platforms): ios, android and/or web. A project with no app store gets only its own words and launch images."
+  - name: release.details
+    ask: false
+    schema: schema/tools/details.json
+    description: "Fill in or change the release's store details: app name, bundle ID, Play package, categories, support, marketing and privacy URLs, contact email, brand colour, how the words should sound; the screenshot design and sizes; for the stores' reviewers, whether the app needs an account, its paid features and what is behind them (gated: feature and how to reach it). Only facts you know: leave out what you don't. Agents can't set the review contact or the Play account type, and never a password."
+  - name: release.draft
+    ask: false
+    schema: schema/tools/draft.json
+    description: "Write options for the release's words from the Brief (every field still missing when none are named): each field gets three options, edited by a second model and checked against the store's rules. They wait in Release › Words for the user to approve; you can't approve them."
+  - name: release.approve
+    ask: false
+    schema: schema/tools/approve.json
+    description: "The user's own approval of a field's text. Refused for agents: tell the user what is waiting in Release › Words instead."
+  - name: release.storyline
+    ask: false
+    schema: schema/tools/storyline.json
+    description: "Write the store screenshots' storyline from the Brief and the app's screens: 5 to 7 frames that read as one story, each with a headline and the screen it shows. Replaces the one there is."
+  - name: release.frames
+    ask: false
+    schema: schema/tools/frames.json
+    description: "Change the storyline's frames: their headlines, order, and the screen file each shows (screens/<name> from release.state)."
+  - name: release.screens
+    ask: false
+    schema: schema/tools/screens.json
+    description: "Add the app's real screens from PNG or JPEG files in the workspace's folder, for example ones its integration test wrote on a simulator with demo data. Paths relative to the workspace's folder. Files named <device>_<frame id>.png (iphone-6.9_01-hook.png) or <frame id>.png attach to their frames."
+  - name: release.keywords
+    ask: false
+    schema: schema/tools/keywords.json
+    description: "Keyword coverage for the App Store: each keyword idea kept, where it is already covered (the name, the subtitle, the keyword field, or nowhere), the bytes adding it would cost, and its popularity when the user has pasted numbers from their own keyword tool (popularity). Nothing is looked up anywhere."
+  - name: release.capture
+    ask: false
+    schema: schema/tools/capture.json
+    description: "Ask an agent in the workspace to capture the storyline's screens with the project's integration test: a brief (one scene per frame, file names, a clean status bar, made-up demo data) goes in the workspace's thread and wakes its lead. The files then come back through release.screens and attach to their frames by name. As the agent asked, pass failed (why, in a sentence the user can act on) when you cannot capture them."
+  - name: release.render
+    ask: false
+    schema: schema/tools/render.json
+    description: "Render the screenshots (the storyline at each size picked), the launch images (Play feature graphic and icon, social card, blog header), or all, with Google Chrome on this machine. Takes a few minutes; the results and their checks show in Release."
+  - name: release.inventory
+    ask: false
+    timeout_s: 120
+    schema: schema/tools/inventory.json
+    description: "The release's data inventory: what the app handles, read from the project's own dependency, permission and privacy-manifest files (scan: true reads them again), with the questions about its own code. Rows not recognised and files that could not be read are listed. Nothing leaves this machine."
+  - name: release.inventory_set
+    ask: false
+    schema: schema/tools/inventory_set.json
+    description: "Suggest or change rows of the data inventory and answers about the app's own code. From an agent these are suggestions for the user, and anything added needs evidence (a file and line) or a why; an agent can't remove what the scan found (mark it with remove and a why, and it is disputed) or confirm anything."
+  - name: release.inventory_approve
+    ask: false
+    schema: schema/tools/workspace.json
+    description: "The user's approval of the data inventory: the privacy forms are made from it. Refused for agents: tell the user it is waiting in Release › Forms."
+  - name: release.rating
+    ask: false
+    schema: schema/tools/rating.json
+    description: "Suggest answers to the stores' age rating questions from the Brief, the approved inventory and the storyline (two models). They wait, unconfirmed, in Release › Forms."
+  - name: release.rating_set
+    ask: false
+    schema: schema/tools/rating_set.json
+    description: "Answer age rating questions. An agent's answers are suggestions; only the user confirms."
+  - name: release.export
+    ask: false
+    schema: schema/tools/kit.json
+    description: "The approved words, screenshots, images, age rating and privacy answers in fastlane's folder layout (deliver for the App Store, supply for Google Play), in the workspace's .drydock/files/release/fastlane/ and a zip, for the user's own fastlane to upload with their own keys. Nothing is sent anywhere. The demo sign-in goes in only when the user asks (signIn: true)."
+  - name: release.kit
+    ask: false
+    schema: schema/tools/kit.json
+    description: "Put the kit together: every approved field and image, by store, in one folder and a zip in the workspace's .drydock/files/release/kit/. Nothing is sent anywhere. The demo sign-in goes in only when the user asks (signIn: true); otherwise [DEMO ACCOUNT] stays in its place."
+
+ui:
+  - slot: workspace.tabs
+    id: release
+    label: Release
+    place: main
+    order: 60
+    view: { kind: iframe, source: ui/release.html }
+  - slot: workspace.widgets
+    id: summary
+    label: Release
+    view: { kind: iframe, source: ui/widget.html }

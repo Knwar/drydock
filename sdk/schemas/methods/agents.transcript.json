@@ -109,6 +109,34 @@
                 "string",
                 "null"
               ]
+            },
+            "plain": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "says": {
+                      "type": "string"
+                    },
+                    "risk": {
+                      "type": "string"
+                    },
+                    "checked": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "says",
+                    "risk",
+                    "checked"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -116,7 +144,8 @@
             "title",
             "detail",
             "options",
-            "guard"
+            "guard",
+            "plain"
           ],
           "additionalProperties": false
         }

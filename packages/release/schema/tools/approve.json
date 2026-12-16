@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["kind", "text"],
+  "properties": {
+    "workspace": { "type": "string" },
+    "kind": { "type": "string", "description": "the field, e.g. asc-subtitle" },
+    "text": { "type": "string", "description": "the text approved: one of the options, or the user's own" }
+  }
+}

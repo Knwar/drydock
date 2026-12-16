@@ -65,8 +65,9 @@ function reading(s) {
   const r = s.reading;
   if (!r) return null;
   if (r.failed) return el('div', { class: 'box' }, el('b', {}, 'Not read by a fresh reader: '), r.failed);
-  return el('div', { class: 'box stack' },
-    el('div', { class: 'row' }, el('b', {}, 'How a fresh reader understood it'), el('span', { class: 'muted', style: 'font-size:12px' }, `${r.by}, given the spec alone${r.current ? '' : '; the text has changed since'}`)),
+  // folded, closed: a check on the spec, read when you like, never ahead of the spec itself
+  return el('details', { class: 'box stack' },
+    el('summary', {}, el('b', {}, r.guesses.length ? `A second agent read it alone and had ${r.guesses.length} question${r.guesses.length === 1 ? '' : 's'}` : 'A second agent read it alone and understood it'), el('span', { class: 'muted', style: 'font-size:12px' }, r.current ? '' : ' · the text has changed since')),
     el('div', {}, r.paraphrase),
     r.guesses.length ? el('div', {}, el('b', {}, 'It had to guess:'), el('ul', { style: 'margin:4px 0 0;padding-left:18px' }, ...r.guesses.map((g) => el('li', {}, g)))) : el('div', { class: 'muted' }, 'It guessed nothing.'));
 }
@@ -92,7 +93,34 @@ function drift(s) {
       r.differences.length ? el('ul', { style: 'margin:6px 0 0;padding-left:18px' }, ...r.differences.map((d) => el('li', {}, el('span', { class: 'pill' }, d.kind), ' ', d.what, d.where ? el('span', { class: 'muted' }, ` (${d.where})`) : ''))) : el('div', { class: 'muted' }, 'No drift.'))));
 }
 
+// The spec's text as its sections: what comes before the first "## " heading, then one fold per section, closed.
+function sections(text) {
+  const lines = text.replace(/^# [^\n]*\n+/, '').split('\n');
+  const out = [];
+  let cur = { title: null, body: [] };
+  let fence = false;
+  for (const l of lines) {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    if (!fence && /^## /.test(l)) {
+      out.push(cur);
+      cur = { title: l.slice(3).trim(), body: [] };
+    } else cur.body.push(l);
+  }
+  out.push(cur);
+  return out.filter((x) => x.title || x.body.join('').trim());
+}
+
+function body(s) {
+  const parts = sections(s.text);
+  if (parts.length < 2) return [html('md', md(s.text))];
+  return parts.map((p) => p.title
+    ? el('details', { class: 'box sec' }, el('summary', {}, el('b', {}, p.title)), html('md', md(p.body.join('\n'))))
+    : html('md', md(p.body.join('\n'))));
+}
+
 function render(s) {
+  // Shown: what it is, where it stands, what you can do, and what it decides in a few plain sentences.
+  // Folded under it, closed: the technical spec, each section folded on its own, with its review and checks.
   const parts = [
     el('h1', { style: 'margin:0;font-size:22px' }, s.title),
     el('div', { class: 'row' },
@@ -103,19 +131,31 @@ function render(s) {
   ];
   const a = actions(s);
   if (a) parts.push(a);
-  if (s.summary) parts.push(el('div', { class: 'box' }, el('b', {}, 'What it decides: '), s.summary));
-  if (s.review) parts.push(el('div', { class: 'box' }, el('div', {}, el('b', {}, `${s.review.by}: `), s.review.verdict === 'approve' ? 'ready for you' : 'changes needed'), html('md', md(s.review.comments || ''))));
-  const f = findings(s);
-  if (f) parts.push(f);
-  const r = reading(s);
-  if (r) parts.push(r);
+  if (s.summary) parts.push(el('p', { class: 'gist', style: 'font-size:15px;line-height:1.55;margin:4px 0' }, s.summary));
   if (s.status === 'changes' && s.comments) parts.push(el('div', { class: 'box' }, el('b', {}, 'You sent it back: '), s.comments));
-  parts.push(s.text ? html('md', md(s.text)) : el('p', { class: 'muted' }, 'Not written yet. The architect (or the PM) writes it; talk it through in the conversation beside this page.'));
+  // findings wait on you when the rounds are used up or one is contested: never folded away
+  const yours = s.capped || s.findings.some((f) => f.status === 'contested');
+  const f = findings(s);
+  if (f && yours) parts.push(f);
+  if (!s.text) {
+    parts.push(el('p', { class: 'muted' }, 'Not written yet. The architect (or the PM) writes it; talk it through in the conversation beside this page.'));
+    document.getElementById('root').replaceChildren(...parts);
+    return;
+  }
+  const inside = [];
+  if (s.review) inside.push(el('div', { class: 'box' }, el('div', {}, el('b', {}, `${s.review.by}: `), s.review.verdict === 'approve' ? 'ready for you' : 'changes needed'), html('md', md(s.review.comments || ''))));
+  if (f && !yours) inside.push(f);
+  const r = reading(s);
+  if (r) inside.push(r);
+  inside.push(...body(s));
   const mine = s.decisions.filter((d) => d.mine);
   const earlier = s.decisions.filter((d) => !d.mine && d.status === 'accepted');
-  if (mine.length || earlier.length) parts.push(el('h2', { style: 'font-size:17px;margin:18px 0 0' }, 'Decisions'), ...mine.map(adr), ...earlier.map(adr));
+  if (mine.length || earlier.length) inside.push(el('h2', { style: 'font-size:17px;margin:18px 0 0' }, 'Decisions'), ...mine.map(adr), ...earlier.map(adr));
   const d = drift(s);
-  if (d) parts.push(d);
+  if (d) inside.push(d);
+  parts.push(el('details', { class: 'tech stack' },
+    el('summary', {}, el('b', {}, 'Read the technical spec'), el('span', { class: 'muted', style: 'font-size:12px' }, ` · ${sections(s.text).filter((x) => x.title).length || 1} section${sections(s.text).filter((x) => x.title).length === 1 ? '' : 's'}${mine.length ? `, ${mine.length} decision${mine.length === 1 ? '' : 's'}` : ''}`)),
+    el('div', { class: 'stack', style: 'margin-top:10px' }, ...inside)));
   document.getElementById('root').replaceChildren(...parts);
 }
 

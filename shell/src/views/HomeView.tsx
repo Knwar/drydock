@@ -7,7 +7,7 @@
 import { HomeWorking } from './HomeWorking';
 import { GlossaryLink } from '../components/Term';
 import { looksLikeKey } from '../lib/keys';
-import { ArrowUp, ChevronDown, ChevronRight, FileText, Paperclip, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronRight, FileText, MessageSquare, Paperclip, X } from 'lucide-react';
 import type { AgentUsage, Entity, Post, Question, QuestionAnswer, StatusItem } from '@drydock/sdk';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { View } from '../components/Catalog';
@@ -81,7 +81,7 @@ function PermissionRecord({ post }: { post: Post }) {
       {open && (
         <div className="pt-rec-full">
           <div className="mono hm-cmd" style={{ whiteSpace: 'pre-wrap' }}>{fullOf(data)}</div>
-          {data.guard && <div className="guard-note"><b>Drydock’s safety check:</b> {data.guard}.</div>}
+          {data.plain?.risk ? <div className="guard-note"><b>What could go wrong:</b> {data.plain.risk}</div> : data.guard && <div className="guard-note"><b>Drydock’s safety check:</b> {data.guard}.</div>}
         </div>
       )}
     </div>
@@ -643,12 +643,7 @@ function useLines() {
       queued: (queued.data ?? []).filter((c) => c.props.workspace === w.id).map((c) => String(c.props.title)),
     };
   });
-  // what a project's agents want to remember is that project's to decide
-  const learn = proposals.data ?? [];
-  for (const l of lines) {
-    const n = learn.filter((pr) => projectOf(pr) === l.ws).length;
-    if (n) l.items = [...l.items, { text: `Agents want to remember ${n} thing${n === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: `${LEARNINGS}/${l.ws}`, source: 'core' }];
-  }
+  // what agents learned is not a decision for the user: it waits, unshown, in Settings › Agents (until it is scored, docs/agents.md)
 
   // what waits on the user outside any project: a run asking that no project lists, the main agent's questions, reviews of changes in no project, memories
   const inProjects = new Set(Object.values(per.data ?? {}).flatMap((p) => p.activity?.working.map((r) => r.session) ?? []));
@@ -662,8 +657,6 @@ function useLines() {
   }
   for (const s of all.filter((x) => x.props.status === 'waiting' && !inProjects.has(x.id))) mine.push({ text: `${String(s.props.label).split(' · ')[0]} asks your permission for “${String(s.props.title)}”`, waiting: 'you', href: `agents/${s.id}`, since: new Date(s.updatedAt).toISOString(), source: 'core' });
   const projectIds = new Set(list.map((w) => w.id));
-  const outside = learn.filter((pr) => !projectIds.has(projectOf(pr))).length;
-  if (outside) mine.push({ text: `Agents want to remember ${outside} thing${outside === 1 ? '' : 's'}: keep or turn down each`, waiting: 'you', href: LEARNINGS, source: 'core' });
   const mainId = profiles.data?.find((p) => p.props.main)?.id;
   const home: LineIn = {
     id: 'home',
@@ -688,7 +681,7 @@ function useLines() {
     workspaces: list,
     pms: Object.fromEntries(list.map((w) => [w.id, per.data?.[w.id]?.state?.pm ?? null])),
     posts: feed.data ?? [],
-    learnings: learn,
+    learnings: proposals.data ?? [],
     done,
     now,
   };
@@ -754,17 +747,14 @@ function LineRow({ l, open, toggle, children }: { l: Line; open: boolean; toggle
         <div className="hl-name"><h2>{name}</h2>{status}</div>
         <div className="hl-cell hl-past">
           <span className="hl-rail" aria-hidden />
-          {l.happened.map((c, i) => (
-            <span key={i} className={`hl-chip${c.you ? ' you' : ''}`} title={`${c.who}: ${c.what}, ${c.when}`}><span className="hl-chip-top"><b>{c.who}</b><span className="hl-when">{c.when}</span></span><span className="hl-chip-what">{c.what}</span></span>
-          ))}
-          {!l.happened.length && <span className="hl-none">Nothing yet</span>}
-          {stopped && <span className="hl-wait" style={{ flexBasis: waitWidth(l.waitedMs) }}>{wait}</span>}
+          {/* the last thing that happened, as one sentence (cut-off chips said little) */}
+          {l.happened.length ? <span className="hl-trail" title={trail(l.happened)}>{trail(l.happened.slice(-1))}</span> : <span className="hl-none">Nothing yet</span>}
         </div>
         <div className="hl-cell hl-desk">
           {stopped ? (
             <button className="hl-gate" aria-expanded={open} onClick={toggle}>
               <span>{l.gate}</span>
-              {more > 0 && <span className="hl-more"><span aria-hidden>+{more}</span><span className="sr-only">and {more} more</span></span>}
+              <span className="hl-when">{more > 0 ? `and ${more} more · ` : ''}{wait.toLowerCase()}</span>
             </button>
           ) : (
             <>
@@ -775,7 +765,8 @@ function LineRow({ l, open, toggle, children }: { l: Line; open: boolean; toggle
         </div>
         <div className="hl-cell hl-next">
           <span className="hl-rail dashed" aria-hidden />
-          {l.next.map((n, i) => <span key={i} className={`hl-chip ${n.live ? 'live' : 'ghost'}`} title={n.text}>{n.live && <><span className="dot-live" aria-hidden /><span className="sr-only">Working now: </span></>}<span className="hl-chip-what">{n.text}</span></span>)}
+          {/* what an agent is doing now; what may come later is not guessed at here */}
+          {l.next.filter((n) => n.live).map((n, i) => <span key={i} className="hl-chip live" title={n.text}><span className="dot-live" aria-hidden /><span className="sr-only">Working now: </span><span className="hl-chip-what">{n.text}</span></span>)}
         </div>
       </div>
 
@@ -885,7 +876,13 @@ export function HomeView({ open }: { open?: string }) {
   const d = useLines();
   const feed = useQuery(() => (open ? api.call('home.feed', { scope: 'home', from: open, limit: 1 }) : Promise.resolve([] as Post[])), [open], ['posts']);
   const sheet = open ? feed.data?.find((p) => p.id === open) : undefined;
-  const [dock, setDock] = useState<'chat' | 'activity' | null>(null);
+  // the conversation stays open, or closed, as you left it
+  const [dock, setDockState] = useState<'chat' | 'activity' | null>(() => (localStorage.getItem('drydock.home.dock') === 'chat' ? 'chat' : null));
+  const setDock = (v: 'chat' | 'activity' | null) => {
+    setDockState(v);
+    if (v === 'chat') localStorage.setItem('drydock.home.dock', 'chat');
+    else if (v === null) localStorage.removeItem('drydock.home.dock');
+  };
   // the line open at the desk: none until the user picks one, so every line shows first
   const [picked, setPicked] = useState<string | null>(null);
   const [item, setItem] = useState<Record<string, string>>({});
@@ -902,8 +899,11 @@ export function HomeView({ open }: { open?: string }) {
             <span style={{ fontSize: 20, fontWeight: 600 }}>{greeting()}</span>
             <span className="muted" aria-live="polite"><span className={sum.desk.startsWith('Nothing') ? '' : 'hl-you'}>{sum.desk}</span> · {sum.work}</span>
           </div>
-          <h1 className="hl-title">Work runs until it reaches you.</h1>
-          <p className="hl-lede">Each project is a line. Agents carry it forward, and it waits on you only when you must decide.</p>
+          {dock !== 'chat' && (
+            <button className="btn hl-chat" onClick={() => setDock('chat')}>
+              <MessageSquare size={15} aria-hidden /> Chat with {main}
+            </button>
+          )}
         </header>
 
         {!d.loaded ? (
@@ -942,11 +942,7 @@ export function HomeView({ open }: { open?: string }) {
 
         {d.loaded && d.lines.length > 0 && (
           <div className="hl-legend">
-            <span><span className="hl-chip hl-key" aria-hidden />Done by an agent</span>
-            <span><span className="hl-wait hl-key" aria-hidden />Stopped, waiting on you</span>
-            <span><span className="dot-live" aria-hidden />Working right now</span>
-            <button className="ov-ask hl-done" onClick={() => setDock('activity')}>Cards done today: {d.done}</button>
-            {!dock && <button className="ov-ask" onClick={() => setDock('chat')}>Your conversation with {main}</button>}
+            {d.done > 0 && <button className="ov-ask hl-done" onClick={() => setDock('activity')}>{d.done} {d.done === 1 ? 'card' : 'cards'} done today</button>}
           </div>
         )}
 

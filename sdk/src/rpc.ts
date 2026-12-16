@@ -5,7 +5,7 @@ import { CollectionName, CollectionSchema, Entity, EntityId, EntityInput } from 
 import { HookKind } from './hooks.js';
 import { Grant } from './grants.js';
 import { Contribution, ViewSpec } from './manifest.js';
-import { AgentOption, AgentUsage, LevelTable, PendingPermission, SandboxStatus, TranscriptEntry, WaitingPermission } from './agents.js';
+import { AgentOption, AgentUsage, CardModels, LevelTable, PendingPermission, PlanUse, RunLimits, SandboxStatus, TranscriptEntry, WaitingPermission } from './agents.js';
 import { AiReview, StagedSkill } from './skills.js';
 import { MemoryLine, ProfileContext, ProfileInput } from './profiles.js';
 import { Catalog, Post, Question, QuestionAnswer } from './home.js';
@@ -310,6 +310,9 @@ export const METHODS = {
     z.object({}).default({}),
     z.object({ profiles: z.array(ProviderProfile), clis: z.array(CliAgent), scannedAt: z.string().nullable(), policy: ProviderPolicy }),
   ),
+  'background.get': m('owner', 'Whether Drydock moves work on by itself (the keeper, reports that wake an agent), whether the safety check reads permissions first, and how many agents run at once.', z.object({}).default({}), z.object({ background: z.boolean(), safetyCheck: z.boolean(), runs: RunLimits, usage: PlanUse.nullable() })),
+  'background.set': m('owner', 'Pause or resume background work (paused: Drydock starts no run by itself; what it would have woken an agent for waits until the user writes there), turn the safety check off or on, or set how many agents run at once (in a workspace, in all) and at what share of the 5-hour limit new cards wait.', z.object({ background: z.boolean().optional(), safetyCheck: z.boolean().optional(), runs: RunLimits.partial().optional() }), z.object({ background: z.boolean(), safetyCheck: z.boolean(), runs: RunLimits, usage: PlanUse.nullable() })),
+  'background.runs': m('owner', 'Agent runs of the last days (newest first), counted by kind: yours (you asked), work (agents handing work to agents: cards, reviews), woken (Drydock woke an agent: reports, the keeper), safety (safety checks), specs (spec readings), learning, other.', z.object({ days: z.number().int().min(1).max(31).default(7) }).default({ days: 7 }), z.array(z.object({ date: z.string(), total: z.number(), minutes: z.number(), kinds: z.record(z.string(), z.number()) }))),
   'sandbox.status': m('owner', 'The sandbox agents run in on this machine: whether they must, whether it can start, and its last self-test.', z.object({}).default({}), SandboxStatus),
   'sandbox.setMode': m('owner', 'Must agents run sandboxed? required: a session that cannot be is refused; preferred: it runs and says it is not sandboxed; off.', z.object({ mode: z.enum(['required', 'preferred', 'off']) }), SandboxStatus),
   'sandbox.test': m('owner', 'Try the wall for real: a write inside works; a hidden read, a write outside and a direct connection are refused.', z.object({}).default({}), SandboxStatus),
@@ -342,8 +345,9 @@ export const METHODS = {
     'owner',
     'Every way to run an agent here (agent × sign-in; an OpenRouter key once), which can run, the default (the provider agents run on unless they name one), and each option’s model for each level.',
     z.object({}).default({}),
-    z.object({ options: z.array(AgentOption), default: z.string().nullable(), levels: z.record(z.string(), LevelTable) }),
+    z.object({ options: z.array(AgentOption), default: z.string().nullable(), levels: z.record(z.string(), LevelTable), cardModels: z.record(z.string(), CardModels) }),
   ),
+  'agents.setCardModels': m('owner', 'One option’s model for card work, by the card’s size (XS, S, M, L) and who works on it (developer, reviewer); null: the default for that size, from the level table.', z.object({ option: z.string(), models: CardModels }), CardModels),
   'agents.setLevels': m('owner', 'One option’s model for each level (high, moderate, light), from its own model list; null: none chosen.', z.object({ option: z.string(), levels: LevelTable }), LevelTable),
   'agents.setDefault': m('owner', 'The agent Drydock uses unless a run or an agent.select filter picks another (null: the first available).', z.object({ option: z.string().nullable() }), z.object({ default: z.string().nullable() })),
   'agents.usage': m(
@@ -409,6 +413,9 @@ export const METHODS = {
   'profiles.models': m('owner', 'The models an engine offers (asked of the engine, no prompt sent; cached for a day).', z.object({ engine: z.string().nullable() }), z.object({ models: z.array(z.object({ value: z.string(), name: z.string() })), current: z.string().nullable() })),
   'profiles.decide': m('owner', 'Keep or turn down what an agent proposed to remember or learn (optionally reworded).', z.object({ proposal: z.string(), approve: z.boolean(), text: z.string().min(1).max(1000).optional() }), z.object({ status: z.enum(['approved', 'rejected']) })),
   'profiles.pin': m('owner', 'Pin a learning (it survives compaction) or unpin it.', z.object({ id: z.string(), text: z.string(), pinned: z.boolean() }), z.object({ ok: z.literal(true) })),
+  'profiles.forget': m('owner', 'Remove a line an agent keeps: a learning, or a fact it remembers (on a workspace, or everywhere).', z.object({ id: z.string(), kind: z.enum(['memory', 'learning']), text: z.string(), workspace: z.string().nullable().optional() }), z.object({ ok: z.literal(true) })),
+  'profiles.scoreLearning': m('owner', 'Score what agents proposed to keep now (it runs by itself every half hour): kept, held or dropped.', z.object({}), z.object({ kept: z.number().int(), held: z.number().int(), dropped: z.number().int() })),
+  'profiles.learned': m('owner', 'What agents kept by themselves (scored), newest first, and what is held: one agent, or all.', z.object({ id: z.string().nullable().optional() }), z.array(z.object({ proposal: z.string(), profile: z.string(), agent: z.string(), kind: z.enum(['memory', 'learning']), text: z.string(), workspace: z.string().nullable(), status: z.enum(['kept', 'held', 'dropped']), score: z.number().nullable(), reason: z.string().nullable(), at: z.string(), session: z.string().nullable(), kept: z.boolean() }))),
   'profiles.compact': m('owner', 'Compact an agent’s memory and learnings now (it also happens when they go over budget). The previous version is kept.', z.object({ id: z.string() }), z.object({ before: z.number().int(), after: z.number().int() })),
   'profiles.undoCompact': m('owner', 'Put back the memory and learnings from before the last compaction.', z.object({ id: z.string() }), z.object({ restored: z.boolean() })),
   'profiles.me': m('granted', 'For an agent session: the agent profile it runs as, if any, and whether it may hand work to others.', z.object({}).default({}), z.object({ profile: z.object({ id: z.string(), name: z.string(), delegates: z.boolean(), scope: z.string(), pm: z.string().nullable().default(null).describe('the workspace it is the PM of'), main: z.boolean().default(false) }).nullable() })),
@@ -456,9 +463,9 @@ export const METHODS = {
   'home.catalog': m('granted', 'What exists: packages with their tools and card kinds, and the agents with their roles.', z.object({}).default({}), Catalog),
   'home.delegate': m(
     'granted',
-    'For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back. `fresh`: it runs with its soul and skill but without its memory and learnings (a review that should not lean on what it remembers).',
-    z.object({ agent: z.string(), task: z.string().min(1).max(20_000), scope: z.string().optional(), fresh: z.boolean().default(false) }),
-    z.object({ session: z.string(), post: z.string() }),
+    'For an agent that may start others: give an agent a task, in the delegator’s scope or one below it (assigning it there as a worker). It runs, its progress shows as a task card in the delegator’s scope, and it reports back. `fresh`: it runs with its soul and skill but without its memory and learnings (a review that should not lean on what it remembers). In a project the work is always on a card: the one `scope` or the task names (cards/<id>), else a new one Drydock makes, in progress, sized by `size` (S when not given). Drydock runs a few agents at a time: a task with no room yet is queued and starts by itself (`queued` says why), as does one for an agent still at work on that card.',
+    z.object({ agent: z.string(), task: z.string().min(1).max(20_000), scope: z.string().optional(), fresh: z.boolean().default(false), size: z.enum(['XS', 'S', 'M', 'L']).optional() }),
+    z.object({ session: z.string().nullable().describe('null when the task is queued'), post: z.string(), queued: z.string().optional().describe('why it has not started yet: Drydock runs a few agents at a time and starts it when there is room') }),
   ),
   'scopes.get': m('granted', 'A scope: its title, the scopes above it, its agents with their roles, whom each reports to and their last reports, and the budget over it.', z.object({ scope: z.string() }), ScopeInfo),
   'scopes.assign': m('owner', 'Put an agent on a scope with a role (one lead per scope). A lead may carry a budget: agent runs a day for its scope and below.', z.object({ scope: z.string(), profile: z.string(), role: Role, budget: z.number().int().min(1).max(1000).optional() }), z.object({ id: z.string() })),
@@ -499,7 +506,7 @@ export const METHODS = {
     Entity,
   ),
   'workspaces.setGuardAllow': m('owner', 'Commands the command guard lets run in a workspace without asking (each the start of a command, e.g. "rm -rf ./dist"). Nothing on it skips what the guard refuses.', z.object({ id: EntityId, allow: z.array(z.string().min(1).max(300)).max(50) }), Entity),
-  'workspaces.setGit': m('owner', 'A workspace’s git settings: the branch its cards land on (target), how (landing: squash, one commit per card; merge, a merge commit), and whether a package you approved with the push capability may push its branches (push).', z.object({ id: EntityId, target: z.string().min(1).max(250).optional(), landing: z.enum(['squash', 'merge']).optional(), push: z.boolean().optional() }), FolderInfo),
+  'workspaces.setGit': m('owner', 'A workspace’s git settings: the branch its cards land on (target), how (landing: squash, one commit per card; merge, a merge commit), whether a package you approved with the push capability may push its branches (push), and who approves agents’ reviewed work (approver: reviewer, the card’s reviewer agent, whose approval lands it; you, the user); phaseBranches: each phase on a branch of its own (phases/<name>), with one pull request into the main branch (on by default where there is a remote).', z.object({ id: EntityId, target: z.string().min(1).max(250).optional(), landing: z.enum(['squash', 'merge']).optional(), push: z.boolean().optional(), approver: z.enum(['reviewer', 'you']).optional(), phaseBranches: z.boolean().optional() }), FolderInfo),
   'library.backup': m('owner', 'Where the library is backed up (a git remote of yours), whether daily, and how the last backup went.', z.object({}).default({}), BackupInfo),
   'library.setBackup': m('owner', 'Back the library up to a git remote of yours (null: nowhere), on demand and, with daily, every day. Your notes and records go there: use a private repository.', z.object({ remote: z.string().max(2000).nullable(), daily: z.boolean().default(false) }), BackupInfo),
   'library.backupNow': m('owner', 'Commit the library’s history and push it to the backup remote now (the machine’s git sign-in; never forced).', z.object({}).default({}), BackupInfo),
@@ -536,11 +543,28 @@ export const METHODS = {
   'workspaces.gitCommit': m(
     'owner',
     'Commit what is staged in your folder, with your own git identity and hooks. With `all`, everything changed is staged first (new files included). Git’s own words when it refuses.',
-    z.object({ id: EntityId, message: z.string().trim().min(1).max(20_000), all: z.boolean().default(false) }),
+    z.object({ id: EntityId, message: z.string().trim().min(1).max(20_000), all: z.boolean().default(false), amend: z.boolean().default(false) }),
     z.object({ commit: z.string(), status: RepoStatus }),
   ),
-  'workspaces.gitSwitch': m('owner', 'Switch your folder to a local branch, or (create) make a new branch from the current commit and switch to it. Git refuses when it would lose your changes; nothing is forced.', z.object({ id: EntityId, branch: z.string().min(1).max(250), create: z.boolean().default(false) }), RepoStatus),
-  'workspaces.gitPull': m('owner', 'Pull the current branch from its upstream, fast-forward only (never a merge or a rebase), with this computer’s git sign-in.', z.object({ id: EntityId }), RepoStatus),
+  'workspaces.gitSwitch': m(
+    'owner',
+    'Switch your folder to a branch: a local one, or a remote one (origin/x) as a new local branch that tracks it. With create, a new branch from `from` (any branch, local or remote; else the commit checked out), which never tracks it, so it publishes under its own name. Git refuses when it would lose your changes; nothing is forced.',
+    z.object({ id: EntityId, branch: z.string().min(1).max(250), create: z.boolean().default(false), from: z.string().min(1).max(250).optional() }),
+    RepoStatus,
+  ),
+  'workspaces.gitRenameBranch': m('owner', 'Rename a local branch (not an agent’s work in progress).', z.object({ id: EntityId, from: z.string().min(1).max(250), to: z.string().min(1).max(250) }), RepoStatus),
+  'workspaces.gitDeleteBranch': m('owner', 'Delete a local branch, never the remote’s: not the one checked out, nor an agent’s work in progress. One with commits on no other branch is deleted only with force.', z.object({ id: EntityId, branch: z.string().min(1).max(250), force: z.boolean().default(false) }), RepoStatus),
+  'workspaces.gitMerge': m('owner', 'Merge a branch (local or remote) into the one checked out. Conflicts are listed and git is left merging: resolve each file, stage it, and continue (or abort).', z.object({ id: EntityId, from: z.string().min(1).max(250) }), z.object({ conflicts: z.array(z.string()), status: RepoStatus })),
+  'workspaces.gitAbort': m('owner', 'Abort what git is in the middle of in your folder (a merge, rebase, cherry-pick or revert): it goes back to where it was.', z.object({ id: EntityId }), RepoStatus),
+  'workspaces.gitContinue': m('owner', 'Carry on with what git is in the middle of, once every conflict is resolved and staged: a merge is committed with its own message, a rebase continues.', z.object({ id: EntityId }), RepoStatus),
+  'workspaces.gitUndoCommit': m('owner', 'Undo the last commit: its changes stay, staged. Refused once the commit is pushed.', z.object({ id: EntityId }), RepoStatus),
+  'workspaces.gitStashes': m('owner', 'The stashes kept in your folder, newest first.', z.object({ id: EntityId }), z.array(z.object({ index: z.number().int(), message: z.string(), at: z.string() }))),
+  'workspaces.gitStash': m('owner', 'Stash your changes, new files too: the folder goes back to the last commit.', z.object({ id: EntityId, message: z.string().max(500).default('') }), RepoStatus),
+  'workspaces.gitUnstash': m('owner', 'Bring a stash’s changes back (pop: and drop it). Git refuses over changes it would lose.', z.object({ id: EntityId, index: z.number().int().min(0), pop: z.boolean().default(false) }), RepoStatus),
+  'workspaces.gitDropStash': m('owner', 'Throw a stash away. It cannot be undone.', z.object({ id: EntityId, index: z.number().int().min(0) }), RepoStatus),
+  'workspaces.gitFetch': m('owner', 'Fetch from the remote (branches it deleted go too), and bring the main branch here up to date, fast-forward only. With ifStale, only when the last fetch was over 3 minutes ago.', z.object({ id: EntityId, ifStale: z.boolean().default(false) }), RepoStatus),
+  'workspaces.gitPull': m('owner', 'Pull the current branch from its upstream, with this computer’s git sign-in: fast-forward only (ff), or with a merge or a rebase when both sides moved. Conflicts leave git in the middle of it, to resolve and continue.', z.object({ id: EntityId, how: z.enum(['ff', 'merge', 'rebase']).default('ff') }), RepoStatus),
+  'workspaces.gitSync': m('owner', 'Pull (as gitPull), then push the current branch; on the main branch, pull only, as Drydock never pushes to it.', z.object({ id: EntityId, how: z.enum(['ff', 'merge', 'rebase']).default('ff') }), RepoStatus),
   'workspaces.gitPush': m('owner', 'Push the current branch to its upstream (to origin, setting it as the upstream, when it has none), with this computer’s git sign-in. Never forced.', z.object({ id: EntityId }), RepoStatus),
   'workspaces.gitLog': m('owner', 'The commits of your folder’s current branch (or `ref`), newest first, with the cards and pull requests they landed from.', z.object({ id: EntityId, ref: z.string().min(1).max(250).optional(), limit: z.number().int().min(1).max(500).default(100), skip: z.number().int().min(0).default(0) }), z.object({ commits: z.array(CommitLine), more: z.boolean() })),
   'workspaces.gitShow': m('owner', 'One commit of your folder: its message, author, when, and the files it changed (read each one’s diff with gitDiff, mode commit).', z.object({ id: EntityId, sha: z.string().regex(/^[0-9a-f]{4,64}$/) }), CommitDetail),

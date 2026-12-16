@@ -692,6 +692,7 @@
         "ask": false,
         "push": false,
         "processes": false,
+        "files": false,
         "domains": []
       },
       "type": "object",
@@ -778,6 +779,10 @@
           "type": "boolean"
         },
         "processes": {
+          "default": false,
+          "type": "boolean"
+        },
+        "files": {
           "default": false,
           "type": "boolean"
         },

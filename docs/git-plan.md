@@ -63,10 +63,18 @@ Agreed with the user on 16 Nov 2026; all six steps built the same day. Drydock a
   - undo reverses it;
   - turning down removes the worktree.
 
+### Reviewed work lands on the reviewer's approval (built, 8 Dec 2026)
+
+- [x] A card's reviewer is its own reviewer or senior, else the nearest one above it (the workspace's team), else the workspace's lead; never its worker. One from the team is put on the card as its reviewer (an agent runs only where it is assigned). Before this, only a reviewer on the card counted, and the PM assigns the team to the workspace, so every change went straight to the user.
+- [x] Code tab › Where work lands › **Approved by**: the reviewer agent (the default: its approval lands the work, and Board moves the card to Done) or me, after the reviewer (`workspaces.setGit` `approver`). The reviewer is told it is the last to look. A package's hold (`changeset.approve.before`, such as CI set to block) still stops it: the work then waits for the user, with why. A pull request the user started always waits for the user. Undo works as before.
+- [x] A reviewer always reads with fresh eyes (9 Dec 2026): any run of an agent assigned as reviewer, on the card or on the workspace above it, gets its soul and skill only, not its memory or learnings, whoever woke or delegated it. Before, a card review was a plain wake that carried its memory, and spec reviews were fresh only when the PM remembered to ask (6 of 12 were).
+- Verified (`test/changes.test.ts`): a card with no reviewer of its own gets the team's; its approval lands the work and the card is done; nothing asks the user.
+
 ### Step 2 (G4): checks on every submit (built)
 
 - [x] Workspace settings: the checks (name, command), a setup command run once per worktree (`npm ci`…), and block or warn. Suggestions are detected from the project, and none runs until saved.
-- [x] Until they are chosen, an active workspace asks, on its Overview (and Home, and a paired phone): "Choose how agents' changes are tested", showing what Drydock suggests with **Use these** and **No checks** (`workspaces.decideChecks`); either clears it, and Workspace settings edits them later (6 Dec 2026: it used to point at Code, where there was nothing to do).
+- [x] Until they are chosen, an active workspace asks, on its Overview (and Home, and a paired phone): "Choose how agents' changes are tested", showing what Drydock suggests with **Use these** and **No checks** (`workspaces.decideChecks`); either clears it, and Workspace settings edits them later (6 Dec 2026: it used to point at Code, where there was nothing to do). Asked only while agents are changing the project (a card in progress or in review, an agent on a card, or changes not yet landed): an idle workspace is not "needs you" for it (8 Dec 2026).
+- [x] **Not asked any more** (9 Dec 2026, the user's call: they are not dangerous): the first change checked in a workspace that never chose saves and uses the checks the project suggests, and its chat says so once ("Drydock tests agents' changes here with tests (`npm run test`)… Change them in Code › Settings", or that the project suggests none). Nothing waits on the user for it. `workspaces.decideChecks` and the phone's checks item still work, to change them.
 - [x] On submit, the checks run in the card's worktree, in the background, one at a time, with a 10-minute cap each. Results are kept on the change set (`checks`: version, status, each check's result and the tail of its output).
 - [x] The reviewer agent's wake includes the results. With block on, a failed check sends the version back to the worker with the output instead of on to the user. Approve is refused while checks run or have failed.
 - Verified (`test/changes.test.ts`):

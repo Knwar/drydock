@@ -21,31 +21,15 @@ const firstSentence = (s: unknown) => {
   return (/^[^.!?]+[.!?]/.exec(t)?.[0] ?? t).slice(0, 200);
 };
 
-/** The four numbers under "Where things stand". */
-export function Counters({ cards, a, waiting }: { cards: Entity[]; a: { working: ActivityRun[]; recent: ActivityRun[] }; waiting: number }) {
+/**
+ * One line under "Where things stand": the tasks done this week. (It was four numbers: agents working repeated
+ * "Happening now", waiting on you repeated the badge and the list, and agent time today was for nobody.)
+ */
+export function Counters({ cards }: { cards: Entity[]; a?: { working: ActivityRun[]; recent: ActivityRun[] }; waiting?: number }) {
   const now = Date.now();
   const done = cards.filter((c) => c.props.lane === 'done' && now - Date.parse(String(c.props.laneSince ?? '')) < WEEK).length;
-  const today = new Date().setHours(0, 0, 0, 0);
-  const ms = [...a.working, ...a.recent].reduce((sum, r) => {
-    const from = Math.max(Date.parse(r.started ?? '') || now, today);
-    const to = r.ended ? Date.parse(r.ended) : now;
-    return sum + Math.max(0, to - from);
-  }, 0);
-  const h = Math.floor(ms / 3_600_000);
-  const m = Math.round((ms % 3_600_000) / 60_000);
-  const figures: [string, string, string][] = [
-    [String(done), done === 1 ? 'task done this week' : 'tasks done this week', ''],
-    [String(a.working.length), 'agents working', 'blue'],
-    [String(waiting), 'waiting on you', waiting ? 'amber' : ''],
-    [h ? `${h}h ${m}m` : `${m}m`, 'agent time today', ''],
-  ];
-  return (
-    <div className="ol-counters">
-      {figures.map(([n, label, tone]) => (
-        <div key={label}><div className={`ol-figure ${tone}`}>{n}</div><div className="muted ol-label">{label}</div></div>
-      ))}
-    </div>
-  );
+  if (!done) return null;
+  return <div className="muted ol-label">{done} {done === 1 ? 'task' : 'tasks'} done this week</div>;
 }
 
 /** A task being done now: why it matters, its checklist, and what its agent says as it goes. */
@@ -104,10 +88,11 @@ export function HappeningNow({ runs, cards }: { runs: ActivityRun[]; cards: Enti
   }, [onCards.map((r) => r.session).join()]);
   const cardOf = (r: ActivityRun) => cards.find((c) => `cards/${c.id}` === r.scope) ?? null;
   const shown = [...onCards.map((r) => ({ r, leaving: false })), ...gone.map((r) => ({ r, leaving: true }))];
+  // nothing being done: no panel to say so
+  if (!shown.length) return null;
   return (
     <section className="ol-section" aria-labelledby="ol-now">
       <div className="ol-head"><h2 id="ol-now">Happening now</h2>{onCards.length > 0 && <span className="ol-live"><span className="dot-live" aria-hidden /> Live</span>}</div>
-      {shown.length === 0 && <div className="muted ol-quiet">No task is being worked on right now.</div>}
       {shown.map(({ r, leaving }) => <TaskCard key={r.session} run={r} card={cardOf(r)} leaving={leaving} />)}
     </section>
   );
@@ -130,8 +115,8 @@ export const KIND: Record<Process['kind'], string> = { agent: 'An agent', checks
 /** Everything else Drydock does for the workspace, beside the board's tasks. */
 export function AlsoRunning({ ws }: { ws: string }) {
   // what is made or downloaded says nothing while it runs: look again now and then
-  const tick = useTick(10_000);
-  const list = useQuery(() => api.call('workspaces.processes', { id: ws }), [ws, tick], ['sessions', 'posts', 'changesets', 'workspaces']).data;
+  useTick(10_000); // times like "2 min ago" move on
+  const list = useQuery(() => api.call('workspaces.processes', { id: ws }), [ws], ['sessions', 'posts', 'changesets', 'workspaces'], 10_000).data;
   const [open, setOpen] = useState<string | null>(null);
   if (!list || list.length === 0) return null;
   return (
@@ -212,9 +197,8 @@ export function DoneCarousel({ ws }: { ws: string }) {
           <button key={c.card} className={`card ol-done${picked === c.card ? ' sel' : ''}${fresh(c) ? ' fresh' : ''}`} aria-pressed={picked === c.card} onClick={() => setPicked(picked === c.card ? null : c.card)}>
             <span className="ol-done-when">✓ {c.finished ? `${ago(c.finished)} ago` : 'Done'}</span>
             <b>{c.title}</b>
+            {/* its title and why, closed: what it checked and changed open on a click */}
             {c.why ? <span className="muted ol-small">{c.why}</span> : null}
-            {c.criteria.slice(0, 2).map((x, i) => <span key={i} className="muted ol-small">· {x.text}</span>)}
-            {c.changes.length > 0 && <span className="mono muted ol-small">{c.changes.length} change{c.changes.length === 1 ? '' : 's'} added</span>}
           </button>
         ))}
       </div>
@@ -231,5 +215,53 @@ export function DoneCarousel({ ws }: { ws: string }) {
         </div>
       )}
     </section>
+  );
+}
+
+interface RoadStep { id: string; name: string; goal: string | null; status: 'planned' | 'ready' | 'active' | 'done'; done: number; total: number; after: string[] }
+interface RoadWait { kind: 'plan' | 'phase'; id: string; title: string; revision?: boolean; starts?: string[]; tasks: number; dropping?: string[] }
+interface RoadMap { steps: RoadStep[]; waiting: RoadWait[]; askToStart: boolean }
+
+const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+const tasks = (n: number) => `${n} task${n === 1 ? '' : 's'}`;
+
+/**
+ * The project's roadmap in one line under "Where things stand" (docs/flow-plan.md §5): its steps in order, where it is,
+ * and what comes next by itself. When a plan, or changes to it, waits on you, the line says so, what it holds back
+ * and what approving starts, with the buttons right there. Nothing without a plan (no empty frame).
+ */
+export function Roadmap({ ws }: { ws: string }) {
+  const r = useQuery(() => api.call('tools.call', { tool: 'plan.roadmap', args: { workspace: ws } }).then((x) => x.result as RoadMap).catch(() => null), [ws], ['phases', 'plans', 'cards']).data;
+  if (!r || (!r.steps.length && !r.waiting.length)) return null;
+  const plan = r.waiting.find((w) => w.kind === 'plan');
+  const ready = r.waiting.find((w) => w.kind === 'phase');
+  const active = r.steps.filter((s) => s.status === 'active');
+  const next = r.steps.find((s) => s.status === 'planned');
+  let line: string;
+  if (plan) {
+    // what to do about it is "Your next step" (or what else waits on you): here, only that the roadmap waits, and what it holds back
+    line = `${plan.revision ? 'Changes to the plan wait' : 'The plan waits'} for you: nothing new starts until you decide.${plan.dropping?.length ? ` They drop ${list(plan.dropping)}.` : ''}`;
+  } else if (ready) line = `“${ready.title}” can start (${tasks(ready.tasks)}) when you start it.`;
+  else if (active.length) line = `Now: ${list(active.map((s) => s.name))}.${next ? ` Next: ${next.name}${r.askToStart ? ' waits for you to start it' : ' starts by itself'} when ${next.after.length ? list(next.after) : 'this'} ${next.after.length > 1 ? 'are' : 'is'} done.` : ''}`;
+  else if (r.steps.every((s) => s.status === 'done')) line = 'Every step of the roadmap is done.';
+  else line = next ? `Next: ${next.name}.` : '';
+  const mark = (s: RoadStep) => (s.status === 'done' ? '✓' : s.status === 'active' ? '●' : s.status === 'ready' ? '◐' : '○');
+  return (
+    <div className={`rm${plan || ready ? ' rm-wait' : ''}`} aria-label="Roadmap">
+      {r.steps.length > 0 && (
+        <ol className="rm-steps">
+          <li className="rm-label">Roadmap</li>
+          {r.steps.map((s) => (
+            <li key={s.id} className={`rm-step ${s.status}`} title={s.goal ?? undefined}>
+              <span className="rm-mark" aria-hidden>{mark(s)}</span>
+              {s.name}
+              {s.status === 'active' && s.total > 0 && <span className="muted"> {s.done} of {s.total}</span>}
+              <span className="sr-only">: {s.status === 'done' ? 'done' : s.status === 'active' ? 'under way' : s.status === 'ready' ? 'can start' : 'later'}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {line && <p className="rm-line">{line}</p>}
+    </div>
   );
 }

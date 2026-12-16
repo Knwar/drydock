@@ -14,7 +14,7 @@ const NAMES: Record<string, [string, LucideIcon]> = {
   plan: ['Planning', ListChecks],
   ideaboard: ['Idea whiteboard', Lightbulb],
   techspec: ['Technical specs', FileText],
-  git: ['Pull requests', GitPullRequest],
+  git: ['Git and GitHub', GitPullRequest],
   deploy: ['Deployments', Cloud],
   'deploy-local': ['Run on this computer', Cloud],
   'deploy-ssh': ['Deploy to your own server', Cloud],

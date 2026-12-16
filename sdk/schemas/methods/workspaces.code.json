@@ -43,6 +43,13 @@
       "push": {
         "type": "boolean"
       },
+      "approver": {
+        "type": "string",
+        "enum": [
+          "reviewer",
+          "you"
+        ]
+      },
       "remote": {
         "type": [
           "string",
@@ -238,6 +245,7 @@
       "target",
       "landing",
       "push",
+      "approver",
       "remote",
       "current",
       "dirty",

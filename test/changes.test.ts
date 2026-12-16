@@ -43,6 +43,8 @@ before(async () => {
   await d.client.call('providers.save', { name: 'openai', kind: 'openai', key: 'sk-test-0000000000' });
   for (const source of ['bundled:board']) await d.client.call('packages.enable', { name: (await d.client.call('packages.install', { source })).name });
   project = (await d.client.call('workspaces.create', { name: 'Punjab Garage', folder: { mode: 'existing', path: repo }, pm: false })).id;
+  // these tests walk the user's own approval; the reviewer landing work by itself is tested below
+  await d.client.call('workspaces.setGit', { id: project, approver: 'you' });
   for (const name of ['Dev', 'Rev']) ids[name] = (await d.client.call('profiles.save', { name, soul: `${name} of the team.`, autonomy: 'ask' })).id;
 });
 after(async () => {
@@ -64,6 +66,9 @@ describe('code held on the card’s branch', () => {
     const info = await d.client.call('changes.get', { id: cs });
     assert.equal(info.changeset.props.status, 'ready');
     assert.equal(info.changeset.props.version, 2);
+    // nobody was asked how changes are tested: the first change used what the project suggests (here nothing), saved, and said so once
+    assert.equal((await feed(`workspaces/${project}`)).filter((p) => p.text === 'The project suggests no checks, so agents\' changes here are not tested before review. Add some in Code › Settings.').length, 1);
+    assert.deepEqual(await d.client.call('workspaces.checks', { id: project }), { setup: null, checks: [], gate: 'block' });
     assert.deepEqual(info.items.map((i) => [i.kind, i.path, i.op, i.additions]), [['code', 'form.txt', 'add', 1]]);
     // Board moves the card as its changes go: ready for the user is in review
     await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.lane === 'in_review' ? true : null), 10_000, 'the card in review');
@@ -390,5 +395,114 @@ describe('notes', () => {
     assert.ok(await d.client.call('entities.get', { collection: 'notes', id: 'From agent' }));
     await d.client.call('changes.undoAuto', { post: post.id });
     assert.equal(await d.client.call('entities.get', { collection: 'notes', id: 'From agent' }), null);
+  });
+});
+
+describe('the reviewer agent approves for the workspace', () => {
+  it('a card with no reviewer of its own gets the team’s; its approval lands the work and the card is done, without the user', async () => {
+    await d.client.call('workspaces.setGit', { id: project, approver: 'reviewer' });
+    await d.client.call('scopes.assign', { scope: `workspaces/${project}`, profile: ids.Rev, role: 'reviewer' });
+    try {
+      const card = await cardIn('Opening hours');
+      await d.client.call('scopes.assign', { scope: `cards/${card}`, profile: ids.Dev, role: 'worker' });
+      await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: 'write:hours.txt=Open_9_to_5 submit: Added the opening hours' });
+      await until(async () => ((await setOf(card))?.props.status === 'applied' ? true : null), 30_000, 'the work landed');
+      assert.equal(readFileSync(join(repo, 'hours.txt'), 'utf8'), 'Open 9 to 5\n');
+      await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.lane === 'done' ? true : null), 10_000, 'the card done');
+      const roles = (await d.client.call('scopes.get', { scope: `cards/${card}` })).assignments.map((a) => [a.name, a.role]);
+      assert.deepEqual(roles.sort(), [['Dev', 'worker'], ['Rev', 'reviewer']]);
+      // the reviewer read it fresh: its soul and skill, without what it remembers
+      const reviews = (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).filter((x) => x.props.scope === `cards/${card}` && x.props.role === 'reviewer');
+      assert.ok(reviews.length && reviews.every((x) => x.props.fresh === true), 'every review run is fresh');
+      // nothing asked the user for it
+      assert.ok(!(await both()).some((p) => p.card?.kind === 'review' && (p.card.data as { title: string }).title === 'Opening hours'));
+    } finally {
+      await d.client.call('scopes.unassign', { scope: `workspaces/${project}`, profile: ids.Rev }).catch(() => {});
+      await d.client.call('workspaces.setGit', { id: project, approver: 'you' });
+      await idle();
+    }
+  });
+  it('each card of a phase lands when its reviewer approves it; the milestone waits for the last', async () => {
+    await d.client.call('workspaces.setGit', { id: project, approver: 'reviewer' });
+    await d.client.call('scopes.assign', { scope: `workspaces/${project}`, profile: ids.Rev, role: 'reviewer' });
+    try {
+      const a = await cardIn('Drinks', 'P2');
+      const b = await cardIn('Desserts', 'P2');
+      for (const c of [a, b]) await d.client.call('scopes.assign', { scope: `cards/${c}`, profile: ids.Dev, role: 'worker' });
+      await d.client.call('scopes.say', { scope: `cards/${a}`, to: ids.Dev, text: 'write:drinks.txt=Drinks submit: Drinks done' });
+      // the first lands on its own: it does not wait for the rest of its phase
+      await until(async () => ((await setOf(a))?.props.status === 'applied' ? true : null), 30_000, 'the drinks landed');
+      assert.ok(existsSync(join(repo, 'drinks.txt')));
+      await idle();
+      assert.ok(!(await feed(`workspaces/${project}`)).some((p) => p.summary?.startsWith('P2 landed')), 'no milestone before the phase’s last card');
+      await d.client.call('scopes.say', { scope: `cards/${b}`, to: ids.Dev, text: 'write:desserts.txt=Desserts submit: Desserts done' });
+      await until(async () => ((await setOf(b))?.props.status === 'applied' ? true : null), 30_000, 'the desserts landed');
+      await until(async () => ((await feed(`workspaces/${project}`)).find((p) => p.summary === 'P2 landed: 2 cards') ?? null), 10_000, 'the milestone');
+    } finally {
+      await d.client.call('scopes.unassign', { scope: `workspaces/${project}`, profile: ids.Rev }).catch(() => {});
+      await d.client.call('workspaces.setGit', { id: project, approver: 'you' });
+      await idle();
+    }
+  });
+});
+
+describe('a change is reviewed as hard as its card is big', () => {
+  it('a change is reviewed at its card’s size: an XS at XS, an S at S; a sensitive file raises a small card’s review to M', async () => {
+    await d.client.call('workspaces.setGit', { id: project, approver: 'reviewer' });
+    await d.client.call('scopes.assign', { scope: `workspaces/${project}`, profile: ids.Rev, role: 'reviewer' });
+    try {
+      const sized = async (title: string, size: string, write: string) => {
+        const id = (await d.client.call('entities.save', { collection: 'cards', props: { title, workspace: project, lane: 'queued', size } })).id;
+        await d.client.call('scopes.assign', { scope: `cards/${id}`, profile: ids.Dev, role: 'worker' });
+        await d.client.call('scopes.say', { scope: `cards/${id}`, to: ids.Dev, text: `write:${write} submit: ${title} done` });
+        await until(async () => ((await setOf(id))?.props.status === 'applied' ? true : null), 30_000, `${title} landed`);
+        await idle();
+        const all = (await d.client.call('entities.list', { collection: 'sessions', limit: 500 })).filter((x) => x.props.scope === `cards/${id}`);
+        return [all.find((x) => x.props.role === 'worker')?.props.cardSize ?? null, all.find((x) => x.props.role === 'reviewer')?.props.cardSize ?? null];
+      };
+      assert.deepEqual(await sized('Fix a typo', 'XS', 'typo.txt=Fixed'), ['XS', 'XS']);
+      assert.deepEqual(await sized('Opening note', 'S', 'note.txt=Note'), ['S', 'S']);
+      assert.deepEqual(await sized('Bump a library', 'XS', 'package.json=x'), ['XS', 'M'], 'dependencies are never reviewed lightly');
+      assert.deepEqual(await sized('New booking flow', 'M', 'flow.txt=Flow'), ['M', 'M']);
+    } finally {
+      await d.client.call('scopes.unassign', { scope: `workspaces/${project}`, profile: ids.Rev }).catch(() => {});
+      await d.client.call('workspaces.setGit', { id: project, approver: 'you' });
+      await idle();
+    }
+  });
+});
+
+describe('the board follows the work by itself', () => {
+  it('a queued card goes in progress when its worker starts on it', async () => {
+    const card = await cardIn('Parking map');
+    await d.client.call('scopes.assign', { scope: `cards/${card}`, profile: ids.Dev, role: 'worker' });
+    await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: 'Have a look at where the map goes' });
+    await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.lane === 'in_progress' ? true : null), 20_000, 'the card in progress');
+    await idle();
+  });
+
+  it('an agent that blocks its card says why, and the reason is among what waits', async () => {
+    const card = await cardIn('Online payments');
+    await d.client.call('scopes.assign', { scope: `cards/${card}`, profile: ids.Dev, role: 'worker' });
+    await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: `block-card:${card}` });
+    await until(async () => (await feed(`cards/${card}`)).find((p) => p.text?.includes('Blocked: say why it is blocked')) ?? null, 20_000, 'refused without a reason').catch(async (e) => { throw new Error(`${e.message}: ${(await feed(`cards/${card}`)).map((p) => p.text?.slice(-200)).join(' | ')}`); });
+    await idle();
+    await d.client.call('scopes.say', { scope: `cards/${card}`, to: ids.Dev, text: `block-card:${card} It needs the shop's payment account` });
+    await until(async () => ((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.blockedWhy === 'It needs the shop\'s payment account' ? true : null), 20_000, 'blocked with why');
+    assert.ok((await d.client.call('workspaces.activity', { id: project })).items.some((i) => i.text === '“Online payments” is blocked: It needs the shop\'s payment account'));
+    await idle();
+    const c = (await d.client.call('entities.get', { collection: 'cards', id: card }))!;
+    await d.client.call('entities.save', { collection: 'cards', id: card, props: { ...c.props, blocked: false } });
+    assert.equal((await d.client.call('entities.get', { collection: 'cards', id: card }))!.props.blockedWhy, undefined, 'unblocked, the reason goes');
+  });
+
+  it('board.tidy puts a card back where its change says', async () => {
+    const landed = (await d.client.call('entities.list', { collection: 'changesets', limit: 500 })).find((c) => c.props.status === 'applied' && String(c.props.scope).startsWith('cards/'))!;
+    const id = String(landed.props.scope).slice('cards/'.length);
+    const card = (await d.client.call('entities.get', { collection: 'cards', id }))!;
+    await d.client.call('entities.save', { collection: 'cards', id, props: { ...card.props, lane: 'queued' } });
+    const out = (await d.client.call('tools.call', { tool: 'board.tidy', args: { workspace: project } })).result as { moved: { card: string; from: string; to: string }[] };
+    assert.deepEqual(out.moved.filter((m) => m.card === id).map((m) => [m.from, m.to]), [['queued', 'done']]);
+    assert.equal((await d.client.call('entities.get', { collection: 'cards', id }))!.props.lane, 'done');
   });
 });

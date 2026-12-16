@@ -293,7 +293,7 @@ function Landing({ id, c, reload, setError }: { id: string; c: CodeInfo; reload:
       return 'vscode';
     }
   });
-  const set = (p: { target?: string; landing?: 'squash' | 'merge'; push?: boolean }) => api.call('workspaces.setGit', { id, ...p }).then(() => (setError(null), reload()), (e) => setError(message(e)));
+  const set = (p: { target?: string; landing?: 'squash' | 'merge'; push?: boolean; approver?: 'reviewer' | 'you'; phaseBranches?: boolean }) => api.call('workspaces.setGit', { id, ...p }).then(() => (setError(null), reload()), (e) => setError(message(e)));
   return (
     <section className="card stack">
       <b>Where work lands</b>
@@ -319,13 +319,28 @@ function Landing({ id, c, reload, setError }: { id: string; c: CodeInfo; reload:
           </select>
         </label>
       </div>
-      <span className="muted" style={{ fontSize: 13 }}>Approved work lands on {c.target} without touching your working tree. If you have {c.target} checked out, your folder is brought along, keeping your uncommitted edits to other files.</span>
+      <label className="row" style={{ gap: 6 }}>
+        <span className="muted">Approved by</span>
+        <select className="input" value={c.approver} onChange={(e) => set({ approver: e.target.value as 'reviewer' | 'you' })}>
+          <option value="reviewer">the reviewer agent: its approval lands the card</option>
+          <option value="you">me, after the reviewer agent</option>
+        </select>
+      </label>
+      <label className="row" style={{ gap: 6 }}>
+        <input type="checkbox" checked={c.phaseBranches} disabled={!c.git} onChange={(e) => set({ phaseBranches: e.target.checked })} />
+        <span>A branch for each phase: its cards land on <span className="mono">phases/&lt;name&gt;</span>, and when the phase is done, one pull request takes it into the main branch on GitHub</span>
+      </label>
+      <span className="muted" style={{ fontSize: 13 }}>
+        {c.phaseBranches
+          ? 'A phase starts from the main branch, or from the last phase’s branch while its pull request is not merged yet, so work never waits on you. Merge the pull request on GitHub; Drydock then brings the main branch here up to date.'
+          : `Approved work lands on ${c.target} without touching your working tree. If you have ${c.target} checked out, your folder is brought along, keeping your uncommitted edits to other files.`}
+      </span>
       <label className="row" style={{ gap: 6 }}>
         <input type="checkbox" checked={c.push} disabled={!c.remote} onChange={(e) => set({ push: e.target.checked })} />
         <span>Let packages you approved to push (such as GitHub) push this workspace’s branches{c.remote ? <> to <span className="mono">{c.remote}</span></> : ''}</span>
       </label>
       {!c.remote && <span className="muted" style={{ fontSize: 13 }}>No remote yet: set one under Settings.</span>}
-      <span className="muted" style={{ fontSize: 13 }}>Drydock itself never pushes. Pushing uses this computer’s own git sign-in, and is never forced.</span>
+      <span className="muted" style={{ fontSize: 13 }}>Pushing uses this computer’s own git sign-in, and is never forced. Drydock never pushes to the main branch: work reaches it through a pull request.</span>
     </section>
   );
 }

@@ -25,7 +25,8 @@ import { PackagePage } from './PackagePage';
 import { ReviewSheet } from './ReviewSheet';
 import { BriefView } from './BriefView';
 import { ago } from '../lib/when';
-import { AlsoRunning, Counters, DoneCarousel, HappeningNow, UpNext } from './OverviewLive';
+import { firstSentence, plain } from '../lib/plain';
+import { AlsoRunning, Counters, DoneCarousel, HappeningNow, Roadmap, UpNext } from './OverviewLive';
 
 const none = <T,>(p: Promise<T[]>) => p.catch(() => [] as T[]);
 const DAY = 86_400_000;
@@ -74,7 +75,7 @@ export function WorkspaceOverview({ ws, pick }: { ws: Entity; pick?: string }) {
       <div className="ov-main">
         {ready ? (
           <>
-            <Standing ws={id} phase={st.phase} a={a} you={you} pm={pm} team={team.data!} posts={posts.data!} counters={<Counters cards={cards.data ?? []} a={a} waiting={you.length} />} />
+            <Standing ws={id} phase={st.phase} a={a} you={you} pm={pm} team={team.data!} posts={posts.data!} roadmap={<Roadmap ws={id} />} counters={<Counters cards={cards.data ?? []} a={a} waiting={you.length} />} />
             <NextStep ws={id} next={you[0]} pm={pm} working={a.working.length > 0} on={!!open && !!you[0] && keyOf(open) === keyOf(you[0])} onError={setError} />
           </>
         ) : (
@@ -125,7 +126,6 @@ export function WorkspaceOverview({ ws, pick }: { ws: Entity; pick?: string }) {
           <div className="ov-two">
             {widgets.map((p) => (
               <section key={`${p.package}:${p.id}`} className="card ov-widget" aria-label={`${p.label ?? p.id}, from ${p.package}`}>
-                <div className="ov-src">{p.package}</div>
                 <View pkg={p.package} view={p.view!} context={{ workspace: id }} />
               </section>
             ))}
@@ -162,23 +162,16 @@ function Fold({ title, line, children }: { title: string; line: string; children
   );
 }
 
-/** Up to three sentences of a report, without Markdown. */
-const short = (s: string) => {
-  const flat = s.replace(/[#*_`>]/g, '').replace(/\s+/g, ' ').trim();
-  const three = (flat.match(/[^.!?]+[.!?]+(\s|$)/g) ?? [flat]).slice(0, 3).join('').trim();
-  return three.length > 360 ? `${three.slice(0, 359)}…` : three;
-};
-
 /** Where things stand: a health mark, and the PM's last report on the workspace (or, before it reports, what the phase means), with who said it and when. */
-function Standing({ ws, phase, a, you, pm, team, posts, counters }: { ws: string; phase: WorkspaceState['phase']; a: WorkspaceActivity; you: StatusItem[]; pm: string; team: ScopeInfo; posts: Post[]; counters?: ReactNode }) {
+function Standing({ ws, phase, a, you, pm, team, posts, roadmap, counters }: { ws: string; phase: WorkspaceState['phase']; a: WorkspaceActivity; you: StatusItem[]; pm: string; team: ScopeInfo; posts: Post[]; roadmap?: ReactNode; counters?: ReactNode }) {
   const h = healthOf({ phase, you, ws, working: a.working.length, recent: a.recent.length, lastAt: posts.at(-1)?.at ?? null, now: Date.now() });
   const lead = team.assignments.find((x) => x.role === 'lead');
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
   let words: string;
   let by = 'Drydock';
   if (lead?.headline) {
-    const more = lead.summary ? short(lead.summary) : '';
-    words = more && !more.startsWith(lead.headline.replace(/[.!?]+$/, '')) ? `${lead.headline.replace(/([^.!?])$/, '$1.')} ${more}` : lead.headline;
+    // its headline only, plain and whole: the report's summary is the PM's record, open in Chat
+    words = firstSentence(lead.headline, 240);
     by = `${lead.name}${lead.reportedAt ? ` · ${ago(lead.reportedAt)} ago` : ''}`;
   } else if (you.some((i) => isBrief(i, ws))) words = `${pm} has written the Brief, what the project is and what comes next, and waits for you to approve it. Nothing is planned or built before you do.`;
   else if (phase === 'kickoff') words = `${pm} is finding out what you want, to write the Brief: what the project is and what comes next.`;
@@ -192,6 +185,7 @@ function Standing({ ws, phase, a, you, pm, team, posts, counters }: { ws: string
         <span className="muted ov-by">{by}</span>
       </div>
       <p className="ov-stand-text"><Termed text={words} /></p>
+      {roadmap}
       {counters}
     </section>
   );
@@ -210,6 +204,13 @@ function NextStep({ ws, next, pm, working, on, onError }: { ws: string; next?: S
         {s && next.href && <a className="btn primary" aria-current={on ? 'true' : undefined} href={href('workspaces', ws, 'overview', keyOf(next))}>{s.button}</a>}
         {s && isBrief(next, ws) && (
           <button className="btn" disabled={busy} onClick={() => (setBusy(true), api.call('workspaces.approveBrief', { id: ws }).catch((e) => onError(message(e))).finally(() => setBusy(false)))}>Approve</button>
+        )}
+        {/* a plan, or a step of it, is decided in place too: its page has the rest (send back, the cards) */}
+        {s && next.kind === 'plan' && next.subject && (
+          <button className="btn" disabled={busy} onClick={() => (setBusy(true), api.call('tools.call', { tool: 'plan.approve', args: { plan: next.subject } }).catch((e) => onError(message(e))).finally(() => setBusy(false)))}>Approve</button>
+        )}
+        {s && next.kind === 'phase' && next.subject && /can start|is ready/.test(next.text) && (
+          <button className="btn" disabled={busy} onClick={() => (setBusy(true), api.call('tools.call', { tool: 'plan.start_phase', args: { phase: next.subject } }).catch((e) => onError(message(e))).finally(() => setBusy(false)))}>Start it</button>
         )}
         {s && <button className="ov-ask" onClick={() => talk(ws)}>Ask {pm} about it</button>}
         {!s && working && <a className="btn" href={href('workspaces', ws, 'chat')}>Watch the team work</a>}
@@ -246,7 +247,7 @@ function NeedsYou({ item, ws, on, onError }: { item: StatusItem; ws: string; on:
   const brief = isBrief(item, ws);
   return (
     <div className={`ov-row${on ? ' on' : ''}`}>
-      <span className="ov-text">{item.text}{item.since && <span className="muted ov-sub">{item.agent ? `${item.agent} · ` : ''}{ago(item.since)} ago</span>}</span>
+      <span className="ov-text">{plain(item.text)}{item.since && <span className="muted ov-sub">{item.agent ? `${item.agent} · ` : ''}{ago(item.since)} ago</span>}</span>
       {brief && (
         <button className="btn primary" disabled={busy} onClick={() => (setBusy(true), api.call('workspaces.approveBrief', { id: ws }).catch((e) => onError(message(e))).finally(() => setBusy(false)))}>Approve the Brief</button>
       )}
@@ -377,7 +378,8 @@ export function PmDock({ ws, pm }: { ws: Entity; pm: { id: string; name: string 
   const scope = `workspaces/${ws.id}`;
   const feed = useFeed(scope);
   const live = useLiveRuns(scope);
-  const posts = feed.posts ?? [];
+  // the talk only: decisions (spec, plan, question cards) are acted on in the middle of the Overview, once, not again here
+  const posts = (feed.posts ?? []).filter((p) => p.kind !== 'card');
   return (
     <aside className="ov-dock" aria-label={pm ? `Chat with ${pm.name}` : 'Chat'}>
       <div className="ov-dock-head">

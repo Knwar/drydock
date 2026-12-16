@@ -1,0 +1,129 @@
+{
+  "access": "owner",
+  "description": "Pause or resume background work (paused: Drydock starts no run by itself; what it would have woken an agent for waits until the user writes there), turn the safety check off or on, or set how many agents run at once (in a workspace, in all) and at what share of the 5-hour limit new cards wait.",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "background": {
+        "type": "boolean"
+      },
+      "safetyCheck": {
+        "type": "boolean"
+      },
+      "runs": {
+        "type": "object",
+        "properties": {
+          "perWorkspace": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "holdAtPercent": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 100
+          },
+          "budget": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          }
+        }
+      }
+    }
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "background": {
+        "type": "boolean"
+      },
+      "safetyCheck": {
+        "type": "boolean"
+      },
+      "runs": {
+        "type": "object",
+        "properties": {
+          "perWorkspace": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "holdAtPercent": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 100
+          },
+          "budget": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "perWorkspace",
+          "total",
+          "holdAtPercent",
+          "budget"
+        ],
+        "additionalProperties": false
+      },
+      "usage": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "percent": {
+                "type": "number"
+              },
+              "resetsAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "plan",
+                  "measured"
+                ]
+              },
+              "used": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "percent",
+              "resetsAt",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "background",
+      "safetyCheck",
+      "runs",
+      "usage"
+    ],
+    "additionalProperties": false
+  }
+}

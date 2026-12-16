@@ -25,6 +25,9 @@
 // waits for is done), each with its progress and cards; the sizing in force,
 // which the workspace can override; and how sizes compared with what cards took.
 let workspace = null;
+// the proposed plan being sent back (its comment box open)
+let sendingBack = null;
+const reload = () => load();
 
 async function load() {
   if (!workspace) return;
@@ -72,7 +75,20 @@ async function actuals(s, cards) {
 function render(s, phases, proposed, cards) {
   const root = document.getElementById('root');
   const parts = [];
-  if (proposed.length) parts.push(el('section', {}, el('div', { class: 'row' }, el('span', { class: 'pill a' }, 'Waiting for you'), el('span', {}, `${proposed.map((p) => p.props.title).join(', ')}: approve it in Chat.`))));
+  // a proposed plan (or changes to it) is decided here too, not only on its card in Chat
+  for (const p of proposed) {
+    const back = sendingBack === p.id ? el('textarea', { class: 'input', rows: '3', placeholder: 'What should change?', 'aria-label': 'What should change' }) : null;
+    const act = async (e, name, args) => { e.target.disabled = true; try { await tool(name, args); sendingBack = null; reload(); } catch (err) { toast(err.message); e.target.disabled = false; } };
+    parts.push(el('section', { class: 'stack' },
+      el('div', { class: 'row' }, el('span', { class: 'pill a' }, 'Waiting for you'), el('b', {}, p.props.title), el('span', { class: 'muted' }, p.props.revision ? 'changes to the plan' : 'a plan')),
+      p.props.why ? el('div', {}, p.props.why) : null,
+      (p.props.dropping || []).length ? el('div', { class: 'muted' }, `It drops ${p.props.dropping.join(', ')}.`) : null,
+      el('div', { class: 'muted' }, `${(p.props.draft || []).map((d) => `${d.name} (${d.cards.length} task${d.cards.length === 1 ? '' : 's'})`).join(' · ')}. Nothing new starts until you decide.`),
+      back,
+      el('div', { class: 'row' },
+        back ? el('button', { class: 'btn', onclick: () => { sendingBack = null; reload(); } }, 'Cancel') : el('button', { class: 'btn primary', onclick: (e) => act(e, 'approve', { plan: p.id }) }, p.props.revision ? 'Approve the changes' : 'Approve the plan'),
+        back ? el('button', { class: 'btn primary', onclick: (e) => act(e, 'send_back', { plan: p.id, comments: back.value }) }, 'Send back') : el('button', { class: 'btn', onclick: () => { sendingBack = p.id; reload(); } }, 'Send back'))));
+  }
   if (!phases.length) {
     parts.push(el('section', { class: 'muted' }, 'No plan yet. Ask the PM in Chat to plan a piece of work: it splits it into phases, each into cards sized as T-shirts, and you approve the outline.'));
   } else {
@@ -80,7 +96,7 @@ function render(s, phases, proposed, cards) {
     const total = phases.reduce((n, p) => n + p.props.points, 0);
     const doneP = phases.filter((p) => p.props.status === 'done').reduce((n, p) => n + p.props.points, 0);
     parts.push(el('section', {},
-      el('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:8px' }, el('h3', {}, 'Phases'), el('span', { class: 'muted' }, `${doneP} of ${total} points done`)),
+      el('div', { class: 'row', style: 'justify-content:space-between;margin-bottom:8px' }, el('h3', {}, 'Steps of the roadmap'), el('span', { class: 'muted' }, `${doneP} of ${total} points done`)),
       el('div', { class: 'waves' }, ...waves(phases).map((w, i) => el('div', { class: 'wave' },
         el('div', { class: 'muted' }, i === 0 ? 'First' : w.length > 1 ? `Then, in parallel` : 'Then'),
         ...w.map((p) => {
@@ -88,7 +104,7 @@ function render(s, phases, proposed, cards) {
           const fin = mine.filter((c) => c.props.lane === 'done').length;
           const st = p.props.status;
           return el('div', { class: `phase ${st}` },
-            el('div', { class: 'row', style: 'justify-content:space-between' }, el('h4', {}, p.props.name), el('span', { class: `pill ${st === 'done' ? 'g' : st === 'ready' || st === 'review' ? 'a' : ''}` }, STATUS[st])),
+            el('div', { class: 'row', style: 'justify-content:space-between' }, el('h4', {}, p.props.name), el('span', { class: `pill ${st === 'done' ? 'g' : st === 'ready' ? 'a' : ''}` }, STATUS[st])),
             el('div', { class: 'muted', style: 'font-size:12.5px;margin:3px 0 6px' }, p.props.goal),
             mine.length ? el('div', { class: 'bar', title: `${fin} of ${mine.length} cards done` }, el('div', { style: `width:${Math.round((fin / mine.length) * 100)}%` })) : null,
             el('div', { class: 'row', style: 'justify-content:space-between;margin-top:6px;font-size:12.5px' }, el('span', { class: 'muted' }, `${mine.length ? `${fin}/${mine.length} cards` : `${(p.props.draft || []).length} cards`} · ${p.props.points} pts`), p.props.vertical ? el('span', { class: 'pill' }, p.props.vertical) : null),
