@@ -274,9 +274,12 @@ export async function startDaemon(opts: DaemonOptions = {}): Promise<RunningDaem
   scopes.prune();
   // worktrees and branches that closed work left behind
   backup.start();
-  // each workspace's default branch, learnt now so the command guard knows it before any push (and hourly after)
+  // each workspace's default branch, learnt now so the command guard knows it before any push; hourly after,
+  // a fetch too, which brings the main branch here up to what was merged on the server (fast-forward only)
+  let first = true;
   const learnDefaults = () => {
-    for (const w of store.index.list('workspaces', 500)) void workspaces.learnDefault(w.id).catch(() => {});
+    for (const w of store.index.list('workspaces', 500)) void (first ? workspaces.learnDefault(w.id) : workspaces.gitFetch(w.id)).catch(() => {});
+    first = false;
   };
   learnDefaults();
   const defaultsTimer = setInterval(learnDefaults, 60 * 60_000);

@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { CHANGESETS_SCHEMA, type CardRole, type Caller, type ChangeItem, type ChangeProgress, type ChecksRun, type ChecksSettings, type Entity } from '@drydock/sdk';
 import { newId } from './files.js';
+import { mainOf } from './checkout.js';
 import { attempt, behind, conflicts, defaultTarget, GitError, identityOf, land, removeWorktree, revOf, run, unland, type Who } from './git.js';
 import type { CardSize, Home } from './home.js';
 import type { Packages } from './packages.js';
@@ -59,6 +60,15 @@ interface Undo {
 }
 
 /** A workspace's git settings (workspaces.setGit): the branch cards land on, and how. */
+/** A phase's own branch, kept on its workspace: where it started (its pull request goes there), and whether it was pushed. */
+export interface PhaseBranch {
+  branch: string;
+  from: string;
+  name: string;
+  at: string;
+  pushed?: boolean;
+}
+
 export interface GitSettings {
   target?: string;
   landing?: 'squash' | 'merge';
@@ -228,8 +238,8 @@ export class Changes {
       } catch {
         git(repo, ['commit', '-q', '--allow-empty', '-m', 'Start']);
       }
-      // from the branch it will land on, not whatever is checked out
-      const target = this.targetOf(scope, repo);
+      // from the branch it will land on, not whatever is checked out: its phase's own branch, where the workspace has one for each
+      const target = this.phaseTarget(scope, repo) ?? this.targetOf(scope, repo);
       const base = String(cs.props.base ?? revOf(repo, target) ?? git(repo, ['rev-parse', 'HEAD']));
       const exists = git(repo, ['branch', '--list', branch]);
       git(repo, exists ? ['worktree', 'add', dir, branch] : ['worktree', 'add', '-b', branch, dir, base]);
@@ -257,6 +267,55 @@ export class Changes {
     const target = defaultTarget(repo);
     if (ws) this.d.store.write('workspaces', ws.id, { ...ws.props, git: { ...((ws.props.git as GitSettings) ?? {}), target } }, ws.body ?? null, { kind: 'daemon' });
     return target;
+  }
+
+  /**
+   * A phase's own branch (phases/<name>), where the workspace works on a branch for
+   * each phase: made when its first card starts, from the last phase's branch while
+   * that one is not merged yet (stacked, so work does not wait on a merge), else
+   * from the main branch as the remote has it. Kept on the workspace (git.phases),
+   * with the branch it started from: its pull request goes there. A phase whose
+   * cards already have a target keeps it. Null: no phase, or not this workspace.
+   */
+  private phaseTarget(scope: string, repo: string): string | null {
+    const ws = this.workspaceOf(scope);
+    const rec = this.record(scope);
+    const field = rec ? this.phaseField(rec.collection) : null;
+    const phase = rec && field && typeof rec.props[field] === 'string' ? String(rec.props[field]) : null;
+    if (!ws || !phase) return null;
+    const settings = (ws.props.git ?? {}) as GitSettings & { phaseBranches?: boolean; phases?: Record<string, PhaseBranch> };
+    const remote = attempt(repo, ['remote', 'get-url', 'origin']).ok;
+    if (!(settings.phaseBranches ?? remote)) return null;
+    const phases = settings.phases ?? {};
+    if (phases[phase] && revOf(repo, phases[phase].branch)) return phases[phase].branch;
+    // a card of the phase already on its way keeps the phase where it began (before the setting was on, say)
+    const siblings = new Set(this.phaseRecords(scope, rec!.collection, field!, phase).map((r) => `${r.collection}/${r.id}`));
+    siblings.delete(scope);
+    const begun = this.d.store.index.list('changesets', 10_000, 0).find((c) => siblings.has(String(c.props.scope)) && typeof c.props.target === 'string');
+    if (begun) return String(begun.props.target);
+    const label = String(this.d.store.index.get('phases', phase)?.props.name ?? phase);
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'phase';
+    let branch = `phases/${slug}`;
+    for (let n = 2; revOf(repo, branch); n++) branch = `phases/${slug}-${n}`;
+    const main = mainOf(repo) ?? this.targetOf(scope, repo);
+    // the last phase still open: its branch exists and is not in the main branch yet (nor deleted on the server after it was pushed, as a merge on GitHub can)
+    const open = Object.values(phases)
+      .filter((p) => p.branch !== branch && revOf(repo, p.branch))
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .find((p) => {
+        const there = `refs/remotes/origin/${main}`;
+        const into = attempt(repo, ['rev-parse', '--verify', '-q', there]).ok ? there : main;
+        if (attempt(repo, ['merge-base', '--is-ancestor', p.branch, into]).ok) return false;
+        return !(p.pushed && !attempt(repo, ['rev-parse', '--verify', '-q', `refs/remotes/origin/${p.branch}`]).ok);
+      });
+    const fromRef = open ? open.branch : attempt(repo, ['rev-parse', '--verify', '-q', `refs/remotes/origin/${main}`]).ok ? `origin/${main}` : main;
+    const r = attempt(repo, ['branch', '--no-track', branch, fromRef]);
+    if (!r.ok) return null;
+    const fresh = this.d.store.index.get('workspaces', ws.id) ?? ws;
+    const git = (fresh.props.git ?? {}) as Record<string, unknown>;
+    this.d.store.write('workspaces', ws.id, { ...fresh.props, git: { ...git, phases: { ...((git.phases as object) ?? {}), [phase]: { branch, from: open ? open.branch : main, name: label, at: new Date().toISOString() } } } }, fresh.body ?? null, { kind: 'daemon' });
+    this.d.home().post(`workspaces/${ws.id}`, { author: 'daemon', authorName: 'Drydock', kind: 'line', text: `${label}: its cards land on a branch of its own, ${branch} (from ${open ? open.branch : main})` });
+    return branch;
   }
 
   /** Who an agent is in git: its name, marked as Drydock's, at an address that names it. */
@@ -881,6 +940,10 @@ export class Changes {
       this.d.store.write('notes', note, {}, `# ${name}: ${label}\n\n${lines.join('\n')}\n${range ? `\nCommits: \`${range}\`${tag ? ` · tag \`${tag}\`` : ''}\n` : ''}`, { kind: 'daemon' });
       this.d.home().post(workspace, { author: 'daemon', authorName: 'Drydock', kind: 'card', summary: `${label} landed: ${all.length} card${all.length === 1 ? '' : 's'}`, card: { package: null, kind: 'text', data: { title: `${label} landed`, body: `${lines.join('\n')}\n\n${range ? `Commits \`${range}\`${tag ? `, tagged \`${tag}\`` : ''}. ` : ''}Release notes: [[${note}]]` } } });
       this.d.store.write('workspaces', ws.id, { ...ws.props, git: { ...((ws.props.git as object) ?? {}), milestones: { ...marks, [phase]: { tag, range, note, at: new Date().toISOString() } } } }, ws.body ?? null, { kind: 'daemon' });
+      // a phase on its own branch: its last landing says so, and the git package opens the phase's pull request on the server
+      const own = ((ws.props.git as { phases?: Record<string, PhaseBranch> } | undefined)?.phases ?? {})[phase];
+      const last = all.at(-1)!;
+      if (own && last.props.target === own.branch) this.save(this.get(last.id), { milestone: { phase, branch: own.branch, into: own.from, title: label, body: `${lines.join('\n')}\n${range ? `\nCommits \`${range}\`${tag ? `, tagged \`${tag}\`` : ''}.\n` : ''}\nReviewed and landed in Drydock, card by card.` } });
     }
   }
 

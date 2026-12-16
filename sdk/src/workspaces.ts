@@ -276,6 +276,8 @@ export const FolderInfo = z.object({
   push: z.boolean().default(false),
   /** who approves agents' reviewed work: the reviewer agent (its approval lands it) or you */
   approver: z.enum(['reviewer', 'you']).default('reviewer'),
+  /** each phase works on a branch of its own (phases/<name>), pushed, with one pull request into the main branch when it lands */
+  phaseBranches: z.boolean().default(false),
 });
 export type FolderInfo = z.infer<typeof FolderInfo>;
 
@@ -287,6 +289,7 @@ export const CodeInfo = z.object({
   landing: z.enum(['squash', 'merge']),
   push: z.boolean(),
   approver: z.enum(['reviewer', 'you']),
+  phaseBranches: z.boolean().default(false),
   remote: z.string().nullable(),
   current: z.string().nullable(),
   dirty: z.array(z.object({ status: z.string(), path: z.string() })),
@@ -341,6 +344,14 @@ export const RepoStatus = z.object({
   conflicted: z.array(GitFile),
   /** the local branches, to switch to */
   branches: z.array(z.string()),
+  /** the remote's branches with no local branch of the same name (origin/x), to switch to as a new local branch that tracks it */
+  remoteBranches: z.array(z.string()).default([]),
+  /** the project's main branch (main, master, or the default branch the server names): Drydock never pushes to it */
+  main: z.string().nullable().default(null),
+  /** the commit checked out is already on the remote: it is not undone or amended here */
+  pushed: z.boolean().default(false),
+  /** how many stashes are kept */
+  stashes: z.number().int().default(0),
   /** more files changed than are listed */
   truncated: z.boolean(),
 });

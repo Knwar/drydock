@@ -10,6 +10,7 @@
     "number": { "type": "number", "required": true, "description": "Its number there" },
     "url": { "type": "text", "required": true, "description": "Its page" },
     "state": { "type": "select", "options": ["open", "closed", "merged"], "required": true, "description": "Where it stands" },
-    "head": { "type": "text", "description": "The commit last pushed" }
+    "head": { "type": "text", "description": "The commit last pushed" },
+    "phase": { "type": "text", "description": "A phase's pull request (its branch into the main branch): the phase it is for" }
   }
 }

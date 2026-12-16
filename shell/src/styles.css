@@ -821,6 +821,7 @@ button.ov-fold:hover { background: var(--hover); }
 .scm-branches .ide-row { padding-left: 12px; }
 .scm-new { padding: 6px 8px 2px; flex-wrap: nowrap; }
 .scm-new .input { flex: 1; }
+.scm-new .scm-from { flex: 0 1 40%; min-width: 0; }
 .scm-note { margin: 4px 10px; font-size: 12.5px; }
 .scm-error { margin: 4px 10px; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; max-height: 200px; overflow: auto; }
 .scm-commit { display: flex; flex-direction: column; gap: 6px; padding: 6px 10px 8px; }

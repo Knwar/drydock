@@ -101,6 +101,58 @@ async function commentsOf(ctx: any, rec: any, reviews: any[]): Promise<{ user: s
   return (raw ?? []).map((c: any) => ({ user: c.user?.login ?? '', path: c.path ?? null, line: c.line ?? c.position ?? c.original_position ?? null, body: String(c.body ?? ''), url: c.html_url ?? null }));
 }
 
+/** A pull request, as the Code tab shows it. */
+const prLine = (p: any) => ({ number: Number(p.number), url: String(p.html_url ?? ''), state: p.merged || p.merged_at ? 'merged' : String(p.state ?? 'open'), title: String(p.title ?? ''), base: String(p.base?.ref ?? ''), draft: !!p.draft });
+
+/** A branch's server, its token, and the main branch it would go into; or why there is none. */
+async function branchWhere(ctx: any, args: any): Promise<{ where: Where; branch: string; base: string } | { server: string | null; ready: false; reason: string }> {
+  const workspace = str(args?.workspace).replace(/^workspaces\//, '');
+  const branch = str(args?.branch);
+  if (!workspace || !branch) fail('give the workspace and the branch');
+  const where = await whereOf(ctx, workspace, str(args?.remote));
+  if (!where) return { server: null, ready: false, reason: 'its remote is on neither GitHub nor a Gitea server listed in the git settings' };
+  if (!(await hasSecret(ctx, where.kind === 'github' ? 'github-token' : 'gitea-token'))) return { server: NAME[where.kind], ready: false, reason: `add the ${NAME[where.kind]} token under Settings › Code hosting` };
+  const repo = await call(ctx, where.kind, where.api, 'GET', `/repos/${where.repo}`);
+  return { where, branch, base: String(repo?.default_branch || 'main') };
+}
+
+/** A branch's pull request: the open one, else the most recent. */
+async function prOf(ctx: any, where: Where, branch: string) {
+  const list: any[] =
+    where.kind === 'github'
+      ? await call(ctx, 'github', where.api, 'GET', `/repos/${where.repo}/pulls?head=${encodeURIComponent(`${where.repo.split('/')[0]}:${branch}`)}&state=all&per_page=20`)
+      : ((await call(ctx, 'gitea', where.api, 'GET', `/repos/${where.repo}/pulls?state=all&limit=50`)) ?? []).filter((p: any) => p.head?.ref === branch);
+  const mine = (list ?? []).filter((p) => !p.head?.ref || p.head.ref === branch);
+  const pick = mine.find((p) => p.state === 'open') ?? mine[0];
+  return pick ? prLine(pick) : null;
+}
+
+/** A change set that lands on its phase's own branch (phases/<name>). */
+const onPhase = (cs: any) => String(cs.props.target ?? '').startsWith('phases/');
+
+/**
+ * A phase landed on its own branch: the branch pushed, and its pull request opened
+ * on the server into where it started (the main branch, or the last phase's branch
+ * while that one is open), with the phase's digest. Once per phase (kept in git_prs).
+ */
+async function phasePr(ctx: any, cs: any): Promise<void> {
+  const workspace = workspaceOf(cs);
+  const m = cs.props.milestone as { phase: string; branch: string; into: string; title: string; body: string };
+  const id = `phase-${workspace}-${m.phase}`.replace(/[^\w-]+/g, '-');
+  if (!workspace || (await ctx.host.get('git_prs', id))) return;
+  const pushed = await push(ctx, workspace, m.branch);
+  if (!pushed) {
+    await ctx.host.post({ scope: String(cs.props.workspace), text: `${m.title} landed on ${m.branch}. It is not pushed, as this workspace does not allow pushing: turn pushing on in its Code tab, and Drydock pushes it and opens its pull request.` }).catch(() => {});
+    return;
+  }
+  const where = await whereOf(ctx, workspace, pushed.remote);
+  if (!where) return;
+  const open = await prOf(ctx, where, m.branch);
+  const pr = open?.state === 'open' ? open : prLine(await call(ctx, where.kind, where.api, 'POST', `/repos/${where.repo}/pulls`, { title: m.title, body: m.body, head: m.branch, base: m.into }));
+  await ctx.host.save({ collection: 'git_prs', id, props: { changeset: cs.id, kind: where.kind, api: where.api, repo: where.repo, number: pr.number, url: pr.url, state: 'open', head: pushed.commit, phase: m.phase } });
+  await ctx.host.post({ scope: String(cs.props.workspace), text: `${m.title} landed: its pull request is open on ${NAME[where.kind]}, ${m.branch} into ${m.into}: ${pr.url}. Merge it there; Drydock then brings ${m.into} here up to date.` }).catch(() => {});
+}
+
 const workspaceOf = (cs: any): string | null => (typeof cs.props.workspace === 'string' ? cs.props.workspace.replace(/^workspaces\//, '') : null);
 
 /** What the change set is called: a pull request's title, or its card's. */
@@ -128,6 +180,8 @@ async function push(ctx: any, workspace: string, branch: string): Promise<{ remo
 async function publish(ctx: any, cs: any): Promise<void> {
   const workspace = workspaceOf(cs);
   if (!workspace || !cs.props.branch || !cs.props.target) return;
+  // a card on its phase's branch: reviewed in Drydock; the phase has one pull request, opened when it lands
+  if (onPhase(cs)) return;
   const pushed = await push(ctx, workspace, String(cs.props.branch));
   if (!pushed) return;
   const known = await ctx.host.get('git_prs', cs.id);
@@ -147,6 +201,11 @@ async function publish(ctx: any, cs: any): Promise<void> {
 /** Landed in Drydock: the target pushed, and the pull request closed with a link to the commit (merged, when the server sees it so); a main branch is never pushed, and its pull request left open. */
 async function landed(ctx: any, cs: any): Promise<void> {
   const workspace = workspaceOf(cs);
+  // on its phase's branch: the branch goes up with each card (never main)
+  if (workspace && onPhase(cs)) {
+    await push(ctx, workspace, String(cs.props.target)).catch((e: Error) => ctx.host.post({ scope: String(cs.props.scope), text: `Landed, but ${cs.props.target} was not pushed: ${e.message}` }).catch(() => {}));
+    return;
+  }
   const known = await ctx.host.get('git_prs', cs.id);
   if (!workspace || !known) return;
   const { kind, api, repo, number } = known.props;
@@ -208,6 +267,12 @@ export default {
       if (cs.collection !== 'changesets' || !cs.props.branch) return;
       try {
         if (CLOSED.includes(String(cs.props.status))) {
+          // the last card of a phase on its own branch: the phase's pull request
+          if (cs.props.status === 'applied' && cs.props.milestone && !before?.props.milestone) {
+            if (before?.props.status !== 'applied') await landed(ctx, cs);
+            await phasePr(ctx, cs);
+            return;
+          }
           if (before?.props.status === cs.props.status) return;
           if (cs.props.status === 'applied') await landed(ctx, cs);
           else if (cs.props.status === 'rejected') await turnedDown(ctx, cs);
@@ -242,6 +307,27 @@ export default {
   },
 
   tools: {
+    /** A branch's pull request on its workspace's server (the open one, else the latest), and the branch it would go into: what the Code tab shows. */
+    async branch_pr(args: any, ctx: any) {
+      const w = await branchWhere(ctx, args);
+      if ('reason' in w) return w;
+      return { server: NAME[w.where.kind], ready: true, repo: w.where.repo, base: w.base, pr: await prOf(ctx, w.where, w.branch) };
+    },
+
+    /** Open a pull request on the server (GitHub or Gitea) from a branch already pushed into the main branch (or `base`); the open one, if there is one already. */
+    async open_pr(args: any, ctx: any) {
+      const w = await branchWhere(ctx, args);
+      if ('reason' in w) fail(w.reason);
+      const { where, branch } = w as Exclude<typeof w, { reason: string }>;
+      const base = str(args?.base) || (w as { base: string }).base;
+      if (branch === base || /^(main|master)$/.test(branch)) fail(`${branch} is the main branch: a pull request goes from a branch of its own into it. Make a branch, commit there, push it, then open the pull request.`);
+      const open = await prOf(ctx, where, branch);
+      if (open?.state === 'open') return open;
+      const title = str(args?.title) || branch;
+      const pr = await call(ctx, where.kind, where.api, 'POST', `/repos/${where.repo}/pulls`, { title, body: str(args?.body), head: branch, base, ...(where.kind === 'github' && args?.draft ? { draft: true } : {}) });
+      return prLine(pr);
+    },
+
     /** Where a new workspace can be cloned from: GitHub, and each Gitea server listed; ready when its token is set. */
     async sources(_args: any, ctx: any) {
       const g = await global(ctx);

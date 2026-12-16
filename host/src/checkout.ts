@@ -65,6 +65,16 @@ export async function remoteDefault(dir: string): Promise<string | null> {
     return null;
   }
 }
+/** The project's main branch: the default branch its server named, else origin's HEAD, else main or master if there is one. */
+export function mainOf(dir: string): string | null {
+  const repo = repoOf(dir);
+  const known = repo ? defaults.get(repo) : undefined;
+  if (known) return known;
+  const head = g(dir, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']);
+  if (head.ok && head.out.trim().startsWith('origin/')) return head.out.trim().slice('origin/'.length);
+  for (const b of ['main', 'master']) if (g(dir, ['rev-parse', '--verify', '-q', `refs/heads/${b}`]).ok) return b;
+  return null;
+}
 export const neverMain = (branch: string) => `Drydock never pushes to ${branch}: put the work on its own branch, push that, and merge it through a pull request`;
 
 /** Run git; refuse with git's own words when it fails. */
@@ -101,7 +111,7 @@ const CONFLICT = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
 const letter = (c: string) => (c === 'T' ? 'M' : c);
 
 export function status(dir: string): RepoStatus {
-  const out: RepoStatus = { git: true, branch: null, head: null, upstream: null, ahead: 0, behind: 0, remote: false, busy: busyOf(dir), staged: [], changes: [], untracked: [], conflicted: [], branches: [], truncated: false };
+  const out: RepoStatus = { git: true, branch: null, head: null, upstream: null, ahead: 0, behind: 0, remote: false, busy: busyOf(dir), staged: [], changes: [], untracked: [], conflicted: [], branches: [], remoteBranches: [], main: mainOf(dir), pushed: false, stashes: 0, truncated: false };
   out.branch = g(dir, ['branch', '--show-current']).out.trim() || null;
   const head = g(dir, ['rev-parse', '--short', '--verify', '-q', 'HEAD']);
   out.head = head.ok ? head.out.trim() : null;
@@ -114,6 +124,13 @@ export function status(dir: string): RepoStatus {
   }
   out.remote = g(dir, ['remote']).out.trim().length > 0;
   out.branches = g(dir, ['for-each-ref', '--format=%(refname:short)', '--sort=refname', 'refs/heads']).out.split('\n').filter(Boolean).slice(0, 500);
+  const local = new Set(out.branches);
+  out.remoteBranches = g(dir, ['for-each-ref', '--format=%(refname:short)', '--sort=refname', 'refs/remotes/origin'])
+    .out.split('\n')
+    .filter((b) => b.startsWith('origin/') && b !== 'origin/HEAD' && !local.has(b.slice('origin/'.length)))
+    .slice(0, 500);
+  out.pushed = !!out.head && g(dir, ['for-each-ref', '--count=1', '--contains', 'HEAD', '--format=%(refname)', 'refs/remotes']).out.trim().length > 0;
+  out.stashes = g(dir, ['stash', 'list']).out.split('\n').filter(Boolean).length;
   const parts = g(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all']).out.split('\0');
   let n = 0;
   for (let i = 0; i < parts.length; i++) {
@@ -137,13 +154,12 @@ export function status(dir: string): RepoStatus {
   return out;
 }
 
+/** Staging marks a conflict resolved: it works while git is in the middle of a merge or rebase. */
 export function stage(dir: string, paths: string[]): void {
-  notBusy(dir);
   must(dir, ['add', '-A', '--', ...paths]);
 }
 
 export function unstage(dir: string, paths: string[]): void {
-  notBusy(dir);
   // before the first commit there is nothing to go back to: they leave the index
   must(dir, hasHead(dir) ? ['restore', '--staged', '--', ...paths] : ['rm', '-q', '-r', '--cached', '--', ...paths]);
 }
@@ -158,20 +174,144 @@ export function discard(dir: string, paths: string[]): void {
   must(dir, ['restore', '--worktree', '--', ...tracked]);
 }
 
-export function commit(dir: string, message: string, all: boolean): string {
-  notBusy(dir);
+export function commit(dir: string, message: string, all: boolean, amend = false): string {
+  // a merge, cherry-pick or revert in progress is finished by committing it, once nothing is in conflict
+  const busy = busyOf(dir);
+  if (busy === 'rebasing' || (busy && amend)) notBusy(dir);
+  if (busy && status(dir).conflicted.length) throw new CheckoutError('Some files are still in conflict: resolve each one and stage it, then commit.', 'invalid');
+  if (amend) notPushed(dir, 'amended');
   if (all) must(dir, ['add', '-A']);
   // your identity, your hooks; the message on stdin, as written
-  must(dir, ['commit', '-q', '-F', '-'], { input: message, timeoutMs: 5 * 60_000 });
+  must(dir, ['commit', '-q', ...(amend ? ['--amend'] : []), '-F', '-'], { input: message, timeoutMs: 5 * 60_000 });
   return must(dir, ['rev-parse', 'HEAD']).trim();
 }
 
-export function switchTo(dir: string, branch: string, create: boolean): void {
+const isBranch = (dir: string, b: string) => g(dir, ['rev-parse', '--verify', '-q', `refs/heads/${b}`]).ok;
+const isRef = (dir: string, r: string) => !r.startsWith('-') && g(dir, ['rev-parse', '--verify', '-q', `${r}^{commit}`]).ok;
+const branchName = (dir: string, b: string) => {
+  if (b.startsWith('-') || !g(dir, ['check-ref-format', '--branch', b]).ok) throw new CheckoutError(`${b} is not a name git accepts for a branch`, 'invalid');
+};
+
+/**
+ * Switch to a branch. A remote one (origin/x) with no local branch becomes a local
+ * x that tracks it. A new branch starts from `from` (any branch, local or remote;
+ * else the commit checked out) and never tracks it, so it is published under its own name.
+ */
+export function switchTo(dir: string, branch: string, create: boolean, from?: string): void {
   notBusy(dir);
-  if (branch.startsWith('-') || !g(dir, ['check-ref-format', '--branch', branch]).ok) throw new CheckoutError(`${branch} is not a name git accepts for a branch`, 'invalid');
-  if (!create && !g(dir, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`]).ok) throw new CheckoutError(`there is no branch ${branch} here`, 'invalid');
-  if (create && g(dir, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`]).ok) throw new CheckoutError(`${branch} is already a branch: switch to it instead`, 'invalid');
-  must(dir, create ? ['switch', '-c', branch] : ['switch', branch]);
+  if (!create && branch.startsWith('origin/') && !isBranch(dir, branch.slice(7)) && g(dir, ['rev-parse', '--verify', '-q', `refs/remotes/${branch}`]).ok) {
+    must(dir, ['switch', '-q', '--track', '-c', branch.slice(7), branch]);
+    return;
+  }
+  branchName(dir, branch);
+  if (!create && !isBranch(dir, branch)) {
+    if (g(dir, ['rev-parse', '--verify', '-q', `refs/remotes/origin/${branch}`]).ok) return void must(dir, ['switch', '-q', '--track', '-c', branch, `origin/${branch}`]);
+    throw new CheckoutError(`there is no branch ${branch} here`, 'invalid');
+  }
+  if (create && isBranch(dir, branch)) throw new CheckoutError(`${branch} is already a branch: switch to it instead`, 'invalid');
+  if (create && from && !isRef(dir, from)) throw new CheckoutError(`there is no branch ${from} to start from`, 'invalid');
+  must(dir, create ? ['switch', '-q', '--no-track', '-c', branch, ...(from ? [from] : [])] : ['switch', '-q', branch]);
+}
+
+export function renameBranch(dir: string, from: string, to: string): void {
+  notBusy(dir);
+  if (!isBranch(dir, from)) throw new CheckoutError(`there is no branch ${from} here`, 'invalid');
+  branchName(dir, to);
+  if (isBranch(dir, to)) throw new CheckoutError(`${to} is already a branch`, 'invalid');
+  must(dir, ['branch', '-m', from, to]);
+}
+
+/** Delete a local branch (never the remote's): one not merged anywhere is deleted only when `force` says so. */
+export function deleteBranch(dir: string, branch: string, force: boolean): void {
+  if (!isBranch(dir, branch)) throw new CheckoutError(`there is no branch ${branch} here`, 'invalid');
+  if (g(dir, ['branch', '--show-current']).out.trim() === branch) throw new CheckoutError(`${branch} is checked out: switch to another branch first`, 'invalid');
+  const r = g(dir, ['branch', force ? '-D' : '-d', branch]);
+  if (!r.ok) throw new CheckoutError(/not fully merged/.test(r.err) ? `${branch} has commits that are on no other branch: deleting it loses them` : said(r.err, r.out), /not fully merged/.test(r.err) ? 'conflict' : 'invalid');
+}
+
+/** Merge a branch (local or remote) into the one checked out. Conflicts leave git merging: resolve, stage, commit; or abort. */
+export function merge(dir: string, from: string): { conflicts: string[] } {
+  notBusy(dir);
+  if (!isRef(dir, from)) throw new CheckoutError(`there is no branch ${from}`, 'invalid');
+  const r = g(dir, ['merge', '--no-edit', from], { timeoutMs: 5 * 60_000 });
+  if (r.ok) return { conflicts: [] };
+  const st = status(dir);
+  if (st.busy === 'merging' && st.conflicted.length) return { conflicts: st.conflicted.map((f) => f.path) };
+  throw new CheckoutError(said(r.err, r.out));
+}
+
+/** Stop what git is in the middle of (a merge, rebase, cherry-pick or revert): the folder goes back to where it was. */
+export function abort(dir: string): void {
+  const busy = busyOf(dir);
+  if (!busy) throw new CheckoutError('git is not in the middle of anything', 'invalid');
+  must(dir, [busy === 'merging' ? 'merge' : busy === 'rebasing' ? 'rebase' : busy === 'cherry-picking' ? 'cherry-pick' : 'revert', '--abort']);
+}
+
+/** Carry on with what git is in the middle of, once every conflict is resolved and staged: a merge is committed with its own message. */
+export function conclude(dir: string): void {
+  const busy = busyOf(dir);
+  if (!busy) throw new CheckoutError('git is not in the middle of anything', 'invalid');
+  if (status(dir).conflicted.length) throw new CheckoutError('Some files are still in conflict: resolve each one and stage it first.', 'invalid');
+  const editor = { ...ENV, GIT_EDITOR: 'true' };
+  const args = busy === 'merging' ? ['commit', '-q', '--no-edit'] : [busy === 'rebasing' ? 'rebase' : busy === 'cherry-picking' ? 'cherry-pick' : 'revert', '--continue'];
+  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: editor, timeout: 5 * 60_000 });
+  if (r.status !== 0) {
+    if (busyOf(dir) && status(dir).conflicted.length) return; // the next commit of a rebase conflicts too: resolve those
+    throw new CheckoutError(said(r.stderr ?? '', r.stdout ?? ''));
+  }
+}
+
+/** A commit already on the remote is never rewritten here. */
+function notPushed(dir: string, what: string): void {
+  if (!hasHead(dir)) throw new CheckoutError('There is no commit yet.', 'invalid');
+  if (g(dir, ['for-each-ref', '--count=1', '--contains', 'HEAD', '--format=%(refname)', 'refs/remotes']).out.trim()) throw new CheckoutError(`The last commit is already pushed, so it is not ${what} here: make a new commit instead.`, 'invalid');
+}
+
+/** Undo the last commit: its changes stay, staged. Refused once it is pushed, and for the first commit. */
+export function undoCommit(dir: string): void {
+  notBusy(dir);
+  notPushed(dir, 'undone');
+  if (!g(dir, ['rev-parse', '--verify', '-q', 'HEAD~1']).ok) throw new CheckoutError('The first commit cannot be undone here.', 'invalid');
+  must(dir, ['reset', '-q', '--soft', 'HEAD~1']);
+}
+
+export interface Stash {
+  index: number;
+  message: string;
+  at: string;
+}
+
+export function stashes(dir: string): Stash[] {
+  return g(dir, ['stash', 'list', '--format=%gd%x00%gs%x00%cI'])
+    .out.split('\n')
+    .filter(Boolean)
+    .map((l) => {
+      const [ref, message, at] = l.split('\0');
+      return { index: Number(/\{(\d+)\}/.exec(ref)?.[1] ?? 0), message: message.replace(/^On [^:]+: /, '').replace(/^WIP on [^:]+: /, ''), at };
+    });
+}
+
+/** Put your changes aside (new files too): the folder goes back to the last commit. */
+export function stash(dir: string, message: string): void {
+  notBusy(dir);
+  const st = status(dir);
+  if (!st.staged.length && !st.changes.length && !st.untracked.length) throw new CheckoutError('There are no changes to stash.', 'invalid');
+  must(dir, ['stash', 'push', '-q', '--include-untracked', ...(message.trim() ? ['-m', message.trim()] : [])]);
+}
+
+const stashRef = (dir: string, index: number) => {
+  if (!Number.isInteger(index) || index < 0 || !stashes(dir).some((s) => s.index === index)) throw new CheckoutError(`there is no stash ${index}`, 'invalid');
+  return `stash@{${index}}`;
+};
+
+/** Bring a stash's changes back; `pop` drops it once they are back. Git refuses over changes it would lose. */
+export function unstash(dir: string, index: number, pop: boolean): void {
+  notBusy(dir);
+  must(dir, ['stash', pop ? 'pop' : 'apply', '-q', '--index', stashRef(dir, index)]);
+}
+
+export function dropStash(dir: string, index: number): void {
+  must(dir, ['stash', 'drop', '-q', stashRef(dir, index)]);
 }
 
 /** Pull and push talk to the remote: async, so the daemon is not held while they do. */
@@ -186,12 +326,29 @@ async function remote(dir: string, args: string[]): Promise<void> {
   }
 }
 
-export async function pull(dir: string): Promise<void> {
+/** What the remote has now, branches it deleted gone too: ahead and behind are then true. */
+export async function fetch(dir: string): Promise<void> {
+  if (!g(dir, ['remote']).out.trim()) throw new CheckoutError('This folder has no remote to fetch from: set one under Settings.');
+  await remote(dir, ['fetch', '--prune', '--quiet', 'origin']);
+}
+
+/**
+ * Pull the current branch from its upstream: fast-forward only (ff), or, when both
+ * sides moved, with a merge or a rebase. Conflicts leave git in the middle of it:
+ * resolve, stage, and carry on (or abort).
+ */
+export async function pull(dir: string, how: 'ff' | 'merge' | 'rebase' = 'ff'): Promise<void> {
   notBusy(dir);
   const st = status(dir);
   if (!st.branch) throw new CheckoutError('No branch is checked out (a detached HEAD): switch to a branch first.');
   if (!st.upstream) throw new CheckoutError(`${st.branch} has no upstream to pull from: push it first to publish it.`);
-  await remote(dir, ['pull', '--ff-only']);
+  try {
+    await remote(dir, how === 'ff' ? ['pull', '--ff-only'] : how === 'merge' ? ['pull', '--no-rebase', '--no-edit'] : ['pull', '--rebase']);
+  } catch (e) {
+    if (how !== 'ff' && busyOf(dir) && status(dir).conflicted.length) return; // in conflict: shown, to resolve
+    if (how === 'ff' && /Not possible to fast-forward|diverg/i.test((e as Error).message)) throw new CheckoutError(`${st.branch} and ${st.upstream} have both moved on: pull with a merge or a rebase.`, 'conflict');
+    throw e;
+  }
 }
 
 export async function push(dir: string): Promise<void> {

@@ -218,11 +218,11 @@ export class Workspaces {
 
   folderInfo(id: string): FolderInfo {
     const folder = this.get(id).props.folder;
-    const settings = (this.get(id).props.git ?? {}) as { target?: string; landing?: 'squash' | 'merge'; push?: boolean; approver?: 'reviewer' | 'you' };
+    const settings = (this.get(id).props.git ?? {}) as { target?: string; landing?: 'squash' | 'merge'; push?: boolean; approver?: 'reviewer' | 'you'; phaseBranches?: boolean };
     const landing = settings.landing ?? 'squash';
     const approver = settings.approver === 'you' ? 'you' : 'reviewer';
     const push = settings.push === true;
-    if (typeof folder !== 'string') return { path: null, exists: false, git: false, branch: null, remote: null, target: null, landing, push, approver };
+    if (typeof folder !== 'string') return { path: null, exists: false, git: false, branch: null, remote: null, target: null, landing, push, approver, phaseBranches: false };
     const exists = existsSync(folder);
     const repo = exists && isRepo(folder);
     const quiet = (args: string[]) => {
@@ -232,13 +232,15 @@ export class Workspaces {
         return null;
       }
     };
-    return { path: folder, exists, git: repo, branch: repo ? quiet(['branch', '--show-current']) : null, remote: repo ? quiet(['remote', 'get-url', 'origin']) : null, target: settings.target ?? (repo ? defaultTarget(folder) : null), landing, push, approver };
+    const remote = repo ? quiet(['remote', 'get-url', 'origin']) : null;
+    // a branch for each phase: on where there is a remote, unless turned off
+    return { path: folder, exists, git: repo, branch: repo ? quiet(['branch', '--show-current']) : null, remote, target: settings.target ?? (repo ? defaultTarget(folder) : null), landing, push, approver, phaseBranches: settings.phaseBranches ?? !!remote };
   }
 
   /** A workspace's code: the target and how cards land, your folder's branch and uncommitted files, every branch (its card or pull request, ahead/behind, conflicts), and the target's last commits. */
   code(id: string): CodeInfo {
     const info = this.folderInfo(id);
-    const out: CodeInfo = { git: info.git, folder: info.path, target: info.target, landing: info.landing, push: info.push, approver: info.approver, remote: info.remote, current: info.branch, dirty: [], branches: [], log: [] };
+    const out: CodeInfo = { git: info.git, folder: info.path, target: info.target, landing: info.landing, push: info.push, approver: info.approver, phaseBranches: info.phaseBranches, remote: info.remote, current: info.branch, dirty: [], branches: [], log: [] };
     if (!info.git || !info.path || !info.target) return out;
     const repo = info.path;
     const target = info.target;
@@ -359,14 +361,14 @@ export class Workspaces {
   }
 
   /** The branch a workspace's cards land on, and how: squashed into one commit per card, or merged. */
-  setGit(id: string, s: { target?: string; landing?: 'squash' | 'merge'; push?: boolean; approver?: 'reviewer' | 'you' }): FolderInfo {
+  setGit(id: string, s: { target?: string; landing?: 'squash' | 'merge'; push?: boolean; approver?: 'reviewer' | 'you'; phaseBranches?: boolean }): FolderInfo {
     const w = this.get(id);
     const folder = w.props.folder;
     if (s.target !== undefined) {
       if (typeof folder !== 'string' || !isRepo(folder)) throw new WorkspaceError('this workspace has no git repository yet', 'conflict');
       if (!revOf(folder, s.target) || s.target.startsWith('-')) throw new WorkspaceError(`there is no branch ${s.target} in ${folder}`, 'not-found');
     }
-    this.d.store.write('workspaces', w.id, { ...w.props, git: { ...((w.props.git as object) ?? {}), ...(s.target ? { target: s.target } : {}), ...(s.landing ? { landing: s.landing } : {}), ...(s.push !== undefined ? { push: s.push } : {}), ...(s.approver ? { approver: s.approver } : {}) } }, w.body ?? null, { kind: 'user' });
+    this.d.store.write('workspaces', w.id, { ...w.props, git: { ...((w.props.git as object) ?? {}), ...(s.target ? { target: s.target } : {}), ...(s.landing ? { landing: s.landing } : {}), ...(s.push !== undefined ? { push: s.push } : {}), ...(s.approver ? { approver: s.approver } : {}), ...(s.phaseBranches !== undefined ? { phaseBranches: s.phaseBranches } : {}) } }, w.body ?? null, { kind: 'user' });
     return this.folderInfo(id);
   }
 
@@ -413,6 +415,11 @@ export class Workspaces {
     if (co.isMainBranch(info.path, branch)) throw new WorkspaceError(co.neverMain(branch), 'forbidden');
     const r = attempt(info.path, ['push', '--porcelain', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
     if (!r.ok) throw new WorkspaceError(`${branch} was not pushed: ${(r.err.split('\n').find((l) => /rejected|error|fatal/i.test(l)) ?? r.err.split('\n')[0]).trim()}`, 'conflict');
+    // a phase's own branch, once pushed: a later phase can tell it was merged when the server deletes it
+    const w = this.get(id);
+    const phases = ((w.props.git as { phases?: Record<string, { branch: string; pushed?: boolean }> } | undefined)?.phases ?? {}) as Record<string, { branch: string; pushed?: boolean }>;
+    const key = Object.keys(phases).find((k) => phases[k].branch === branch && !phases[k].pushed);
+    if (key) this.d.store.write('workspaces', w.id, { ...w.props, git: { ...((w.props.git as object) ?? {}), phases: { ...phases, [key]: { ...phases[key], pushed: true } } } }, w.body ?? null, { kind: 'daemon' });
     return { remote: info.remote, commit };
   }
 
@@ -456,7 +463,7 @@ export class Workspaces {
 
   gitStatus(id: string): RepoStatus {
     const folder = this.inFolder(id, '').folder;
-    if (!isRepo(folder)) return { git: false, branch: null, head: null, upstream: null, ahead: 0, behind: 0, remote: false, busy: null, staged: [], changes: [], untracked: [], conflicted: [], branches: [], truncated: false };
+    if (!isRepo(folder)) return { git: false, branch: null, head: null, upstream: null, ahead: 0, behind: 0, remote: false, busy: null, staged: [], changes: [], untracked: [], conflicted: [], branches: [], remoteBranches: [], main: null, pushed: false, stashes: 0, truncated: false };
     return co.status(folder);
   }
 
@@ -484,22 +491,137 @@ export class Workspaces {
     return co.status(dir);
   }
 
-  gitCommit(id: string, message: string, all: boolean): { commit: string; status: RepoStatus } {
+  gitCommit(id: string, message: string, all: boolean, amend = false): { commit: string; status: RepoStatus } {
     const dir = this.checkout(id);
-    const commit = checked(() => co.commit(dir, message, all));
+    const commit = checked(() => co.commit(dir, message, all, amend));
     return { commit, status: co.status(dir) };
   }
 
-  gitSwitch(id: string, branch: string, create: boolean): RepoStatus {
+  gitSwitch(id: string, branch: string, create: boolean, from?: string): RepoStatus {
     const dir = this.checkout(id);
-    checked(() => co.switchTo(dir, branch, create));
+    checked(() => co.switchTo(dir, branch, create, from));
     return co.status(dir);
   }
 
-  async gitPull(id: string): Promise<RepoStatus> {
+  gitRenameBranch(id: string, from: string, to: string): RepoStatus {
     const dir = this.checkout(id);
-    await checkedAsync(() => co.pull(dir));
+    if (this.openWork(dir, from)) throw new WorkspaceError(`${from} holds an agent’s work in progress: it keeps its name`, 'conflict');
+    checked(() => co.renameBranch(dir, from, to));
     return co.status(dir);
+  }
+
+  gitDeleteBranch(id: string, branch: string, force: boolean): RepoStatus {
+    const dir = this.checkout(id);
+    if (this.openWork(dir, branch)) throw new WorkspaceError(`${branch} holds an agent’s work in progress: turn that down first`, 'conflict');
+    checked(() => co.deleteBranch(dir, branch, force));
+    return co.status(dir);
+  }
+
+  /** A branch an open change set (an agent's work, or a pull request in Drydock) is on. */
+  private openWork(dir: string, branch: string): boolean {
+    return this.d.store.index.list('changesets', 10_000, 0).some((c) => c.props.branch === branch && c.props.repo === dir && !['applied', 'rejected', 'reverted'].includes(String(c.props.status)));
+  }
+
+  gitMerge(id: string, from: string): { conflicts: string[]; status: RepoStatus } {
+    const dir = this.checkout(id);
+    const r = checked(() => co.merge(dir, from));
+    return { ...r, status: co.status(dir) };
+  }
+
+  gitAbort(id: string): RepoStatus {
+    const dir = this.checkout(id);
+    checked(() => co.abort(dir));
+    return co.status(dir);
+  }
+
+  gitContinue(id: string): RepoStatus {
+    const dir = this.checkout(id);
+    checked(() => co.conclude(dir));
+    return co.status(dir);
+  }
+
+  gitUndoCommit(id: string): RepoStatus {
+    const dir = this.checkout(id);
+    checked(() => co.undoCommit(dir));
+    return co.status(dir);
+  }
+
+  gitStashes(id: string): co.Stash[] {
+    return co.stashes(this.checkout(id));
+  }
+
+  gitStash(id: string, message: string): RepoStatus {
+    const dir = this.checkout(id);
+    checked(() => co.stash(dir, message));
+    return co.status(dir);
+  }
+
+  gitUnstash(id: string, index: number, pop: boolean): RepoStatus {
+    const dir = this.checkout(id);
+    checked(() => co.unstash(dir, index, pop));
+    return co.status(dir);
+  }
+
+  gitDropStash(id: string, index: number): RepoStatus {
+    const dir = this.checkout(id);
+    checked(() => co.dropStash(dir, index));
+    return co.status(dir);
+  }
+
+  private fetched = new Map<string, number>();
+  /** Fetch from the remote; `ifStale`: only when the last fetch is over 3 minutes old (the Code tab opening). */
+  async gitFetch(id: string, ifStale = false): Promise<RepoStatus> {
+    const dir = this.checkout(id);
+    if (ifStale && Date.now() - (this.fetched.get(id) ?? 0) < 3 * 60_000) return co.status(dir);
+    this.fetched.set(id, Date.now());
+    await this.learnDefault(id);
+    await checkedAsync(() => co.fetch(dir));
+    await this.catchUpMain(id).catch(() => {});
+    return co.status(dir);
+  }
+
+  async gitPull(id: string, how: 'ff' | 'merge' | 'rebase' = 'ff'): Promise<RepoStatus> {
+    const dir = this.checkout(id);
+    await checkedAsync(() => co.pull(dir, how));
+    return co.status(dir);
+  }
+
+  /** Sync, as an IDE does: pull, then push; on the main branch, pull only (Drydock never pushes to it). */
+  async gitSync(id: string, how: 'ff' | 'merge' | 'rebase' = 'ff'): Promise<RepoStatus> {
+    const dir = this.checkout(id);
+    await this.learnDefault(id);
+    let st = co.status(dir);
+    if (st.upstream) {
+      await checkedAsync(() => co.pull(dir, how));
+      st = co.status(dir);
+      if (st.busy) return st; // in conflict: resolve first
+    }
+    if (st.branch && !co.isMainBranch(dir, st.branch)) await checkedAsync(() => co.push(dir));
+    return co.status(dir);
+  }
+
+  /**
+   * The main branch here brought up to what the remote has, fast-forward only:
+   * moved without touching your files when it is not checked out, or pulled when
+   * it is checked out and nothing is changed. Never a merge; nothing is pushed.
+   */
+  async catchUpMain(id: string): Promise<boolean> {
+    const info = this.folderInfo(id);
+    if (!info.path || !info.git || !info.remote) return false;
+    const dir = info.path;
+    const main = co.mainOf(dir);
+    if (!main) return false;
+    const there = `refs/remotes/origin/${main}`;
+    if (!co.g(dir, ['rev-parse', '--verify', '-q', there]).ok || !co.g(dir, ['rev-parse', '--verify', '-q', `refs/heads/${main}`]).ok) return false;
+    const [here, theirs] = [co.g(dir, ['rev-parse', `refs/heads/${main}`]).out.trim(), co.g(dir, ['rev-parse', there]).out.trim()];
+    if (here === theirs || !co.g(dir, ['merge-base', '--is-ancestor', here, theirs]).ok) return false;
+    const st = co.status(dir);
+    if (st.branch === main) {
+      if (st.busy || st.staged.length || st.changes.length || st.conflicted.length) return false;
+      return co.g(dir, ['merge', '-q', '--ff-only', there]).ok;
+    }
+    // not checked out: the ref moves, only if it is still where it was
+    return co.g(dir, ['update-ref', `refs/heads/${main}`, theirs, here]).ok;
   }
 
   async gitPush(id: string): Promise<RepoStatus> {

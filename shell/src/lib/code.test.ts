@@ -131,7 +131,7 @@ describe('the file tree, by keyboard', () => {
 
 describe('git’s letters on files', () => {
   const st: RepoStatus = {
-    git: true, branch: 'main', head: 'abc', upstream: null, ahead: 0, behind: 0, remote: false, busy: null, branches: ['main'], truncated: false,
+    git: true, branch: 'main', head: 'abc', upstream: null, ahead: 0, behind: 0, remote: false, busy: null, branches: ['main'], remoteBranches: [], main: 'main', pushed: false, stashes: 0, truncated: false,
     staged: [{ path: 'src/new.ts', status: 'A' }, { path: 'src/a.ts', status: 'M' }],
     changes: [{ path: 'src/new.ts', status: 'M' }, { path: 'src/lib/b.ts', status: 'D' }],
     untracked: [{ path: 'notes.txt', status: 'U' }],
